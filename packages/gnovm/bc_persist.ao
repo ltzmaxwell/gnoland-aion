@@ -383,6 +383,11 @@ type BcRefUndo struct {
     ival          i64
     is_global     i64
     ro_tainted    i64
+    owner_pkg     str
+    alloc_gen     i64
+    type_name     str
+    def_pkg       str
+    iface_slot    i64
 }
 
 // Mutable per-envelope state owned exclusively by `m.tx_stack` (never passed as an immutable param).
@@ -615,6 +620,11 @@ func bc_tx_touch_ref(mut m Ref[GnoMachine], v Ref[GnoVal]) {
             ival: v.ival,
             is_global: v.is_global,
             ro_tainted: v.ro_tainted,
+            owner_pkg: v.owner_pkg,
+            alloc_gen: v.alloc_gen,
+            type_name: v.type_name,
+            def_pkg: v.def_pkg,
+            iface_slot: v.iface_slot,
         })
     }
     if m.tx_idx_inited == 1 {
@@ -628,6 +638,24 @@ func bc_tx_touch_ref(mut m Ref[GnoMachine], v Ref[GnoVal]) {
             }
         }
     }
+}
+
+func bc_val_set_type(mut m Ref[GnoMachine], mut v Ref[GnoVal], tn str, dp str) {
+    if is_nil(v) { return }
+    if v.type_name == tn && v.def_pkg == dp { return }
+    if v.kind == 7 || v.kind == 8 || v.kind == 9 {
+        bc_tx_touch_ref(mut m, v)
+    }
+    v.type_name = tn
+    v.def_pkg = dp
+}
+
+func bc_val_set_iface_slot(mut m Ref[GnoMachine], mut v Ref[GnoVal]) {
+    if is_nil(v) || v.iface_slot == 1 { return }
+    if v.kind == 7 || v.kind == 8 || v.kind == 9 {
+        bc_tx_touch_ref(mut m, v)
+    }
+    v.iface_slot = 1
 }
 
 func bc_tx_merge_into(mut dst Ref[BcTxFrame], src Ref[BcTxFrame]) {
@@ -832,6 +860,9 @@ func bc_tx_rollback(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref
     }
     idx := bc_tx_find_frame(m, snap.tx_id)
     if idx < 0 {
+        m.panicking = 0
+        m.panic_msg = ""
+        m.oog = 0
         stats.storage_bytes_delta = 0
         stats.storage_gas = 0
         stats.state_root = store_root_hash(m.store)
@@ -878,6 +909,11 @@ func bc_tx_rollback(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref
         rv.ival = ru.ival
         rv.is_global = ru.is_global
         rv.ro_tainted = ru.ro_tainted
+        rv.owner_pkg = ru.owner_pkg
+        rv.alloc_gen = ru.alloc_gen
+        rv.type_name = ru.type_name
+        rv.def_pkg = ru.def_pkg
+        rv.iface_slot = ru.iface_slot
         i++
     }
     // Counters are restored too, so read-only queries / aborted txs never shift %p addresses or NaN map keys

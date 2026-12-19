@@ -227,11 +227,11 @@ func test_touched_realm_cross_shared_p_closure_stdlib_parity() {
     t19_assert_store_matches_full_scan(m, "after second CrossMut")
 }
 
-// Read-only vm/qeval indexing a lazy zero array (`arr_fill`) rolls back cleanly with zero mutation.
+// Read-only vm/qeval slicing a lazy zero array (`(&Big)[:]`) invokes `arr_fill` and rolls back cleanly!
 func test_touched_realm_qeval_lazy_zero_array_rollback() {
     var tc Ref[TestChain] = tc_new("t19-lazy-arr")
     var m Ref[GnoMachine] = tc.vmk.machine
-    src := "package lazy\n\nvar Big [100000]byte\n\nfunc Peek() byte { return Big[50000] }\n"
+    src := "package lazy\n\nvar Big [70000]byte\n\nfunc Peek() byte { return Big[50000] }\nfunc PeekSlice() byte { s := (&Big)[:]; return s[50000] }\n"
     assert(tc_deploy(mut tc, "lazy", "gno.land/r/t19/lazy", src) == "", "deploy lazy")
     pkg := map_get(m.pkgs, "gno.land/r/t19/lazy")
     cid := gnovm.env_lookup_local(m, pkg.env_id, "Big")
@@ -242,17 +242,21 @@ func test_touched_realm_qeval_lazy_zero_array_rollback() {
 
     qout := tc_qeval(mut tc, "gno.land/r/t19/lazy", "Peek()")
     assert(str_find(qout, "0") >= 0, "qeval Peek: " + qout)
+    // Slicing (&Big)[:] invokes arr_fill in place on Big; qeval rollback MUST restore Big to arr_cell == -2!
+    qsout := tc_qeval(mut tc, "gno.land/r/t19/lazy", "PeekSlice()")
+    assert(str_find(qsout, "0") >= 0, "qeval PeekSlice: " + qsout)
     assert(len(m.tx_stack) == 0, "tx_stack empty after qeval")
     bv1 := gnovm.heap_get(m, cid)
-    assert(bv1.kind == 4 && bv1.arr_cell == -2 && len(bv1.elems) == 0, "Big restored to lazy after qeval rollback")
+    assert(bv1.kind == 4 && bv1.arr_cell == -2 && len(bv1.elems) == 0, "Big restored to lazy after arr_fill rollback")
     assert(gnovm.store_root_hash(m.store) == root0, "store root unchanged after qeval")
 }
 
-// Nested outer envelope: Msg #1 commits (mutates realm + deploys new realm), Msg #2 panics -> outer rollback undoes Msg #1!
+// Nested outer envelope: Msg #1 commits (replaces map + mutates realm + deploys new realm),
+// Msg #2 panics -> outer rollback undoes Msg #1 and re-indexes the restored map!
 func test_touched_realm_nested_multi_msg_rollback() {
     var tc Ref[TestChain] = tc_new("t19-nested")
     var m Ref[GnoMachine] = tc.vmk.machine
-    src := "package base\n\nvar N int = 5\nvar M = map[string]int{\"k\": 1}\n\nfunc Bump(cur realm) int { N++; M[\"k\"] = N; return N }\nfunc Boom(cur realm) { panic(\"msg2-fail\") }\nfunc Read() int { return N*100 + M[\"k\"] }\n"
+    src := "package base\n\nvar N int = 5\nvar M = map[string]int{\"k\": 1}\n\nfunc ReplaceMap(cur realm) int { N++; M = map[string]int{\"new\": 9}; return N }\nfunc MutOldMap(cur realm) int { M[\"after\"] = 7; return M[\"after\"] }\nfunc Boom(cur realm) { panic(\"msg2-fail\") }\nfunc Read() int { return N*100 + M[\"k\"] + M[\"new\"]*10 }\n"
     assert(tc_deploy(mut tc, "base", "gno.land/r/t19/base", src) == "", "deploy base")
     root0 := gnovm.store_root_hash(m.store)
 
@@ -260,8 +264,8 @@ func test_touched_realm_nested_multi_msg_rollback() {
     outer := gnovm.bc_tx_begin(mut m)
     assert(len(m.tx_stack) == 1, "outer pushed")
 
-    // Msg #1 succeeds and finishes into outer.
-    o1, e1 := tc_call(mut tc, "gno.land/r/t19/base", "Bump")
+    // Msg #1 replaces M (unindexing old M in Msg #1 commit) and finishes into outer.
+    o1, e1 := tc_call(mut tc, "gno.land/r/t19/base", "ReplaceMap")
     assert(e1 == "" && str_find(o1, "6") >= 0, "msg1: " + o1 + e1)
     assert(len(m.tx_stack) == 1, "inner finished back into outer")
 
@@ -280,9 +284,128 @@ func test_touched_realm_nested_multi_msg_rollback() {
     assert(map_has(m.pkgs, "gno.land/r/t19/ephem") == 0, "ephem rolled back")
     assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/base", "Read()"), "501") >= 0, "Msg #1 N and M rolled back")
 
-    // Confirm reverse index stayed healthy after rollback: subsequent Bump re-encodes base!
-    o3, e3 := tc_call(mut tc, "gno.land/r/t19/base", "Bump")
-    assert(e3 == "" && str_find(o3, "6") >= 0, "post-rollback Bump: " + o3 + e3)
-    assert(m.last_reencoded == 2, "base still tracked in reverse index, got " + i64_to_str(m.last_reencoded))
+    // Mutate ONLY the restored old map in place: proves rollback re-indexed the restored M!
+    o3, e3 := tc_call(mut tc, "gno.land/r/t19/base", "MutOldMap")
+    assert(e3 == "" && str_find(o3, "7") >= 0, "post-rollback MutOldMap: " + o3 + e3)
+    assert(m.last_reencoded == 2, "restored old map still tracked in reverse index, got " + i64_to_str(m.last_reencoded))
     t19_assert_store_matches_full_scan(m, "post-nested-rollback")
+}
+
+// A63: sort.Ints and sort.Strings go through heap_set so commit parity, panic rollback, and qeval rollback hold.
+func test_touched_realm_sort_commit_rollback_qeval() {
+    var tc Ref[TestChain] = tc_new("t19-sort")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    s_src := "package srt\n\nimport \"sort\"\n\nvar Nums = []int{3, 1, 2}\nvar Strs = []string{\"c\", \"a\", \"b\"}\n\nfunc GetNums() []int { return Nums }\nfunc GetStrs() []string { return Strs }\nfunc DoSort(cur realm) int { sort.Ints(Nums); sort.Strings(Strs); return Nums[0] }\nfunc SortPanic(cur realm) { sort.Ints(Nums); sort.Strings(Strs); panic(\"sort-boom\") }\nfunc PeekSort() int { sort.Ints(Nums); return Nums[0]*100 + Nums[1]*10 + Nums[2] }\nfunc SigNums() int { return Nums[0]*100 + Nums[1]*10 + Nums[2] }\nfunc SigStrs() string { return Strs[0] + Strs[1] + Strs[2] }\n"
+    assert(tc_deploy(mut tc, "srt", "gno.land/r/t19/srt", s_src) == "", "deploy srt")
+    sb_src := "package srtb\n\nimport \"gno.land/r/t19/srt\"\n\nvar AliasN []int\nvar AliasS []string\n\nfunc init() { AliasN = srt.GetNums(); AliasS = srt.GetStrs() }\n"
+    assert(tc_deploy(mut tc, "srtb", "gno.land/r/t19/srtb", sb_src) == "", "deploy srtb")
+
+    // 1. Panic rollback restores both slices.
+    _, perr := tc_call(mut tc, "gno.land/r/t19/srt", "SortPanic")
+    assert(str_find(perr, "sort-boom") >= 0, "SortPanic: " + perr)
+    assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/srt", "SigNums()"), "312") >= 0, "Nums rolled back")
+    assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/srt", "SigStrs()"), "cab") >= 0, "Strs rolled back")
+
+    // 2. Read-only qeval calling sort.Ints must not mutate live state.
+    _ = tc_qeval(mut tc, "gno.land/r/t19/srt", "PeekSort()")
+    assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/srt", "SigNums()"), "312") >= 0, "qeval sort rolled back")
+
+    // 3. Commit updates BOTH srt and aliasing srtb in m.store.
+    out, err := tc_call(mut tc, "gno.land/r/t19/srt", "DoSort")
+    assert(err == "" && str_find(out, "1") >= 0, "DoSort: " + out + err)
+    assert(m.last_reencoded == 4, "srt + srtb re-encoded, got " + i64_to_str(m.last_reencoded))
+    t19_assert_store_matches_full_scan(m, "sort commit")
+}
+
+// A64: Failing deploy cannot steal foreign owner_pkg, and typed map local binding commits & rolls back cleanly.
+func test_touched_realm_owner_steal_and_map_retype_rollback() {
+    var tc Ref[TestChain] = tc_new("t19-a64")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    vic_src := "package vic\n\ntype Box struct { V int }\ntype MyMap map[string]int\n\nvar B = &Box{V: 1}\nvar S = []int{1, 2}\nvar M = map[string]int{\"a\": 1}\n\nfunc GetB() *Box { return B }\nfunc GetS() []int { return S }\nfunc GetM() map[string]int { return M }\nfunc MutAll(cur realm) int { B.V++; S[0]++; M[\"a\"]++; return B.V + S[0] + M[\"a\"] }\nfunc RetypePanic(cur realm) { var x MyMap = M; _ = x; panic(\"mtyp-boom\") }\nfunc RetypeCommit(cur realm) int { var x MyMap = M; return x[\"a\"] }\n"
+    assert(tc_deploy(mut tc, "vic", "gno.land/r/t19/vic", vic_src) == "", "deploy vic")
+
+    // 1. Failing deploy referencing vic's B/S/M must not steal owner_pkg or brick vic.
+    atk_src := "package atk\n\nimport \"gno.land/r/t19/vic\"\n\nvar StealB = vic.GetB()\nvar StealS = vic.GetS()\nvar StealM = vic.GetM()\n\nfunc init() { panic(\"abort-after-steal\") }\n"
+    derr := tc_deploy(mut tc, "atk", "gno.land/r/t19/atk", atk_src)
+    assert(str_find(derr, "abort-after-steal") >= 0, "atk deploy must panic: " + derr)
+    assert(len(m.tx_stack) == 0, "tx_stack empty after atk fail")
+    o1, e1 := tc_call(mut tc, "gno.land/r/t19/vic", "MutAll")
+    assert(e1 == "" && str_find(o1, "6") >= 0, "vic still mutable after atk rollback: " + o1 + e1)
+    t19_assert_store_matches_full_scan(m, "vic after atk rollback")
+
+    // 2. Typed map local binding: rollback restores original map type_name, commit re-encodes matching full scan.
+    enc0, ok0 := gnovm.store_get(m.store, "r/gno.land/r/t19/vic/M")
+    assert(ok0 == 1, "vic M in store")
+    _, rperr := tc_call(mut tc, "gno.land/r/t19/vic", "RetypePanic")
+    assert(str_find(rperr, "mtyp-boom") >= 0, "RetypePanic: " + rperr)
+    t19_assert_store_matches_full_scan(m, "vic M unchanged after RetypePanic")
+    enc1, _ := gnovm.store_get(m.store, "r/gno.land/r/t19/vic/M")
+    assert(enc1 == enc0, "M encoding unchanged after RetypePanic")
+
+    oc, ec := tc_call(mut tc, "gno.land/r/t19/vic", "RetypeCommit")
+    assert(ec == "" && str_find(oc, "2") >= 0, "RetypeCommit: " + oc + ec)
+    assert(m.last_reencoded == 3, "retyped map marked vic touched, got " + i64_to_str(m.last_reencoded))
+    t19_assert_store_matches_full_scan(m, "vic after RetypeCommit")
+}
+
+// A65: Storage-gas OOG in bc_tx_commit clears m.oog/m.panicking so an immediate deploy succeeds.
+func test_storage_gas_oog_clears_trap_flags_for_next_deploy() {
+    var tc Ref[TestChain] = tc_new("t19-a65")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    big_src := "package big\n\nvar S string\n\nfunc Grow(cur realm) {\n\tx := \"0123456789abcdef\"\n\tfor i := 0; i < 9; i++ { x += x }\n\tS = x\n}\n"
+    assert(tc_deploy(mut tc, "big", "gno.land/r/t19/big", big_src) == "", "deploy big")
+
+    // 1. Call hits storage-gas OOG inside bc_tx_commit (small gas limit passes CPU but exceeds storage gas).
+    _, oerr := tc_call_args(mut tc, "gno.land/r/t19/big", "Grow", make([]str, 0), make([]Coin, 0), 15000)
+    assert(str_find(oerr, "out of gas") >= 0, "expected call storage-gas OOG, got: " + oerr)
+    assert(m.oog == 0 && m.panicking == 0 && len(m.tx_stack) == 0, "trap flags & tx_stack cleared after call OOG")
+    assert(tc_deploy(mut tc, "inn1", "gno.land/r/t19/inn1", "package inn1\n\nvar X = 1\n") == "", "deploy after call OOG")
+
+    // 2. Deploy hits storage-gas OOG inside bc_tx_commit -> immediate next deploy still succeeds.
+    big_dep := "package bigdep\n\nvar S string\n\nfunc init() {\n\tx := \"0123456789abcdef\"\n\tfor i := 0; i < 9; i++ { x += x }\n\tS = x\n}\n"
+    _, derr := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
+        creator: tc.alice, pkg: tc_pkg("bigdep", "gno.land/r/t19/bigdep", big_dep),
+        send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    }), 35000)
+    assert(str_find(derr, "out of gas") >= 0, "expected deploy storage-gas OOG, got: " + derr)
+    assert(m.oog == 0 && m.panicking == 0 && len(m.tx_stack) == 0, "trap flags & tx_stack cleared after deploy OOG")
+    assert(tc_deploy(mut tc, "inn2", "gno.land/r/t19/inn2", "package inn2\n\nvar Y = 2\n") == "", "deploy after deploy OOG")
+}
+
+// A66: Kills M2 (compound fast-path on pre-tx cell), M3 (commit reindex), and M7 (time.Time.UnmarshalText rollback).
+func test_touched_realm_reindex_compound_and_time_unmarshal() {
+    var tc Ref[TestChain] = tc_new("t19-a66")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    src := "package m66\n\nimport \"time\"\n\ntype Node struct { V int }\n\nvar P *Node\nvar Ptr *int\nvar IncAdd func() int\nvar T time.Time\n\nfunc init() {\n\tx := 20\n\tPtr = &x\n\tk := 10\n\tIncAdd = func() int { k += 2; return k }\n\tT = time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)\n}\n\nfunc AllocNode(cur realm) { P = &Node{V: 1} }\nfunc MutNode(cur realm) int { P.V = 2; return P.V }\nfunc OnlyCompound(cur realm) int { *Ptr += 3; return *Ptr + IncAdd() }\nfunc CompoundPanic(cur realm) { *Ptr += 3; _ = IncAdd(); panic(\"cmp-boom\") }\nfunc ReadCompound() int { return *Ptr }\nfunc TimeMut(cur realm) int64 { _ = T.UnmarshalText([]byte(\"2025-05-06T07:08:09Z\")); return T.Unix() }\nfunc TimePanic(cur realm) { _ = T.UnmarshalText([]byte(\"2026-06-07T08:09:10Z\")); panic(\"time-boom\") }\nfunc TimeUnix() int64 { return T.Unix() }\n"
+    assert(tc_deploy(mut tc, "m66", "gno.land/r/t19/m66", src) == "", "deploy m66")
+
+    // 1. M3: Tx #2 allocates child cell P = &Node{V:1}; Tx #3 mutates ONLY child cell P.V = 2!
+    _, ea := tc_call(mut tc, "gno.land/r/t19/m66", "AllocNode")
+    assert(ea == "", "AllocNode: " + ea)
+    om, em := tc_call(mut tc, "gno.land/r/t19/m66", "MutNode")
+    assert(em == "" && str_find(om, "2") >= 0, "MutNode: " + om + em)
+    assert(m.last_reencoded == 4, "commit reindex tracked newly allocated child cell, got " + i64_to_str(m.last_reencoded))
+    t19_assert_store_matches_full_scan(m, "M3 MutNode")
+
+    // 2. M2: Standalone compound += on pre-tx local cells (*Ptr and closure upvalue k) commits & rolls back!
+    oc1, ec1 := tc_call(mut tc, "gno.land/r/t19/m66", "OnlyCompound")
+    assert(ec1 == "" && str_find(oc1, "35") >= 0, "OnlyCompound: " + oc1 + ec1)
+    assert(m.last_reencoded == 4, "compound op on pre-tx cell marked realm touched, got " + i64_to_str(m.last_reencoded))
+    t19_assert_store_matches_full_scan(m, "M2 OnlyCompound")
+
+    _, ecp := tc_call(mut tc, "gno.land/r/t19/m66", "CompoundPanic")
+    assert(str_find(ecp, "cmp-boom") >= 0, "CompoundPanic: " + ecp)
+    assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/m66", "ReadCompound()"), "23") >= 0, "*Ptr rolled back")
+    oc2, ec2 := tc_call(mut tc, "gno.land/r/t19/m66", "OnlyCompound")
+    // *Ptr: 23+3=26, k: 12+2=14 => 40 (if k had not rolled back, would be 42!)
+    assert(ec2 == "" && str_find(oc2, "40") >= 0, "k and *Ptr both rolled back: " + oc2 + ec2)
+    t19_assert_store_matches_full_scan(m, "M2 post-rollback")
+
+    // 3. M7: time.Time.UnmarshalText commit parity + panic rollback restores T.Unix()!
+    ot, et := tc_call(mut tc, "gno.land/r/t19/m66", "TimeMut")
+    assert(et == "" && str_find(ot, "1746515289") >= 0, "TimeMut: " + ot + et)
+    t19_assert_store_matches_full_scan(m, "M7 TimeMut")
+    _, etp := tc_call(mut tc, "gno.land/r/t19/m66", "TimePanic")
+    assert(str_find(etp, "time-boom") >= 0, "TimePanic: " + etp)
+    assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/m66", "TimeUnix()"), "1746515289") >= 0, "T.Unix() rolled back")
 }
