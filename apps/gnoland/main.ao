@@ -737,19 +737,19 @@ func decode_wal_idx_entry(rec []u8) (i64, i64, bool) {
     return i64(off), i64(ln), true
 }
 
-func wal_read_base(wal_file str) i64 {
+func wal_read_base(wal_file str) (i64, str) {
     bp := wal_file + ".base"
-    if !file_exists(bp) { return 1 }
+    if !file_exists(bp) { return 1, "" }
     raw, err := storage.read_file_all(bp)
-    if err != "" || len(raw) == 0 { return 1 }
+    if err != "" { return 0, "failed to read WAL base_height: " + err }
     s := bytes_to_str(raw)
     var end i64 = len(s)
     for end > 0 && (str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13 || str_byte(s, end - 1) == 32) {
         end--
     }
     v, ok := storage.parse_i64_dec(str_slice(s, 0, end))
-    if !ok || v < 1 { return 1 }
-    return v
+    if !ok || v < 1 { return 0, "corrupt WAL base_height file: " + bp }
+    return v, ""
 }
 
 func wal_write_base(wal_file str, base_h i64) str {
@@ -758,7 +758,8 @@ func wal_write_base(wal_file str, base_h i64) str {
 }
 
 func append_wal_line_indexed(wal_file str, h i64, line str) str {
-    base_h := wal_read_base(wal_file)
+    base_h, berr := wal_read_base(wal_file)
+    if berr != "" { return berr }
     fd := file_open(wal_file, 1)
     if fd < 0 { return "failed to open WAL file: " + wal_file }
     var sz i64 = file_size(fd)
@@ -915,8 +916,14 @@ func rebuild_wal_index_readonly(wal_file str) str {
 
 // Streams blocks.wal in 64 KiB chunks to verify heights base_h..max_h, optionally trim tails, and build blocks.wal.idx.
 func check_and_index_wal_streaming(wal_file str, max_h i64, need_all bool, allow_truncate bool) str {
-    base_h := wal_read_base(wal_file)
-    if max_h < base_h { return "" }
+    base_h, berr := wal_read_base(wal_file)
+    if berr != "" { return berr }
+    if max_h < base_h {
+        if need_all {
+            return "blocks.wal base_height " + i64_to_str(base_h) + " exceeds stored tip " + i64_to_str(max_h)
+        }
+        return ""
+    }
     want_count := max_h - base_h + 1
     idx_path := wal_file + ".idx"
     if allow_truncate && file_exists(wal_file) && file_exists(idx_path) {
@@ -1001,8 +1008,7 @@ func check_and_index_wal_streaming(wal_file str, max_h i64, need_all bool, allow
     return ""
 }
 
-func read_wal_line_indexed_once(wal_file str, height i64) (str, bool) {
-    base_h := wal_read_base(wal_file)
+func read_wal_line_indexed_once(wal_file str, base_h i64, height i64) (str, bool) {
     if height < base_h { return "", false }
     idx_path := wal_file + ".idx"
     if !file_exists(idx_path) { return "", false }
@@ -1024,11 +1030,26 @@ func read_wal_line_indexed_once(wal_file str, height i64) (str, bool) {
 
 func read_wal_line_indexed(wal_file str, height i64) (str, bool) {
     if wal_file == "" || height < 1 || !file_exists(wal_file) { return "", false }
-    s, ok := read_wal_line_indexed_once(wal_file, height)
+    base_h, berr := wal_read_base(wal_file)
+    if berr != "" || height < base_h { return "", false }
+    s, ok := read_wal_line_indexed_once(wal_file, base_h, height)
     if ok { return s, true }
-    // Rebuild full read-only index without touching blocks.wal, then retry once.
+    // Only rebuild when the index file is missing or shorter than needed for `height`.
+    idx_path := wal_file + ".idx"
+    need_idx_sz := (height - base_h + 1) * WAL_IDX_REC_SIZE
+    var should_rebuild bool = !file_exists(idx_path)
+    if !should_rebuild {
+        ifd := file_open(idx_path, 0)
+        if ifd < 0 {
+            should_rebuild = true
+        } else {
+            if file_size(ifd) < need_idx_sz { should_rebuild = true }
+            _ = file_close(ifd)
+        }
+    }
+    if !should_rebuild { return "", false }
     _ = rebuild_wal_index_readonly(wal_file)
-    return read_wal_line_indexed_once(wal_file, height)
+    return read_wal_line_indexed_once(wal_file, base_h, height)
 }
 
 // Saves the newest block to the log first, then to the block store and state.db.
@@ -1171,12 +1192,49 @@ func record_halt(nd Ref[GnoLandNode], h i64) ([]i64, str) {
     return halts, ""
 }
 
+// Reads cached `<h>.sha256` sidecar in O(1) (verifying live file size), populating it once on miss.
+func snapshot_meta_read_or_cache(snap_dir str, sh i64) (str, i64, bool) {
+    sp := snap_dir + "/" + i64_to_str(sh) + ".snap"
+    fd := file_open(sp, 0)
+    if fd < 0 { return "", 0, false }
+    fsz := file_size(fd)
+    _ = file_close(fd)
+    if fsz <= 0 { return "", 0, false }
+    mp := snap_dir + "/" + i64_to_str(sh) + ".sha256"
+    if file_exists(mp) {
+        mraw, merr := storage.read_file_all(mp)
+        if merr == "" && len(mraw) > 0 {
+            ms := bytes_to_str(mraw)
+            var end i64 = len(ms)
+            for end > 0 && (str_byte(ms, end - 1) == 10 || str_byte(ms, end - 1) == 13 || str_byte(ms, end - 1) == 32) {
+                end--
+            }
+            parts := gnoland.split_char(str_slice(ms, 0, end), 32)
+            if len(parts) == 2 {
+                sha, ok_sha := normalize_hex64(parts[0])
+                csz, ok_sz := storage.parse_i64_dec(parts[1])
+                if ok_sha && ok_sz && csz == fsz {
+                    return sha, fsz, true
+                }
+            }
+        }
+    }
+    raw, rerr := storage.read_file_all(sp)
+    if rerr != "" || len(raw) != fsz { return "", 0, false }
+    sha := sha256_hex(bytes_to_str(raw))
+    _ = storage.write_file_atomic(mp, str_to_bytes(sha + " " + i64_to_str(fsz) + "\n"))
+    return sha, fsz, true
+}
+
 // Writes h.snap, records a halt height, applies retention; "" or what failed.
 func write_snapshot_now(nd Ref[GnoLandNode], h i64, halt i64, old []i64) str {
     _ = dir_mkdir_all(nd.snap_dir)
     path := nd.snap_dir + "/" + i64_to_str(h) + ".snap"
-    werr := storage.write_file_atomic(path, gnoland.node_snapshot_encode(nd))
+    sbz := gnoland.node_snapshot_encode(nd)
+    werr := storage.write_file_atomic(path, sbz)
     if werr != "" { return "cannot write " + path + ": " + werr }
+    _ = storage.write_file_atomic(nd.snap_dir + "/" + i64_to_str(h) + ".sha256",
+        str_to_bytes(sha256_hex(bytes_to_str(sbz)) + " " + i64_to_str(len(sbz)) + "\n"))
     var rec i64 = 0
     if halt > 0 && h == halt { rec = h }
     halts, herr := record_halt(nd, rec)
@@ -1231,6 +1289,7 @@ func write_snapshot_now(nd Ref[GnoLandNode], h i64, halt i64, old []i64) str {
             print_str("[snapshot] deleting " + dp + ": " + map_get(why_bad, drop[i]) + "\n")
         }
         _ = file_remove(dp)
+        _ = file_remove(nd.snap_dir + "/" + i64_to_str(drop[i]) + ".sha256")
         i++
     }
     print_str("[snapshot] wrote height " + i64_to_str(h) + " to " + path + "\n")
@@ -1454,6 +1513,10 @@ func peer_snapshot_sync_join(
     if !crypto.bytes_eq_ct(types.block_hash(blk_h), ns.last_bid.hash) {
         return 0, "snapshot block hash differs from snapshot last_block_id"
     }
+    if len(sync_line_h) == 0 || str_find(sync_line_h, "\n") >= 0 || str_find(sync_line_h, "\r") >= 0 ||
+        str_find(sync_line_h, "@@") <= 0 || gnoland.gnoland_wal_line_height(sync_line_h) != snap_h {
+        return 0, "snapshot block sync_line missing or malformed for height " + i64_to_str(snap_h)
+    }
     verr_h := types.verify_commit(ns.last_vals, chain_id, ns.last_bid, ns.height, cm_h)
     if verr_h != "" {
         return 0, "snapshot block commit verification failed: " + verr_h
@@ -1494,6 +1557,8 @@ func peer_snapshot_sync_join(
     snap_path := snap_dir + "/" + i64_to_str(snap_h) + ".snap"
     wserr := storage.write_file_atomic(snap_path, snap_bz)
     if wserr != "" { return 0, "failed to write snapshot file: " + wserr }
+    _ = storage.write_file_atomic(snap_dir + "/" + i64_to_str(snap_h) + ".sha256",
+        str_to_bytes(got_sha + " " + i64_to_str(len(snap_bz)) + "\n"))
     wherr := storage.write_file_atomic(snap_dir + "/heights", str_to_bytes(i64_to_str(snap_h) + "\n"))
     if wherr != "" { return 0, "failed to write snapshots/heights: " + wherr }
     bserr1 := storage.disk_bs_set_base_height(mut dbs, snap_h)
@@ -1503,10 +1568,8 @@ func peer_snapshot_sync_join(
     if wal_file != "" {
         wberr := wal_write_base(wal_file, snap_h)
         if wberr != "" { return 0, wberr }
-        if len(sync_line_h) > 0 {
-            wlerr := append_wal_line_indexed(wal_file, snap_h, sync_line_h)
-            if wlerr != "" { return 0, wlerr }
-        }
+        wlerr := append_wal_line_indexed(wal_file, snap_h, sync_line_h)
+        if wlerr != "" { return 0, wlerr }
     }
     if !is_nil(dkv) {
         _ = storage.disk_kv_set(mut dkv, str_to_bytes("latest_height"), str_to_bytes(i64_to_str(snap_h)))
@@ -2095,13 +2158,9 @@ func handle_p2p_route(
         var i i64 = len(hs) - 1
         for i >= 0 {
             sh := hs[i]
-            sp := nd.snap_dir + "/" + i64_to_str(sh) + ".snap"
-            if file_exists(sp) {
-                raw, rerr := storage.read_file_all(sp)
-                if rerr == "" && len(raw) > 0 {
-                    sha := sha256_hex(bytes_to_str(raw))
-                    out = out + i64_to_str(sh) + " " + sha + " " + i64_to_str(len(raw)) + "\n"
-                }
+            sha, fsz, ok := snapshot_meta_read_or_cache(nd.snap_dir, sh)
+            if ok {
+                out = out + i64_to_str(sh) + " " + sha + " " + i64_to_str(fsz) + "\n"
             }
             i--
         }
@@ -2180,6 +2239,11 @@ func handle_p2p_route(
     }
     if path == "/p2p/block" {
         h := str_to_i64(weburl.url_query_get(query, "height"))
+        var bs_base i64 = 1
+        if !is_nil(dbs) && dbs.base_height > 1 { bs_base = dbs.base_height }
+        if h < bs_base || h > gnoland.gnoland_node_height(nd) {
+            return 404, "block not found", false, false, false
+        }
         frame, ok := gnoland.gnoland_bft_export_sync_block(nd, h)
         if !ok {
             dframe, dok := read_wal_line_indexed(wal_file, h)
@@ -6843,6 +6907,10 @@ func main() i64 {
         // Validate D12 --snapshot-sync opt-in trust pinning before touching storage.
         var norm_trust_sha str = ""
         if snapshot_sync {
+            if !full_node {
+                print_str("CRITICAL: --snapshot-sync is only allowed with --full-node (prevents validator double-signing without priv_validator_state)\n")
+                return 1
+            }
             tsha, tok := normalize_hex64(trust_snap_sha)
             if !tok {
                 print_str("CRITICAL: --snapshot-sync requires --trust-snapshot-sha256 <64-hex> (D12 explicit snapshot trust)\n")
@@ -6889,6 +6957,17 @@ func main() i64 {
             _ = flush_stdout()
         } else if !is_nil(dbs) && dbs.indexed_height >= 1 {
             if wal_file != "" {
+                var bs_base_chk i64 = dbs.base_height
+                if bs_base_chk < 1 { bs_base_chk = 1 }
+                wb, wberr := wal_read_base(wal_file)
+                if wberr != "" {
+                    print_str("CRITICAL: " + wal_file + ": " + wberr + "\n")
+                    return 1
+                }
+                if wb != bs_base_chk {
+                    print_str("CRITICAL: " + wal_file + ": WAL base_height " + i64_to_str(wb) + " differs from DiskBlockStore base_height " + i64_to_str(bs_base_chk) + "\n")
+                    return 1
+                }
                 werr := check_and_index_wal_streaming(wal_file, dbs.indexed_height, true, true)
                 if werr != "" {
                     print_str("CRITICAL: " + wal_file + ": " + werr + "\n")

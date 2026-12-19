@@ -95,10 +95,27 @@ func snap_validate_valset(vs Ref[ValidatorSet]) str {
         if len(v.address.data) != 20 || len(v.pub_key.data) != 32 || v.voting_power <= 0 {
             return "invalid validator entry in snapshot"
         }
-        if sum > 9223372036854775807 - v.voting_power {
-            return "validator voting power overflow in snapshot"
+        if crypto.ed25519_is_small_order(v.pub_key.data) {
+            return "small-order validator pubkey in snapshot"
         }
-        sum = sum + v.voting_power
+        derived := crypto.ed25519_pubkey_address(v.pub_key)
+        if !crypto.bytes_eq_ct(v.address.data, derived.data) {
+            return "validator address does not match pubkey in snapshot"
+        }
+        if i > 0 {
+            prev_a := vs.validators[i - 1].address.data
+            if crypto.bytes_eq_ct(prev_a, v.address.data) {
+                return "duplicate validator address in snapshot"
+            }
+            if !snap_bytes_lt(prev_a, v.address.data) {
+                return "unsorted validator set in snapshot"
+            }
+        }
+        nsum, ok := types.voting_power_add_safe(sum, v.voting_power)
+        if !ok {
+            return "validator voting power exceeds MAX_TOTAL_VOTING_POWER in snapshot"
+        }
+        sum = nsum
         i++
     }
     if sum != vs.total_voting_power {
@@ -188,8 +205,17 @@ func node_snapshot_decode(bz []u8) (NodeSnapshot, str, bool) {
     if r.err != "" { return ns, "snapshot body: " + r.err, false }
     if r.pos != len(bz) { return ns, "snapshot body has trailing bytes", false }
     if !ok2 || hh != ns.height { return ns, "header height differs from body height", false }
-    if ns.height < 1 || ns.time_sec < 0 || ns.total_txs < 0 || ns.vals_changed < 0 {
+    if ns.height < 1 || ns.time_sec < 0 || ns.total_txs < 0 || ns.vals_changed < 0 || ns.vals_changed > ns.height + 1 {
         return ns, "snapshot node scalar out of range", false
+    }
+    if ns.last_bid.parts_header.total < 0 {
+        return ns, "snapshot last_block_id parts total negative", false
+    }
+    if ns.last_bid.parts_header.total > 0 && len(ns.last_bid.parts_header.hash) != 32 {
+        return ns, "snapshot last_block_id parts hash length invalid", false
+    }
+    if ns.last_bid.parts_header.total == 0 && len(ns.last_bid.parts_header.hash) != 0 && len(ns.last_bid.parts_header.hash) != 32 {
+        return ns, "snapshot last_block_id parts hash length invalid", false
     }
     if len(ns.app_hash) != 32 || len(ns.last_bid.hash) != 32 {
         return ns, "snapshot app_hash or last_block_id hash length invalid", false

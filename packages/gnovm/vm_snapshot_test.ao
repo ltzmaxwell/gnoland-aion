@@ -148,4 +148,65 @@ func test_vm_snapshot_d12_range_checks() {
     var m15 Ref[GnoMachine] = make_valid_snap_machine()
     map_set(mut m15.bank_coins, "g1a:ugnot", -5)
     assert(vs_roundtrip_err(m15) != "")
+
+    // 7. A81: OOB jump (bc_verify_from), BC_MAKE_CLOSURE fn_id OOB, slice bounds, nil heap/env/pkg/bcfn
+    var m16 Ref[GnoMachine] = make_valid_snap_machine()
+    var p16 Ref[BcProgram] = m16.bc_prog
+    var c16 []BcInstr = p16.code
+    c16[0] = BcInstr{op: BC_JMP, a: 99, b: 0, c: 0, d: 0, sval: "", sval2: "", fval: 0.0, ty: nil, keys: make([]str, 0), line: 1}
+    p16.code = c16
+    assert(vs_roundtrip_err(m16) != "")
+
+    var m17 Ref[GnoMachine] = make_valid_snap_machine()
+    var p17 Ref[BcProgram] = m17.bc_prog
+    var c17 []BcInstr = p17.code
+    c17[0] = BcInstr{op: BC_MAKE_CLOSURE, a: 5, b: 0, c: 0, d: 0, sval: "", sval2: "", fval: 0.0, ty: nil, keys: make([]str, 0), line: 1}
+    p17.code = c17
+    assert(vs_roundtrip_err(m17) != "")
+
+    var m18 Ref[GnoMachine] = make_valid_snap_machine()
+    var sl18 Ref[GnoVal] = make_val(5, "[]int")
+    sl18.arr_cell = 0
+    sl18.offset = 0
+    sl18.length = 2
+    sl18.capacity = 1
+    var hp18 []Ref[GnoVal] = m18.heap
+    push(mut hp18, sl18)
+    m18.heap = hp18
+    assert(vs_roundtrip_err(m18) != "")
+
+    var m19 Ref[GnoMachine] = make_valid_snap_machine()
+    var arr19 Ref[GnoVal] = make_val(4, "[1]int")
+    var ael19 []i64 = make([]i64, 0)
+    push(mut ael19, 0)
+    arr19.elems = ael19
+    var sl19 Ref[GnoVal] = make_val(5, "[]int")
+    sl19.arr_cell = 2
+    sl19.offset = 1
+    sl19.length = 1
+    sl19.capacity = 1
+    var hp19 []Ref[GnoVal] = m19.heap
+    push(mut hp19, arr19)
+    push(mut hp19, sl19)
+    m19.heap = hp19
+    assert(vs_roundtrip_err(m19) != "")
+
+    var m20 Ref[GnoMachine] = make_valid_snap_machine()
+    var hp20 []Ref[GnoVal] = m20.heap
+    hp20[1] = nil
+    m20.heap = hp20
+    assert(vs_roundtrip_err(m20) != "")
+
+    var m21 Ref[GnoMachine] = make_valid_snap_machine()
+    var ev21 []Ref[GnoEnv] = m21.envs
+    ev21[0] = nil
+    m21.envs = ev21
+    assert(vs_roundtrip_err(m21) != "")
+
+    var m22 Ref[GnoMachine] = make_valid_snap_machine()
+    var p22 Ref[BcProgram] = m22.bc_prog
+    var fn22 []Ref[BcFunc] = p22.funcs
+    fn22[0] = nil
+    p22.funcs = fn22
+    assert(vs_roundtrip_err(m22) != "")
 }

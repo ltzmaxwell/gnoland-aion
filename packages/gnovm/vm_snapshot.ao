@@ -1992,8 +1992,9 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
     d.machines = xs
 }
 
-func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], nheap i64, nenvs i64, nfuncs i64) {
+func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i64, nfuncs i64) {
     if is_nil(v) || r.err != "" { return }
+    nheap := len(heap)
     if v.arr_cell < -2 || v.arr_cell >= nheap {
         vs_fail(mut r, "val arr_cell out of range in snapshot vm body")
         return
@@ -2017,6 +2018,27 @@ func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], nheap i64, nenvs i64, nfunc
     if v.offset < 0 || v.length < 0 || v.capacity < 0 {
         vs_fail(mut r, "val slice bounds negative in snapshot vm body")
         return
+    }
+    if v.kind == 5 {
+        if v.length > v.capacity {
+            vs_fail(mut r, "slice length exceeds capacity in snapshot vm body")
+            return
+        }
+        if v.arr_cell >= 0 {
+            arr := heap[v.arr_cell]
+            if is_nil(arr) {
+                vs_fail(mut r, "slice backing array cell is nil in snapshot vm body")
+                return
+            }
+            var backed_len i64 = len(arr.elems)
+            if arr.arr_cell == -2 {
+                backed_len = arr.length
+            }
+            if backed_len < 0 || v.offset > backed_len || v.capacity > backed_len - v.offset {
+                vs_fail(mut r, "slice bounds exceed backing array in snapshot vm body")
+                return
+            }
+        }
     }
     if v.bc_fn_id < -1 || v.bc_fn_id >= nfuncs {
         vs_fail(mut r, "val bc_fn_id out of range in snapshot vm body")
@@ -2079,42 +2101,60 @@ func vs_validate_prog(mut r Ref[VsRd], p Ref[BcProgram]) {
     var i i64 = 0
     for i < nfuncs {
         bf := p.funcs[i]
-        if !is_nil(bf) {
-            if bf.entry_ip < 0 || bf.end_ip < bf.entry_ip || bf.end_ip > ncode {
-                vs_fail(mut r, "bcfn ip bounds out of range in snapshot vm body")
+        if is_nil(bf) {
+            vs_fail(mut r, "nil bcfn entry in snapshot vm body")
+            return
+        }
+        if bf.entry_ip < 0 || bf.end_ip < bf.entry_ip || bf.end_ip > ncode {
+            vs_fail(mut r, "bcfn ip bounds out of range in snapshot vm body")
+            return
+        }
+        if bf.num_params < 0 || bf.num_locals < 0 || bf.num_rets < 0 || bf.compile_rules < 1 {
+            vs_fail(mut r, "bcfn scalar bounds invalid in snapshot vm body")
+            return
+        }
+        if bf.has_recv == 1 && (bf.recv_slot < 0 || bf.recv_slot >= bf.num_locals) {
+            vs_fail(mut r, "bcfn recv_slot out of range in snapshot vm body")
+            return
+        }
+        if len(bf.param_slots) < bf.num_params || len(bf.param_types) < bf.num_params {
+            vs_fail(mut r, "bcfn param_slots/types shorter than num_params in snapshot vm body")
+            return
+        }
+        var pi i64 = 0
+        for pi < len(bf.param_slots) {
+            if bf.param_slots[pi] < 0 || bf.param_slots[pi] >= bf.num_locals {
+                vs_fail(mut r, "bcfn param_slot out of range in snapshot vm body")
                 return
             }
-            if bf.num_params < 0 || bf.num_locals < 0 || bf.num_rets < 0 || bf.compile_rules < 1 {
-                vs_fail(mut r, "bcfn scalar bounds invalid in snapshot vm body")
+            pi++
+        }
+        if len(bf.ret_types) < len(bf.ret_slots) {
+            vs_fail(mut r, "bcfn ret_types shorter than ret_slots in snapshot vm body")
+            return
+        }
+        var ri i64 = 0
+        for ri < len(bf.ret_slots) {
+            if bf.ret_slots[ri] < 0 || bf.ret_slots[ri] >= bf.num_locals {
+                vs_fail(mut r, "bcfn ret_slot out of range in snapshot vm body")
                 return
             }
-            if bf.has_recv == 1 && (bf.recv_slot < 0 || bf.recv_slot >= bf.num_locals) {
-                vs_fail(mut r, "bcfn recv_slot out of range in snapshot vm body")
+            ri++
+        }
+        i++
+    }
+    // Verify all bytecode instructions (jump targets, local/upval slots) and BC_MAKE_CLOSURE fn ids.
+    verr := bc_verify_from(p, 0, 0)
+    if verr != "" {
+        vs_fail(mut r, verr)
+        return
+    }
+    i = 0
+    for i < ncode {
+        if p.code[i].op == BC_MAKE_CLOSURE {
+            if p.code[i].a < 0 || p.code[i].a >= nfuncs {
+                vs_fail(mut r, "bc_make_closure fn_id out of range in snapshot vm body")
                 return
-            }
-            if len(bf.param_slots) < bf.num_params || len(bf.param_types) < bf.num_params {
-                vs_fail(mut r, "bcfn param_slots/types shorter than num_params in snapshot vm body")
-                return
-            }
-            var pi i64 = 0
-            for pi < len(bf.param_slots) {
-                if bf.param_slots[pi] < 0 || bf.param_slots[pi] >= bf.num_locals {
-                    vs_fail(mut r, "bcfn param_slot out of range in snapshot vm body")
-                    return
-                }
-                pi++
-            }
-            if len(bf.ret_types) < len(bf.ret_slots) {
-                vs_fail(mut r, "bcfn ret_types shorter than ret_slots in snapshot vm body")
-                return
-            }
-            var ri i64 = 0
-            for ri < len(bf.ret_slots) {
-                if bf.ret_slots[ri] < 0 || bf.ret_slots[ri] >= bf.num_locals {
-                    vs_fail(mut r, "bcfn ret_slot out of range in snapshot vm body")
-                    return
-                }
-                ri++
             }
         }
         i++
@@ -2168,34 +2208,40 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
     }
     i = 0
     for i < nheap && r.err == "" {
-        vs_validate_val(mut r, x.heap[i], nheap, nenvs, nfuncs)
+        if is_nil(x.heap[i]) {
+            vs_fail(mut r, "nil heap cell in snapshot vm body")
+            return
+        }
+        vs_validate_val(mut r, x.heap[i], x.heap, nenvs, nfuncs)
         i++
     }
-    vs_validate_val(mut r, x.panic_val, nheap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.defer_panic_val, nheap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.ret_val, nheap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.cur_realm_val, nheap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.tmp_store_val, nheap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.tmp_attach_val, nheap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.panic_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.defer_panic_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.ret_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.cur_realm_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.tmp_store_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.tmp_attach_val, x.heap, nenvs, nfuncs)
     if r.err != "" { return }
     i = 0
     for i < nenvs {
         env := x.envs[i]
-        if !is_nil(env) {
-            if env.parent_id < -1 || env.parent_id >= nenvs {
-                vs_fail(mut r, "env parent_id out of range in snapshot vm body")
+        if is_nil(env) {
+            vs_fail(mut r, "nil env entry in snapshot vm body")
+            return
+        }
+        if env.parent_id < -1 || env.parent_id >= nenvs {
+            vs_fail(mut r, "env parent_id out of range in snapshot vm body")
+            return
+        }
+        vks := map_keys(env.vars)
+        var j i64 = 0
+        for j < len(vks) {
+            c := map_get(env.vars, vks[j])
+            if c < -1 || c >= nheap {
+                vs_fail(mut r, "env var cell out of range in snapshot vm body")
                 return
             }
-            vks := map_keys(env.vars)
-            var j i64 = 0
-            for j < len(vks) {
-                c := map_get(env.vars, vks[j])
-                if c < -1 || c >= nheap {
-                    vs_fail(mut r, "env var cell out of range in snapshot vm body")
-                    return
-                }
-                j++
-            }
+            j++
         }
         i++
     }
@@ -2203,11 +2249,13 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
     i = 0
     for i < len(pks) {
         pkg := map_get(x.pkgs, pks[i])
-        if !is_nil(pkg) {
-            if pkg.env_id < -1 || pkg.env_id >= nenvs {
-                vs_fail(mut r, "pkg env_id out of range in snapshot vm body")
-                return
-            }
+        if is_nil(pkg) {
+            vs_fail(mut r, "nil pkg entry in snapshot vm body")
+            return
+        }
+        if pkg.env_id < -1 || pkg.env_id >= nenvs {
+            vs_fail(mut r, "pkg env_id out of range in snapshot vm body")
+            return
         }
         i++
     }

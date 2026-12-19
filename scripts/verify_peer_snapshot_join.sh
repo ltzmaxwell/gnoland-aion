@@ -193,7 +193,15 @@ if "$GNOLAND" snapshot verify "$TMP/tampered.snap" >/dev/null 2>&1; then
 fi
 echo "  [OK] tampered snapshot rejected"
 
-echo "[3/6] verify --snapshot-sync refuses missing or wrong --trust-snapshot-sha256 (D12 fail-closed)"
+echo "[3/6] verify --snapshot-sync refuses validator mode, missing sha256, or wrong sha256 (D12 fail-closed)"
+if "$GNOLAND" start --chain-id "$CHAIN" --val-count 4 --val-index 0 --snapshot-sync \
+    --trust-snapshot-sha256 "$SNAP_SHA" \
+    --rpc-port $((BASE + 41)) --p2p-port $((BASE + 40)) --peers "$PEERS" \
+    --data-dir "$TMP/bad0" --block-ms 250 >"$TMP/bad0.log" 2>&1; then
+    fail "--snapshot-sync without --full-node unexpectedly succeeded"
+fi
+grep -q "only allowed with --full-node" "$TMP/bad0.log" || fail "missing --full-node guard error in bad0.log"
+
 if "$GNOLAND" start --chain-id "$CHAIN" --val-count 4 --full-node --snapshot-sync \
     --rpc-port $((BASE + 41)) --p2p-port $((BASE + 40)) --peers "$PEERS" \
     --data-dir "$TMP/bad1" --block-ms 250 >"$TMP/bad1.log" 2>&1; then
