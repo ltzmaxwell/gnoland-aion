@@ -64,6 +64,7 @@ TM2_SDK_DEPS=(
     --dep-cert "$CERTS/crypto.cert.json"
     --dep-cert "$CERTS/gnovm.cert.json"
     --dep-cert "$CERTS/tm2_overflow.cert.json"
+    --dep-cert "$CERTS/tm2_bitarray.cert.json"
     --dep-cert "$CERTS/tm2_bech32.cert.json"
     --dep-cert "$CERTS/tm2_amino.cert.json"
     --dep-cert "$CERTS/tm2_tmhash.cert.json"
@@ -81,7 +82,6 @@ TM2_SDK_DEPS=(
 
 TM2_FULL_DEPS=(
     "${TM2_SDK_DEPS[@]}"
-    --dep-cert "$CERTS/tm2_bitarray.cert.json"
     --dep-cert "$CERTS/tm2_p2p.cert.json"
     --dep-cert "$CERTS/tm2_bft_types.cert.json"
     --dep-cert "$CERTS/tm2_privval.cert.json"

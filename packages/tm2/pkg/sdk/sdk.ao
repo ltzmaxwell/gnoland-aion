@@ -23,7 +23,8 @@ const MAX_MEMO_CHARS   i64 = 65536
 const TX_SIG_LIMIT     i64 = 7
 const MAX_TX_WIRE_SIZE i64 = 1048576 // 1 MiB
 const TX_SIZE_GAS_COST i64 = 10
-const ED25519_SIG_GAS  i64 = 1000
+const ED25519_SIG_GAS   i64 = 1000
+const SECP256K1_SIG_GAS i64 = 1000
 
 const TYPE_URL_MSG_SEND   str = "/bank.MsgSend"
 const TYPE_URL_MSG_PARAM  str = "/params.MsgSetParam"
@@ -206,7 +207,15 @@ func decode_account(buf []u8) (BaseAccount, str) {
             pkb, n, e := amino.decode_byte_slice_at(buf, off)
             if e != "" { return empty, e }
             acc.pub_key = PubKeyEd25519{data: pkb}
-            acc.has_pub_key = len(pkb) == 32 || len(pkb) == 33
+            if len(pkb) == 32 || len(pkb) == 33 {
+                acc.has_pub_key = true
+            } else if len(pkb) > 33 {
+                _, merr := crypto.decode_multisig_pubkey_amino(pkb)
+                if merr != "" { return empty, "invalid stored multisig pubkey: " + merr }
+                acc.has_pub_key = true
+            } else {
+                acc.has_pub_key = false
+            }
             off = off + n
         } else if fnum == 4 && typ == amino.TYP3_VARINT {
             v, n, e := amino.decode_varint_at(buf, off)
@@ -333,8 +342,10 @@ func encode_tx(tx Tx) []u8 {
     i = 0
     for i < len(tx.signatures) {
         var sbuf []u8 = make([]u8, 0)
-        _ = amino.encode_field_key(mut sbuf, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut sbuf, tx.signatures[i].pub_key.data)
+        if len(tx.signatures[i].pub_key.data) > 0 {
+            _ = amino.encode_field_key(mut sbuf, 1, amino.TYP3_BYTE_LENGTH)
+            amino.encode_byte_slice(mut sbuf, tx.signatures[i].pub_key.data)
+        }
         _ = amino.encode_field_key(mut sbuf, 2, amino.TYP3_BYTE_LENGTH)
         amino.encode_byte_slice(mut sbuf, tx.signatures[i].signature)
         _ = amino.encode_field_key(mut buf, 4, amino.TYP3_BYTE_LENGTH)

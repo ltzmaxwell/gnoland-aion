@@ -329,6 +329,46 @@ func keyscli_verify_cla(cla CLAAgreement, cla_text str) bool {
     return crypto.ed25519_pubkey_verify(cla.pub_key, cla_sign_bytes(cla.signer_bech32, dh), cla.signature)
 }
 
+// =========================================================================
+// 5. Multisig Helpers (build threshold pubkey, sign part, combine tx)
+// =========================================================================
+
+func keyscli_make_multisig_pubkey(kb Ref[KeyBase], key_names []str, threshold i64) (PubKeyMultisigThreshold, str) {
+    empty := PubKeyMultisigThreshold{k: 0, pubkeys: make([]MultisigSubKey, 0)}
+    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    var i i64 = 0
+    for i < len(key_names) {
+        rec, ok := keybase_get(kb, key_names[i])
+        if !ok {
+            return empty, "key not found: " + key_names[i]
+        }
+        push(mut subs, crypto.multisig_subkey_ed25519(rec.pub_key))
+        i++
+    }
+    return crypto.new_multisig_pubkey(threshold, subs)
+}
+
+func keyscli_sign_multisig_part(
+    kb Ref[KeyBase], key_name str, chain_id str, acc_num i64, seq i64,
+    gas_wanted i64, gas_fee i64, memo str, msgs []MsgData
+) ([]u8, str) {
+    rec, ok := keybase_get(kb, key_name)
+    if !ok {
+        return make([]u8, 0), "key not found: " + key_name
+    }
+    fee := Fee{gas_wanted: gas_wanted, gas_fee: Coin{denom: ugnot.DENOM, amount: gas_fee}}
+    sdoc := sdk.tx_sign_doc_bytes(chain_id, acc_num, seq, fee, msgs, memo)
+    return crypto.ed25519_privkey_sign(rec.priv_key, sdoc)
+}
+
+func keyscli_combine_multisig_tx(
+    mpk PubKeyMultisigThreshold, indices []i64, sub_sigs []MultisigSigEntry,
+    include_pubkey bool, gas_wanted i64, gas_fee i64, memo str, msgs []MsgData
+) ([]u8, str) {
+    fee := Fee{gas_wanted: gas_wanted, gas_fee: Coin{denom: ugnot.DENOM, amount: gas_fee}}
+    return gnoland.build_multisig_signed_tx(mpk, indices, sub_sigs, include_pubkey, msgs, fee, memo)
+}
+
 // Helper: creates a GnoClient bound to a named key in KeyBase and a GnoLandNode.
 func keyscli_make_client(kb Ref[KeyBase], key_name str, chain_id str, nd Ref[GnoLandNode]) (Ref[GnoClient], str) {
     rec, ok := keybase_get(kb, key_name)

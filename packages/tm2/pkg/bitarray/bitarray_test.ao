@@ -189,3 +189,45 @@ func test_json_string_validate_and_dos_bounds() {
     _, ok3 := pick_random_seeded(new_bit_array(16), 42)
     assert(!ok3, "pick on empty returns false")
 }
+
+func test_compact_bit_array_msb_amino_and_validation() {
+    cba0, ok := new_compact_bit_array(3)
+    assert(ok && cba_size(cba0) == 3 && cba0.extra_bits_stored == 3 && len(cba0.elems) == 1)
+    var cba CompactBitArray = cba0
+    // MSB-first: bit 0 = 0x80, bit 2 = 0x20 -> 0xa0
+    assert(cba_set_index(mut cba, 0, true))
+    assert(cba_set_index(mut cba, 2, true))
+    assert(i64(cba.elems[0]) == 160, "MSB-first 0xa0")
+    assert(cba_get_index(cba, 0) && !cba_get_index(cba, 1) && cba_get_index(cba, 2))
+    assert(!cba_get_index(cba, 3) && !cba_get_index(cba, -1))
+    assert(cba_count(cba) == 2 && cba_validate_basic(cba) == "")
+
+    // Amino round-trip (field 1 extra=3, field 2 elems=0xa0)
+    enc := encode_compact_bit_array(cba)
+    dec, derr := decode_compact_bit_array(enc)
+    assert(derr == "" && cba_size(dec) == 3 && cba_count(dec) == 2)
+    assert(cba_get_index(dec, 0) && !cba_get_index(dec, 1) && cba_get_index(dec, 2))
+
+    // Exact 8-bit multiple: extra_bits_stored == 0, bit 7 = 0x01
+    cba8_0, ok8 := new_compact_bit_array(8)
+    assert(ok8 && cba8_0.extra_bits_stored == 0 && cba_size(cba8_0) == 8)
+    var cba8 CompactBitArray = cba8_0
+    assert(cba_set_index(mut cba8, 7, true))
+    assert(i64(cba8.elems[0]) == 1, "MSB-first bit 7 is 0x01")
+    enc8 := encode_compact_bit_array(cba8)
+    dec8, derr8 := decode_compact_bit_array(enc8)
+    assert(derr8 == "" && cba_size(dec8) == 8 && cba_get_index(dec8, 7))
+
+    // Reject non-zero trailing padding bits
+    var bad_pad []u8 = make([]u8, 0)
+    push(mut bad_pad, u8(161)) // 0xa1: low padding bit 0 set for 3-bit array
+    bad_cba := CompactBitArray{extra_bits_stored: 3, elems: bad_pad}
+    assert(cba_validate_basic(bad_cba) != "", "reject trailing padding bits")
+    _, bad_err := decode_compact_bit_array(encode_compact_bit_array(bad_cba))
+    assert(bad_err != "", "decode rejects trailing padding bits")
+
+    // Reject extra_bits_stored >= 8 or non-zero with empty elems
+    assert(cba_validate_basic(CompactBitArray{extra_bits_stored: 8, elems: bad_pad}) != "")
+    assert(cba_validate_basic(CompactBitArray{extra_bits_stored: 1, elems: make([]u8, 0)}) != "")
+    assert(cba_validate_basic(CompactBitArray{extra_bits_stored: -1, elems: bad_pad}) != "")
+}
