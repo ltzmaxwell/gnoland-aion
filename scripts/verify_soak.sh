@@ -104,11 +104,12 @@ wait_height() {
     fail "${NAMES[$idx]} did not reach height $want ($what), at $(height "$idx")"
 }
 
-# Extracts precommit signer addresses (hex) at height $1 from val0's blocks.wal.
+# Extracts sorted unique precommit signer addresses (hex) at height $1 from val0's blocks.wal.
 wal_signers() {
     python3 - "$TMP/node0/blocks.wal" "$1" <<'PY'
 import sys
 h = int(sys.argv[2])
+seen = set()
 with open(sys.argv[1], "r", errors="replace") as fh:
     for idx, line in enumerate(fh, 1):
         if idx == h:
@@ -117,8 +118,10 @@ with open(sys.argv[1], "r", errors="replace") as fh:
                 for v in parts[1].split(";"):
                     f = v.split("|")
                     if len(f) == 10:
-                        print(f[4])
+                        seen.add(f[4])
             break
+for addr in sorted(seen):
+    print(addr)
 PY
 }
 
@@ -336,8 +339,8 @@ run_snapshot_restart() {
         local cand
         cand="$(comm -13 <(wal_signers $((tip + 2))) <(wal_signers "$sh") | head -n 1)"
         if [[ -n "$cand" ]]; then
-            vaddr="$cand"
-            signed_cnt=$((signed_cnt + 1))
+            if [[ -z "$vaddr" ]]; then vaddr="$cand"; fi
+            if [[ "$cand" == "$vaddr" ]]; then signed_cnt=$((signed_cnt + 1)); fi
         fi
     done
     [[ -n "$vaddr" && "$signed_cnt" -ge 2 ]] || fail "$label: ${NAMES[$idx]} signed only $signed_cnt commits in heights $((resumed_h + 1))..$((resumed_h + 6))"
@@ -397,8 +400,8 @@ run_full_disk_fault() {
         local cand3
         cand3="$(comm -13 <(wal_signers $((dead_h + 2))) <(wal_signers "$sh3") | head -n 1)"
         if [[ -n "$cand3" ]]; then
-            v3addr="$cand3"
-            v3_signed=$((v3_signed + 1))
+            if [[ -z "$v3addr" ]]; then v3addr="$cand3"; fi
+            if [[ "$cand3" == "$v3addr" ]]; then v3_signed=$((v3_signed + 1)); fi
         fi
     done
     [[ -n "$v3addr" && "$v3_signed" -ge 2 ]] || fail "fault:disk: val3 signed only $v3_signed commits in heights $((rec_h + 1))..$((rec_h + 6))"
@@ -503,15 +506,17 @@ SNAP_COUNT="$(ls "$TMP/node0/snapshots/"*.snap 2>/dev/null | wc -l | tr -d ' ')"
 [[ "$SNAP_COUNT" -ge 1 && "$SNAP_COUNT" -le 5 ]] || fail "val0 snapshot count $SNAP_COUNT out of retention bounds [1..5]"
 
 # Verify bounded RSS growth specifically on never-restarted nodes (val0 and full0)!
+[[ "$DONE_WARMUP" -eq 1 ]] || fail "warmup RSS telemetry never recorded"
 for idx in 0 4; do
     w_kb="${WARMUP_RSS[$idx]}"
     p_kb="${PEAK_RSS[$idx]}"
     f_kb="$(rss_kb "$idx")"
+    [[ "$w_kb" -gt 0 && "$f_kb" -gt 0 ]] || fail "${NAMES[$idx]} missing RSS telemetry (warmup=${w_kb}KB final=${f_kb}KB)"
     growth_limit_kb=$(( w_kb + RSS_GROWTH_MB * 1024 ))
-    if [[ "$w_kb" -gt 0 && "$p_kb" -gt "$growth_limit_kb" ]]; then
+    if [[ "$p_kb" -gt "$growth_limit_kb" ]]; then
         fail "${NAMES[$idx]} peak RSS $((p_kb/1024))MB exceeded warmup $((w_kb/1024))MB + ${RSS_GROWTH_MB}MB"
     fi
-    if [[ "$w_kb" -gt 0 && "$f_kb" -gt "$growth_limit_kb" ]]; then
+    if [[ "$f_kb" -gt "$growth_limit_kb" ]]; then
         fail "${NAMES[$idx]} final RSS $((f_kb/1024))MB exceeded warmup $((w_kb/1024))MB + ${RSS_GROWTH_MB}MB"
     fi
 done

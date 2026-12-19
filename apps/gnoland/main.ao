@@ -697,19 +697,35 @@ func append_wal_line_indexed(wal_file str, h i64, line str) str {
     _ = file_close(fd)
     if h >= 1 {
         idx_path := wal_file + ".idx"
-        ifd := file_open(idx_path, 1)
-        if ifd < 0 { return "failed to open WAL index: " + idx_path }
-        rec := encode_wal_idx_entry(line_off, len(line))
-        iw := file_pwrite(ifd, (h - 1) * WAL_IDX_REC_SIZE, rec)
-        if iw != len(rec) {
-            _ = file_close(ifd)
-            return "short WAL index write"
+        want_prev := (h - 1) * WAL_IDX_REC_SIZE
+        var need_rebuild bool = false
+        if h > 1 && !file_exists(idx_path) {
+            need_rebuild = true
         }
-        if file_fsync(ifd) < 0 {
-            _ = file_close(ifd)
-            return "WAL index fsync failed"
+        if !need_rebuild {
+            ifd := file_open(idx_path, 1)
+            if ifd < 0 { return "failed to open WAL index: " + idx_path }
+            if file_size(ifd) != want_prev {
+                _ = file_close(ifd)
+                need_rebuild = true
+            } else {
+                rec := encode_wal_idx_entry(line_off, len(line))
+                iw := file_pwrite(ifd, want_prev, rec)
+                if iw != len(rec) {
+                    _ = file_close(ifd)
+                    return "short WAL index write"
+                }
+                if file_fsync(ifd) < 0 {
+                    _ = file_close(ifd)
+                    return "WAL index fsync failed"
+                }
+                _ = file_close(ifd)
+            }
         }
-        _ = file_close(ifd)
+        if need_rebuild {
+            rerr := rebuild_wal_index_readonly(wal_file)
+            if rerr != "" { return rerr }
+        }
     }
     return ""
 }
@@ -758,30 +774,70 @@ func truncate_file_streaming(path str, keep_bytes i64) str {
     return ""
 }
 
-// Streams blocks.wal in 64 KiB chunks to verify heights 1..max_n, trim torn/extra tails, and build blocks.wal.idx.
-func check_and_index_wal_streaming(wal_file str, max_n i64, need_all bool) str {
+// Verifies every 12B entry in blocks.wal.idx has positive length, monotonic non-overlapping
+// offsets within `wsz`, and height 1 & `max_n` prefixes match `blocks.wal` (rejects sparse holes).
+func wal_idx_valid_fast(wfd i64, ifd i64, max_n i64, wsz i64) bool {
+    if max_n < 1 || file_size(ifd) != max_n * WAL_IDX_REC_SIZE { return false }
+    const IDX_CHUNK i64 = 65520 // 5460 * 12
+    var pos i64 = 0
+    var total i64 = max_n * WAL_IDX_REC_SIZE
+    var prev_end i64 = 0
+    var first_off i64 = -1
+    var first_ln i64 = 0
+    var last_off i64 = -1
+    var last_ln i64 = 0
+    for pos < total {
+        var want i64 = IDX_CHUNK
+        if total - pos < want { want = total - pos }
+        buf := file_pread(ifd, pos, want)
+        if len(buf) != want { return false }
+        var j i64 = 0
+        for j < want {
+            var rec []u8 = make([]u8, 0)
+            var k i64 = 0
+            for k < WAL_IDX_REC_SIZE {
+                push(mut rec, buf[j + k])
+                k++
+            }
+            off, ln, ok := decode_wal_idx_entry(rec)
+            if !ok || ln <= 0 || off < prev_end || off + ln + 1 > wsz { return false }
+            if first_off < 0 {
+                first_off = off
+                first_ln = ln
+            }
+            last_off = off
+            last_ln = ln
+            prev_end = off + ln + 1
+            j = j + WAL_IDX_REC_SIZE
+        }
+        pos = pos + want
+    }
+    if first_off != 0 || last_off + last_ln + 1 != wsz { return false }
+    var p1 i64 = first_ln
+    if p1 > 32 { p1 = 32 }
+    if gnoland.gnoland_wal_line_height(bytes_to_str(file_pread(wfd, first_off, p1))) != 1 { return false }
+    var pn i64 = last_ln
+    if pn > 32 { pn = 32 }
+    return gnoland.gnoland_wal_line_height(bytes_to_str(file_pread(wfd, last_off, pn))) == max_n
+}
+
+// Rebuilds blocks.wal.idx over ALL complete lines without ever mutating or truncating blocks.wal.
+func rebuild_wal_index_readonly(wal_file str) str {
+    return check_and_index_wal_streaming(wal_file, 999999999999, false, false)
+}
+
+// Streams blocks.wal in 64 KiB chunks to verify heights 1..max_n, optionally trim torn/extra tails, and build blocks.wal.idx.
+func check_and_index_wal_streaming(wal_file str, max_n i64, need_all bool, allow_truncate bool) str {
     if max_n <= 0 { return "" }
     idx_path := wal_file + ".idx"
-    // O(1) fast path when existing index matches file size and tip line height.
-    if file_exists(wal_file) && file_exists(idx_path) {
+    if allow_truncate && file_exists(wal_file) && file_exists(idx_path) {
         wfd := file_open(wal_file, 0)
         ifd := file_open(idx_path, 0)
         if wfd >= 0 && ifd >= 0 {
-            wsz := file_size(wfd)
-            isz := file_size(ifd)
-            if isz == max_n * WAL_IDX_REC_SIZE {
-                trec := file_pread(ifd, (max_n - 1) * WAL_IDX_REC_SIZE, WAL_IDX_REC_SIZE)
-                toff, tlen, tok := decode_wal_idx_entry(trec)
-                if tok && toff >= 0 && tlen > 0 && toff + tlen + 1 == wsz {
-                    var pfx_len i64 = tlen
-                    if pfx_len > 32 { pfx_len = 32 }
-                    pfx := bytes_to_str(file_pread(wfd, toff, pfx_len))
-                    if gnoland.gnoland_wal_line_height(pfx) == max_n {
-                        _ = file_close(ifd)
-                        _ = file_close(wfd)
-                        return ""
-                    }
-                }
+            if wal_idx_valid_fast(wfd, ifd, max_n, file_size(wfd)) {
+                _ = file_close(ifd)
+                _ = file_close(wfd)
+                return ""
             }
             _ = file_close(ifd)
             _ = file_close(wfd)
@@ -844,7 +900,7 @@ func check_and_index_wal_streaming(wal_file str, max_n i64, need_all bool) str {
         return "blocks.wal has no line for height " + i64_to_str(line_idx + 1) + " of " + i64_to_str(max_n) +
             " stored blocks (the log is incomplete); resync this data dir from an empty one"
     }
-    if valid_end < fsz {
+    if allow_truncate && valid_end < fsz {
         terr := truncate_file_streaming(wal_file, valid_end)
         if terr != "" { return "cannot repair " + wal_file + ": " + terr }
     }
@@ -855,12 +911,8 @@ func check_and_index_wal_streaming(wal_file str, max_n i64, need_all bool) str {
     return ""
 }
 
-func read_wal_line_indexed(wal_file str, height i64) (str, bool) {
-    if wal_file == "" || height < 1 || !file_exists(wal_file) { return "", false }
+func read_wal_line_indexed_once(wal_file str, height i64) (str, bool) {
     idx_path := wal_file + ".idx"
-    if !file_exists(idx_path) {
-        _ = check_and_index_wal_streaming(wal_file, height, false)
-    }
     if !file_exists(idx_path) { return "", false }
     ifd := file_open(idx_path, 0)
     if ifd < 0 { return "", false }
@@ -876,6 +928,15 @@ func read_wal_line_indexed(wal_file str, height i64) (str, bool) {
     s := bytes_to_str(raw)
     if gnoland.gnoland_wal_line_height(s) != height { return "", false }
     return s, true
+}
+
+func read_wal_line_indexed(wal_file str, height i64) (str, bool) {
+    if wal_file == "" || height < 1 || !file_exists(wal_file) { return "", false }
+    s, ok := read_wal_line_indexed_once(wal_file, height)
+    if ok { return s, true }
+    // Rebuild full read-only index without touching blocks.wal, then retry once.
+    _ = rebuild_wal_index_readonly(wal_file)
+    return read_wal_line_indexed_once(wal_file, height)
 }
 
 // Saves the newest block to the log first, then to the block store and state.db.
@@ -1231,6 +1292,9 @@ func replay_disk_wal(mut nd Ref[GnoLandNode], wal_file str, mut dbs Ref[DiskBloc
             print_str("[wal] ERROR truncating torn tail: " + terr + "\n")
             _ = flush_stdout()
         }
+    }
+    if replayed > 0 {
+        _ = rebuild_wal_index_readonly(wal_file)
     }
     return replayed
 }
@@ -6308,7 +6372,7 @@ func main() i64 {
         }
         if !is_nil(dbs) && dbs.indexed_height >= 1 {
             if wal_file != "" {
-                werr := check_and_index_wal_streaming(wal_file, dbs.indexed_height, true)
+                werr := check_and_index_wal_streaming(wal_file, dbs.indexed_height, true, true)
                 if werr != "" {
                     print_str("CRITICAL: " + wal_file + ": " + werr + "\n")
                     return 1
