@@ -39,7 +39,7 @@ A binary that reaches an upgrade whose `rules_version` is above its `MAX_RULES` 
 and exits 1 before block `U+1`. The same stop happens when it replays stored blocks or syncs
 past `U`: block `U+1` is refused. Start the newer binary on the same home; state is identical.
 
-A validator home whose `blocks.wal` was written by an older binary (blocks made by `broadcast_tx_commit` got no line, so line `k` is not block `k`) is refused at start with `blocks.wal line k holds height h, want k ...` or `blocks.wal has no line for height k ...`, both ending `resync this data dir from an empty one`: start from an empty `--data-dir` and let it sync.
+A home whose `blocks.wal` does not hold one line per stored block, in order (written by an older binary, where `broadcast_tx_commit` blocks got no line, or cut, emptied or deleted), is refused at start with `blocks.wal line k holds height h, want k ...` or `blocks.wal has no line for height k ...`, both ending `resync this data dir from an empty one`: start from an empty `--data-dir` and let it sync.
 
 ## Snapshot format
 
