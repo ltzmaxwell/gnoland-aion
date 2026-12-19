@@ -21,7 +21,7 @@ jobs:
   core-verify:
     name: Pure-Aion Full Verification (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +154,14 @@ jobs:
           git cat-file -e 88f2926^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 88f292687009c4a854f6e82aa8a1c532d7978a0b
           bash scripts/verify_upgrade_height.sh | tee /tmp/aionland-upgrade-height.log
           grep -q UPGRADE_HEIGHT_PASS /tmp/aionland-upgrade-height.log
+
+      - name: "[3a5/5] Fast Soak & CI Fault Suite Gate (90s soak + kill -9 crash + hostile P2P/RPC)"
+        working-directory: aion.land
+        run: |
+          SOAK_DURATION_SEC=90 SOAK_TELEMETRY_LOG=/tmp/aionland-soak-telemetry.log bash scripts/verify_soak.sh | tee /tmp/aionland-soak.log
+          grep -q SOAK_PASS /tmp/aionland-soak.log
+          bash scripts/ci_fault_suite.sh | tee /tmp/aionland-fault.log
+          grep -q CI_FAULT_SUITE_PASS /tmp/aionland-fault.log
 
       - name: "[3b/5] Export Ed25519-Signed GnoSight Proof Certificates (aion/cert/v1)"
         working-directory: aion.land

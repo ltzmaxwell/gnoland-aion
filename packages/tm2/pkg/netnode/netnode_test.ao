@@ -145,3 +145,55 @@ func test_live_tcp_secret_connection_and_http_rpc() {
     q_ts, q_tse := parse_http_rpc_request("GET /tx_search?query=tx.height%3D5&page=1&per_page=10 HTTP/1.1\r\nHost: localhost\r\n\r\n")
     assert(q_tse == "" && q_ts.method == "tx_search" && q_ts.path == "tx.height=5" && q_ts.page == 1 && q_ts.per_page == 10)
 }
+
+func test_rpc_dos_bounds_and_large_json_parsing() {
+    // 1. 256 KiB JSON-RPC string parses in O(N) time without truncation or quadratic stall
+    var big_bz []u8 = make([]u8, 262144)
+    var i i64 = 0
+    for i < 262144 {
+        big_bz[i] = u8(97 + (i % 26))
+        i++
+    }
+    big_val := bytes_to_str(big_bz)
+    big_body := "{\"jsonrpc\":\"2.0\",\"id\":\"big1\",\"method\":\"abci_query\",\"params\":{\"path\":\"" + big_val + "\",\"height\":12}}"
+    t0 := time_ms()
+    req_big, e_big := parse_jsonrpc_body(big_body)
+    elapsed := time_ms() - t0
+    assert(e_big == "", "256 KiB JSON-RPC body must parse cleanly")
+    assert(req_big.method == "abci_query" && req_big.id == "big1" && req_big.height == 12)
+    assert(len(req_big.path) == 262144)
+    assert(elapsed < 2000, "256 KiB JSON-RPC parse must remain O(N)")
+
+    // 2. Escaped quotes & backslashes inside JSON-RPC string values
+    req_esc, e_esc := parse_jsonrpc_body("{\"jsonrpc\": \"2.0\", \"id\": \"e1\", \"method\": \"abci_query\", \"params\": {\"path\": \"a\\\"b\\\\c\"}}")
+    assert(e_esc == "" && req_esc.method == "abci_query" && req_esc.path == "a\"b\\c")
+
+    // 3. Malformed, unterminated, and oversized JSON/HTTP requests are rejected cleanly
+    _, e_unterm := parse_jsonrpc_body("{\"jsonrpc\":\"2.0\",\"method\":\"health")
+    assert(e_unterm != "")
+    _, e_nometh := parse_jsonrpc_body("{\"jsonrpc\":\"2.0\",\"id\":\"1\"}")
+    assert(e_nometh != "")
+    _, e_empty := parse_http_rpc_request("")
+    assert(e_empty != "")
+    _, e_badline := parse_http_rpc_request("GARBAGE_NO_CRLF_AT_ALL_0123456789")
+    assert(e_badline != "")
+    _, e_badmeth := parse_http_rpc_request("DELETE /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    assert(e_badmeth != "")
+
+    var over_bz []u8 = make([]u8, rpc.RPC_MAX_BODY_BYTES + 16)
+    i = 0
+    for i < len(over_bz) {
+        over_bz[i] = u8(97)
+        i++
+    }
+    _, e_over := parse_jsonrpc_body(bytes_to_str(over_bz))
+    assert(e_over != "")
+
+    // 4. tcp_read_exact_deadline rejects invalid fd and invalid lengths immediately
+    _, e_fd := tcp_read_exact_deadline(-1, 35, 100)
+    assert(e_fd != "")
+    _, e_zero := tcp_read_exact_deadline(0, 0, 100)
+    assert(e_zero != "")
+    _, e_max := tcp_read_exact_deadline(0, MAX_P2P_MSG_BYTES + 1, 100)
+    assert(e_max != "")
+}
