@@ -607,3 +607,40 @@ func test_seven_signers_and_session_signature() {
     _, sess_err := decode_upstream_sig_bytes(sbz)
     assert(str_find(sess_err, "session") >= 0, "a session signature must be refused, not read as a plain one")
 }
+
+func test_gnoland_query_banker_any_account_and_total_coin() {
+    var gs GnoGenesisState = default_genesis_state("qbank-1")
+    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("qbank-alice"))
+    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_a))
+    carol := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("qbank-carol"))))
+    push(mut gs.balances, GenesisBalance{address: alice, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    push(mut gs.balances, GenesisBalance{address: carol, amount: vm.ugnot_coins(12345), lock_until_height: 0})
+    nd0, _, err := new_inmemory_node("qbank-1", gs, default_app_options("local-1"))
+    assert(err == "", err)
+    var app Ref[GnoLandApp] = nd0.app
+    pp := "gno.land/r/demo/qbank"
+    body := "package qbank\nimport (\n\t\"chain/banker\"\n\t\"strconv\"\n)\nfunc Bal(a address) int64 { return banker.NewReadonlyBanker().GetCoin(a, \"ugnot\") }\nfunc Tot() int64 { return banker.NewReadonlyBanker().TotalCoin(\"ugnot\") }\nfunc Render(p string) string {\n\tb := banker.NewReadonlyBanker()\n\treturn strconv.FormatInt(b.GetCoin(address(p), \"ugnot\"), 10) + \"/\" + strconv.FormatInt(b.TotalCoin(\"ugnot\"), 10)\n}\n"
+    var files []MemFile = make([]MemFile, 0)
+    push(mut files, MemFile{name: "qbank.gno", body: body})
+    mp := MemPackage{name: "qbank", path: pp, files: files}
+    var msgs []MsgData = make([]MsgData, 0)
+    push(mut msgs, vm.make_msg_add_package_data(VMMsgAddPackage{creator: alice, pkg: mp, send: make([]Coin, 0), max_deposit: vm.ugnot_coins(5000000)}))
+    fee := Fee{gas_wanted: 5000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+    var cms0 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    acc0, ok0 := sdk.cms_auth_get_account(cms0, alice)
+    assert(ok0)
+    tx := build_signed_tx(pv_a, "qbank-1", acc0.account_number, acc0.sequence, msgs, fee, "")
+    dres := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx})
+    assert(dres.base.code == 0, "deploy failed: " + dres.base.log)
+    _ = gnoland_commit(mut app)
+
+    var cms1 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    tot_s := i64_to_str(sdk.cms_bank_total_supply(cms1, ugnot.DENOM))
+    carol_b32 := crypto.address_to_bech32(carol)
+    q1 := gnoland_query(mut app, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".Bal(\"" + carol_b32 + "\")"), height: 1, prove: false})
+    assert(q1.base.code == 0 && bytes_to_str(q1.value) == "12345", "qeval carol: " + bytes_to_str(q1.value) + " " + q1.base.log)
+    q2 := gnoland_query(mut app, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".Tot()"), height: 1, prove: false})
+    assert(q2.base.code == 0 && bytes_to_str(q2.value) == tot_s, "qeval tot: " + bytes_to_str(q2.value) + " vs " + tot_s)
+    q3 := gnoland_query(mut app, RequestQuery{path: "vm/qrender", data: str_to_bytes(pp + ":" + carol_b32), height: 1, prove: false})
+    assert(q3.base.code == 0 && bytes_to_str(q3.value) == "12345/" + tot_s, "qrender: " + bytes_to_str(q3.value))
+}

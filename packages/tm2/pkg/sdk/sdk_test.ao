@@ -128,3 +128,34 @@ func test_baseapp_gnovm_realm_deploy_call_and_iavl_proof() {
     qroot := baseapp_query_store(app, "vm", vm_store_key_root("gno.land/r/demo/counter"), 0)
     assert(qroot.base.code == 0 && qroot.proof_ok && len(qroot.value) > 0)
 }
+
+func test_bank_add_coins_total_supply_overflow_across_accounts() {
+    var rms Ref[RootMultiStore] = store.new_root_multi_store()
+    assert(store.rms_mount_store(mut rms, "auth") == "")
+    assert(store.rms_mount_store(mut rms, "bank") == "")
+    var cms Ref[CacheMultiStore] = store.rms_cache_multi_store(rms)
+    var ctx Ref[Context] = new(Context{
+        chain_id: "supply-test",
+        block_height: 1,
+        block_time_sec: 1700000000,
+        cms: cms,
+        gas_meter: store.new_gas_meter(1000000),
+        is_check_tx: false,
+        rules_version: 1,
+        events: make([]Event, 0),
+    })
+    a1 := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("sup-a1"))))
+    a2 := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("sup-a2"))))
+    var c1 []Coin = make([]Coin, 0)
+    push(mut c1, Coin{denom: "ugnot", amount: SDK_MAX_I64 - 10})
+    assert(bank_add_coins(mut ctx, a1, c1) == "")
+    var c2 []Coin = make([]Coin, 0)
+    push(mut c2, Coin{denom: "ugnot", amount: 10})
+    assert(bank_add_coins(mut ctx, a2, c2) == "")
+    assert(cms_bank_total_supply(ctx.cms, "ugnot") == SDK_MAX_I64)
+    var c3 []Coin = make([]Coin, 0)
+    push(mut c3, Coin{denom: "ugnot", amount: 1})
+    oerr := bank_add_coins(mut ctx, a2, c3)
+    assert(str_find(oerr, "total supply overflow") >= 0, "expected supply overflow, got: " + oerr)
+    assert(cms_bank_total_supply(ctx.cms, "ugnot") == SDK_MAX_I64)
+}
