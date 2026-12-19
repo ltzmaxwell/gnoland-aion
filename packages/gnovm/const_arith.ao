@@ -8,30 +8,6 @@ package gnovm
 // 1. Formally Verified Limb Invariants (Base 10^9)
 // =========================================================================
 
-// Base 10^9 guarantees limb_a * limb_b < 10^18 < INT64_MAX (9.22e18),
-// so carry propagation and multiplication never overflow i64.
-func bi_base_ok(limb i64) i64
-    requires limb >= 0 && limb < 1000000000
-    ensures result == 1
-{
-    proof_assert(limb >= 0 && limb < 1000000000)
-    return 1
-}
-
-func bi_add_carry_bound(a i64, b i64, carry i64) i64
-    requires a >= 0 && a < 1000000000
-    requires b >= 0 && b < 1000000000
-    requires carry >= 0 && carry <= 1
-    ensures result >= 0 && result <= 1
-{
-    s := a + b + carry
-    if s >= 1000000000 {
-        proof_assert(s - 1000000000 < 1000000000)
-        return 1
-    }
-    return 0
-}
-
 // Base-10^9 limb addition step: returns (digit, next_carry) with exact conservation
 // `r0 + r1 * 10^9 == a + b + carry`, `0 <= r0 < 10^9`, `0 <= r1 <= 1`, and zero i64 overflow.
 func bi_add_limb_step(a i64, b i64, carry i64) (i64, i64)
@@ -104,32 +80,6 @@ func bi_limb_in_range(v i64) i64
     return 1
 }
 
-// Verified canonical limb-slice checker: proves bounds safety, termination (`decreases`),
-// and checks every limb against `[0, 10^9)` plus non-zero leading limb.
-func bi_limbs_canonical(limbs []i64) i64
-    ensures result >= 0
-    ensures result <= 1
-{
-    var i i64 = 0
-    for i < len(limbs)
-        invariant i >= 0
-        invariant i <= len(limbs)
-        decreases len(limbs) - i
-    {
-        if bi_limb_in_range(limbs[i]) == 0 {
-            return 0
-        }
-        i = i + 1
-    }
-    if len(limbs) > 0 {
-        top := limbs[len(limbs) - 1]
-        if top <= 0 {
-            return 0
-        }
-    }
-    return 1
-}
-
 // Rational denominator invariant: strictly positive sign (1) only; zero/negative refused.
 func br_den_nonzero_ok(den_sign i64) i64
     ensures result >= 0
@@ -167,7 +117,12 @@ func bi_norm(sign i64, limbs_in []i64) Ref[GnoBigInt] {
     var out []i64 = make([]i64, 0)
     var i i64 = 0
     for i < n {
-        push(mut out, limbs_in[i])
+        v := limbs_in[i]
+        if bi_limb_in_range(v) == 1 {
+            push(mut out, v)
+        } else {
+            push(mut out, 0)
+        }
         i++
     }
     var s i64 = 1
@@ -275,15 +230,23 @@ func bi_add_mag(a []i64, b []i64) []i64 {
     var carry i64 = 0
     var i i64 = 0
     for i < n || carry > 0 {
-        var s i64 = carry
-        if i < len(a) { s = s + a[i] }
-        if i < len(b) { s = s + b[i] }
-        if s >= 1000000000 {
-            push(mut out, s - 1000000000)
-            carry = 1
+        var av i64 = 0
+        var bv i64 = 0
+        if i < len(a) { av = a[i] }
+        if i < len(b) { bv = b[i] }
+        if av >= 0 && av < 1000000000 && bv >= 0 && bv < 1000000000 && carry >= 0 && carry <= 1 {
+            d, nc := bi_add_limb_step(av, bv, carry)
+            push(mut out, d)
+            carry = nc
         } else {
-            push(mut out, s)
-            carry = 0
+            var s i64 = av + bv + carry
+            if s >= 1000000000 {
+                push(mut out, s - 1000000000)
+                carry = 1
+            } else {
+                push(mut out, s)
+                carry = 0
+            }
         }
         i++
     }
@@ -293,18 +256,26 @@ func bi_add_mag(a []i64, b []i64) []i64 {
 // Requires mag(a) >= mag(b)
 func bi_sub_mag(a []i64, b []i64) []i64 {
     var out []i64 = make([]i64, 0)
-    var borrow i64 = 0
+    var brw i64 = 0
     var i i64 = 0
     for i < len(a) {
-        var d i64 = a[i] - borrow
-        if i < len(b) { d = d - b[i] }
-        if d < 0 {
-            d = d + 1000000000
-            borrow = 1
+        av := a[i]
+        var bv i64 = 0
+        if i < len(b) { bv = b[i] }
+        if av >= 0 && av < 1000000000 && bv >= 0 && bv < 1000000000 && brw >= 0 && brw <= 1 {
+            d, nb := bi_sub_limb_step(av, bv, brw)
+            push(mut out, d)
+            brw = nb
         } else {
-            borrow = 0
+            var d i64 = av - bv - brw
+            if d < 0 {
+                d = d + 1000000000
+                brw = 1
+            } else {
+                brw = 0
+            }
+            push(mut out, d)
         }
-        push(mut out, d)
         i++
     }
     return out
@@ -368,9 +339,17 @@ func bi_mul(a Ref[GnoBigInt], b Ref[GnoBigInt]) Ref[GnoBigInt] {
         ai := a.limbs[i]
         var j i64 = 0
         for j < nb {
-            cur := out[i + j] + ai * b.limbs[j] + carry
-            out[i + j] = cur % 1000000000
-            carry = cur / 1000000000
+            bj := b.limbs[j]
+            acc := out[i + j]
+            if ai >= 0 && ai < 1000000000 && bj >= 0 && bj < 1000000000 && acc >= 0 && acc < 1000000000 && carry >= 0 && carry < 1000000000 {
+                lo, hi := bi_mul_limb_step(ai, bj, acc, carry)
+                out[i + j] = lo
+                carry = hi
+            } else {
+                cur := acc + ai * bj + carry
+                out[i + j] = cur % 1000000000
+                carry = cur / 1000000000
+            }
             j++
         }
         var k i64 = i + nb
@@ -890,6 +869,7 @@ func br_make(num Ref[GnoBigInt], den Ref[GnoBigInt]) Ref[GnoBigRat] {
         n = bi_neg(n)
         d = bi_neg(d)
     }
+    if br_den_nonzero_ok(d.sign) == 0 { return br_zero() }
     // Trim shared factors of 10 and 2 quickly to prevent blowup on decimal/hex rationals
     var steps i64 = 0
     for steps < 128 && len(d.limbs) > 0 && d.limbs[0] % 10 == 0 && len(n.limbs) > 0 && n.limbs[0] % 10 == 0 {

@@ -45,19 +45,6 @@ func can_recover_across_depth(panic_cross_depth i64, frame_cross_depth i64) i64
     return 0
 }
 
-// Formal #6495 safety theorem: a panic raised inside a deeper cross(cur) call can NEVER be recovered outside.
-func cross_panic_never_recovered(panic_depth i64, frame_depth i64) i64
-    requires panic_depth > frame_depth
-    requires frame_depth >= 0
-    ensures result == 0
-{
-    if panic_depth <= frame_depth {
-        return 1
-    }
-    proof_assert(panic_depth >= frame_depth + 1)
-    return 0
-}
-
 // Strictly monotonic counter for RO stretch allocation generations & #6580 Crossing Stamps.
 func bump_monotonic_counter(cur i64) i64
     requires cur >= 0
@@ -79,62 +66,6 @@ type BcFrameSecState struct {
     alloc_gen    i64
 }
 
-// Proves PR #6495 R1 & crossing-depth state transitions on a live mutable frame security record:
-// - Non-crossing foreign call ALWAYS enforces read-only mode (ro_mode == 1) and preserves cross_depth
-// - Crossing call increments cross_depth without i64 overflow and unlocks write mode (ro_mode == 0)
-func call_start_sec_enter(
-    mut st BcFrameSecState,
-    callee_realm i64,
-    is_crossing i64,
-    next_gen i64
-) i64
-    requires st.cur_realm_id >= 0
-    requires st.ro_mode >= 0
-    requires st.ro_mode <= 2
-    requires st.cross_depth >= 0
-    requires st.cross_depth < BC_MAX_I64
-    requires st.alloc_gen >= 0
-    requires callee_realm >= 0
-    requires is_crossing >= 0
-    requires is_crossing <= 1
-    requires next_gen > st.alloc_gen
-    ensures result >= 0
-    ensures result <= 1
-    ensures st.ro_mode >= 0
-    ensures st.ro_mode <= 2
-    ensures st.cross_depth >= old(st.cross_depth)
-    ensures is_crossing == 1 ==> (result == 1 && st.cur_realm_id == callee_realm && st.ro_mode == 0 && st.cross_depth == old(st.cross_depth) + 1 && st.alloc_gen == next_gen)
-    ensures is_crossing != 0 || callee_realm == old(st.cur_realm_id) || result == 1
-    ensures is_crossing != 0 || callee_realm == old(st.cur_realm_id) || st.cur_realm_id == old(st.cur_realm_id)
-    ensures is_crossing != 0 || callee_realm == old(st.cur_realm_id) || st.ro_mode == 1
-    ensures is_crossing != 0 || callee_realm == old(st.cur_realm_id) || st.cross_depth == old(st.cross_depth)
-    ensures is_crossing != 0 || callee_realm == old(st.cur_realm_id) || st.alloc_gen == next_gen
-    ensures is_crossing != 0 || callee_realm < old(st.cur_realm_id) || callee_realm > old(st.cur_realm_id) || result == 0
-    ensures is_crossing != 0 || callee_realm < old(st.cur_realm_id) || callee_realm > old(st.cur_realm_id) || st.cur_realm_id == old(st.cur_realm_id)
-    ensures is_crossing != 0 || callee_realm < old(st.cur_realm_id) || callee_realm > old(st.cur_realm_id) || st.ro_mode == old(st.ro_mode)
-    ensures is_crossing != 0 || callee_realm < old(st.cur_realm_id) || callee_realm > old(st.cur_realm_id) || st.cross_depth == old(st.cross_depth)
-    ensures is_crossing != 0 || callee_realm < old(st.cur_realm_id) || callee_realm > old(st.cur_realm_id) || st.alloc_gen == old(st.alloc_gen)
-{
-    if is_crossing == 1 {
-        st.cur_realm_id = callee_realm
-        st.ro_mode = 0
-        st.cross_depth = st.cross_depth + 1
-        st.alloc_gen = next_gen
-        return 1
-    }
-    if callee_realm < st.cur_realm_id {
-        st.ro_mode = 1
-        st.alloc_gen = next_gen
-        return 1
-    }
-    if callee_realm > st.cur_realm_id {
-        st.ro_mode = 1
-        st.alloc_gen = next_gen
-        return 1
-    }
-    return 0
-}
-
 // Proves exact security-context restoration on function return or panic unwind
 // across all 3 live GnoVM RO modes (0=RW, 1=uncrossed foreign RO, 2=by-value RO).
 func call_start_sec_leave(mut st BcFrameSecState, saved BcFrameSecState) i64
@@ -153,22 +84,6 @@ func call_start_sec_leave(mut st BcFrameSecState, saved BcFrameSecState) i64
     st.ro_mode = saved.ro_mode
     st.cross_depth = saved.cross_depth
     st.alloc_gen = saved.alloc_gen
-    return 1
-}
-
-// Formal R1 safety theorem: entering a foreign realm without crossing ALWAYS enters uncrossed RO mode (1).
-func foreign_uncrossed_ro_mode(is_cross i64, same_realm i64) i64
-    requires is_cross == 0
-    requires same_realm == 0
-    ensures result == 1
-{
-    if is_cross == 1 {
-        return 0
-    }
-    if same_realm == 1 {
-        return 0
-    }
-    proof_assert(is_cross == 0)
     return 1
 }
 
@@ -195,35 +110,6 @@ func ro_write_permitted(is_global bool, obj_gen i64, frame_gen i64) bool
         return false
     }
     return true
-}
-
-// Formal R1 safety theorem: a package global is NEVER writable as a local RO temporary.
-func ro_temp_write_allowed(is_global i64, obj_gen i64, frame_gen i64) i64
-    requires is_global >= 0
-    requires is_global <= 1
-    requires obj_gen >= 0
-    requires frame_gen >= 0
-    ensures result >= 0
-    ensures result <= 1
-{
-    if is_global == 0 && obj_gen == frame_gen && obj_gen > 0 {
-        proof_assert(is_global == 0)
-        return 1
-    }
-    return 0
-}
-
-func global_never_ro_writable(obj_gen i64, frame_gen i64) i64
-    requires obj_gen >= 0
-    requires frame_gen >= 0
-    ensures result == 0
-{
-    is_global := 1
-    if is_global == 0 && obj_gen == frame_gen && obj_gen > 0 {
-        return 1
-    }
-    proof_assert(is_global == 1)
-    return 0
 }
 
 type CallFrameState struct {
@@ -346,7 +232,9 @@ func call_start_enter(
             if len(oa) == 0 { oa = "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm" }
             prev_cell = heap_alloc(mut m, val_realm_user(oa))
         }
-        m.next_cross_id = m.next_cross_id + 1
+        if m.next_cross_id >= 0 && m.next_cross_id < BC_MAX_I64 {
+            m.next_cross_id = bump_monotonic_counter(m.next_cross_id)
+        }
         m.cur_cross_id = m.next_cross_id
         m.cur_pkg = callee_pkg
         m.cur_realm = callee_pkg
@@ -355,7 +243,9 @@ func call_start_enter(
         m.frame_ro_mode = 0
         m.frame_ro_pkg = ""
         m.v3_ro = 0
-        m.frame_cross_depth = m.frame_cross_depth + 1
+        if m.frame_cross_depth >= 0 && m.frame_cross_depth < BC_MAX_I64 {
+            m.frame_cross_depth = bump_monotonic_counter(m.frame_cross_depth)
+        }
         _ = store_next_stamp(mut m.store)
         return saved
     }

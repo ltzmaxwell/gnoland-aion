@@ -1,5 +1,7 @@
 package vm
 
+import "../../../../gnovm"
+
 // Each of these packages compiles in the VM but is not valid Gno, so it must not deploy.
 func test_deploy_refuses_ill_typed_packages() {
     var tc Ref[TestChain] = tc_new("typecheck-deploy")
@@ -323,4 +325,49 @@ func test_type44_shift_f4_and_bug402_typechecker_gaps() {
     assert(str_find(e_b5, "overflows") >= 0, "[]uint8{256.0}: " + e_b5)
     e_b6 := tc_deploy(mut tc, "b402bad6", "gno.land/r/demo/b402bad6", "package b402bad6\nconst x = 1.0\nfunc F() { x := 1.0; var y int64 = x; _ = y }\n")
     assert(str_find(e_b6, "cannot use") >= 0, "shadowed const: " + e_b6)
+}
+
+func test_gnoprove_deploy_gate_rejects_failed_and_tampered_certs() {
+    var tc Ref[TestChain] = tc_new("gnoprove-gate")
+    bad_src := "package badproof\n\n// @ensures result > a\nfunc Bad(a int) int { return a }\n"
+    err := tc_deploy(mut tc, "badproof", "gno.land/r/demo/badproof", bad_src)
+    assert(str_find(err, "Bad") >= 0 && str_find(err, "unproven ensures") >= 0, "failed proof diag preserved: " + err)
+    assert(!vm_has_meta(tc.vmk, "gno.land/r/demo/badproof"))
+
+    good_src := "package goodproof\n\n// @ensures result == a\nfunc Id(a int) int { return a }\n"
+    f, perrs := gnovm.parse_gno_file(good_src)
+    assert(len(perrs) == 0)
+    pcert := gnovm.prove_gno_contract(f, good_src)
+    assert(pcert.status == "proven")
+    assert(gnovm.verify_gno_proof_cert(pcert, good_src) == 1)
+
+    // Source mismatch must be rejected as tampered.
+    assert(gnovm.verify_gno_proof_cert(pcert, good_src + "\n") == 0)
+
+    // Forged cert_hash or status tampering must be rejected.
+    var bad_hash Ref[GnoProofCert] = new(GnoProofCert{
+        pkgpath: pcert.pkgpath, source_hash: pcert.source_hash, status: pcert.status,
+        proven_count: pcert.proven_count, failed_count: 0, assumed_count: 0,
+        cert_hash: "sha256:0000", diagnostics: make([]str, 0),
+    })
+    assert(gnovm.verify_gno_proof_cert(bad_hash, good_src) == 0)
+
+    var forged_fail Ref[GnoProofCert] = new(GnoProofCert{
+        pkgpath: pcert.pkgpath, source_hash: pcert.source_hash, status: "failed",
+        proven_count: pcert.proven_count, failed_count: 1, assumed_count: 0,
+        cert_hash: pcert.cert_hash, diagnostics: make([]str, 0),
+    })
+    assert(gnovm.verify_gno_proof_cert(forged_fail, good_src) == 0)
+
+    // Conditional contract passes deploy gate but receives no cert badge.
+    cond_src := "package condproof\n\n// @requires a > 0\n// @ensures result > 0\nfunc Pos(a int) int { return a }\n"
+    fc, perrsc := gnovm.parse_gno_file(cond_src)
+    assert(len(perrsc) == 0)
+    ccert := gnovm.prove_gno_contract(fc, cond_src)
+    assert(ccert.status == "conditional")
+    assert(gnovm.verify_gno_proof_cert(ccert, cond_src) == 1)
+    var csrcs []str = make([]str, 0)
+    push(mut csrcs, cond_src)
+    ch, cn, ce := vm_check_and_prove_sources(csrcs)
+    assert(ch == "" && cn == 0 && ce == "", "conditional unbadged: " + ch + ce)
 }

@@ -180,3 +180,39 @@ func test_decode_account_rejects_corrupted_multisig_pubkey() {
     _, derr := decode_account(encode_account(acc))
     assert(str_find(derr, "invalid stored multisig pubkey") >= 0, "corrupted >33B pubkey must fail decode_account: " + derr)
 }
+
+func test_baseapp_vm_addpkg_gnoprove_gate() {
+    var app Ref[BaseApp] = new_base_app("gnoland-prove-gate")
+    pv_alice := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("alice-prove-gate-seed-1234567890"))
+    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_alice))
+
+    var addrs []Address = make([]Address, 0)
+    push(mut addrs, alice)
+    var coins []str = make([]str, 0)
+    push(mut coins, "1000000ugnot")
+    assert(baseapp_init_chain(mut app, "gnoland-pg-1", addrs, coins) == "")
+    _ = baseapp_commit(mut app)
+    fee := Fee{gas_wanted: 500000, gas_fee: Coin{denom: "ugnot", amount: 1000}}
+
+    // 1. Failed contract must be rejected with preserved diagnostic and no store write.
+    bad_src := "package badpg\n\n// @ensures result > a\nfunc Bad(a int) int { return a }\n"
+    tx_bad := build_signed_addpkg_tx(pv_alice, "gnoland-pg-1", 0, 0, "gno.land/r/demo/badpg", bad_src, fee, "bad")
+    r_bad := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_bad})
+    assert(r_bad.base.code != 0 && str_find(r_bad.base.log, "unproven ensures") >= 0, "failed contract must fail with diag: " + r_bad.base.log)
+    _ = baseapp_commit(mut app)
+    q_bad := baseapp_query_store(app, "vm", vm_store_key_src("gno.land/r/demo/badpg"), 0)
+    assert(len(q_bad.value) == 0, "failed contract must not be stored")
+
+    // 2. Proven contract deploys cleanly.
+    good_src := "package goodpg\n\n// @ensures result == a\nfunc Id(a int) int { return a }\n"
+    tx_good := build_signed_addpkg_tx(pv_alice, "gnoland-pg-1", 0, 1, "gno.land/r/demo/goodpg", good_src, fee, "good")
+    r_good := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_good})
+    assert(r_good.base.code == 0, "proven contract must deploy: " + r_good.base.log)
+
+    // 3. Conditional contract deploys cleanly.
+    cond_src := "package condpg\n\n// @requires a > 0\n// @ensures result > 0\nfunc Pos(a int) int { return a }\n"
+    tx_cond := build_signed_addpkg_tx(pv_alice, "gnoland-pg-1", 0, 2, "gno.land/r/demo/condpg", cond_src, fee, "cond")
+    r_cond := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_cond})
+    assert(r_cond.base.code == 0, "conditional contract must deploy: " + r_cond.base.log)
+    _ = baseapp_commit(mut app)
+}
