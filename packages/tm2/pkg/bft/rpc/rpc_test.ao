@@ -142,4 +142,23 @@ func test_rpc_proofs_and_dispatch() {
     sreq3.path = "tx.hash=" + r_bc.tx_hash_hex
     r_ts3 := rpc_dispatch(mut env, sreq3)
     assert(!r_ts3.has_error && r_ts3.num_items == 1)
+
+    // Indexing > RPC_MAX_BLOCK_RESULTS heights and > RPC_MAX_TX_INDEX txs stays strictly bounded.
+    var h i64 = 2
+    for h <= 600 {
+        var btxs []Bytes = make([]Bytes, 0)
+        var bres []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+        var j i64 = 0
+        for j < 4 {
+            push(mut btxs, Bytes{data: str_to_bytes("tx-" + i64_to_str(h) + "-" + i64_to_str(j))})
+            push(mut bres, ResponseDeliverTx{base: abci.response_ok(make([]u8, 0)), gas_wanted: 1000, gas_used: 500})
+            j++
+        }
+        env_index_block_results(mut env, h, btxs, bres, ResponseEndBlock{base: abci.response_ok(make([]u8, 0)), validator_updates: make([]ValidatorUpdate, 0)})
+        h++
+    }
+    assert(len(env.block_results) == RPC_MAX_BLOCK_RESULTS, "block_results capped at 512")
+    assert(env.block_results[0].height == 600 - RPC_MAX_BLOCK_RESULTS + 1)
+    assert(env.block_results[len(env.block_results) - 1].height == 600)
+    assert(len(env.tx_index) == RPC_MAX_TX_INDEX, "tx_index capped at 2048")
 }

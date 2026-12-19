@@ -1,0 +1,67 @@
+package gnoland
+
+import "../../../tm2/pkg/bft/blockstore"
+import "../../../tm2/pkg/bft/types"
+import "../../../tm2/pkg/bft/wal"
+import "../../../tm2/pkg/crypto"
+import "../../../tm2/pkg/store"
+
+func test_soak_bounded_history_votes_wal_iavl_and_snapshot_roundtrip() {
+    nd0, _, err := new_testchain_node("soak-unit", 0, 1, 26656)
+    assert(err == "", err)
+    var nd Ref[GnoLandNode] = nd0
+
+    // Commit 300 blocks + record votes/WAL/tx results across all heights.
+    var h i64 = 1
+    for h <= 300 {
+        _, _, berr := gnoland_node_produce_block(mut nd, 1700000000 + h)
+        assert(berr == "", "block " + i64_to_str(h) + ": " + berr)
+        map_set(mut nd.seen_votes, i64_to_str(h) + ":0:1:val0", "hash-" + i64_to_str(h))
+        var w Ref[ConsensusWAL] = nd.wal
+        assert(wal.wal_write_end_height(mut w, h) == "")
+        // Push 8 synthetic tx results per height (2400 total > MAX_TX_RES_RAM=2048).
+        var ti i64 = 0
+        for ti < 8 {
+            gnoland_push_tx_res(mut nd, GnoTxResultEntry{
+                hash_hex: "tx-" + i64_to_str(h) + "-" + i64_to_str(ti),
+                height: h, index: ti, code: 0, log: "", data: "",
+            })
+            ti++
+        }
+        var bs_p Ref[BlockStore] = nd.block_store
+        if h > MAX_COMMITTED_BLOCKS_RAM {
+            blockstore.bs_prune_below(mut bs_p, h - MAX_COMMITTED_BLOCKS_RAM + 1)
+        }
+        h++
+    }
+
+    assert(gnoland_node_height(nd) == 300)
+    assert(len(nd.committed_blocks) == MAX_COMMITTED_BLOCKS_RAM, "committed_blocks bounded to 256")
+    assert(nd.committed_blocks_base == 300 - MAX_COMMITTED_BLOCKS_RAM + 1)
+    _, ok_old_sync := gnoland_bft_export_sync_block(nd, 1)
+    assert(!ok_old_sync, "pruned height 1 not in RAM committed_blocks")
+    tip_line, ok_tip_sync := gnoland_bft_export_sync_block(nd, 300)
+    assert(ok_tip_sync && len(tip_line) > 0, "tip 300 exportable via base offset")
+
+    assert(len(nd.tx_res_list) == MAX_TX_RES_RAM, "tx_res_list bounded to 2048")
+    assert(nd.total_txs_delivered == 2400, "monotonic total_txs_delivered preserved")
+    assert(!map_has(nd.tx_res_idx, "tx-1-0"), "oldest tx evicted from tx_res_idx")
+    assert(map_has(nd.tx_res_idx, "tx-300-7"), "newest tx present in tx_res_idx")
+    newest_idx := map_get(nd.tx_res_idx, "tx-300-7")
+    assert(nd.tx_res_list[newest_idx].hash_hex == "tx-300-7", "rebuilt tx_res_idx points to exact entry")
+
+    assert(len(map_keys(nd.seen_votes)) <= MAX_SEEN_VOTES_HEIGHT_WINDOW + 2, "seen_votes pruned to recent window")
+    assert(len(nd.wal.records) <= (MAX_WAL_HEIGHT_WINDOW + 2) * 8, "in-RAM WAL records bounded")
+    assert(blockstore.bs_base(nd.block_store) == 45 && blockstore.bs_height(nd.block_store) == 300)
+
+    // Verify IAVL pruning freed old roots while snapshot encode/decode still succeeds cleanly!
+    auth_tr := store.rms_get_store(nd.app.base.rms, "auth")
+    assert(!is_nil(auth_tr) && is_nil(auth_tr.versions[1].root), "old IAVL root pruned")
+    assert(!is_nil(auth_tr.versions[auth_tr.version].root), "tip IAVL root intact")
+
+    snap_bz := node_snapshot_encode(nd)
+    assert(len(snap_bz) > 0, "snapshot encode after pruning")
+    ns, derr, fatal := node_snapshot_decode(snap_bz)
+    assert(derr == "" && !fatal && ns.height == 300, "snapshot decode after pruning: " + derr)
+    assert(crypto.bytes_eq_ct(ns.app_hash, nd.app.app_hash))
+}

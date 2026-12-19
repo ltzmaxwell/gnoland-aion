@@ -164,3 +164,23 @@ func test_iavl_existence_and_absence_proofs() {
     }
     assert(verify_existence_proof(forged_ep, r2, fake_k, fake_v) != "", "leaf/inner second-preimage forgery MUST be rejected")
 }
+
+func test_iavl_tree_prune_below_preserves_recent_and_length() {
+    var t Ref[Tree] = new_tree()
+    var v i64 = 1
+    for v <= 300 {
+        _ = tree_set(mut t, str_to_bytes("k" + i64_to_str(v % 16)), str_to_bytes("val-" + i64_to_str(v)))
+        _, ver, err := tree_save_version(mut t)
+        assert(err == "" && ver == v)
+        v++
+    }
+    tree_prune_below(mut t, 260)
+    assert(len(t.versions) == 301 && is_nil(t.versions[0].root), "versions length and sentinel preserved")
+    assert(is_nil(t.versions[1].root) && is_nil(t.versions[259].root), "old versions nulled")
+    assert(len(t.version_hashes[259].data) == 0, "old version hashes cleared")
+    assert(!is_nil(t.versions[260].root) && !is_nil(t.versions[300].root), "recent versions preserved")
+    val_tip, ok_tip := tree_get_versioned(t, str_to_bytes("k" + i64_to_str(300 % 16)), 300)
+    assert(ok_tip && bytes_to_str(val_tip) == "val-300")
+    _, ok_pruned := tree_get_versioned(t, str_to_bytes("k1"), 1)
+    assert(!ok_pruned, "pruned version returns not found")
+}

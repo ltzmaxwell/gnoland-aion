@@ -721,6 +721,22 @@ func rms_commit(mut rms Ref[RootMultiStore]) (CommitID, CommitInfo, str) {
     return cid, ci, ""
 }
 
+// Prunes historical IAVL version roots below `min_ver` across all mounted IAVL stores.
+func rms_prune_below(mut rms Ref[RootMultiStore], min_ver i64) {
+    if is_nil(rms) || min_ver <= 1 {
+        return
+    }
+    var i i64 = 0
+    for i < len(rms.stores) {
+        ns := rms.stores[i]
+        if ns.kind != STORE_KIND_BPTREE && !is_nil(ns.tree) {
+            var tr Ref[Tree] = ns.tree
+            iavl.tree_prune_below(mut tr, min_ver)
+        }
+        i++
+    }
+}
+
 func rms_query_with_proof(rms Ref[RootMultiStore], store_name str, key []u8, ver i64) ([]u8, ExistenceProof, []u8, bool) {
     empty_ep := ExistenceProof{
         leaf: ProofLeafNode{key: make([]u8, 0), value_hash: make([]u8, 0), version: 0},

@@ -944,7 +944,14 @@ func disk_bs_open_indexed(path str) (Ref[DiskBlockStore], str) {
         }
     }
     // Index missing, behind data file, or damaged after crash -> scan once, truncate torn tail & rebuild!
-    return disk_bs_open(path)
+    dbs0, oerr := disk_bs_open(path)
+    if oerr != "" {
+        return nil, oerr
+    }
+    // Clear in-RAM BlockStore after rebuild so callers using indexed mode stay O(1) RAM.
+    var dbs Ref[DiskBlockStore] = dbs0
+    dbs.bs = blockstore.new_block_store()
+    return dbs, ""
 }
 
 // Strict O(1) random-access block loader using binary `blocks.idx` (24B pread + 1 block frame pread).

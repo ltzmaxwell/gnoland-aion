@@ -67,11 +67,13 @@ type GnoLandNode struct {
     p2p_switch       Ref[Switch]
     block_pool       Ref[BlockPool]
     rpc_env          Ref[Environment]
-    tx_res_list      []GnoTxResultEntry
-    tx_res_idx       Map[str, i64]
-    last_prop_wire   str
-    committed_blocks []CommittedBlockRecord
-    seen_votes       Map[str, str]
+    tx_res_list          []GnoTxResultEntry
+    tx_res_idx           Map[str, i64]
+    total_txs_delivered  i64
+    last_prop_wire       str
+    committed_blocks     []CommittedBlockRecord
+    committed_blocks_base i64
+    seen_votes           Map[str, str]
     evidence_pool    []GnoEvidenceRecord
     snap_dir         str
     snap_interval    i64
@@ -127,8 +129,10 @@ func new_gnoland_node(
         rpc_env: env,
         tx_res_list: make([]GnoTxResultEntry, 0),
         tx_res_idx: make(Map[str, i64]),
+        total_txs_delivered: 0,
         last_prop_wire: "",
         committed_blocks: make([]CommittedBlockRecord, 0),
+        committed_blocks_base: 0,
         seen_votes: make(Map[str, str]),
         evidence_pool: make([]GnoEvidenceRecord, 0),
         snap_dir: "",
@@ -206,6 +210,72 @@ func gnoland_recheck_mempool(mut nd Ref[GnoLandNode]) {
     }
 }
 
+const MAX_TX_RES_RAM i64 = 2048
+const MAX_COMMITTED_BLOCKS_RAM i64 = 256
+const MAX_SEEN_VOTES_HEIGHT_WINDOW i64 = 64
+const MAX_WAL_HEIGHT_WINDOW i64 = 64
+
+func gnoland_push_tx_res(mut nd Ref[GnoLandNode], entry GnoTxResultEntry) {
+    nd.total_txs_delivered = nd.total_txs_delivered + 1
+    idx := len(nd.tx_res_list)
+    push(mut nd.tx_res_list, entry)
+    map_set(mut nd.tx_res_idx, entry.hash_hex, idx)
+    if len(nd.tx_res_list) > MAX_TX_RES_RAM {
+        drop := len(nd.tx_res_list) - MAX_TX_RES_RAM
+        var kept []GnoTxResultEntry = make([]GnoTxResultEntry, 0)
+        var new_idx Map[str, i64] = make(Map[str, i64])
+        var i i64 = drop
+        for i < len(nd.tx_res_list) {
+            e := nd.tx_res_list[i]
+            map_set(mut new_idx, e.hash_hex, len(kept))
+            push(mut kept, e)
+            i++
+        }
+        nd.tx_res_list = kept
+        nd.tx_res_idx = new_idx
+    }
+}
+
+func gnoland_prune_seen_votes(mut nd Ref[GnoLandNode], cur_h i64) {
+    if is_nil(nd) || cur_h <= MAX_SEEN_VOTES_HEIGHT_WINDOW {
+        return
+    }
+    cutoff := cur_h - MAX_SEEN_VOTES_HEIGHT_WINDOW
+    ks := map_keys(nd.seen_votes)
+    var i i64 = 0
+    for i < len(ks) {
+        k := ks[i]
+        cpos := str_find(k, ":")
+        if cpos > 0 && str_to_i64(str_slice(k, 0, cpos)) < cutoff {
+            map_del(mut nd.seen_votes, k)
+        }
+        i++
+    }
+}
+
+func gnoland_push_committed_block(mut nd Ref[GnoLandNode], rec CommittedBlockRecord) {
+    if len(nd.committed_blocks) == 0 {
+        nd.committed_blocks_base = rec.height
+    }
+    push(mut nd.committed_blocks, rec)
+    if len(nd.committed_blocks) > MAX_COMMITTED_BLOCKS_RAM {
+        drop := len(nd.committed_blocks) - MAX_COMMITTED_BLOCKS_RAM
+        var kept []CommittedBlockRecord = make([]CommittedBlockRecord, 0)
+        var i i64 = drop
+        for i < len(nd.committed_blocks) {
+            push(mut kept, nd.committed_blocks[i])
+            i++
+        }
+        nd.committed_blocks = kept
+        nd.committed_blocks_base = kept[0].height
+    }
+    gnoland_prune_seen_votes(mut nd, rec.height)
+    if !is_nil(nd.wal) && rec.height > MAX_WAL_HEIGHT_WINDOW {
+        var w Ref[ConsensusWAL] = nd.wal
+        wal.wal_prune_below(mut w, rec.height - MAX_WAL_HEIGHT_WINDOW)
+    }
+}
+
 // Executes a block's ABCI lifecycle (BeginBlock -> DeliverTx* -> EndBlock -> Commit) on GnoLandApp.
 func gnoland_execute_block_app(mut nd Ref[GnoLandNode], blk Block) ([]ResponseDeliverTx, ResponseEndBlock, []u8, str) {
     var d_res []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
@@ -234,9 +304,7 @@ func gnoland_execute_block_app(mut nd Ref[GnoLandNode], blk Block) ([]ResponseDe
             hash_hex: txh, height: blk.header.height, index: i,
             code: dr.base.code, log: dr.base.log, data: bytes_to_str(dr.base.data),
         }
-        idx := len(nd.tx_res_list)
-        push(mut nd.tx_res_list, entry)
-        map_set(mut nd.tx_res_idx, txh, idx)
+        gnoland_push_tx_res(mut nd, entry)
         i++
     }
     e_resp := gnoland_end_block(mut app, RequestEndBlock{height: blk.header.height})
@@ -302,8 +370,8 @@ func gnoland_node_produce_block(mut nd Ref[GnoLandNode], ts_sec i64) (Block, []R
     var env Ref[Environment] = nd.rpc_env
     env.state = cs.state
     rpc.env_index_block_results(mut env, blk.header.height, blk.txs, d_res, e_resp)
-    // Same record as gnoland_bft_handle_commit: the sync/WAL frame for height H is committed_blocks[H-1].
-    push(mut nd.committed_blocks, CommittedBlockRecord{
+    // Same record as gnoland_bft_handle_commit: bounded window indexed via committed_blocks_base.
+    gnoland_push_committed_block(mut nd, CommittedBlockRecord{
         height: blk.header.height,
         round: 0,
         ts_sec: blk.header.time_sec,
