@@ -35,6 +35,57 @@ DEAD_FACADE_DIRS = {
 }
 
 
+def strip_comments_preserve_strings(src):
+    """Single-pass stripper removing // and /* */ while preserving literals."""
+    out = []
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if c == "/" and i + 1 < n and src[i + 1] == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if c == "/" and i + 1 < n and src[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                if src[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+            continue
+        if c == "`":
+            out.append(c)
+            i += 1
+            while i < n and src[i] != "`":
+                out.append(src[i])
+                i += 1
+            if i < n:
+                out.append(src[i])
+                i += 1
+            continue
+        if c == '"' or c == "'":
+            q = c
+            out.append(c)
+            i += 1
+            while i < n and src[i] != q:
+                if src[i] == "\\" and i + 1 < n:
+                    out.append(src[i])
+                    out.append(src[i + 1])
+                    i += 2
+                else:
+                    out.append(src[i])
+                    i += 1
+            if i < n:
+                out.append(src[i])
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def strip_comments_and_literals(src):
     """Strip //, /* */, `...`, "...", and '...' while preserving newlines."""
     out = []
@@ -101,38 +152,58 @@ def _resolve_import(root, pkg_dir, imp_path):
     return None
 
 
+def _dir_pkg_name(root, imp_dir):
+    abs_dir = os.path.join(root, imp_dir)
+    for fn in sorted(os.listdir(abs_dir)):
+        if fn.endswith(".ao") and not fn.endswith("_test.ao"):
+            with open(os.path.join(abs_dir, fn), errors="ignore") as fh:
+                m = re.search(r"(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)", fh.read())
+                if m:
+                    return m.group(1)
+    return os.path.basename(imp_dir)
+
+
 def _parse_imports(root, pkg_dir, raw):
-    """Extract per-file import aliases -> normalized repo-relative pkg dir."""
+    """Extract per-file local imports (alias -> pkg_dir) and external aliases."""
     imports = {}
-    # Strip only comments (keep string literals for import paths).
-    no_comments = re.sub(r"/\*.*?\*/", "", raw, flags=re.S)
-    no_comments = re.sub(r"//[^\n]*", "", no_comments)
+    ext_imports = set()
+    no_comments = strip_comments_preserve_strings(raw)
+
+    def _record(alias, path):
+        imp_dir = _resolve_import(root, pkg_dir, path)
+        if imp_dir:
+            key = alias if alias else _dir_pkg_name(root, imp_dir)
+            imports[key] = imp_dir
+        else:
+            ext_alias = alias if alias else path.rstrip("/").split("/")[-1]
+            if ext_alias:
+                ext_imports.add(ext_alias)
+
     for m in re.finditer(
         r'(?m)^\s*import\s+(?:([A-Za-z_][A-Za-z0-9_]*)\s+)?"([^"]+)"', no_comments
     ):
-        alias, path = m.group(1), m.group(2)
-        imp_dir = _resolve_import(root, pkg_dir, path)
-        if imp_dir:
-            imports[alias if alias else os.path.basename(imp_dir)] = imp_dir
+        _record(m.group(1), m.group(2))
     for m in re.finditer(r"(?ms)^\s*import\s*\((.*?)\)", no_comments):
         for m2 in re.finditer(
             r'(?m)^\s*(?:([A-Za-z_][A-Za-z0-9_]*)\s+)?"([^"]+)"', m.group(1)
         ):
-            alias, path = m2.group(1), m2.group(2)
-            imp_dir = _resolve_import(root, pkg_dir, path)
-            if imp_dir:
-                imports[alias if alias else os.path.basename(imp_dir)] = imp_dir
-    return imports
+            _record(m2.group(1), m2.group(2))
+    return imports, ext_imports
 
 
 def _extract_recv_type(recv_text):
-    """Return receiver base type name from `(r Ref[Foo])` or `(r Foo)`."""
-    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", recv_text)
-    if not tokens:
-        return None
-    if tokens[-1] in ("Ref", "mut") and len(tokens) >= 2:
-        return tokens[-2]
-    return tokens[-1]
+    """Format receiver type matching aionc parser.go (`Ref_<T>` or `<T>`)."""
+    s = recv_text.strip()
+    if s.startswith("mut") and len(s) > 3 and s[3].isspace():
+        s = s[3:].strip()
+    # Drop receiver variable name when followed by a type (e.g. `r Ref[Box]`).
+    m_named = re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s+(.+)$", s, flags=re.S)
+    ty = m_named.group(1).strip() if m_named else s
+    m_ref = re.match(r"^Ref\s*\[\s*([A-Za-z_][A-Za-z0-9_]*)", ty)
+    if m_ref:
+        return "Ref_" + m_ref.group(1)
+    m_base = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)", ty)
+    return m_base.group(1) if m_base else None
 
 
 def _at_line_start(text, idx):
@@ -144,8 +215,38 @@ def _at_line_start(text, idx):
     return True
 
 
+def _is_call_at(body, pos):
+    """Return True if `body[pos:]` starts a call `(...)` or generic `[...](...)`."""
+    n = len(body)
+    j = pos
+    while j < n and body[j].isspace():
+        j += 1
+    if j < n and body[j] == "[":
+        depth = 1
+        j += 1
+        while j < n and depth > 0:
+            if body[j] == "[":
+                depth += 1
+            elif body[j] == "]":
+                depth -= 1
+            j += 1
+        if depth != 0:
+            return False
+        while j < n and body[j].isspace():
+            j += 1
+    return j < n and body[j] == "("
+
+
+def _preceded_by_dot(body, pos):
+    """Return True if the nearest non-whitespace char before `pos` is `.`."""
+    k = pos - 1
+    while k >= 0 and body[k].isspace():
+        k -= 1
+    return k >= 0 and body[k] == "."
+
+
 def parse_file_funcs(raw):
-    """Parse top-level func definitions; return list of (fn_key, bare_name, body)."""
+    """Parse top-level func/fn definitions; return list of (fn_key, bare, body)."""
     clean = strip_comments_and_literals(raw)
     out = []
     i = 0
@@ -159,13 +260,24 @@ def parse_file_funcs(raw):
         elif c == "}":
             depth = max(0, depth - 1)
             i += 1
-        elif (
-            depth == 0
-            and clean[i : i + 4] == "func"
-            and _at_line_start(clean, i)
-            and (i + 4 < n and (clean[i + 4].isspace() or clean[i + 4] == "("))
-        ):
-            j = i + 4
+        elif depth == 0 and _at_line_start(clean, i):
+            kw_len = 0
+            if (
+                clean[i : i + 4] == "func"
+                and i + 4 < n
+                and (clean[i + 4].isspace() or clean[i + 4] == "(")
+            ):
+                kw_len = 4
+            elif (
+                clean[i : i + 2] == "fn"
+                and i + 2 < n
+                and (clean[i + 2].isspace() or clean[i + 2] == "(")
+            ):
+                kw_len = 2
+            if kw_len == 0:
+                i += 1
+                continue
+            j = i + kw_len
             while j < n and clean[j].isspace():
                 j += 1
             recv_type = None
@@ -184,7 +296,7 @@ def parse_file_funcs(raw):
                     j += 1
             m_name = re.match(r"[A-Za-z_][A-Za-z0-9_]*", clean[j:])
             if not m_name:
-                i += 4
+                i += kw_len
                 continue
             fname = m_name.group(0)
             j += len(fname)
@@ -213,7 +325,8 @@ def parse_file_funcs(raw):
 class RepoGraph:
     def __init__(self, root):
         self.root = root
-        # pkg_dir -> {"pkg_name": str, "funcs": {fn_key: [(imports, body), ...]},
+        # pkg_dir -> {"pkg_name": str,
+        #             "funcs": {fn_key: [(imports, ext_imports, body), ...]},
         #             "methods_by_bare": {bare: [fn_key, ...]}}
         self.pkgs = {}
         self.runner_pkgs = {}
@@ -237,9 +350,9 @@ class RepoGraph:
             m_pkg = re.search(r"(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)", raw)
             if m_pkg:
                 pkg_name = m_pkg.group(1)
-            imports = _parse_imports(self.root, norm_dir, raw)
+            imports, ext_imports = _parse_imports(self.root, norm_dir, raw)
             for fn_key, bare, body in parse_file_funcs(raw):
-                funcs.setdefault(fn_key, []).append((imports, body))
+                funcs.setdefault(fn_key, []).append((imports, ext_imports, body))
                 if "." in fn_key:
                     methods_by_bare.setdefault(bare, [])
                     if fn_key not in methods_by_bare[bare]:
@@ -272,20 +385,24 @@ class RepoGraph:
         if not info:
             return []
         out = []
-        for imports, body in info["funcs"].get(fn_key, ()):
-            # Qualified calls: alias.fn( or recv.Method(
+        for imports, ext_imports, body in info["funcs"].get(fn_key, ()):
+            # Qualified calls: alias.fn(...), alias.fn[T](...), or recv.Method(...)
             for m in re.finditer(
-                r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+                r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\b",
                 body,
             ):
+                if not _is_call_at(body, m.end()):
+                    continue
                 lhs, callee = m.group(1), m.group(2)
                 if lhs in imports:
                     td = imports[lhs]
                     tinfo = pkg_map.get(td)
                     if tinfo and callee in tinfo["funcs"]:
                         out.append((td, callee))
+                elif lhs in ext_imports:
+                    # External/stdlib import call: never treat as local method call.
+                    continue
                 else:
-                    # Same-package or imported-package receiver method call.
                     for mk in info["methods_by_bare"].get(callee, ()):
                         out.append((pkg_dir, mk))
                     for td in imports.values():
@@ -293,8 +410,12 @@ class RepoGraph:
                         if tinfo:
                             for mk in tinfo["methods_by_bare"].get(callee, ()):
                                 out.append((td, mk))
-            # Unqualified calls within the same package only.
-            for m in re.finditer(r"(?<!\.)\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body):
+            # Unqualified calls within the same package only (skip anything after `.`).
+            for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", body):
+                if _preceded_by_dot(body, m.start()):
+                    continue
+                if not _is_call_at(body, m.end()):
+                    continue
                 callee = m.group(1)
                 if callee in info["funcs"]:
                     out.append((pkg_dir, callee))
@@ -336,7 +457,6 @@ class RepoGraph:
         proven = set(ts.get("proven_fns", []))
         all_cert_fns = proven | set(ts.get("runtime_checked_fns", []))
 
-        # Check all in-repo package dirs (including dead facades if inspected directly).
         candidates = []
         all_dirs = dict(self.pkgs)
         for fd in DEAD_FACADE_DIRS:
@@ -360,7 +480,6 @@ class RepoGraph:
 
         if not candidates:
             return None
-        # Prefer exact basename/prefix hint when multiple packages share pkg_name.
         bn = os.path.basename(cert_path)
         for _, d in candidates:
             if bn == "gnovm.cert.json" and d == "packages/gnovm":
@@ -434,7 +553,7 @@ def analyze_cert(graph, cert_path, cli_reach, runner_reach):
 
 
 def run_self_test():
-    """Verify parser hazards, dead-cluster, runner-only, and strict failure."""
+    """Verify parser hazards, A71/A72 edge cases, dead clusters, and strict checks."""
     with tempfile.TemporaryDirectory(prefix="proof_use_test_") as td:
         def write(rel, content):
             p = os.path.join(td, rel)
@@ -442,20 +561,34 @@ def run_self_test():
             with open(p, "w") as fh:
                 fh.write(content)
 
+        # Exercises // /* comment before import, stdlib import (A71), generic call (A72).
         write(
             "apps/gnoland/main.ao",
-            'package main\nimport "../../packages/a"\nfunc main() { a.live_entry() }\n',
+            """package main
+// /* line comment containing block opener
+import "std/strings"
+import "../../packages/a"
+/* normal block comment */
+func main() {
+    _ = strings.trim(" hi ")
+    _ = a.live_entry()
+    _ = a.wrap[i64](1)
+}
+""",
         )
         write(
             "apps/gnovm-runner/main.ao",
             'package main\nimport "../../packages/a"\nfunc main() { a.runner_only_fn() }\n',
         )
-        # Exercises char literals '{'/'}', backtick string, comments, multiline sig,
-        # receiver method, contract-header call, dead cluster, runner-only, 0-callers.
+        # Exercises char literals, backtick strings, multiline sigs, value & Ref[T]
+        # receivers, fn keyword, dot+whitespace call (A71), contract-only call,
+        # dead method colliding with stdlib strings.trim (A71), dead cluster, 0-callers.
         write(
             "packages/a/a.ao",
             """package a
+import "../../packages/b"
 type Box struct { v i64 }
+type DeadBox struct { v i64 }
 type Cb func(x i64) i64
 
 func live_entry() i64 {
@@ -466,18 +599,28 @@ func live_entry() i64 {
     /* fake_block_call() */
     _ = c1 + c2
     _ = s1
-    var b Box = Box{v: 1}
-    return b.live_method(1) + live_helper(2)
+    _ = b.
+        other_only(1)
+    var bx Box = Box{v: 1}
+    var rbx Ref[Box] = new(Box{v: 2})
+    return bx.live_method(1) + rbx.live_ref_method(2) + live_helper(2) + fn_kw_live(3)
 }
 
-func (b Box) live_method(
+func wrap[T](x T) i64 { return live_via_generic() }
+fn fn_kw_live(x i64) i64 { return x }
+func live_via_generic() i64 { return 1 }
+
+func (bx Box) live_method(
     x i64,
 ) i64
     requires contract_only_fn(x) == 1
 {
-    return b.v + x
+    return bx.v + x
 }
 
+func (r Ref[Box]) live_ref_method(x i64) i64 { return r.v + x }
+func (d DeadBox) trim(x i64) i64 { return x }
+func other_only(x i64) i64 { return x }
 func live_helper(x i64) i64 { return x }
 func contract_only_fn(x i64) i64 { return 1 }
 func runner_only_fn() i64 { return 1 }
@@ -488,7 +631,7 @@ func zero_caller_fn() i64 { return 0 }
         )
         write(
             "packages/b/b.ao",
-            "package b\nfunc live_helper(x i64) i64 { return x }\n",
+            "package b\nfunc other_only(x i64) i64 { return x }\nfunc live_helper(x i64) i64 { return x }\n",
         )
         write(
             "packages/a/a_test.ao",
@@ -504,7 +647,12 @@ func zero_caller_fn() i64 { return 0 }
                         "proven_fns": [
                             "live_entry",
                             "Box.live_method",
+                            "Ref_Box.live_ref_method",
                             "live_helper",
+                            "fn_kw_live",
+                            "live_via_generic",
+                            "DeadBox.trim",
+                            "other_only",
                             "contract_only_fn",
                             "runner_only_fn",
                             "cluster_a",
@@ -524,7 +672,14 @@ func zero_caller_fn() i64 { return 0 }
                     "package": "a",
                     "status": "proven",
                     "trust_summary": {
-                        "proven_fns": ["live_entry", "Box.live_method", "live_helper"]
+                        "proven_fns": [
+                            "live_entry",
+                            "Box.live_method",
+                            "Ref_Box.live_ref_method",
+                            "live_helper",
+                            "fn_kw_live",
+                            "live_via_generic",
+                        ]
                     },
                     "obligations": [],
                 },
@@ -536,7 +691,7 @@ func zero_caller_fn() i64 { return 0 }
                 {
                     "package": "b",
                     "status": "proven",
-                    "trust_summary": {"proven_fns": ["live_helper"]},
+                    "trust_summary": {"proven_fns": ["other_only", "live_helper"]},
                     "obligations": [],
                 },
                 fh,
@@ -560,6 +715,8 @@ func zero_caller_fn() i64 { return 0 }
         ra = analyze_cert(g, cert_a, cli_r, run_r)
         got_a = dict(ra["unreachable"])
         want_a = {
+            "DeadBox.trim": "0-callers",
+            "other_only": "0-callers",
             "contract_only_fn": "0-callers",
             "runner_only_fn": "runner-only",
             "cluster_a": "dead-cluster",
@@ -567,16 +724,18 @@ func zero_caller_fn() i64 { return 0 }
             "zero_caller_fn": "0-callers",
             "deleted_stale_fn": "missing-from-source",
         }
-        assert ra["reachable_fns"] == 3, f"expected 3 reachable in a, got {ra}"
+        assert ra["reachable_fns"] == 6, f"expected 6 reachable in a, got {ra}"
         assert got_a == want_a, f"expected {want_a}, got {got_a}"
 
         ra_ok = analyze_cert(g, cert_a_ok, cli_r, run_r)
-        assert ra_ok["reachable_fns"] == 3 and not ra_ok["unreachable"], f"clean cert failed: {ra_ok}"
+        assert ra_ok["reachable_fns"] == 6 and not ra_ok["unreachable"], (
+            f"clean cert failed: {ra_ok}"
+        )
 
         rb = analyze_cert(g, cert_b, cli_r, run_r)
-        assert rb["reachable_fns"] == 0 and dict(rb["unreachable"]) == {
+        assert rb["reachable_fns"] == 1 and dict(rb["unreachable"]) == {
             "live_helper": "0-callers"
-        }, f"cross-package collision leaked: {rb}"
+        }, f"cross-package or dot-newline bug: {rb}"
 
         rext = analyze_cert(g, cert_ext, cli_r, run_r)
         assert rext["external"] is True, f"external cert misclassified: {rext}"
@@ -629,7 +788,10 @@ def main(argv):
             f"({res['reachable_obls']} of {res['total_obls']} obligations)"
         )
         if strict and res["status"] != "proven":
-            print(f"  ERROR: certificate status is '{res['status']}', expected 'proven'", file=sys.stderr)
+            print(
+                f"  ERROR: certificate status is '{res['status']}', expected 'proven'",
+                file=sys.stderr,
+            )
             failed = True
         if res["unreachable"]:
             if show_list or strict:
