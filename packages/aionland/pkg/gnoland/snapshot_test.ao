@@ -1117,3 +1117,99 @@ func test_snapshot_a47_min_int64_and_lazy_reindex() {
     qcnt := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadCnt()"), height: 4, prove: false})
     assert(qcnt.base.code == 0 && bytes_to_str(qcnt.value) == "2", "Msg #1 Inc rolled back, got: " + bytes_to_str(qcnt.value))
 }
+
+func test_snapshot_d12_app_and_node_range_checks() {
+    // 1. App snapshot D12 range checks: pkg_idx OOB, nil store, negative VMParams, invalid pending_val_updates
+    var a1 Ref[GnoLandApp] = snap_test_honest()
+    var vk1 Ref[VMKeeper] = a1.vmk
+    map_set(mut vk1.pkg_idx, "gno.land/r/bad", 9999)
+    snap_test_refused(encode_non_vm(a1), "pkg_idx out of range", "pkg_idx OOB")
+
+    var a2 Ref[GnoLandApp] = snap_test_honest()
+    var vm2 Ref[GnoMachine] = a2.vmk.machine
+    vm2.store = nil
+    snap_test_refused(encode_non_vm(a2), "nil store", "nil machine store")
+
+    var a3 Ref[GnoLandApp] = snap_test_honest()
+    var vk3 Ref[VMKeeper] = a3.vmk
+    var p3 VMParams = vk3.params
+    p3.storage_price = -1
+    vk3.params = p3
+    snap_test_refused(encode_non_vm(a3), "vm_params scalar out of range", "negative storage_price")
+
+    var a4 Ref[GnoLandApp] = snap_test_honest()
+    var vus4 []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    push(mut vus4, ValidatorUpdate{address: Address{data: make([]u8, 5)}, pub_key: PubKeyEd25519{data: make([]u8, 32)}, power: 10})
+    a4.pending_val_updates = vus4
+    snap_test_refused(encode_non_vm(a4), "pending_val_update invalid", "short validator address")
+
+    // 2. Node snapshot D12 range checks: bad proposer_idx, bad total_voting_power, nil last_vals
+    nd0, _, nerr := new_testchain_node("d12-node-snap", 0, 1, 26656)
+    assert(nerr == "")
+    var nd Ref[GnoLandNode] = nd0
+    _, _, cerr := gnoland_node_produce_block(mut nd, 1700000001)
+    assert(cerr == "")
+
+    var cs1 Ref[ConsensusState] = nd.cs
+    var vs_ok Ref[ValidatorSet] = cs1.state.validators
+    vs_ok.proposer_idx = 5
+    _, e_pidx, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    assert(e_pidx != "" && str_find(e_pidx, "proposer_idx") >= 0, "bad proposer_idx: " + e_pidx)
+    vs_ok.proposer_idx = 0
+
+    vs_ok.total_voting_power = vs_ok.total_voting_power + 1
+    _, e_tp, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    assert(e_tp != "" && str_find(e_tp, "total_voting_power") >= 0, "bad total_voting_power: " + e_tp)
+    vs_ok.total_voting_power = vs_ok.total_voting_power - 1
+
+    var st_nil State = cs1.state
+    st_nil.last_validators = nil
+    cs1.state = st_nil
+    _, e_lv, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    assert(e_lv != "" && str_find(e_lv, "last_vals") >= 0, "nil last_vals: " + e_lv)
+
+    // 3. A82: duplicate validator address, address != derived pubkey, > MAX_TOTAL_VOTING_POWER, negative parts/vals_changed
+    nd1, _, _ := new_testchain_node("d12-node-snap2", 0, 1, 26656)
+    var nda Ref[GnoLandNode] = nd1
+    _, _, _ = gnoland_node_produce_block(mut nda, 1700000001)
+    var csa Ref[ConsensusState] = nda.cs
+    var vsa Ref[ValidatorSet] = csa.state.validators
+    orig_vals := vsa.validators
+    orig_tp := vsa.total_voting_power
+
+    var dup_vals []Validator = make([]Validator, 0)
+    push(mut dup_vals, orig_vals[0])
+    push(mut dup_vals, orig_vals[0])
+    vsa.validators = dup_vals
+    vsa.total_voting_power = orig_vals[0].voting_power * 2
+    _, e_dup, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    assert(e_dup != "" && str_find(e_dup, "duplicate validator") >= 0, "dup val: " + e_dup)
+
+    var bad_addr_v Validator = orig_vals[0]
+    var ba_d []u8 = make([]u8, 20)
+    ba_d[0] = u8(99)
+    bad_addr_v.address = Address{data: ba_d}
+    var bad_addr_vs []Validator = make([]Validator, 0)
+    push(mut bad_addr_vs, bad_addr_v)
+    vsa.validators = bad_addr_vs
+    vsa.total_voting_power = bad_addr_v.voting_power
+    _, e_addr, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    assert(e_addr != "" && str_find(e_addr, "does not match pubkey") >= 0, "bad addr: " + e_addr)
+
+    var huge_v Validator = orig_vals[0]
+    huge_v.voting_power = types.MAX_TOTAL_VOTING_POWER + 1
+    var huge_vs []Validator = make([]Validator, 0)
+    push(mut huge_vs, huge_v)
+    vsa.validators = huge_vs
+    vsa.total_voting_power = huge_v.voting_power
+    _, e_huge, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    assert(e_huge != "" && str_find(e_huge, "MAX_TOTAL_VOTING_POWER") >= 0, "over max vp: " + e_huge)
+
+    vsa.validators = orig_vals
+    vsa.total_voting_power = orig_tp
+    var stb State = csa.state
+    stb.last_block_id = BlockID{hash: stb.last_block_id.hash, parts_header: PartSetHeader{total: -1, hash: make([]u8, 32)}}
+    csa.state = stb
+    _, e_parts, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    assert(e_parts != "" && str_find(e_parts, "parts total negative") >= 0, "neg parts: " + e_parts)
+}

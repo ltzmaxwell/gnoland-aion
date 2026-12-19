@@ -1992,6 +1992,284 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
     d.machines = xs
 }
 
+func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i64, nfuncs i64) {
+    if is_nil(v) || r.err != "" { return }
+    nheap := len(heap)
+    if v.arr_cell < -2 || v.arr_cell >= nheap {
+        vs_fail(mut r, "val arr_cell out of range in snapshot vm body")
+        return
+    }
+    if v.target_cell < -2 || v.target_cell >= nheap {
+        vs_fail(mut r, "val target_cell out of range in snapshot vm body")
+        return
+    }
+    if v.realm_prev < -2 || v.realm_prev >= nheap {
+        vs_fail(mut r, "val realm_prev out of range in snapshot vm body")
+        return
+    }
+    if v.bound_recv < -1 || v.bound_recv >= nheap {
+        vs_fail(mut r, "val bound_recv out of range in snapshot vm body")
+        return
+    }
+    if v.env_id < -1 || v.env_id >= nenvs {
+        vs_fail(mut r, "val env_id out of range in snapshot vm body")
+        return
+    }
+    if v.offset < 0 || v.length < 0 || v.capacity < 0 {
+        vs_fail(mut r, "val slice bounds negative in snapshot vm body")
+        return
+    }
+    if v.kind == 5 {
+        if v.length > v.capacity {
+            vs_fail(mut r, "slice length exceeds capacity in snapshot vm body")
+            return
+        }
+        if v.arr_cell >= 0 {
+            arr := heap[v.arr_cell]
+            if is_nil(arr) {
+                vs_fail(mut r, "slice backing array cell is nil in snapshot vm body")
+                return
+            }
+            var backed_len i64 = len(arr.elems)
+            if arr.arr_cell == -2 {
+                backed_len = arr.length
+            }
+            if backed_len < 0 || v.offset > backed_len || v.capacity > backed_len - v.offset {
+                vs_fail(mut r, "slice bounds exceed backing array in snapshot vm body")
+                return
+            }
+        }
+    }
+    if v.bc_fn_id < -1 || v.bc_fn_id >= nfuncs {
+        vs_fail(mut r, "val bc_fn_id out of range in snapshot vm body")
+        return
+    }
+    var i i64 = 0
+    for i < len(v.elems) {
+        c := v.elems[i]
+        if c < -1 || c >= nheap {
+            vs_fail(mut r, "val elems cell out of range in snapshot vm body")
+            return
+        }
+        i++
+    }
+    i = 0
+    for i < len(v.bc_upvals) {
+        c := v.bc_upvals[i]
+        if c < -1 || c >= nheap {
+            vs_fail(mut r, "val bc_upvals cell out of range in snapshot vm body")
+            return
+        }
+        i++
+    }
+    fks := map_keys(v.field_cells)
+    i = 0
+    for i < len(fks) {
+        c := map_get(v.field_cells, fks[i])
+        if c < -1 || c >= nheap {
+            vs_fail(mut r, "val field_cells out of range in snapshot vm body")
+            return
+        }
+        i++
+    }
+    mks := map_keys(v.map_entries)
+    i = 0
+    for i < len(mks) {
+        c := map_get(v.map_entries, mks[i])
+        if c < -1 || c >= nheap {
+            vs_fail(mut r, "val map_entries out of range in snapshot vm body")
+            return
+        }
+        i++
+    }
+    mkcs := map_keys(v.map_key_cells)
+    i = 0
+    for i < len(mkcs) {
+        c := map_get(v.map_key_cells, mkcs[i])
+        if c < -1 || c >= nheap {
+            vs_fail(mut r, "val map_key_cells out of range in snapshot vm body")
+            return
+        }
+        i++
+    }
+}
+
+func vs_validate_prog(mut r Ref[VsRd], p Ref[BcProgram]) {
+    if is_nil(p) || r.err != "" { return }
+    ncode := len(p.code)
+    nfuncs := len(p.funcs)
+    var i i64 = 0
+    for i < nfuncs {
+        bf := p.funcs[i]
+        if is_nil(bf) {
+            vs_fail(mut r, "nil bcfn entry in snapshot vm body")
+            return
+        }
+        if bf.entry_ip < 0 || bf.end_ip < bf.entry_ip || bf.end_ip > ncode {
+            vs_fail(mut r, "bcfn ip bounds out of range in snapshot vm body")
+            return
+        }
+        if bf.num_params < 0 || bf.num_locals < 0 || bf.num_rets < 0 || bf.compile_rules < 1 {
+            vs_fail(mut r, "bcfn scalar bounds invalid in snapshot vm body")
+            return
+        }
+        if bf.has_recv == 1 && (bf.recv_slot < 0 || bf.recv_slot >= bf.num_locals) {
+            vs_fail(mut r, "bcfn recv_slot out of range in snapshot vm body")
+            return
+        }
+        if len(bf.param_slots) < bf.num_params || len(bf.param_types) < bf.num_params {
+            vs_fail(mut r, "bcfn param_slots/types shorter than num_params in snapshot vm body")
+            return
+        }
+        var pi i64 = 0
+        for pi < len(bf.param_slots) {
+            if bf.param_slots[pi] < 0 || bf.param_slots[pi] >= bf.num_locals {
+                vs_fail(mut r, "bcfn param_slot out of range in snapshot vm body")
+                return
+            }
+            pi++
+        }
+        if len(bf.ret_types) < len(bf.ret_slots) {
+            vs_fail(mut r, "bcfn ret_types shorter than ret_slots in snapshot vm body")
+            return
+        }
+        var ri i64 = 0
+        for ri < len(bf.ret_slots) {
+            if bf.ret_slots[ri] < 0 || bf.ret_slots[ri] >= bf.num_locals {
+                vs_fail(mut r, "bcfn ret_slot out of range in snapshot vm body")
+                return
+            }
+            ri++
+        }
+        i++
+    }
+    // Verify all bytecode instructions (jump targets, local/upval slots) and BC_MAKE_CLOSURE fn ids.
+    verr := bc_verify_from(p, 0, 0)
+    if verr != "" {
+        vs_fail(mut r, verr)
+        return
+    }
+    i = 0
+    for i < ncode {
+        if p.code[i].op == BC_MAKE_CLOSURE {
+            if p.code[i].a < 0 || p.code[i].a >= nfuncs {
+                vs_fail(mut r, "bc_make_closure fn_id out of range in snapshot vm body")
+                return
+            }
+        }
+        i++
+    }
+    fbks := map_keys(p.func_by_key)
+    i = 0
+    for i < len(fbks) {
+        fid := map_get(p.func_by_key, fbks[i])
+        if fid < 0 || fid >= nfuncs {
+            vs_fail(mut r, "bc_prog func_by_key id out of range in snapshot vm body")
+            return
+        }
+        i++
+    }
+}
+
+// D12 value-range validation for a decoded GnoMachine (rejects OOB cell/env/fn/slot indices).
+func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
+    if is_nil(x) || r.err != "" { return }
+    nheap := len(x.heap)
+    nenvs := len(x.envs)
+    var nfuncs i64 = 0
+    if !is_nil(x.bc_prog) {
+        vs_validate_prog(mut r, x.bc_prog)
+        if r.err != "" { return }
+        nfuncs = len(x.bc_prog.funcs)
+    }
+    if x.cells_used < 0 || x.gc_live < 0 || x.gc_live > nheap ||
+        x.alloc_bytes < 0 || x.max_alloc < 0 || x.cell_limit < 0 ||
+        x.max_depth < 0 || x.call_depth < 0 || x.gas_used < 0 || x.gas_limit < 0 ||
+        x.block_height < 0 || x.block_time_sec < 0 || x.next_fn_id < 0 ||
+        x.next_alloc_gen < 0 || x.next_cross_id < 0 || x.next_frame_tok < 0 ||
+        x.rules_version < 1 {
+        vs_fail(mut r, "machine scalar out of range in snapshot vm body")
+        return
+    }
+    var seen_fc Map[i64, bool] = make(Map[i64, bool])
+    var i i64 = 0
+    for i < len(x.free_cells) {
+        fc := x.free_cells[i]
+        if fc < 0 || fc >= nheap {
+            vs_fail(mut r, "free_cells index out of range in snapshot vm body")
+            return
+        }
+        if map_has(seen_fc, fc) {
+            vs_fail(mut r, "duplicate free_cells index in snapshot vm body")
+            return
+        }
+        map_set(mut seen_fc, fc, true)
+        i++
+    }
+    i = 0
+    for i < nheap && r.err == "" {
+        if is_nil(x.heap[i]) {
+            vs_fail(mut r, "nil heap cell in snapshot vm body")
+            return
+        }
+        vs_validate_val(mut r, x.heap[i], x.heap, nenvs, nfuncs)
+        i++
+    }
+    vs_validate_val(mut r, x.panic_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.defer_panic_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.ret_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.cur_realm_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.tmp_store_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.tmp_attach_val, x.heap, nenvs, nfuncs)
+    if r.err != "" { return }
+    i = 0
+    for i < nenvs {
+        env := x.envs[i]
+        if is_nil(env) {
+            vs_fail(mut r, "nil env entry in snapshot vm body")
+            return
+        }
+        if env.parent_id < -1 || env.parent_id >= nenvs {
+            vs_fail(mut r, "env parent_id out of range in snapshot vm body")
+            return
+        }
+        vks := map_keys(env.vars)
+        var j i64 = 0
+        for j < len(vks) {
+            c := map_get(env.vars, vks[j])
+            if c < -1 || c >= nheap {
+                vs_fail(mut r, "env var cell out of range in snapshot vm body")
+                return
+            }
+            j++
+        }
+        i++
+    }
+    pks := map_keys(x.pkgs)
+    i = 0
+    for i < len(pks) {
+        pkg := map_get(x.pkgs, pks[i])
+        if is_nil(pkg) {
+            vs_fail(mut r, "nil pkg entry in snapshot vm body")
+            return
+        }
+        if pkg.env_id < -1 || pkg.env_id >= nenvs {
+            vs_fail(mut r, "pkg env_id out of range in snapshot vm body")
+            return
+        }
+        i++
+    }
+    bks := map_keys(x.bank_coins)
+    i = 0
+    for i < len(bks) {
+        if map_get(x.bank_coins, bks[i]) < 0 {
+            vs_fail(mut r, "negative bank_coins balance in snapshot vm body")
+            return
+        }
+        i++
+    }
+}
+
 // Reads the VM section at r.pos for snapshot app format `fmt`; returns the machines (all or nothing).
 func vm_snapshot_decode_ver(mut r Ref[VsRd], fmt i64) []Ref[GnoMachine] {
     var none []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
@@ -2014,7 +2292,10 @@ func vm_snapshot_decode_ver(mut r Ref[VsRd], fmt i64) []Ref[GnoMachine] {
             vs_fail(mut r, "nil machine in snapshot vm body")
             return none
         }
-        push(mut out, d.machines[ms[i]])
+        m := d.machines[ms[i]]
+        vs_validate_machine(mut r, m)
+        if r.err != "" { return none }
+        push(mut out, m)
         i++
     }
     return out
