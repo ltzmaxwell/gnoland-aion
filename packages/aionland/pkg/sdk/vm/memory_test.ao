@@ -256,7 +256,7 @@ func test_touched_realm_qeval_lazy_zero_array_rollback() {
 func test_touched_realm_nested_multi_msg_rollback() {
     var tc Ref[TestChain] = tc_new("t19-nested")
     var m Ref[GnoMachine] = tc.vmk.machine
-    src := "package base\n\nvar N int = 5\nvar M = map[string]int{\"k\": 1}\n\nfunc ReplaceMap(cur realm) int { N++; M = map[string]int{\"new\": 9}; return N }\nfunc MutOldMap(cur realm) int { M[\"after\"] = 7; return M[\"after\"] }\nfunc Boom(cur realm) { panic(\"msg2-fail\") }\nfunc Read() int { return N*100 + M[\"k\"] + M[\"new\"]*10 }\n"
+    src := "package base\n\nvar N int = 5\nvar M = map[string]int{\"k\": 1}\n\nfunc ReplaceMap(cur realm) int { N++; M = map[string]int{\"new\": 9}; return N }\nfunc DelOldMap(cur realm) int { delete(M, \"k\"); return len(M) }\nfunc Boom(cur realm) { panic(\"msg2-fail\") }\nfunc Read() int { return N*100 + M[\"k\"] + M[\"new\"]*10 }\n"
     assert(tc_deploy(mut tc, "base", "gno.land/r/t19/base", src) == "", "deploy base")
     root0 := gnovm.store_root_hash(m.store)
 
@@ -284,9 +284,9 @@ func test_touched_realm_nested_multi_msg_rollback() {
     assert(map_has(m.pkgs, "gno.land/r/t19/ephem") == 0, "ephem rolled back")
     assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/base", "Read()"), "501") >= 0, "Msg #1 N and M rolled back")
 
-    // Mutate ONLY the restored old map in place: proves rollback re-indexed the restored M!
-    o3, e3 := tc_call(mut tc, "gno.land/r/t19/base", "MutOldMap")
-    assert(e3 == "" && str_find(o3, "7") >= 0, "post-rollback MutOldMap: " + o3 + e3)
+    // Delete from restored old map with zero allocations: relies purely on rollback re-indexing M's tx_ref_ids!
+    o3, e3 := tc_call(mut tc, "gno.land/r/t19/base", "DelOldMap")
+    assert(e3 == "" && str_find(o3, "0") >= 0, "post-rollback DelOldMap: " + o3 + e3)
     assert(m.last_reencoded == 2, "restored old map still tracked in reverse index, got " + i64_to_str(m.last_reencoded))
     t19_assert_store_matches_full_scan(m, "post-nested-rollback")
 }
@@ -317,11 +317,11 @@ func test_touched_realm_sort_commit_rollback_qeval() {
     t19_assert_store_matches_full_scan(m, "sort commit")
 }
 
-// A64: Failing deploy cannot steal foreign owner_pkg, and typed map local binding commits & rolls back cleanly.
+// A64+A67: Failing deploy cannot steal foreign owner_pkg; typed map/func retype commits & rolls back cleanly.
 func test_touched_realm_owner_steal_and_map_retype_rollback() {
     var tc Ref[TestChain] = tc_new("t19-a64")
     var m Ref[GnoMachine] = tc.vmk.machine
-    vic_src := "package vic\n\ntype Box struct { V int }\ntype MyMap map[string]int\n\nvar B = &Box{V: 1}\nvar S = []int{1, 2}\nvar M = map[string]int{\"a\": 1}\n\nfunc GetB() *Box { return B }\nfunc GetS() []int { return S }\nfunc GetM() map[string]int { return M }\nfunc MutAll(cur realm) int { B.V++; S[0]++; M[\"a\"]++; return B.V + S[0] + M[\"a\"] }\nfunc RetypePanic(cur realm) { var x MyMap = M; _ = x; panic(\"mtyp-boom\") }\nfunc RetypeCommit(cur realm) int { var x MyMap = M; return x[\"a\"] }\n"
+    vic_src := "package vic\n\ntype Box struct { V int }\ntype MyMap map[string]int\ntype MyFn func() int\n\nvar B = &Box{V: 1}\nvar S = []int{1, 2}\nvar M = map[string]int{\"a\": 1}\nvar F func() int\n\nfunc init() {\n\tz := 1\n\tF = func() int { return z }\n}\n\nfunc GetB() *Box { return B }\nfunc GetS() []int { return S }\nfunc GetM() map[string]int { return M }\nfunc MutAll(cur realm) int { B.V++; S[0]++; M[\"a\"]++; return B.V + S[0] + M[\"a\"] }\nfunc RetypePanic(cur realm) { var x MyMap = M; _ = x; panic(\"mtyp-boom\") }\nfunc RetypeCommit(cur realm) int { var x MyMap = M; return x[\"a\"] }\nfunc WrapFnPanic(cur realm) { _ = map[string]MyFn{\"k\": F}; panic(\"wfn-boom\") }\nfunc WrapFnCommit(cur realm) int { wm := map[string]MyFn{\"k\": F}; return wm[\"k\"]() }\n"
     assert(tc_deploy(mut tc, "vic", "gno.land/r/t19/vic", vic_src) == "", "deploy vic")
 
     // 1. Failing deploy referencing vic's B/S/M must not steal owner_pkg or brick vic.
@@ -344,8 +344,22 @@ func test_touched_realm_owner_steal_and_map_retype_rollback() {
 
     oc, ec := tc_call(mut tc, "gno.land/r/t19/vic", "RetypeCommit")
     assert(ec == "" && str_find(oc, "2") >= 0, "RetypeCommit: " + oc + ec)
-    assert(m.last_reencoded == 3, "retyped map marked vic touched, got " + i64_to_str(m.last_reencoded))
+    assert(m.last_reencoded == 4, "retyped map marked vic touched, got " + i64_to_str(m.last_reencoded))
     t19_assert_store_matches_full_scan(m, "vic after RetypeCommit")
+
+    // 3. A67: Closure retyped inside map literal (`map[string]MyFn{"k": F}`) commits & rolls back matching full scan.
+    fenc0, fok0 := gnovm.store_get(m.store, "r/gno.land/r/t19/vic/F")
+    assert(fok0 == 1, "vic F in store")
+    _, wperr := tc_call(mut tc, "gno.land/r/t19/vic", "WrapFnPanic")
+    assert(str_find(wperr, "wfn-boom") >= 0, "WrapFnPanic: " + wperr)
+    fenc1, _ := gnovm.store_get(m.store, "r/gno.land/r/t19/vic/F")
+    assert(fenc1 == fenc0, "F encoding unchanged after WrapFnPanic")
+    t19_assert_store_matches_full_scan(m, "vic F unchanged after WrapFnPanic")
+
+    ow, ew := tc_call(mut tc, "gno.land/r/t19/vic", "WrapFnCommit")
+    assert(ew == "" && str_find(ow, "1") >= 0, "WrapFnCommit: " + ow + ew)
+    assert(m.last_reencoded == 4, "retyped closure marked vic touched, got " + i64_to_str(m.last_reencoded))
+    t19_assert_store_matches_full_scan(m, "vic after WrapFnCommit")
 }
 
 // A65: Storage-gas OOG in bc_tx_commit clears m.oog/m.panicking so an immediate deploy succeeds.
