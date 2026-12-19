@@ -1,5 +1,6 @@
 package vm
 
+import "../../../../gnovm"
 import "../../../../tm2/pkg/bft/abci"
 import "../../../../tm2/pkg/crypto"
 import "../../../../tm2/pkg/sdk"
@@ -401,4 +402,108 @@ func test_readonly_banker_refuses_all_mutations_even_under_recover() {
     qe := vm_query_with_cms(mut tc.vmk, qcms, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".CheckQeval(\"" + bob_b32 + "\")"), height: 2, prove: false})
     assert(qe.base.code == 0 && bytes_to_str(qe.value) == "qeval-ro-ok", "Readonly qeval: " + bytes_to_str(qe.value) + " " + qe.base.log)
     assert(bt_balance(mut tc, bob) == 0, "bob still 0")
+}
+
+func test_coin_methods_fmt_and_map_key_distinctness() {
+    var tc Ref[TestChain] = tc_new("coin-methods")
+    pp := "gno.land/r/demo/cointest"
+    src := "package cointest\n\nimport (\n\tc \"chain\"\n\t\"fmt\"\n\t\"math\"\n\t\"strconv\"\n\t\"ufmt\"\n)\n\n" +
+        "type MyCoin = c.Coin\n" +
+        "type CoinFull interface {\n\tString() string\n\tIsZero() bool\n\tIsPositive() bool\n\tIsNegative() bool\n\tIsEqual(c.Coin) bool\n\tIsGTE(c.Coin) bool\n\tIsLT(c.Coin) bool\n\tAdd(c.Coin) c.Coin\n\tSub(c.Coin) c.Coin\n}\n" +
+        "var globalCoin c.Coin = c.NewCoin(\"ugnot\", 100)\n\n" +
+        "func takeCoin(x c.Coin) string { return x.String() + \"|\" + fmt.Sprint(x) }\n" +
+        "func retCoin() c.Coin { return c.NewCoin(\"ugnot\", 77) }\n" +
+        "func tryPanic(fn func()) (p bool) {\n\tdefer func() { if recover() != nil { p = true } }()\n\tfn()\n\treturn false\n}\n\n" +
+        "func Check(cur realm) string {\n" +
+        "\ta := c.NewCoin(\"ugnot\", 42)\n" +
+        "\tvar v1 c.Coin = a\n" +
+        "\tvar mc MyCoin = a\n" +
+        "\tz := c.Coin{Denom: \"ugnot\", Amount: 0}\n" +
+        "\tn := c.Coin{Denom: \"ugnot\", Amount: -5}\n" +
+        "\tb := c.NewCoin(\"ugnot\", 10)\n" +
+        "\tother := c.NewCoin(\"atom\", 10)\n" +
+        "\tpa := &a\n" +
+        "\tvar s fmt.Stringer = a\n" +
+        "\tif a.String() != \"42ugnot\" || pa.String() != \"42ugnot\" || v1.String() != \"42ugnot\" || mc.String() != \"42ugnot\" || z.String() != \"0ugnot\" || n.String() != \"-5ugnot\" || s.String() != \"42ugnot\" { return \"bad-str\" }\n" +
+        "\tif globalCoin.String() != \"100ugnot\" || fmt.Sprint(globalCoin) != \"100ugnot\" { return \"bad-global\" }\n" +
+        "\tif takeCoin(a) != \"42ugnot|42ugnot\" || retCoin().String() != \"77ugnot\" || fmt.Sprint(retCoin()) != \"77ugnot\" { return \"bad-param-ret\" }\n" +
+        "\tif fmt.Sprintf(\"%s|%v\", a, pa) != \"42ugnot|42ugnot\" { return \"bad-fmt\" }\n" +
+        "\tif ufmt.Sprintf(\"%s|%s\", a, ufmt.Sprint(n)) != \"42ugnot|-5ugnot\" { return \"bad-ufmt\" }\n" +
+        "\tif !z.IsZero() || a.IsZero() || !a.IsPositive() || z.IsPositive() || !n.IsNegative() || z.IsNegative() { return \"bad-sign\" }\n" +
+        "\tif !a.IsEqual(c.NewCoin(\"ugnot\", 42)) || a.IsEqual(b) || !a.IsGTE(b) || b.IsGTE(a) || !b.IsLT(a) || a.IsLT(b) { return \"bad-cmp\" }\n" +
+        "\tif a.Add(b).String() != \"52ugnot\" || a.Sub(b).String() != \"32ugnot\" { return \"bad-arith\" }\n" +
+        "\tvar anyA any = a\n" +
+        "\tif _, ok := anyA.(CoinFull); !ok { return \"bad-iface-full\" }\n" +
+        "\tp := 0\n" +
+        "\tif tryPanic(func() { _ = a.IsEqual(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.IsGTE(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.IsLT(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.Add(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.Sub(other) }) { p++ }\n" +
+        "\tmaxC := c.NewCoin(\"ugnot\", math.MaxInt64)\n" +
+        "\tminC := c.NewCoin(\"ugnot\", math.MinInt64)\n" +
+        "\tif tryPanic(func() { _ = maxC.Add(c.NewCoin(\"ugnot\", 1)) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = minC.Add(c.NewCoin(\"ugnot\", -1)) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = minC.Sub(c.NewCoin(\"ugnot\", 1)) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = z.Sub(minC) }) { p++ }\n" +
+        "\tif p != 9 { return \"bad-panics:\" + strconv.Itoa(p) }\n" +
+        "\t// Distinct map keys: Coin{\"1ugnot\", 4} vs Coin{\"ugnot\", 41} both format as \"41ugnot\" in String()!\n" +
+        "\tm := map[c.Coin]int{}\n" +
+        "\tk1 := c.Coin{Denom: \"1ugnot\", Amount: 4}\n" +
+        "\tk2 := c.Coin{Denom: \"ugnot\", Amount: 41}\n" +
+        "\tm[k1] = 100\n" +
+        "\tm[k2] = 200\n" +
+        "\tif len(m) != 2 || m[k1] != 100 || m[k2] != 200 { return \"map-collision\" }\n" +
+        "\treturn \"coin-ok\"\n" +
+        "}\n"
+    derr := tc_deploy(mut tc, "cointest", pp, src)
+    assert(derr == "", derr)
+    out, err := tc_call(mut tc, pp, "Check")
+    assert(err == "" && out == "coin-ok", "Coin methods: " + out + " " + err)
+
+    // Verify ufmt.Println / ufmt.Print use Coin.String()
+    ro, re := tc_run(mut tc, "package main\nimport (\n\t\"chain\"\n\t\"ufmt\"\n)\nfunc main() {\n\tufmt.Println(chain.NewCoin(\"ugnot\", 42))\n\tufmt.Print(chain.Coin{Denom: \"ugnot\", Amount: -5})\n}\n")
+    assert(re == "" && ro == "42ugnot\n-5ugnot", "ufmt Println/Print: " + ro + " " + re)
+
+    // Verify valid control package deploys cleanly, then typechecker rejects each bad Coin case with a specific diagnostic
+    good_ctrl := tc_deploy(mut tc, "goodcoin", "gno.land/r/demo/goodcoin", "package goodcoin\nimport \"chain\"\nfunc F() string { a := chain.NewCoin(\"ugnot\", 1); return a.Add(a).String() }\n")
+    assert(good_ctrl == "", "valid coin control must deploy: " + good_ctrl)
+    var bad_srcs []str = make([]str, 0)
+    var bad_wants []str = make([]str, 0)
+    push(mut bad_srcs, "package badcoin0\nimport \"chain\"\nfunc F() bool { a := chain.NewCoin(\"ugnot\", 1); return a.IsValid() }\n")
+    push(mut bad_wants, "no field or method IsValid")
+    push(mut bad_srcs, "package badcoin1\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Foo() }\n")
+    push(mut bad_wants, "no field or method Foo")
+    push(mut bad_srcs, "package badcoin2\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(123) }\n")
+    push(mut bad_wants, "as chain.Coin in argument to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin3\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(a, a) }\n")
+    push(mut bad_wants, "wrong argument count in call to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin4\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.String(1) }\n")
+    push(mut bad_wants, "wrong argument count in call to chain.Coin.String")
+    push(mut bad_srcs, "package badcoin5\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); var x int = a.String(); _ = x }\n")
+    push(mut bad_wants, "as int value")
+    push(mut bad_srcs, "package badcoin6\nimport \"chain\"\nfunc F() { _ = chain.Coin.IsValid }\n")
+    push(mut bad_wants, "has no method IsValid")
+    push(mut bad_srcs, "package badcoin7\nimport \"chain\"\ntype Fake struct { Denom string; Amount int64 }\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(Fake{\"ugnot\", 2}) }\n")
+    push(mut bad_wants, "as chain.Coin in argument to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin8\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(a).Add(123) }\n")
+    push(mut bad_wants, "as chain.Coin in argument to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin9\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(a).IsValid() }\n")
+    push(mut bad_wants, "no field or method IsValid")
+    push(mut bad_srcs, "package badcoin10\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(nil) }\n")
+    push(mut bad_wants, "cannot use nil as chain.Coin in argument to chain.Coin.Add")
+    var bi i64 = 0
+    for bi < len(bad_srcs) {
+        bname := "badcoin" + i64_to_str(bi)
+        be := tc_deploy(mut tc, bname, "gno.land/r/demo/" + bname, bad_srcs[bi])
+        assert(str_find(be, bad_wants[bi]) >= 0, "bad coin src " + i64_to_str(bi) + " want '" + bad_wants[bi] + "', got: " + be)
+        bi++
+    }
+
+    // Verify AST engine parity on aliased c.Coin literals, globals, params, returns, and map distinctness!
+    var ast_m Ref[GnoMachine] = gnovm.new_machine(5000000)
+    gnovm.m_set_ast_engine(mut ast_m)
+    ast_src := "package main\nimport (\n\tc \"chain\"\n\t\"fmt\"\n)\ntype Fake struct { Denom string; Amount int64 }\nvar g c.Coin = c.NewCoin(\"ugnot\", 100)\nfunc take(x c.Coin) string { return x.String() }\nfunc ret() c.Coin { return c.Coin{Denom: \"ugnot\", Amount: 9} }\nfunc main() {\n\tm := map[c.Coin]int{}\n\tm[c.Coin{Denom: \"1ugnot\", Amount: 4}] = 1\n\tm[c.Coin{Denom: \"ugnot\", Amount: 41}] = 2\n\tf := Fake{Denom: \"ugnot\", Amount: 5}\n\tprintln(g.String(), take(ret()), fmt.Sprint(ret()), fmt.Sprint(f), len(m))\n}\n"
+    ast_err := gnovm.run_file(mut ast_m, ast_src)
+    assert(ast_err == "" && str_find(ast_m.stdout, "100ugnot 9ugnot 9ugnot {ugnot 5} 2") >= 0, "AST coin parity: " + ast_m.stdout + " " + ast_err)
 }
