@@ -1025,3 +1025,95 @@ func test_snapshot_heap_sharing() {
     out := snap_vm_continue(mut a, mut b, steps, 4, 7)
     snap_vm_ok(out, "heap sharing")
 }
+
+// A47 + T19: MinInt64 & uint64(1<<63) round-trip through snapshots; out-of-range / non-canonical integers refused;
+// snapshot load lazily rebuilds the reverse index and multi-msg tx rollback restores Msg #1 with empty tx_stack.
+func test_snapshot_a47_min_int64_and_lazy_reindex() {
+    // 1. Direct codec boundary checks on both snap_r_i64 and gnovm.vs_r_i64.
+    var r_min Ref[SnapRd] = new(SnapRd{bz: str_to_bytes("-9223372036854775808;"), pos: 0, err: ""})
+    assert(snap_r_i64(mut r_min) == -9223372036854775807 - 1 && r_min.err == "", "snap_r_i64 MinInt64: " + r_min.err)
+    var r_max Ref[SnapRd] = new(SnapRd{bz: str_to_bytes("9223372036854775807;"), pos: 0, err: ""})
+    assert(snap_r_i64(mut r_max) == 9223372036854775807 && r_max.err == "", "snap_r_i64 MaxInt64: " + r_max.err)
+
+    var vr_min Ref[VsRd] = new(VsRd{bz: str_to_bytes("-9223372036854775808;"), pos: 0, err: ""})
+    assert(gnovm.vs_r_i64(mut vr_min) == -9223372036854775807 - 1 && vr_min.err == "", "vs_r_i64 MinInt64: " + vr_min.err)
+    var vr_max Ref[VsRd] = new(VsRd{bz: str_to_bytes("9223372036854775807;"), pos: 0, err: ""})
+    assert(gnovm.vs_r_i64(mut vr_max) == 9223372036854775807 && vr_max.err == "", "vs_r_i64 MaxInt64: " + vr_max.err)
+
+    var bad_nums []str = make([]str, 0)
+    push(mut bad_nums, "-9223372036854775809;")
+    push(mut bad_nums, "9223372036854775808;")
+    push(mut bad_nums, "-0;")
+    push(mut bad_nums, "00;")
+    push(mut bad_nums, "01;")
+    push(mut bad_nums, "-01;")
+    push(mut bad_nums, "-;")
+    push(mut bad_nums, ";")
+    var bi i64 = 0
+    for bi < len(bad_nums) {
+        var sr Ref[SnapRd] = new(SnapRd{bz: str_to_bytes(bad_nums[bi]), pos: 0, err: ""})
+        _ = snap_r_i64(mut sr)
+        assert(sr.err != "", "snap_r_i64 must refuse " + bad_nums[bi])
+        var vr Ref[VsRd] = new(VsRd{bz: str_to_bytes(bad_nums[bi]), pos: 0, err: ""})
+        _ = gnovm.vs_r_i64(mut vr)
+        assert(vr.err != "", "vs_r_i64 must refuse " + bad_nums[bi])
+        bi++
+    }
+
+    // 2. Realm holding MinInt64 + uint64(1<<63) + 10 untouched realms round-trips cleanly.
+    var steps []SnapStep = make([]SnapStep, 0)
+    var ui i64 = 0
+    for ui < 10 {
+        nm := "idle" + i64_to_str(ui)
+        usrc := "package " + nm + "\n\nvar K = map[string]int{\"x\":" + i64_to_str(ui) + "}\n"
+        push(mut steps, snap_vm_deploy(1, "alice", "gno.land/r/a47/" + nm, usrc))
+        ui++
+    }
+    a47_src := "package ext\n\nvar MinI int64 = -9223372036854775808\nvar HighU uint64 = 1 << 63\nvar Cnt int = 1\n\nfunc Inc(cur realm) int { Cnt++; return Cnt }\nfunc Boom(cur realm) { panic(\"boom-multi\") }\nfunc ReadMin() int64 { return MinI }\nfunc ReadHigh() uint64 { return HighU }\nfunc ReadCnt() int { return Cnt }\n"
+    push(mut steps, snap_vm_deploy(2, "alice", "gno.land/r/a47/ext", a47_src))
+    push(mut steps, snap_vm_call(3, "alice", "gno.land/r/a47/ext", "Inc", ""))
+
+    a0, b0, _ := snap_vm_setup(steps, 2)
+    var a Ref[GnoLandApp] = a0
+    var b Ref[GnoLandApp] = b0
+    assert(len(b.vmk.machine.tx_stack) == 0, "decoded app tx_stack empty")
+
+    // Verify MinInt64 and uint64(1<<63) survived decode.
+    qmin := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadMin()"), height: 2, prove: false})
+    assert(qmin.base.code == 0 && str_find(bytes_to_str(qmin.value), "-9223372036854775808") >= 0, "MinI: " + bytes_to_str(qmin.value))
+    qhi := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadHigh()"), height: 2, prove: false})
+    assert(qhi.base.code == 0 && str_find(bytes_to_str(qhi.value), "9223372036854775808") >= 0, "HighU: " + bytes_to_str(qhi.value))
+
+    // Continue block 3 on both A and B: B lazily rebuilds index and re-encodes ONLY ext's 3 vars (not the 10 idle realms!).
+    out := snap_vm_continue(mut a, mut b, steps, 2, 3)
+    snap_vm_ok(out, "a47 continue")
+    assert(b.vmk.machine.last_reencoded == 3, "expected 3 re-encoded vars on decoded B, got " + i64_to_str(b.vmk.machine.last_reencoded))
+    assert(len(b.vmk.machine.tx_stack) == 0, "tx_stack empty after block 3")
+
+    // 3. Real multi-msg tx [MsgCall(Inc), MsgCall(Boom)] on B rolls back Msg #1 completely and leaves tx_stack empty!
+    var mmsgs []MsgData = make([]MsgData, 0)
+    push(mut mmsgs, vm.make_msg_call_data(VMMsgCall{
+        caller: snap_test_addr("alice"), send: make([]Coin, 0), max_deposit: make([]Coin, 0),
+        pkg_path: "gno.land/r/a47/ext", func_name: "Inc", args: make([]str, 0),
+    }))
+    push(mut mmsgs, vm.make_msg_call_data(VMMsgCall{
+        caller: snap_test_addr("alice"), send: make([]Coin, 0), max_deposit: make([]Coin, 0),
+        pkg_path: "gno.land/r/a47/ext", func_name: "Boom", args: make([]str, 0),
+    }))
+    fee := Fee{gas_wanted: 50000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+    sdoc := sdk.tx_sign_doc_bytes("snap-1", 0, 12, fee, mmsgs, "")
+    sig, _ := crypto.ed25519_privkey_sign(snap_test_key("alice"), sdoc)
+    var sigs []Signature = make([]Signature, 0)
+    push(mut sigs, Signature{pub_key: crypto.ed25519_privkey_pubkey(snap_test_key("alice")), signature: sig})
+    multi_tx := sdk.encode_tx(Tx{msgs: mmsgs, fee: fee, signatures: sigs, memo: ""})
+
+    hdr4 := ABCIHeader{chain_id: "snap-1", height: 4, time_sec: 1700000020, num_txs: 1, total_txs: 13, app_hash: b.app_hash, proposer_address: crypto.zero_address()}
+    _ = gnoland_begin_block(mut b, RequestBeginBlock{hash: make([]u8, 0), header: hdr4})
+    dr := gnoland_deliver_tx(mut b, RequestDeliverTx{tx: multi_tx})
+    assert(dr.base.code != 0 && str_find(dr.base.log, "boom-multi") >= 0, "multi-msg must fail: " + dr.base.log)
+    _ = gnoland_end_block(mut b, RequestEndBlock{height: 4})
+    _ = gnoland_commit(mut b)
+    assert(len(b.vmk.machine.tx_stack) == 0, "tx_stack empty after failed multi-msg tx")
+    qcnt := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadCnt()"), height: 4, prove: false})
+    assert(qcnt.base.code == 0 && bytes_to_str(qcnt.value) == "2", "Msg #1 Inc rolled back, got: " + bytes_to_str(qcnt.value))
+}

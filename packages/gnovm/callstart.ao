@@ -581,6 +581,7 @@ func check_val_write_guard(mut m Ref[GnoMachine], mut v Ref[GnoVal], target_name
     agen := v.alloc_gen
     if is_glob == 0 && len(owner) == 0 {
         if m.frame_ro_mode != 0 {
+            bc_tx_touch_ref(mut m, v)
             v.ro_tainted = 1
         }
         return 0
@@ -615,6 +616,7 @@ func check_val_write_guard(mut m Ref[GnoMachine], mut v Ref[GnoVal], target_name
         fag := m.frame_alloc_gen
         if agen >= 0 && fag >= 0 {
             if ro_write_permitted(is_glob != 0, agen, fag) {
+                bc_tx_touch_ref(mut m, v)
                 v.ro_tainted = 1
                 return 0
             }
@@ -670,9 +672,11 @@ func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i6
     if is_glob == 0 && len(owner) == 0 {
         if m.frame_ro_mode != 0 {
             var tv_mut Ref[GnoVal] = heap_get(m, target_cell)
+            bc_tx_touch_ref(mut m, tv_mut)
             tv_mut.ro_tainted = 1
             if container_cell >= 0 {
                 var cv_mut Ref[GnoVal] = heap_get(m, container_cell)
+                bc_tx_touch_ref(mut m, cv_mut)
                 cv_mut.ro_tainted = 1
             }
         }
@@ -718,9 +722,11 @@ func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i6
         if agen >= 0 && m.frame_alloc_gen >= 0 {
             if ro_write_permitted(is_glob != 0, agen, m.frame_alloc_gen) {
                 var tv_t Ref[GnoVal] = heap_get(m, target_cell)
+                bc_tx_touch_ref(mut m, tv_t)
                 tv_t.ro_tainted = 1
                 if container_cell >= 0 {
                     var cv_t Ref[GnoVal] = heap_get(m, container_cell)
+                    bc_tx_touch_ref(mut m, cv_t)
                     cv_t.ro_tainted = 1
                 }
                 return 0
@@ -736,9 +742,11 @@ func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i6
             }
             if is_p_path(cdef) == 1 || cdef == m.frame_ro_pkg || len(cdef) == 0 {
                 var tv_t2 Ref[GnoVal] = heap_get(m, target_cell)
+                bc_tx_touch_ref(mut m, tv_t2)
                 tv_t2.ro_tainted = 1
                 if container_cell >= 0 {
                     var cv_t2 Ref[GnoVal] = heap_get(m, container_cell)
+                    bc_tx_touch_ref(mut m, cv_t2)
                     cv_t2.ro_tainted = 1
                 }
                 return 0
@@ -915,7 +923,8 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
             is_unreal_p = 1
         }
     }
-    if is_unreal_p == 0 {
+    if is_unreal_p == 0 && v.is_global == 0 {
+        bc_tx_touch_ref(mut m, v)
         v.is_global = 1
     }
     if v.kind == 7 && v.target_cell >= 0 {

@@ -64,6 +64,15 @@ func new_machine(gas_limit i64) Ref[GnoMachine] {
         emitted_events: make([]str, 0),
         bank_ops: make([]str, 0),
         rules_version: 1,
+        tx_stack: make([]Ref[BcTxFrame], 0),
+        tx_next_id: 0,
+        tx_idx_inited: 0,
+        tx_idx_realms: make(Map[str, Ref[BcRealmIdx]]),
+        tx_cell_realms: make(Map[i64, Ref[BcRealmSet]]),
+        tx_ref_ids: idmap_new(),
+        tx_ref_realms: make([]Ref[BcRealmSet], 0),
+        tx_in_rollback: 0,
+        last_reencoded: 0,
     })
 }
 
@@ -170,6 +179,9 @@ func m_evict_pkg(mut m Ref[GnoMachine], pkgpath str) {
             i++
         }
         m.pkgs = clean
+        if is_realm_path(pkgpath) == 1 && m.tx_idx_inited == 1 {
+            bc_idx_unindex_realm(mut m, pkgpath)
+        }
     }
 }
 
@@ -1838,6 +1850,7 @@ func eval_lvalue_with_container(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i6
             }
             zv := zero_val_for_name(mut m, mpkg, bv.elem_type)
             nc := heap_alloc(mut m, zv)
+            bc_tx_touch_ref(mut m, bv)
             map_set(mut bv.map_entries, k, nc)
             map_set(mut bv.map_key_cells, k, heap_alloc(mut m, val_copy(mut m, iv)))
             map_order_add(mut m, mut bv, k)
@@ -2140,6 +2153,7 @@ func eval_call_fnval_ex(
         if bfn == "delete" && len(args) >= 2 && args[0].kind == 8 {
             var dm Ref[GnoVal] = args[0]
             dk := val_map_key(m, args[1], 0)
+            bc_tx_touch_ref(mut m, dm)
             map_del(mut dm.map_entries, dk)
             if map_has(dm.map_key_cells, dk) == 1 { map_del(mut dm.map_key_cells, dk) }
             return val_nil()
@@ -8450,6 +8464,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                     }
                     var mv Ref[GnoVal] = args[0]
                     k := val_format(m, args[1])
+                    bc_tx_touch_ref(mut m, mv)
                     map_del(mut mv.map_entries, k)
                     if map_has(mv.map_key_cells, k) == 1 { map_del(mut mv.map_key_cells, k) }
                 }

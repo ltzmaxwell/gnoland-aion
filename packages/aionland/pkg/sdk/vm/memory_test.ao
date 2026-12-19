@@ -80,3 +80,209 @@ func test_large_arrays_are_charged() {
     _, big := tc_run(mut tc, "package main\n\nfunc main() {\n\tvar keep [][]int\n\tfor i := 0; i < 100; i++ {\n\t\tkeep = append(keep, make([]int, 50000))\n\t}\n\tprintln(len(keep))\n}\n")
     assert(str_find(big, "allocation limit exceeded") >= 0, big)
 }
+
+// Helper: verifies every realm global in `m.store` matches a fresh full `bc_encode_val` scan.
+func t19_assert_store_matches_full_scan(m Ref[GnoMachine], label str) {
+    pks := map_keys(m.pkgs)
+    var pi i64 = 0
+    for pi < len(pks) {
+        pp := pks[pi]
+        if gnovm.is_realm_path(pp) == 1 {
+            pkg := map_get(m.pkgs, pp)
+            var vi i64 = 0
+            for vi < len(pkg.var_names) {
+                vn := pkg.var_names[vi]
+                cid := gnovm.env_lookup_local(m, pkg.env_id, vn)
+                if cid >= 0 {
+                    want := gnovm.bc_encode_val(m, gnovm.heap_get(m, cid))
+                    got, ok := gnovm.store_get(m.store, "r/" + pp + "/" + vn)
+                    assert(ok == 1, label + ": missing store key r/" + pp + "/" + vn)
+                    assert(got == want, label + ": mismatch on r/" + pp + "/" + vn + "\n  got:  " + got + "\n  want: " + want)
+                }
+                vi++
+            }
+        }
+        pi++
+    }
+}
+
+// Deploying 30 untouched realms + 1 counter realm: calling counter re-encodes ONLY its 1 var.
+func test_touched_realm_reencode_scaling() {
+    var tc Ref[TestChain] = tc_new("t19-scale")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    var untouched_paths []str = make([]str, 0)
+    var i i64 = 0
+    for i < 30 {
+        nm := "u" + i64_to_str(i)
+        pp := "gno.land/r/scale/" + nm
+        src := "package " + nm + "\n\nvar M = map[string]int{\"k\":" + i64_to_str(i) + "}\nvar S = []int{" + i64_to_str(i) + ", " + i64_to_str(i + 1) + "}\n\nfunc Get() int { return M[\"k\"] + S[1] }\n"
+        assert(tc_deploy(mut tc, nm, pp, src) == "", "deploy " + pp)
+        push(mut untouched_paths, pp)
+        i++
+    }
+    cnt_src := "package cnt\n\nvar N int\n\nfunc Inc(cur realm) int { N++; return N }\nfunc Get() int { return N }\n"
+    assert(tc_deploy(mut tc, "cnt", "gno.land/r/scale/cnt", cnt_src) == "", "deploy cnt")
+    assert(len(m.tx_stack) == 0, "tx_stack empty after deploys")
+
+    var before_m []str = make([]str, 0)
+    var before_s []str = make([]str, 0)
+    i = 0
+    for i < len(untouched_paths) {
+        vm0, okm := gnovm.store_get(m.store, "r/" + untouched_paths[i] + "/M")
+        vs0, oks := gnovm.store_get(m.store, "r/" + untouched_paths[i] + "/S")
+        assert(okm == 1 && oks == 1, "seeded untouched realm")
+        push(mut before_m, vm0)
+        push(mut before_s, vs0)
+        i++
+    }
+
+    out, err := tc_call(mut tc, "gno.land/r/scale/cnt", "Inc")
+    assert(err == "" && str_find(out, "1") >= 0, "inc: " + out + err)
+    assert(m.last_reencoded == 1, "expected exactly 1 re-encoded var, got " + i64_to_str(m.last_reencoded))
+    assert(len(m.tx_stack) == 0, "tx_stack empty after call")
+    t19_assert_store_matches_full_scan(m, "scale")
+
+    i = 0
+    for i < len(untouched_paths) {
+        vm1, _ := gnovm.store_get(m.store, "r/" + untouched_paths[i] + "/M")
+        vs1, _ := gnovm.store_get(m.store, "r/" + untouched_paths[i] + "/S")
+        assert(vm1 == before_m[i] && vs1 == before_s[i], "untouched realm store unchanged: " + untouched_paths[i])
+        i++
+    }
+}
+
+// Aliased map in-place mutations (`tmp := M1; tmp["k"] = 2`, `delete`, `clear`) commit & roll back in place.
+func test_touched_realm_aliased_map_and_rollback() {
+    var tc Ref[TestChain] = tc_new("t19-map-alias")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    src := "package amap\n\nvar M1 = map[string]int{\"a\": 1}\nvar M2 = M1\n\nfunc MutAlias(cur realm) int {\n\ttmp := M1\n\ttmp[\"b\"] = 2\n\tdelete(tmp, \"a\")\n\treturn M2[\"b\"]\n}\n\nfunc MutAndReassignPanic(cur realm) {\n\ttmp := M1\n\ttmp[\"c\"] = 99\n\tM1 = map[string]int{\"z\": 7}\n\tpanic(\"boom-alias\")\n}\n\nfunc ClearPanic(cur realm) {\n\tclear(M1)\n\tpanic(\"boom-clear\")\n}\n\nfunc SetD(cur realm) int {\n\tM1[\"d\"] = 4\n\treturn M2[\"d\"]\n}\n\nfunc Check() int {\n\treturn M1[\"a\"]*1000 + M1[\"b\"]*100 + M1[\"c\"]*10 + M2[\"b\"] + M1[\"z\"]*10000\n}\n"
+    assert(tc_deploy(mut tc, "amap", "gno.land/r/t19/amap", src) == "", "deploy amap")
+    assert(len(m.tx_stack) == 0, "tx_stack empty")
+
+    out, err := tc_call(mut tc, "gno.land/r/t19/amap", "MutAlias")
+    assert(err == "" && str_find(out, "2") >= 0, "MutAlias: " + out + err)
+    assert(m.last_reencoded == 2, "both M1 and M2 re-encoded, got " + i64_to_str(m.last_reencoded))
+    assert(len(m.tx_stack) == 0, "tx_stack empty")
+    t19_assert_store_matches_full_scan(m, "amap commit")
+
+    root_before := gnovm.store_root_hash(m.store)
+    _, perr := tc_call(mut tc, "gno.land/r/t19/amap", "MutAndReassignPanic")
+    assert(str_find(perr, "boom-alias") >= 0, "expected panic: " + perr)
+    assert(len(m.tx_stack) == 0, "tx_stack empty after rollback")
+    assert(gnovm.store_root_hash(m.store) == root_before, "root restored after rollback")
+    chk := tc_qeval(mut tc, "gno.land/r/t19/amap", "Check()")
+    assert(str_find(chk, "202") >= 0, "M1 & M2 restored in place: " + chk)
+
+    _, cerr := tc_call(mut tc, "gno.land/r/t19/amap", "ClearPanic")
+    assert(str_find(cerr, "boom-clear") >= 0, "expected clear panic: " + cerr)
+    assert(len(m.tx_stack) == 0, "tx_stack empty after clear rollback")
+    chk2 := tc_qeval(mut tc, "gno.land/r/t19/amap", "Check()")
+    assert(str_find(chk2, "202") >= 0, "M1 & M2 survived clear rollback: " + chk2)
+
+    // Verify M1 and M2 STILL alias the exact same Ref[GnoVal] after rollback!
+    out_d, err_d := tc_call(mut tc, "gno.land/r/t19/amap", "SetD")
+    assert(err_d == "" && str_find(out_d, "4") >= 0, "aliasing preserved after rollback: " + out_d + err_d)
+    t19_assert_store_matches_full_scan(m, "amap post-rollback alias")
+}
+
+// Cross-realm cross() + shared *Struct/[]int/map + p/-allocated value + closure upvalue + url.Values + json.Unmarshal.
+func test_touched_realm_cross_shared_p_closure_stdlib_parity() {
+    var tc Ref[TestChain] = tc_new("t19-parity")
+    var m Ref[GnoMachine] = tc.vmk.machine
+
+    p_src := "package box\n\ntype Box struct { V int }\n\nfunc NewBox(v int) *Box { return &Box{V: v} }\n"
+    assert(tc_deploy(mut tc, "box", "gno.land/p/t19/box", p_src) == "", "deploy p/box")
+
+    ra_src := "package ra\n\nimport (\n\t\"encoding/json\"\n\t\"net/url\"\n\t\"gno.land/p/t19/box\"\n)\n\nvar (\n\tB    *box.Box\n\tS    []int\n\tM    map[string]int\n\tInc  func() int\n\tVals url.Values\n\tJMap map[string]int\n)\n\nfunc init() {\n\tB = box.NewBox(10)\n\tS = []int{1, 2}\n\tM = map[string]int{\"k\": 5}\n\tn := 100\n\tInc = func() int { n++; n += 2; return n }\n\tVals = url.Values{}\n\tVals.Set(\"a\", \"x\")\n\tJMap = map[string]int{\"p\": 1}\n}\n\nfunc GetB() *box.Box { return B }\nfunc GetS() []int { return S }\nfunc GetM() map[string]int { return M }\n\nfunc MutAll(cur realm) int {\n\tB.V = 77\n\tS[0] = 88\n\tM[\"k\"] = 99\n\tv := Inc()\n\tVals.Add(\"a\", \"y\")\n\t_ = json.Unmarshal([]byte(`{\"q\":42}`), &JMap)\n\treturn v + B.V + S[0] + M[\"k\"] + len(Vals[\"a\"]) + JMap[\"q\"]\n}\n\nfunc MutAllPanic(cur realm) {\n\tB.V = 999\n\tS[0] = 999\n\tM[\"k\"] = 999\n\t_ = Inc()\n\tVals.Add(\"a\", \"bad\")\n\t_ = json.Unmarshal([]byte(`{\"bad\":1}`), &JMap)\n\tpanic(\"rollback-all\")\n}\n\nfunc StateSig() int {\n\treturn B.V*10000 + S[0]*100 + M[\"k\"] + len(Vals[\"a\"])*1000000 + JMap[\"q\"] + JMap[\"bad\"]*10000000\n}\n"
+    assert(tc_deploy(mut tc, "ra", "gno.land/r/t19/ra", ra_src) == "", "deploy r/ra")
+
+    rb_src := "package rb\n\nimport (\n\t\"gno.land/p/t19/box\"\n\t\"gno.land/r/t19/ra\"\n)\n\nvar (\n\tRefB *box.Box\n\tRefS []int\n\tRefM map[string]int\n)\n\nfunc init() {\n\tRefB = ra.GetB()\n\tRefS = ra.GetS()\n\tRefM = ra.GetM()\n}\n\nfunc CrossMut(cur realm) int {\n\treturn ra.MutAll(cross(cur))\n}\n\nfunc CrossPanic(cur realm) {\n\tra.MutAllPanic(cross(cur))\n}\n"
+    assert(tc_deploy(mut tc, "rb", "gno.land/r/t19/rb", rb_src) == "", "deploy r/rb")
+
+    // Also deploy an untouched bystander realm to confirm it is NOT re-encoded.
+    assert(tc_deploy(mut tc, "idle", "gno.land/r/t19/idle", "package idle\n\nvar Z = 123\n") == "", "deploy r/idle")
+    t19_assert_store_matches_full_scan(m, "initial")
+
+    out, err := tc_call(mut tc, "gno.land/r/t19/rb", "CrossMut")
+    assert(err == "", "CrossMut: " + err)
+    // 103 + 77 + 88 + 99 + 2 + 42 = 411
+    assert(str_find(out, "411") >= 0, "CrossMut out: " + out)
+    // ra has 6 vars + rb has 3 vars = 9 re-encoded (idle's 1 var was NOT re-encoded!)
+    assert(m.last_reencoded == 9, "expected 9 re-encoded vars (ra+rb, excluding idle), got " + i64_to_str(m.last_reencoded))
+    assert(len(m.tx_stack) == 0, "tx_stack empty")
+    t19_assert_store_matches_full_scan(m, "after CrossMut")
+
+    root_ok := gnovm.store_root_hash(m.store)
+    sig_ok := tc_qeval(mut tc, "gno.land/r/t19/ra", "StateSig()")
+
+    _, perr := tc_call(mut tc, "gno.land/r/t19/rb", "CrossPanic")
+    assert(str_find(perr, "rollback-all") >= 0, "expected rollback-all: " + perr)
+    assert(len(m.tx_stack) == 0, "tx_stack empty after CrossPanic")
+    assert(gnovm.store_root_hash(m.store) == root_ok, "root bit-for-bit restored")
+    assert(tc_qeval(mut tc, "gno.land/r/t19/ra", "StateSig()") == sig_ok, "state sig restored")
+    // Verify closure upvalue `n` also rolled back (next call should yield 106, not 109!).
+    out2, err2 := tc_call(mut tc, "gno.land/r/t19/rb", "CrossMut")
+    // 106 + 77 + 88 + 99 + 3 + 42 = 415
+    assert(err2 == "" && str_find(out2, "415") >= 0, "closure upvalue rolled back: " + out2 + err2)
+    t19_assert_store_matches_full_scan(m, "after second CrossMut")
+}
+
+// Read-only vm/qeval indexing a lazy zero array (`arr_fill`) rolls back cleanly with zero mutation.
+func test_touched_realm_qeval_lazy_zero_array_rollback() {
+    var tc Ref[TestChain] = tc_new("t19-lazy-arr")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    src := "package lazy\n\nvar Big [100000]byte\n\nfunc Peek() byte { return Big[50000] }\n"
+    assert(tc_deploy(mut tc, "lazy", "gno.land/r/t19/lazy", src) == "", "deploy lazy")
+    pkg := map_get(m.pkgs, "gno.land/r/t19/lazy")
+    cid := gnovm.env_lookup_local(m, pkg.env_id, "Big")
+    assert(cid >= 0, "Big cell")
+    bv0 := gnovm.heap_get(m, cid)
+    assert(bv0.kind == 4 && bv0.arr_cell == -2 && len(bv0.elems) == 0, "Big starts lazy")
+    root0 := gnovm.store_root_hash(m.store)
+
+    qout := tc_qeval(mut tc, "gno.land/r/t19/lazy", "Peek()")
+    assert(str_find(qout, "0") >= 0, "qeval Peek: " + qout)
+    assert(len(m.tx_stack) == 0, "tx_stack empty after qeval")
+    bv1 := gnovm.heap_get(m, cid)
+    assert(bv1.kind == 4 && bv1.arr_cell == -2 && len(bv1.elems) == 0, "Big restored to lazy after qeval rollback")
+    assert(gnovm.store_root_hash(m.store) == root0, "store root unchanged after qeval")
+}
+
+// Nested outer envelope: Msg #1 commits (mutates realm + deploys new realm), Msg #2 panics -> outer rollback undoes Msg #1!
+func test_touched_realm_nested_multi_msg_rollback() {
+    var tc Ref[TestChain] = tc_new("t19-nested")
+    var m Ref[GnoMachine] = tc.vmk.machine
+    src := "package base\n\nvar N int = 5\nvar M = map[string]int{\"k\": 1}\n\nfunc Bump(cur realm) int { N++; M[\"k\"] = N; return N }\nfunc Boom(cur realm) { panic(\"msg2-fail\") }\nfunc Read() int { return N*100 + M[\"k\"] }\n"
+    assert(tc_deploy(mut tc, "base", "gno.land/r/t19/base", src) == "", "deploy base")
+    root0 := gnovm.store_root_hash(m.store)
+
+    // Outer tx envelope (mirrors gnoland_run_tx multi-msg wrapping).
+    outer := gnovm.bc_tx_begin(mut m)
+    assert(len(m.tx_stack) == 1, "outer pushed")
+
+    // Msg #1 succeeds and finishes into outer.
+    o1, e1 := tc_call(mut tc, "gno.land/r/t19/base", "Bump")
+    assert(e1 == "" && str_find(o1, "6") >= 0, "msg1: " + o1 + e1)
+    assert(len(m.tx_stack) == 1, "inner finished back into outer")
+
+    // Msg #1b deploys a brand-new realm inside outer.
+    assert(tc_deploy(mut tc, "ephem", "gno.land/r/t19/ephem", "package ephem\n\nvar X = 9\n") == "", "msg1b deploy")
+    assert(len(m.tx_stack) == 1, "inner deploy finished into outer")
+
+    // Msg #2 panics -> inner rolls back, then outer rolls back everything!
+    _, e2 := tc_call(mut tc, "gno.land/r/t19/base", "Boom")
+    assert(str_find(e2, "msg2-fail") >= 0, "msg2 panic: " + e2)
+    var rstats Ref[BcRunStats] = empty_bc_stats()
+    _ = gnovm.bc_tx_rollback(mut m, outer, mut rstats)
+
+    assert(len(m.tx_stack) == 0, "tx_stack empty after outer rollback")
+    assert(gnovm.store_root_hash(m.store) == root0, "root bit-for-bit restored")
+    assert(map_has(m.pkgs, "gno.land/r/t19/ephem") == 0, "ephem rolled back")
+    assert(str_find(tc_qeval(mut tc, "gno.land/r/t19/base", "Read()"), "501") >= 0, "Msg #1 N and M rolled back")
+
+    // Confirm reverse index stayed healthy after rollback: subsequent Bump re-encodes base!
+    o3, e3 := tc_call(mut tc, "gno.land/r/t19/base", "Bump")
+    assert(e3 == "" && str_find(o3, "6") >= 0, "post-rollback Bump: " + o3 + e3)
+    assert(m.last_reencoded == 2, "base still tracked in reverse index, got " + i64_to_str(m.last_reencoded))
+    t19_assert_store_matches_full_scan(m, "post-nested-rollback")
+}

@@ -180,6 +180,16 @@ type GnoMachine struct {
     tmp_store_val     Ref[GnoVal]
     tmp_attach_val    Ref[GnoVal]
     rules_version     i64
+    // Transient tx undo stack & reverse reachability index (never serialized in snapshots)
+    tx_stack          []Ref[BcTxFrame]
+    tx_next_id        i64
+    tx_idx_inited     i64
+    tx_idx_realms     Map[str, Ref[BcRealmIdx]]
+    tx_cell_realms    Map[i64, Ref[BcRealmSet]]
+    tx_ref_ids        IdMap
+    tx_ref_realms     []Ref[BcRealmSet]
+    tx_in_rollback    i64
+    last_reencoded    i64
 }
 
 const MAX_BUILT_ARRAY = 1000000
@@ -422,6 +432,9 @@ func heap_get(m Ref[GnoMachine], cid i64) Ref[GnoVal] {
 }
 
 func heap_set(mut m Ref[GnoMachine], cid i64, v Ref[GnoVal]) i64 {
+    if len(m.tx_stack) > 0 && m.tx_in_rollback == 0 {
+        bc_tx_touch_cell(mut m, cid)
+    }
     with mut h := m.heap {
         if bc_heap_idx_ok(cid, len(h)) == 1 {
             h[cid] = v
@@ -449,6 +462,7 @@ func arr_fill(mut m Ref[GnoMachine], mut v Ref[GnoVal]) i64 {
         m_alloc_abort(mut m)
         return 1
     }
+    bc_tx_touch_ref(mut m, v)
     var et str = v.elem_type
     if len(et) == 0 { et = "uint8" }
     var i i64 = 0
@@ -1330,6 +1344,7 @@ func val_format_plus_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64
 // Records a key new to the map at the end of its order. delete leaves the key in
 // map_keys (range skips absent keys); drop those first so a re-set key appears once.
 func map_order_add(mut m Ref[GnoMachine], mut mv Ref[GnoVal], k str) {
+    bc_tx_touch_ref(mut m, mv)
     if len(mv.map_keys) > len(mv.map_entries) - map_has(mv.map_entries, k) {
         m_charge(mut m, len(mv.map_keys))
         var ks []str = make([]str, 0)
