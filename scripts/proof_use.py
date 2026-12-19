@@ -194,11 +194,20 @@ def _parse_imports(root, pkg_dir, raw):
 def _extract_recv_type(recv_text):
     """Format receiver type matching aionc parser.go (`Ref_<T>` or `<T>`)."""
     s = recv_text.strip()
-    if s.startswith("mut") and len(s) > 3 and s[3].isspace():
-        s = s[3:].strip()
-    # Drop receiver variable name when followed by a type (e.g. `r Ref[Box]`).
-    m_named = re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s+(.+)$", s, flags=re.S)
-    ty = m_named.group(1).strip() if m_named else s
+    m = re.match(r"^mut\s+(.+)$", s, flags=re.S)
+    if m:
+        s = m.group(1).strip()
+    # Strip receiver name plus optional `mut` / `:` (parser.go:644-655).
+    m_name = re.match(
+        r"^[A-Za-z_][A-Za-z0-9_]*(?:\s+mut\b)?\s*:?\s*(.+)$", s, flags=re.S
+    )
+    if m_name and m_name.group(1) and not m_name.group(1).startswith("["):
+        ty = m_name.group(1).strip()
+    else:
+        ty = s
+    m_mut2 = re.match(r"^mut\s+(.+)$", ty, flags=re.S)
+    if m_mut2:
+        ty = m_mut2.group(1).strip()
     m_ref = re.match(r"^Ref\s*\[\s*([A-Za-z_][A-Za-z0-9_]*)", ty)
     if m_ref:
         return "Ref_" + m_ref.group(1)
@@ -603,7 +612,15 @@ func live_entry() i64 {
         other_only(1)
     var bx Box = Box{v: 1}
     var rbx Ref[Box] = new(Box{v: 2})
-    return bx.live_method(1) + rbx.live_ref_method(2) + live_helper(2) + fn_kw_live(3)
+    return (
+        bx.live_method(1)
+        + bx.live_mut_val_method(1)
+        + bx.live_colon_method(1)
+        + rbx.live_ref_method(2)
+        + rbx.live_mut_ref_method(2)
+        + live_helper(2)
+        + fn_kw_live(3)
+    )
 }
 
 func wrap[T](x T) i64 { return live_via_generic() }
@@ -618,7 +635,10 @@ func (bx Box) live_method(
     return bx.v + x
 }
 
+func (bx mut Box) live_mut_val_method(x i64) i64 { return bx.v + x }
+func (bx: Box) live_colon_method(x i64) i64 { return bx.v + x }
 func (r Ref[Box]) live_ref_method(x i64) i64 { return r.v + x }
+func (r mut Ref[Box]) live_mut_ref_method(x i64) i64 { return r.v + x }
 func (d DeadBox) trim(x i64) i64 { return x }
 func other_only(x i64) i64 { return x }
 func live_helper(x i64) i64 { return x }
@@ -647,7 +667,10 @@ func zero_caller_fn() i64 { return 0 }
                         "proven_fns": [
                             "live_entry",
                             "Box.live_method",
+                            "Box.live_mut_val_method",
+                            "Box.live_colon_method",
                             "Ref_Box.live_ref_method",
+                            "Ref_Box.live_mut_ref_method",
                             "live_helper",
                             "fn_kw_live",
                             "live_via_generic",
@@ -675,7 +698,10 @@ func zero_caller_fn() i64 { return 0 }
                         "proven_fns": [
                             "live_entry",
                             "Box.live_method",
+                            "Box.live_mut_val_method",
+                            "Box.live_colon_method",
                             "Ref_Box.live_ref_method",
+                            "Ref_Box.live_mut_ref_method",
                             "live_helper",
                             "fn_kw_live",
                             "live_via_generic",
@@ -724,11 +750,11 @@ func zero_caller_fn() i64 { return 0 }
             "zero_caller_fn": "0-callers",
             "deleted_stale_fn": "missing-from-source",
         }
-        assert ra["reachable_fns"] == 6, f"expected 6 reachable in a, got {ra}"
+        assert ra["reachable_fns"] == 9, f"expected 9 reachable in a, got {ra}"
         assert got_a == want_a, f"expected {want_a}, got {got_a}"
 
         ra_ok = analyze_cert(g, cert_a_ok, cli_r, run_r)
-        assert ra_ok["reachable_fns"] == 6 and not ra_ok["unreachable"], (
+        assert ra_ok["reachable_fns"] == 9 and not ra_ok["unreachable"], (
             f"clean cert failed: {ra_ok}"
         )
 
