@@ -298,6 +298,17 @@ B1_PID=$LAST_PID
 wait_height "$VP" 12 "$B1_PID" "B1 restore to 12"
 grep -q "migrated $HOME_V/snapshots/10.snap from format 3 to 4" "$LOG" || fail "B1 log missing 3->4 migration of 10.snap"
 grep -q "loaded snapshot at height 10," "$LOG" || fail "B1 did not load 10.snap"
+QBC_OLD_AT12="$(query "$VP" "vm/qbc" "$R_OLD")"
+python3 - "$SNAP10_FUNCS" "$QBC_OLD_AT12" <<'PY' || fail "migrated bytecode check at height 12 failed"
+import json, sys
+s10 = json.loads(sys.argv[1])
+old = json.loads(sys.argv[2])
+old_meta = [{"id": f["id"], "name": f["name"], "entry_ip": f["entry_ip"], "end_ip": f["end_ip"], "len": f["len"]} for f in old]
+assert old_meta == s10, f"A-era realm funcs changed on 10.snap load: {old_meta} != {s10}"
+assert all(f["compile_rules"] == 1 for f in old), f"migrated compile_rules != 1 right after 10.snap load: {old}"
+inc = [f for f in old if f["name"] == "Inc"][0]
+assert "ADD_CONST" not in inc["ops"], f"A-era Inc should not have ADD_CONST: {inc}"
+PY
 
 RES_PRE="$(call_inc "$VP" "$R_OLD")"
 H_PRE="$(awk '{print $1}' <<<"$RES_PRE")"

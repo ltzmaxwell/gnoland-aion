@@ -309,3 +309,27 @@ func test_rules_version_gates_compiler_and_qbc() {
     assert(str_find(s1, "\"compile_rules\":1") >= 0 && str_find(s1, "ADD_CONST") < 0, "c1 keeps v1 bytecode: " + s1)
     assert(str_find(s2, "\"compile_rules\":2") >= 0 && str_find(s2, "ADD_CONST") >= 0, "c2 gets v2 bytecode: " + s2)
 }
+
+// Format-2 snapshots whose VM machine rules_version differs from state or whose BcFunc compile_rules
+// exceeds state rules_version are refused without touching the target app.
+func test_snapshot_refuses_inconsistent_vm_rules() {
+    var nd Ref[GnoLandNode] = upg_chain("upg-incons")
+    opts := default_app_options("upg-incons")
+    var dst Ref[GnoLandApp] = new_gnoland_app(opts)
+    // 1. Mismatched base.vm.rules_version
+    var bvm Ref[GnoMachine] = nd.app.base.vm
+    bvm.rules_version = 9
+    bad_vm := encode_non_vm(nd.app)
+    bvm.rules_version = 1
+    e1 := decode_non_vm(bad_vm, opts, mut dst)
+    assert(str_find(e1, "vm rules_version 1/9 differs from the state's rules_version 1") >= 0, "bad vm rv: " + e1)
+    assert(dst.height == 0, "target app untouched after vm rules_version refusal")
+    // 2. BcFunc compile_rules > state rules_version
+    var f0 Ref[BcFunc] = nd.app.vmk.machine.bc_prog.funcs[0]
+    f0.compile_rules = 5
+    bad_cr := encode_non_vm(nd.app)
+    f0.compile_rules = 1
+    e2 := decode_non_vm(bad_cr, opts, mut dst)
+    assert(str_find(e2, "compile_rules 5 exceeds state rules_version 1") >= 0, "bad compile_rules: " + e2)
+    assert(dst.height == 0, "target app untouched after compile_rules refusal")
+}

@@ -689,6 +689,32 @@ func decode_non_vm(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
         rms.last_commit_id = old_cid
         return "snapshot header rules_version " + i64_to_str(rv) + " differs from the state's rules_version " + i64_to_str(body_rv)
     }
+    if fv >= 2 {
+        if ms[0].rules_version != body_rv || ms[1].rules_version != body_rv {
+            rms.stores = old_stores
+            rms.last_commit_id = old_cid
+            return "snapshot vm rules_version " + i64_to_str(ms[0].rules_version) + "/" + i64_to_str(ms[1].rules_version) +
+                " differs from the state's rules_version " + i64_to_str(body_rv)
+        }
+        var mi i64 = 0
+        for mi < len(ms) {
+            prog := ms[mi].bc_prog
+            if !is_nil(prog) {
+                var fi i64 = 0
+                for fi < len(prog.funcs) {
+                    bf := prog.funcs[fi]
+                    if !is_nil(bf) && (bf.compile_rules < 1 || bf.compile_rules > body_rv) {
+                        rms.stores = old_stores
+                        rms.last_commit_id = old_cid
+                        return "snapshot function " + bf.name + " compile_rules " + i64_to_str(bf.compile_rules) +
+                            " exceeds state rules_version " + i64_to_str(body_rv)
+                    }
+                    fi++
+                }
+            }
+            mi++
+        }
+    }
     var base Ref[BaseApp] = app.base
     base.name = opts.moniker
     base.chain_id = chain_id
