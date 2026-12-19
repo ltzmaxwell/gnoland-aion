@@ -465,6 +465,38 @@ func limit_test_coins(app Ref[GnoLandApp], addr Address) []Coin {
 }
 
 // CheckTx and DeliverTx must agree, and match what Go's default auth params accept.
+// Blocks made by gnoland_node_produce_block (1-validator broadcast_tx_commit) serve a sync frame per height.
+func test_produce_block_frames_fast_sync_to_full_node() {
+    v0, _, ev := new_testchain_node("psync-test", 0, 1, 26656)
+    f0, _, ef := new_testchain_full_node("psync-test", 1, 26666)
+    assert(ev == "" && ef == "")
+    var v Ref[GnoLandNode] = v0
+    var f Ref[GnoLandNode] = f0
+    pv_bob := testchain_dev_privkey("bob")
+    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_bob))
+    charlie := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(testchain_dev_privkey("charlie")))
+    var signers []Address = make([]Address, 0)
+    push(mut signers, bob)
+    var ms []MsgData = make([]MsgData, 0)
+    push(mut ms, MsgData{type_url: sdk.TYPE_URL_MSG_SEND, signers: signers,
+        payload: sdk.encode_msg_send(MsgSend{from_address: bob, to_address: charlie, amount: vm.ugnot_coins(100)})})
+    fee := Fee{gas_wanted: 500000, gas_fee: Coin{denom: "ugnot", amount: 500}}
+    bc := gnoland_broadcast_tx_commit(mut v, build_signed_tx(pv_bob, "psync-test", 1, 0, ms, fee, "s0"), 1700000010)
+    assert(bc.err == "" && bc.deliver_tx.base.code == 0 && bc.height == 1, "send committed at height 1")
+    _, _, e2 := gnoland_node_produce_block(mut v, 1700000011)
+    assert(e2 == "", "empty block 2")
+    var h i64 = 1
+    for h <= 2 {
+        frame, ok := gnoland_bft_export_sync_block(v, h)
+        assert(ok, "frame exported")
+        ah, aerr := gnoland_bft_apply_sync_block(mut f, frame)
+        assert(aerr == "", "full node applies frame: " + aerr)
+        assert(ah == v.committed_blocks[h - 1].app_hash_hex, "app hash matches validator")
+        h++
+    }
+    assert(gnoland_node_height(f) == 2, "full node at height 2")
+}
+
 func test_tx_limits_match_go_in_check_and_deliver() {
     var gs GnoGenesisState = default_genesis_state("limits-1")
     var keys []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)

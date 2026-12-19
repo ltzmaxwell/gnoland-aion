@@ -263,10 +263,12 @@ func gnoland_node_produce_block(mut nd Ref[GnoLandNode], ts_sec i64) (Block, []R
     if err_r != "" {
         return empty_blk, make([]ResponseDeliverTx, 0), err_r
     }
-    _, blk, _, is_p, perr := consensus.cs_enter_propose(mut cs, 0, txs, ts_sec)
+    prop, blk, _, is_p, perr := consensus.cs_enter_propose(mut cs, 0, txs, ts_sec)
     if perr != "" || !is_p {
         return empty_blk, make([]ResponseDeliverTx, 0), "propose failed: " + perr
     }
+    prop_wire := encode_proposal_wire(prop.height, prop.round, prop.pol_round, ts_sec, prop.signature, blk.txs)
+    nd.last_prop_wire = prop_wire
     pv, did_pv, pverr := consensus.cs_enter_prevote(mut cs, 0, ts_sec)
     if pverr != "" || !did_pv {
         return empty_blk, make([]ResponseDeliverTx, 0), "prevote failed: " + pverr
@@ -300,6 +302,18 @@ func gnoland_node_produce_block(mut nd Ref[GnoLandNode], ts_sec i64) (Block, []R
     var env Ref[Environment] = nd.rpc_env
     env.state = cs.state
     rpc.env_index_block_results(mut env, blk.header.height, blk.txs, d_res, e_resp)
+    // Same record as gnoland_bft_handle_commit: the sync/WAL frame for height H is committed_blocks[H-1].
+    push(mut nd.committed_blocks, CommittedBlockRecord{
+        height: blk.header.height,
+        round: 0,
+        ts_sec: blk.header.time_sec,
+        tx_count: len(blk.txs),
+        quorum_cnt: 1,
+        app_hash_hex: bytes_to_hex(app_hash),
+        block_hash_hex: bytes_to_hex(types.block_hash(blk)),
+        prop_wire: prop_wire,
+        precommits_wire: encode_vote_wire(pc),
+    })
     return blk, d_res, ""
 }
 
