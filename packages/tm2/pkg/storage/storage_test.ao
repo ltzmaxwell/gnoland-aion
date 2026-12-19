@@ -407,4 +407,56 @@ func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     assert(write_file_atomic(pvs_path, str_to_bytes("{\"height\": \"42\", \"round\": \"2\", \"step\": 3, \"signbytes_hex\": \"aabb\", \"sig_hex\": \"ccdd\"}\n")) == "")
     fpv_q, lerr_q := load_priv_validator_state(pvs_path, pv)
     assert(lerr_q == "" && fpv_q.state.height == 42 && fpv_q.state.round == 2 && fpv_q.state.step == 3)
+
+    // T24: base_height > 1 DiskBlockStore (for peer-snapshot-joined nodes) open/save/load/reopen/crash-tail!
+    bs_base_path := base + "/data/blockstore_base10.db"
+    _ = file_remove(bs_base_path)
+    _ = file_remove(bs_base_path + ".idx")
+    _ = file_remove(bs_base_path + ".base")
+    db0, dbe0 := disk_bs_open_indexed(bs_base_path)
+    assert(dbe0 == "")
+    var db Ref[DiskBlockStore] = db0
+    assert(db.base_height == 1 && db.indexed_height == 0)
+    assert(disk_bs_set_base_height(mut db, 10) == "")
+    assert(db.base_height == 10)
+    // Saving height 9 (< base_height) or 11 (!= base_height when empty) must fail
+    b9 := state.state_make_block(st, 9, make([]Bytes, 0), types.empty_commit(), addr, 1700000009)
+    assert(disk_bs_save_block_indexed_only(mut db, b9, types.empty_commit(), true) != "")
+    b11 := state.state_make_block(st, 11, make([]Bytes, 0), types.empty_commit(), addr, 1700000011)
+    assert(disk_bs_save_block_indexed_only(mut db, b11, types.empty_commit(), true) != "")
+    // Saving contiguous 10, 11, 12 succeeds
+    b10 := state.state_make_block(st, 10, make([]Bytes, 0), types.empty_commit(), addr, 1700000010)
+    b12 := state.state_make_block(st, 12, make([]Bytes, 0), types.empty_commit(), addr, 1700000012)
+    assert(disk_bs_save_block_indexed_only(mut db, b10, types.empty_commit(), true) == "")
+    assert(disk_bs_save_block_indexed_only(mut db, b11, types.empty_commit(), true) == "")
+    assert(disk_bs_save_block_indexed_only(mut db, b12, types.empty_commit(), true) == "")
+    assert(db.indexed_height == 12)
+    // Cannot change base_height on non-empty store
+    assert(disk_bs_set_base_height(mut db, 5) != "")
+    disk_bs_close(mut db)
+
+    // O(1) reopen preserves base_height=10, loads 10..12, rejects 9 and 13
+    db_re0, dre0 := disk_bs_open_indexed(bs_base_path)
+    assert(dre0 == "")
+    var db_re Ref[DiskBlockStore] = db_re0
+    assert(db_re.base_height == 10 && db_re.indexed_height == 12)
+    _, _, e_lo := disk_bs_load_block_indexed(db_re, 9)
+    assert(e_lo != "")
+    lb10, _, e10 := disk_bs_load_block_indexed(db_re, 10)
+    assert(e10 == "" && lb10.header.height == 10)
+    lb12, _, e12 := disk_bs_load_block_indexed(db_re, 12)
+    assert(e12 == "" && lb12.header.height == 12)
+    disk_bs_close(mut db_re)
+
+    // Crash-tail index rebuild with base_height=10 (truncate .idx to 1 entry -> recovers 10..12!)
+    idx10_raw, i10e := read_file_all(bs_base_path + ".idx")
+    assert(i10e == "" && len(idx10_raw) == 72)
+    assert(write_file_atomic(bs_base_path + ".idx", slice_sub(idx10_raw, 0, 24)) == "")
+    db_rec0, drec := disk_bs_open_indexed(bs_base_path)
+    assert(drec == "")
+    var db_rec Ref[DiskBlockStore] = db_rec0
+    assert(db_rec.base_height == 10 && db_rec.indexed_height == 12)
+    lb11, _, e11 := disk_bs_load_block_indexed(db_rec, 11)
+    assert(e11 == "" && lb11.header.height == 11)
+    disk_bs_close(mut db_rec)
 }

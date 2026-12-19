@@ -399,6 +399,12 @@ func snap_r_meta(mut r Ref[SnapRd]) PackageMeta {
 }
 
 func snap_w_gno_store(mut b []u8, gs Ref[GnoStore]) {
+    if is_nil(gs) {
+        snap_w_i64(mut b, 0)
+        snap_w_i64(mut b, 0)
+        snap_w_i64(mut b, 0)
+        return
+    }
     ks := map_keys(gs.pkg_seq)
     snap_w_i64(mut b, len(ks))
     var i i64 = 0
@@ -669,8 +675,35 @@ func decode_non_vm(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     }
     if r.err != "" { return "snapshot body: " + r.err }
     if len(ms) != 2 { return "snapshot vm section holds " + i64_to_str(len(ms)) + " machines, want 2" }
+    if is_nil(ms[0].store) || is_nil(ms[1].store) { return "snapshot vm machine has nil store" }
     if r.pos != len(bz) { return "snapshot body has trailing bytes" }
     if height != hh { return "snapshot header height " + hdr[3] + " differs from body height " + i64_to_str(height) }
+    // D12 app/keeper value-range validation
+    if height < 0 || bgu < 0 || mgp_amt < 0 || mgp_gas < 0 || ev < 0 || dh < 0 || dt < 0 || cver < 0 {
+        return "snapshot app scalar out of range"
+    }
+    if params.default_deposit < 0 || params.storage_price < 0 || params.max_query_output_bytes < 0 || params.query_max_gas < 0 {
+        return "snapshot vm_params scalar out of range"
+    }
+    if len(params.approver.data) != 0 && len(params.approver.data) != 20 {
+        return "snapshot vm_params approver address length invalid"
+    }
+    i = 0
+    for i < len(vus) {
+        if len(vus[i].address.data) != 20 || len(vus[i].pub_key.data) != 32 || vus[i].power < 0 {
+            return "snapshot pending_val_update invalid"
+        }
+        i++
+    }
+    pidx_ks := map_keys(pidx)
+    i = 0
+    for i < len(pidx_ks) {
+        pi := map_get(pidx, pidx_ks[i])
+        if pi < 0 || pi >= len(metas) {
+            return "snapshot pkg_idx out of range"
+        }
+        i++
+    }
     var rebuilt []u8 = make([]u8, 0)
     if cver > 0 {
         rebuilt = store.commit_info_hash(CommitInfo{version: cver, store_infos: infos})

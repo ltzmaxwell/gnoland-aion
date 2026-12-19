@@ -1117,3 +1117,54 @@ func test_snapshot_a47_min_int64_and_lazy_reindex() {
     qcnt := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadCnt()"), height: 4, prove: false})
     assert(qcnt.base.code == 0 && bytes_to_str(qcnt.value) == "2", "Msg #1 Inc rolled back, got: " + bytes_to_str(qcnt.value))
 }
+
+func test_snapshot_d12_app_and_node_range_checks() {
+    // 1. App snapshot D12 range checks: pkg_idx OOB, nil store, negative VMParams, invalid pending_val_updates
+    var a1 Ref[GnoLandApp] = snap_test_honest()
+    var vk1 Ref[VMKeeper] = a1.vmk
+    map_set(mut vk1.pkg_idx, "gno.land/r/bad", 9999)
+    snap_test_refused(encode_non_vm(a1), "pkg_idx out of range", "pkg_idx OOB")
+
+    var a2 Ref[GnoLandApp] = snap_test_honest()
+    var vm2 Ref[GnoMachine] = a2.vmk.machine
+    vm2.store = nil
+    snap_test_refused(encode_non_vm(a2), "nil store", "nil machine store")
+
+    var a3 Ref[GnoLandApp] = snap_test_honest()
+    var vk3 Ref[VMKeeper] = a3.vmk
+    var p3 VMParams = vk3.params
+    p3.storage_price = -1
+    vk3.params = p3
+    snap_test_refused(encode_non_vm(a3), "vm_params scalar out of range", "negative storage_price")
+
+    var a4 Ref[GnoLandApp] = snap_test_honest()
+    var vus4 []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    push(mut vus4, ValidatorUpdate{address: Address{data: make([]u8, 5)}, pub_key: PubKeyEd25519{data: make([]u8, 32)}, power: 10})
+    a4.pending_val_updates = vus4
+    snap_test_refused(encode_non_vm(a4), "pending_val_update invalid", "short validator address")
+
+    // 2. Node snapshot D12 range checks: bad proposer_idx, bad total_voting_power, nil last_vals
+    nd0, _, nerr := new_testchain_node("d12-node-snap", 0, 1, 26656)
+    assert(nerr == "")
+    var nd Ref[GnoLandNode] = nd0
+    _, _, cerr := gnoland_node_produce_block(mut nd, 1700000001)
+    assert(cerr == "")
+
+    var cs1 Ref[ConsensusState] = nd.cs
+    var vs_ok Ref[ValidatorSet] = cs1.state.validators
+    vs_ok.proposer_idx = 5
+    _, e_pidx, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    assert(e_pidx != "" && str_find(e_pidx, "proposer_idx") >= 0, "bad proposer_idx: " + e_pidx)
+    vs_ok.proposer_idx = 0
+
+    vs_ok.total_voting_power = vs_ok.total_voting_power + 1
+    _, e_tp, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    assert(e_tp != "" && str_find(e_tp, "total_voting_power") >= 0, "bad total_voting_power: " + e_tp)
+    vs_ok.total_voting_power = vs_ok.total_voting_power - 1
+
+    var st_nil State = cs1.state
+    st_nil.last_validators = nil
+    cs1.state = st_nil
+    _, e_lv, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    assert(e_lv != "" && str_find(e_lv, "last_vals") >= 0, "nil last_vals: " + e_lv)
+}

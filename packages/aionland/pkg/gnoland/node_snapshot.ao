@@ -81,6 +81,32 @@ func snap_r_valset(mut r Ref[SnapRd]) Ref[ValidatorSet] {
     return new(ValidatorSet{validators: vs, proposer_idx: pidx, total_voting_power: tot})
 }
 
+func snap_validate_valset(vs Ref[ValidatorSet]) str {
+    if is_nil(vs) || len(vs.validators) == 0 {
+        return "empty or nil validator set"
+    }
+    if vs.proposer_idx < 0 || vs.proposer_idx >= len(vs.validators) {
+        return "validator set proposer_idx out of range"
+    }
+    var sum i64 = 0
+    var i i64 = 0
+    for i < len(vs.validators) {
+        v := vs.validators[i]
+        if len(v.address.data) != 20 || len(v.pub_key.data) != 32 || v.voting_power <= 0 {
+            return "invalid validator entry in snapshot"
+        }
+        if sum > 9223372036854775807 - v.voting_power {
+            return "validator voting power overflow in snapshot"
+        }
+        sum = sum + v.voting_power
+        i++
+    }
+    if sum != vs.total_voting_power {
+        return "validator total_voting_power mismatch in snapshot"
+    }
+    return ""
+}
+
 // True while a validator change is in flight; no snapshot is written then (D9).
 func gnoland_snapshot_blocked(nd Ref[GnoLandNode]) bool {
     if is_nil(nd) || is_nil(nd.app) || is_nil(nd.cs) { return true }
@@ -162,7 +188,22 @@ func node_snapshot_decode(bz []u8) (NodeSnapshot, str, bool) {
     if r.err != "" { return ns, "snapshot body: " + r.err, false }
     if r.pos != len(bz) { return ns, "snapshot body has trailing bytes", false }
     if !ok2 || hh != ns.height { return ns, "header height differs from body height", false }
+    if ns.height < 1 || ns.time_sec < 0 || ns.total_txs < 0 || ns.vals_changed < 0 {
+        return ns, "snapshot node scalar out of range", false
+    }
+    if len(ns.app_hash) != 32 || len(ns.last_bid.hash) != 32 {
+        return ns, "snapshot app_hash or last_block_id hash length invalid", false
+    }
+    if ns.writer_min_rules < 1 || ns.writer_max_rules < ns.writer_min_rules {
+        return ns, "snapshot writer rules range invalid", false
+    }
     if is_nil(ns.vals) || is_nil(ns.next_vals) { return ns, "snapshot has no validator set", false }
+    vse1 := snap_validate_valset(ns.last_vals)
+    if vse1 != "" { return ns, "snapshot last_vals: " + vse1, false }
+    vse2 := snap_validate_valset(ns.vals)
+    if vse2 != "" { return ns, "snapshot vals: " + vse2, false }
+    vse3 := snap_validate_valset(ns.next_vals)
+    if vse3 != "" { return ns, "snapshot next_vals: " + vse3, false }
     afv, arv, ah, ahex := snapshot_header(ns.app_bz)
     var want_afv i64 = SNAP_FORMAT_VERSION
     if fv < NODE_SNAP_FORMAT_VERSION { want_afv = 1 }

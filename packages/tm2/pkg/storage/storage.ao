@@ -92,6 +92,17 @@ func disk_bs_idx_offset(height i64) i64
     return off
 }
 
+func disk_bs_idx_offset_base(base_height i64, height i64) i64
+    nopanic
+    requires base_height >= 1 && height >= base_height && height <= DISK_BS_MAX_HEIGHT
+    ensures result == (height - base_height) * DISK_BS_IDX_REC_SIZE
+    ensures result >= 0 && result <= 2400000000
+{
+    off := (height - base_height) * DISK_BS_IDX_REC_SIZE
+    proof_assert(off >= 0 && off <= 2400000000)
+    return off
+}
+
 func disk_kv_should_compact(total_writes i64, live_keys i64, min_writes i64, ratio i64) bool
     nopanic
     requires total_writes >= 0 && live_keys >= 0 && live_keys <= 100000000
@@ -726,9 +737,51 @@ type DiskBlockStore struct {
     fd             i64
     idx_fd         i64
     write_off      i64
+    base_height    i64 // 1 for genesis-synced homes; H > 1 for peer-snapshot-joined homes
     indexed_height i64
     bs             Ref[BlockStore]
     save_err       str // first failed save; the node must stop, later blocks cannot be saved
+}
+
+func disk_bs_read_base(path str) i64 {
+    bp := path + ".base"
+    if !file_exists(bp) {
+        return 1
+    }
+    raw, err := read_file_all(bp)
+    if err != "" || len(raw) == 0 {
+        return 1
+    }
+    s := bytes_to_str(raw)
+    var end i64 = len(s)
+    for end > 0 && (str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13 || str_byte(s, end - 1) == 32) {
+        end--
+    }
+    v, ok := parse_i64_dec(str_slice(s, 0, end))
+    if !ok || v < 1 || v > DISK_BS_MAX_HEIGHT {
+        return 1
+    }
+    return v
+}
+
+func disk_bs_set_base_height(mut dbs Ref[DiskBlockStore], base_h i64) str {
+    if is_nil(dbs) || dbs.fd < 0 {
+        return "closed DiskBlockStore"
+    }
+    if base_h < 1 || base_h > DISK_BS_MAX_HEIGHT {
+        return "base_height out of range"
+    }
+    if dbs.indexed_height > 0 {
+        return "cannot change base_height on non-empty DiskBlockStore"
+    }
+    if base_h > 1 {
+        werr := write_file_atomic(dbs.path + ".base", str_to_bytes(i64_to_str(base_h) + "\n"))
+        if werr != "" {
+            return "failed to write DiskBlockStore base_height: " + werr
+        }
+    }
+    dbs.base_height = base_h
+    return ""
 }
 
 func push_be64(mut buf []u8, v u64) {
@@ -830,6 +883,7 @@ func decode_bs_payload(pay []u8) (Block, Commit, str) {
 func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
     var bs Ref[BlockStore] = blockstore.new_block_store()
     var valid_off i64 = 0
+    var base_h i64 = disk_bs_read_base(path)
     var max_h i64 = 0
     idx_path := path + ".idx"
     var idx_buf []u8 = make([]u8, 0)
@@ -862,20 +916,33 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
             if derr != "" {
                 break
             }
+            var expect_h i64 = max_h + 1
+            if max_h == 0 {
+                if base_h > 1 {
+                    expect_h = base_h
+                } else {
+                    expect_h = blk.header.height
+                    if expect_h < 1 { break }
+                }
+            }
+            if blk.header.height != expect_h {
+                break
+            }
             parts := types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
             serr := blockstore.bs_save_block(mut bs, blk, parts, cm)
             if serr != "" {
                 break
             }
-            if blk.header.height == max_h + 1 {
-                rec := encode_bs_idx_entry(blk.header.height, pos, flen)
-                var ri i64 = 0
-                for ri < len(rec) {
-                    push(mut idx_buf, rec[ri])
-                    ri++
-                }
-                max_h = blk.header.height
+            if max_h == 0 {
+                base_h = blk.header.height
             }
+            rec := encode_bs_idx_entry(blk.header.height, pos, flen)
+            var ri i64 = 0
+            for ri < len(rec) {
+                push(mut idx_buf, rec[ri])
+                ri++
+            }
+            max_h = blk.header.height
             pos = pos + flen
         }
         valid_off = pos
@@ -887,6 +954,9 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
         }
     }
     if max_h > 0 {
+        if base_h > 1 && !file_exists(path + ".base") {
+            _ = write_file_atomic(path + ".base", str_to_bytes(i64_to_str(base_h) + "\n"))
+        }
         ierr := write_file_atomic(idx_path, idx_buf)
         if ierr != "" { return nil, "failed to write DiskBlockStore index: " + ierr }
     } else if file_exists(idx_path) {
@@ -904,7 +974,7 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
     }
     return new(DiskBlockStore{
         path: path, idx_path: idx_path, fd: fd, idx_fd: idx_fd,
-        write_off: valid_off, indexed_height: max_h, bs: bs, save_err: "",
+        write_off: valid_off, base_height: base_h, indexed_height: max_h, bs: bs, save_err: "",
     }), ""
 }
 
@@ -913,6 +983,7 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
 // crash-tail truncation whenever `<path>` has unindexed trailing blocks or any mismatch.
 func disk_bs_open_indexed(path str) (Ref[DiskBlockStore], str) {
     idx_path := path + ".idx"
+    base_h := disk_bs_read_base(path)
     if file_exists(path) && file_exists(idx_path) {
         fd := file_open(path, 1)
         idx_fd := file_open(idx_path, 1)
@@ -923,10 +994,10 @@ func disk_bs_open_indexed(path str) (Ref[DiskBlockStore], str) {
                 tail_off := isz - DISK_BS_IDX_REC_SIZE
                 tail_rec := file_pread(idx_fd, tail_off, DISK_BS_IDX_REC_SIZE)
                 th, toff, tlen, ok := decode_bs_idx_entry(tail_rec)
-                if ok && th == (isz / DISK_BS_IDX_REC_SIZE) && (toff + tlen) == dsz {
+                if ok && th >= base_h && (th - base_h + 1) == (isz / DISK_BS_IDX_REC_SIZE) && (toff + tlen) == dsz {
                     cand := new(DiskBlockStore{
                         path: path, idx_path: idx_path, fd: fd, idx_fd: idx_fd,
-                        write_off: toff + tlen, indexed_height: th,
+                        write_off: toff + tlen, base_height: base_h, indexed_height: th,
                         bs: blockstore.new_block_store(), save_err: "",
                     })
                     // Verify tail block frame magic + CRC32C + decoded height before trusting O(1) open
@@ -962,7 +1033,9 @@ func disk_bs_load_block_indexed(dbs Ref[DiskBlockStore], height i64) (Block, Com
     if is_nil(dbs) || dbs.fd < 0 || dbs.idx_fd < 0 {
         return eb, ec, "closed DiskBlockStore"
     }
-    if height < 1 {
+    var bh i64 = dbs.base_height
+    if bh < 1 { bh = 1 }
+    if height < bh {
         return eb, ec, "height out of indexed range"
     }
     if height > DISK_BS_MAX_HEIGHT {
@@ -971,7 +1044,7 @@ func disk_bs_load_block_indexed(dbs Ref[DiskBlockStore], height i64) (Block, Com
     if height > dbs.indexed_height {
         return eb, ec, "height out of indexed range"
     }
-    ioff := disk_bs_idx_offset(height)
+    ioff := disk_bs_idx_offset_base(bh, height)
     rec := file_pread(dbs.idx_fd, ioff, DISK_BS_IDX_REC_SIZE)
     rh, boff, blen, ok := decode_bs_idx_entry(rec)
     if !ok || rh != height {
@@ -1018,8 +1091,13 @@ func disk_bs_save_block(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSe
     if is_nil(dbs) || dbs.fd < 0 {
         return "closed DiskBlockStore"
     }
+    var bh i64 = dbs.base_height
+    if bh < 1 { bh = 1 }
     h := blk.header.height
-    if h < 1 || h > DISK_BS_MAX_HEIGHT {
+    if h < bh {
+        return "block height out of range"
+    }
+    if h > DISK_BS_MAX_HEIGHT {
         return "block height out of range"
     }
     if !types.part_set_is_complete(parts) {
@@ -1027,8 +1105,8 @@ func disk_bs_save_block(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSe
     }
     cur_h := blockstore.bs_height(dbs.bs)
     if cur_h == 0 {
-        if h != 1 {
-            return "DiskBlockStore expects initial height 1"
+        if h != bh {
+            return "DiskBlockStore expects initial base height"
         }
     } else if h != cur_h + 1 {
         return "non-contiguous block height for DiskBlockStore"
@@ -1042,7 +1120,7 @@ func disk_bs_save_block(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSe
     dbs.write_off = boff + w
     if dbs.idx_fd >= 0 {
         rec := encode_bs_idx_entry(h, boff, w)
-        ioff := disk_bs_idx_offset(h)
+        ioff := disk_bs_idx_offset_base(bh, h)
         iw := file_pwrite(dbs.idx_fd, ioff, rec)
         if iw != len(rec) { return "short write to blocks.idx" }
         if file_fsync(dbs.idx_fd) < 0 { return "blocks.idx fsync failed" }
@@ -1059,11 +1137,20 @@ func disk_bs_save_block_indexed_only(mut dbs Ref[DiskBlockStore], blk Block, see
     if is_nil(dbs) || dbs.fd < 0 || dbs.idx_fd < 0 {
         return "closed DiskBlockStore"
     }
+    var bh i64 = dbs.base_height
+    if bh < 1 { bh = 1 }
     h := blk.header.height
-    if h < 1 || h > DISK_BS_MAX_HEIGHT {
+    if h < bh {
         return "block height out of range"
     }
-    if h != dbs.indexed_height + 1 {
+    if h > DISK_BS_MAX_HEIGHT {
+        return "block height out of range"
+    }
+    if dbs.indexed_height == 0 {
+        if h != bh {
+            return "non-contiguous initial block height for indexed DiskBlockStore"
+        }
+    } else if h != dbs.indexed_height + 1 {
         return "non-contiguous block height for indexed DiskBlockStore"
     }
     frame, err := encode_bs_record(blk, seen)
@@ -1074,7 +1161,7 @@ func disk_bs_save_block_indexed_only(mut dbs Ref[DiskBlockStore], blk Block, see
     if do_sync && file_fsync(dbs.fd) < 0 { return "DiskBlockStore fsync failed" }
     dbs.write_off = boff + w
     rec := encode_bs_idx_entry(h, boff, w)
-    ioff := disk_bs_idx_offset(h)
+    ioff := disk_bs_idx_offset_base(bh, h)
     iw := file_pwrite(dbs.idx_fd, ioff, rec)
     if iw != len(rec) { return "short write to blocks.idx" }
     if do_sync && file_fsync(dbs.idx_fd) < 0 { return "blocks.idx fsync failed" }

@@ -1,0 +1,151 @@
+package gnovm
+
+func vs_roundtrip_err(m Ref[GnoMachine]) str {
+    var ms []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
+    push(mut ms, m)
+    var b []u8 = make([]u8, 0)
+    vm_snapshot_encode(mut b, ms)
+    var r Ref[VsRd] = new(VsRd{bz: b, pos: 0, err: ""})
+    _ = vm_snapshot_decode(mut r)
+    return r.err
+}
+
+func make_valid_snap_machine() Ref[GnoMachine] {
+    var m Ref[GnoMachine] = new_machine(0)
+    var v0 Ref[GnoVal] = val_int(42, "int")
+    // Legitimate -2 sentinels (lazy zero array, SetRealm, error-pointer) must be accepted.
+    v0.arr_cell = -2
+    v0.realm_prev = -2
+    v0.target_cell = -2
+    var hp []Ref[GnoVal] = make([]Ref[GnoVal], 0)
+    push(mut hp, v0)
+    push(mut hp, val_nil())
+    m.heap = hp
+    var evs []Ref[GnoEnv] = make([]Ref[GnoEnv], 0)
+    var ev0 Ref[GnoEnv] = new(GnoEnv{parent_id: -1, vars: make(Map[str, i64]), pkg_path: "p"})
+    map_set(mut ev0.vars, "x", 0)
+    push(mut evs, ev0)
+    m.envs = evs
+    var fc []i64 = make([]i64, 0)
+    push(mut fc, 1)
+    m.free_cells = fc
+    m.cells_used = 5 // Reuse can exceed len(heap); must be accepted.
+    m.gc_live = 1
+    var code []BcInstr = make([]BcInstr, 0)
+    push(mut code, BcInstr{op: 0, a: 0, b: 0, c: 0, d: 0, sval: "", sval2: "", fval: 0.0, ty: nil, keys: make([]str, 0), line: 1})
+    push(mut code, BcInstr{op: 0, a: 0, b: 0, c: 0, d: 0, sval: "", sval2: "", fval: 0.0, ty: nil, keys: make([]str, 0), line: 2})
+    var pslots []i64 = make([]i64, 0)
+    push(mut pslots, 1)
+    var ptypes []Ref[GnoType] = make([]Ref[GnoType], 0)
+    push(mut ptypes, nil)
+    var rslots []i64 = make([]i64, 0)
+    push(mut rslots, 2)
+    var rtypes []Ref[GnoType] = make([]Ref[GnoType], 0)
+    push(mut rtypes, nil)
+    var bf Ref[BcFunc] = new(BcFunc{
+        id: 0, name: "f", pkg_path: "p", file_name: "f.gno",
+        entry_ip: 0, end_ip: 2, num_params: 1, num_locals: 3, num_rets: 1,
+        has_named_ret: 1, is_crossing: 0, has_recv: 1, recv_slot: 0, recv_is_ptr: 0,
+        recv_type: "", is_variadic: 0, param_slots: pslots, param_types: ptypes,
+        ret_slots: rslots, ret_types: rtypes, upvals: make([]BcUpvalSpec, 0),
+        fn_decl: nil, compile_rules: 1,
+    })
+    var fns []Ref[BcFunc] = make([]Ref[BcFunc], 0)
+    push(mut fns, bf)
+    var fbk Map[str, i64] = make(Map[str, i64])
+    map_set(mut fbk, "p.f", 0)
+    m.bc_prog = new(BcProgram{code: code, funcs: fns, func_by_key: fbk, err: ""})
+    return m
+}
+
+func test_vm_snapshot_d12_range_checks() {
+    // 1. Valid machine with -2 sentinels and cells_used > len(heap) passes
+    assert(vs_roundtrip_err(make_valid_snap_machine()) == "")
+
+    // 2. free_cells OOB & duplicate rejected
+    var m1 Ref[GnoMachine] = make_valid_snap_machine()
+    var fc1 []i64 = make([]i64, 0)
+    push(mut fc1, 2)
+    m1.free_cells = fc1
+    assert(vs_roundtrip_err(m1) != "")
+
+    var m2 Ref[GnoMachine] = make_valid_snap_machine()
+    var fc2 []i64 = make([]i64, 0)
+    push(mut fc2, 1)
+    push(mut fc2, 1)
+    m2.free_cells = fc2
+    assert(vs_roundtrip_err(m2) != "")
+
+    // 3. Negative cells_used & gc_live > len(heap) rejected
+    var m3 Ref[GnoMachine] = make_valid_snap_machine()
+    m3.cells_used = -1
+    assert(vs_roundtrip_err(m3) != "")
+
+    var m4 Ref[GnoMachine] = make_valid_snap_machine()
+    m4.gc_live = 3
+    assert(vs_roundtrip_err(m4) != "")
+
+    // 4. Value arr_cell == -3, env_id OOB, elems OOB, bc_fn_id OOB rejected
+    var m5 Ref[GnoMachine] = make_valid_snap_machine()
+    var v5 Ref[GnoVal] = m5.heap[0]
+    v5.arr_cell = -3
+    assert(vs_roundtrip_err(m5) != "")
+
+    var m6 Ref[GnoMachine] = make_valid_snap_machine()
+    var v6 Ref[GnoVal] = m6.heap[0]
+    v6.env_id = 1
+    assert(vs_roundtrip_err(m6) != "")
+
+    var m7 Ref[GnoMachine] = make_valid_snap_machine()
+    var v7 Ref[GnoVal] = m7.heap[0]
+    var es7 []i64 = make([]i64, 0)
+    push(mut es7, 99)
+    v7.elems = es7
+    assert(vs_roundtrip_err(m7) != "")
+
+    var m8 Ref[GnoMachine] = make_valid_snap_machine()
+    var v8 Ref[GnoVal] = m8.heap[0]
+    v8.bc_fn_id = 1
+    assert(vs_roundtrip_err(m8) != "")
+
+    // 5. BcFunc ip bounds & local slot OOB rejected
+    var m9 Ref[GnoMachine] = make_valid_snap_machine()
+    var f9 Ref[BcFunc] = m9.bc_prog.funcs[0]
+    f9.end_ip = 3
+    assert(vs_roundtrip_err(m9) != "")
+
+    var m10 Ref[GnoMachine] = make_valid_snap_machine()
+    var f10 Ref[BcFunc] = m10.bc_prog.funcs[0]
+    f10.entry_ip = 2
+    f10.end_ip = 1
+    assert(vs_roundtrip_err(m10) != "")
+
+    var m11 Ref[GnoMachine] = make_valid_snap_machine()
+    var f11 Ref[BcFunc] = m11.bc_prog.funcs[0]
+    f11.recv_slot = 3
+    assert(vs_roundtrip_err(m11) != "")
+
+    var m12 Ref[GnoMachine] = make_valid_snap_machine()
+    var f12 Ref[BcFunc] = m12.bc_prog.funcs[0]
+    var ps12 []i64 = make([]i64, 0)
+    push(mut ps12, 5)
+    f12.param_slots = ps12
+    assert(vs_roundtrip_err(m12) != "")
+
+    var m13 Ref[GnoMachine] = make_valid_snap_machine()
+    var f13 Ref[BcFunc] = m13.bc_prog.funcs[0]
+    var rs13 []i64 = make([]i64, 0)
+    push(mut rs13, 3)
+    f13.ret_slots = rs13
+    assert(vs_roundtrip_err(m13) != "")
+
+    // 6. Env parent_id OOB & negative bank_coins rejected
+    var m14 Ref[GnoMachine] = make_valid_snap_machine()
+    var e14 Ref[GnoEnv] = m14.envs[0]
+    e14.parent_id = 1
+    assert(vs_roundtrip_err(m14) != "")
+
+    var m15 Ref[GnoMachine] = make_valid_snap_machine()
+    map_set(mut m15.bank_coins, "g1a:ugnot", -5)
+    assert(vs_roundtrip_err(m15) != "")
+}
