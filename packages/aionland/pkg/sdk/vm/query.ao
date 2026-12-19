@@ -24,6 +24,7 @@ const QUERY_PKG_JSON      str = "qpkg_json"
 const QUERY_TYPE_JSON     str = "qtype_json"
 const QUERY_PKGMETA_JSON  str = "qpkgmeta_json"
 const QUERY_INERT_PATHS   str = "qinertpaths"
+const QUERY_BC            str = "qbc"
 
 // Extracts the endpoint segment from "vm/<endpoint>[?query]".
 func vm_query_endpoint(path str) (str, bool) {
@@ -715,6 +716,47 @@ func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
         }
         js := "{\"@type\":\"/gno.DeclaredType\",\"type_id\":\"" + vm_json_escape(data_str) + "\",\"pkg_path\":\"" + vm_json_escape(pp) + "\",\"name\":\"" + vm_json_escape(tname) + "\",\"fields\":" + fields_js + "}"
         return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: req.data, value: str_to_bytes(js), height: req.height, proof_ok: false})
+    }
+
+    // 14. qbc: "<pkgPath>" (read-only compiled bytecode metadata per BcFunc)
+    if ep == QUERY_BC {
+        if !vm_has_meta(vmk, data_str) {
+            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        }
+        prog := vmk.machine.bc_prog
+        var out str = "["
+        var cnt i64 = 0
+        if !is_nil(prog) {
+            var fi i64 = 0
+            for fi < len(prog.funcs) {
+                bf := prog.funcs[fi]
+                if !is_nil(bf) && bf.pkg_path == data_str {
+                    if cnt > 0 { out = out + "," }
+                    var ops str = "["
+                    var ip i64 = bf.entry_ip
+                    var oc i64 = 0
+                    for ip < bf.end_ip && ip < len(prog.code) {
+                        if oc > 0 { ops = ops + "," }
+                        ops = ops + "\"" + vm_json_escape(gnovm.bc_op_name(prog.code[ip].op)) + "\""
+                        oc++
+                        ip++
+                    }
+                    ops = ops + "]"
+                    blen := bf.end_ip - bf.entry_ip
+                    out = out + "{\"id\":" + i64_to_str(bf.id) +
+                        ",\"name\":\"" + vm_json_escape(bf.name) + "\"" +
+                        ",\"entry_ip\":" + i64_to_str(bf.entry_ip) +
+                        ",\"end_ip\":" + i64_to_str(bf.end_ip) +
+                        ",\"len\":" + i64_to_str(blen) +
+                        ",\"compile_rules\":" + i64_to_str(bf.compile_rules) +
+                        ",\"ops\":" + ops + "}"
+                    cnt++
+                }
+                fi++
+            }
+        }
+        out = out + "]"
+        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(out)), key: req.data, value: str_to_bytes(out), height: req.height, proof_ok: false})
     }
 
     return ResponseQuery{base: abci.response_err(2, "unsupported vm query endpoint: " + ep), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}

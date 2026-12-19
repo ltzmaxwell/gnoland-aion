@@ -256,24 +256,24 @@ func test_snapshot_refuses_unknown_version_and_tampering() {
     bz := encode_non_vm(a)
     other := encode_non_vm(o)
     fv, rv, hh, hx := snapshot_header(bz)
-    assert(fv == 1 && rv == 1 && hh == 3 && hx == bytes_to_hex(a.app_hash), "header fields")
+    assert(fv == SNAP_FORMAT_VERSION && rv == 1 && hh == 3 && hx == bytes_to_hex(a.app_hash), "header fields")
     var b Ref[GnoLandApp] = new_gnoland_app(opts)
 
-    e1 := decode_non_vm(snap_test_join("AIONSNAP 2 1 3 " + hx + "\n", bz), opts, mut b)
-    assert(str_find(e1, "format_version 2") >= 0 && str_find(e1, "reads 1") >= 0, "unknown version names both: " + e1)
+    e1 := decode_non_vm(snap_test_join("AIONSNAP 9 1 3 " + hx + "\n", bz), opts, mut b)
+    assert(str_find(e1, "format_version 9") >= 0 && str_find(e1, "reads 1 to 2") >= 0, "unknown version names both: " + e1)
     e2 := decode_non_vm(snap_test_join(snap_test_hdr(bz), other), opts, mut b)
     assert(str_find(e2, "sha256") >= 0, "another body under this header: " + e2)
-    e2b := decode_non_vm(snap_test_join("AIONSNAP 1 1 3 " + hx + " " + snap_test_sha(other) + "\n", other), opts, mut b)
+    e2b := decode_non_vm(snap_test_join("AIONSNAP 2 1 3 " + hx + " " + snap_test_sha(other) + "\n", other), opts, mut b)
     assert(str_find(e2b, "app hash mismatch") >= 0, "another body, its own sha, this app hash: " + e2b)
     var bad_hx str = "00" + str_slice(hx, 2, len(hx))
     if bad_hx == hx { bad_hx = "11" + str_slice(hx, 2, len(hx)) }
-    e3 := decode_non_vm(snap_test_join("AIONSNAP 1 1 3 " + bad_hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e3 := decode_non_vm(snap_test_join("AIONSNAP 2 1 3 " + bad_hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(str_find(e3, "app hash mismatch") >= 0, "edited header hash: " + e3)
-    e6 := decode_non_vm(snap_test_join("AIONSNAP 1 3 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e6 := decode_non_vm(snap_test_join("AIONSNAP 2 3 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(str_find(e6, "header rules_version 3 differs from the state's rules_version 1") >= 0, "header vs state names both: " + e6)
-    e7 := decode_non_vm(snap_test_join("AIONSNAP 1 999 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e7 := decode_non_vm(snap_test_join("AIONSNAP 2 999 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(str_find(e7, "rules_version 999") >= 0, "rules_version 999: " + e7)
-    e8 := decode_non_vm(snap_test_join("AIONSNAP 01 01 03 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e8 := decode_non_vm(snap_test_join("AIONSNAP 02 01 03 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(e8 != "", "numbers must be in their one written form")
     var cut []u8 = make([]u8, 0)
     var i i64 = 0
@@ -430,7 +430,7 @@ func test_snapshot_refuses_body_edits() {
         pi++
     }
     hx := bytes_to_hex(a.app_hash)
-    var whole []u8 = str_to_bytes("AIONSNAP 1 1 3 " + hx + " " + sha256_hex(bytes_to_str(padded)) + "\n")
+    var whole []u8 = str_to_bytes("AIONSNAP 2 1 3 " + hx + " " + sha256_hex(bytes_to_str(padded)) + "\n")
     pi = 0
     for pi < len(padded) {
         push(mut whole, padded[pi])
@@ -975,7 +975,7 @@ func test_snapshot_bytes_identical_with_realms() {
     _, at := snap_split_header(bz1)
     hx := bytes_to_hex(s1.app_hash)
     var cut []u8 = bz1[at:len(bz1) - 3]
-    snap_test_refused(snap_vm_with_hdr("AIONSNAP 1 1 3 " + hx + " " + sha256_hex(bytes_to_str(cut)) + "\n", cut), "snapshot body: ", "truncated vm section")
+    snap_test_refused(snap_vm_with_hdr("AIONSNAP 2 1 3 " + hx + " " + sha256_hex(bytes_to_str(cut)) + "\n", cut), "snapshot body: ", "truncated vm section")
     var tail []u8 = make([]u8, 0)
     var ti i64 = at
     for ti < len(bz1) - 2 {
@@ -986,7 +986,7 @@ func test_snapshot_bytes_identical_with_realms() {
     push(mut tail, u8(57))
     push(mut tail, u8(57))
     push(mut tail, u8(59))
-    snap_test_refused(snap_vm_with_hdr("AIONSNAP 1 1 3 " + hx + " " + sha256_hex(bytes_to_str(tail)) + "\n", tail), "bad object reference", "machine id past the records")
+    snap_test_refused(snap_vm_with_hdr("AIONSNAP 2 1 3 " + hx + " " + sha256_hex(bytes_to_str(tail)) + "\n", tail), "bad object reference", "machine id past the records")
 }
 
 func test_snapshot_heap_sharing() {

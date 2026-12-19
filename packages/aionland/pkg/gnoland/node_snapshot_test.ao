@@ -79,11 +79,11 @@ func test_node_snapshot_bad_version_and_body() {
     var bad []u8 = bz
     bad[len(NODE_SNAP_MAGIC) + 1] = u8(57)
     _, verr, vfatal := node_snapshot_decode(bad)
-    assert(vfatal && verr == "format version 9, this binary reads 2 to 3", "version: " + verr)
+    assert(vfatal && verr == "format version 9, this binary reads 2 to 4", "version: " + verr)
     var v1 []u8 = bz
     v1[len(NODE_SNAP_MAGIC) + 1] = u8(49)
     _, v1err, v1fatal := node_snapshot_decode(v1)
-    assert(v1fatal && v1err == "format version 1, this binary reads 2 to 3", "version 1 body refused: " + v1err)
+    assert(v1fatal && v1err == "format version 1, this binary reads 2 to 4", "version 1 body refused: " + v1err)
     assert(node_snapshot_check(bz) == "" && node_snapshot_check(v1) != "" && node_snapshot_check(make([]u8, 0)) != "", "check")
     var flip []u8 = bz
     flip[len(flip) - 2] = u8(i64(flip[len(flip) - 2]) ^ 1)
@@ -165,25 +165,77 @@ func test_snapshot_retain_keeps_unreadable_files() {
     assert(r4 == "keep 10,15,20, drop ", "missing 5 leaves the list, nothing deleted: " + r4)
 }
 
-// A format-2 file (no writer range) decodes through the 2 -> 3 migration.
+// Format-4 native, format-3 -> 4 and format-2 -> 4 migrations, plus mismatched inner/outer refusal.
 func test_node_snapshot_format2_migrates() {
     var src Ref[GnoLandNode] = ns_test_node()
     bz := node_snapshot_encode(src)
-    ns3, e3, _ := node_snapshot_decode(bz)
-    assert(e3 == "" && ns3.migrated_from == 0 && ns3.writer_min_rules == MIN_RULES && ns3.writer_max_rules == MAX_RULES, "v3: " + e3)
-    var tail []u8 = make([]u8, 0)
-    snap_w_i64(mut tail, MIN_RULES)
-    snap_w_i64(mut tail, MAX_RULES)
-    hdr, at := snap_split_header(bz)
-    body := bz[at:len(bz) - len(tail)]
+    ns4, e4, _ := node_snapshot_decode(bz)
+    assert(e4 == "" && ns4.migrated_from == 0 && ns4.writer_min_rules == MIN_RULES && ns4.writer_max_rules == MAX_RULES, "v4: " + e4)
+    // Re-encode the app section as format 1 (no BcFunc.compile_rules / GnoMachine.rules_version) to test 3->4 and 2->4.
+    app_v1 := encode_non_vm_ver(src.app, 1)
+    st := src.cs.state
+    var base []u8 = make([]u8, 0)
+    snap_w_i64(mut base, st.last_block_height)
+    snap_w_bytes(mut base, st.last_block_id.hash)
+    snap_w_i64(mut base, st.last_block_id.parts_header.total)
+    snap_w_bytes(mut base, st.last_block_id.parts_header.hash)
+    snap_w_i64(mut base, st.last_block_time_sec)
+    snap_w_i64(mut base, st.last_block_total_txs)
+    snap_w_i64(mut base, st.last_height_validators_changed)
+    snap_w_bytes(mut base, st.last_results_hash)
+    snap_w_bytes(mut base, st.app_hash)
+    snap_w_valset(mut base, st.last_validators)
+    snap_w_valset(mut base, st.validators)
+    snap_w_valset(mut base, st.next_validators)
+    snap_w_bytes(mut base, app_v1)
+    snap_w_indexes(mut base, src)
     var v2 []u8 = make([]u8, 0)
-    snap_w_raw(mut v2, NODE_SNAP_MAGIC + " 2 " + hdr[2] + " " + sha256_hex(bytes_to_str(body)) + "\n")
+    snap_w_raw(mut v2, NODE_SNAP_MAGIC + " 2 " + i64_to_str(st.last_block_height) + " " + sha256_hex(bytes_to_str(base)) + "\n")
     var i i64 = 0
-    for i < len(body) {
-        push(mut v2, body[i])
+    for i < len(base) {
+        push(mut v2, base[i])
         i++
     }
     ns2, e2, _ := node_snapshot_decode(v2)
     assert(e2 == "" && ns2.migrated_from == 2 && ns2.writer_min_rules == 1 && ns2.writer_max_rules == 1, "v2: " + e2)
-    assert(node_snapshot_check(v2) == "" && ns2.height == ns3.height, "v2 check")
+    assert(node_snapshot_check(v2) == "" && ns2.height == ns4.height, "v2 check")
+    var b3 []u8 = base
+    snap_w_i64(mut b3, 1)
+    snap_w_i64(mut b3, 1)
+    var v3 []u8 = make([]u8, 0)
+    snap_w_raw(mut v3, NODE_SNAP_MAGIC + " 3 " + i64_to_str(st.last_block_height) + " " + sha256_hex(bytes_to_str(b3)) + "\n")
+    i = 0
+    for i < len(b3) {
+        push(mut v3, b3[i])
+        i++
+    }
+    ns3, e3, _ := node_snapshot_decode(v3)
+    assert(e3 == "" && ns3.migrated_from == 3 && ns3.writer_min_rules == 1 && ns3.writer_max_rules == 1, "v3: " + e3)
+    // Restoring v3 migrates every BcFunc.compile_rules to 1.
+    nd0, _, nerr := new_testchain_node("nsnap-test", 0, 1, 26656)
+    assert(nerr == "", "fresh node for v3")
+    var dst Ref[GnoLandNode] = nd0
+    blk, cm, ok := gnoland_bft_tip_block_commit(src)
+    assert(ok, "tip block")
+    _, rerr := gnoland_bft_restore_from_snapshot(mut dst, ns3, blk, cm)
+    assert(rerr == "", "restore v3: " + rerr)
+    prog := dst.app.vmk.machine.bc_prog
+    assert(!is_nil(prog) && len(prog.funcs) > 0, "migrated program has funcs")
+    i = 0
+    for i < len(prog.funcs) {
+        assert(prog.funcs[i].compile_rules == 1, "migrated compile_rules == 1")
+        i++
+    }
+    // Mismatched format-3 header wrapping an app format-2 body is refused as fatal.
+    hdr4, at4 := snap_split_header(bz)
+    body4 := bz[at4:len(bz)]
+    var mis []u8 = make([]u8, 0)
+    snap_w_raw(mut mis, NODE_SNAP_MAGIC + " 3 " + hdr4[2] + " " + sha256_hex(bytes_to_str(body4)) + "\n")
+    i = 0
+    for i < len(body4) {
+        push(mut mis, body4[i])
+        i++
+    }
+    _, merr, mfatal := node_snapshot_decode(mis)
+    assert(mfatal && str_find(merr, "app format version 2, format 3 expects 1") >= 0, "mismatch: " + merr)
 }

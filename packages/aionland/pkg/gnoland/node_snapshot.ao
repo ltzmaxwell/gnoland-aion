@@ -8,8 +8,8 @@ import "../../../tm2/pkg/store"
 // the consensus state the next block needs and the app snapshot (snapshot.ao) as one string.
 
 const NODE_SNAP_MAGIC str = "AIONNODESNAP"
-// 2: adds the RPC tx and block-result indexes. 3: adds the writer's rules_version range.
-const NODE_SNAP_FORMAT_VERSION i64 = 3
+// 2: RPC tx/block-result indexes. 3: writer rules_version range. 4: app format 2 (BcFunc.compile_rules).
+const NODE_SNAP_FORMAT_VERSION i64 = 4
 const NODE_SNAP_OLDEST_FORMAT i64 = 2
 
 type NodeSnapshot struct {
@@ -157,14 +157,17 @@ func node_snapshot_decode(bz []u8) (NodeSnapshot, str, bool) {
     } else {
         ns.writer_min_rules = snap_r_i64(mut r)
         ns.writer_max_rules = snap_r_i64(mut r)
+        if fv == 3 { ns.migrated_from = 3 }
     }
     if r.err != "" { return ns, "snapshot body: " + r.err, false }
     if r.pos != len(bz) { return ns, "snapshot body has trailing bytes", false }
     if !ok2 || hh != ns.height { return ns, "header height differs from body height", false }
     if is_nil(ns.vals) || is_nil(ns.next_vals) { return ns, "snapshot has no validator set", false }
     afv, arv, ah, ahex := snapshot_header(ns.app_bz)
-    if afv != SNAP_FORMAT_VERSION {
-        return ns, "app format version " + i64_to_str(afv) + ", this binary reads " + i64_to_str(SNAP_FORMAT_VERSION), true
+    var want_afv i64 = SNAP_FORMAT_VERSION
+    if fv < NODE_SNAP_FORMAT_VERSION { want_afv = 1 }
+    if afv != want_afv {
+        return ns, "app format version " + i64_to_str(afv) + ", format " + i64_to_str(fv) + " expects " + i64_to_str(want_afv), true
     }
     // The state's rules_version is range-checked by the node after loading the body (D6).
     _ = arv

@@ -32,8 +32,11 @@ const VS_K_PROG i64 = 22
 const VS_K_LEND i64 = 23
 const VS_K_MACHINE i64 = 24
 const VS_MAX_I64 i64 = 9223372036854775807
+const VM_SNAP_FMT_V1 i64 = 1
+const VM_SNAP_FMT_V2 i64 = 2
 
 type VsEnc struct {
+    fmt i64
     ids IdMap
     n   i64
 }
@@ -45,6 +48,7 @@ type VsRd struct {
 }
 
 type VsDec struct {
+    fmt      i64
     kinds    []i64
     slots    []i64
     avls     []Ref[AvlNode]
@@ -948,6 +952,9 @@ func vs_e_bcfn(mut e Ref[VsEnc], mut b []u8, x Ref[BcFunc]) i64 {
         i++
     }
     vs_w_i64(mut b, fd)
+    if e.fmt >= VM_SNAP_FMT_V2 {
+        vs_w_i64(mut b, x.compile_rules)
+    }
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -1132,6 +1139,9 @@ func vs_e_machine(mut e Ref[VsEnc], mut b []u8, x Ref[GnoMachine]) i64 {
     vs_w_strs(mut b, x.bank_ops)
     vs_w_i64(mut b, tsv)
     vs_w_i64(mut b, tav)
+    if e.fmt >= VM_SNAP_FMT_V2 {
+        vs_w_i64(mut b, x.rules_version)
+    }
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -1139,8 +1149,8 @@ func vs_e_machine(mut e Ref[VsEnc], mut b []u8, x Ref[GnoMachine]) i64 {
 
 // Appends the VM section for the given machines (in order) to `b`: records, then
 // `0;`, then the machine count and their record ids.
-func vm_snapshot_encode(mut b []u8, ms []Ref[GnoMachine]) {
-    var e Ref[VsEnc] = new(VsEnc{ids: idmap_new(), n: 0})
+func vm_snapshot_encode_ver(mut b []u8, ms []Ref[GnoMachine], fmt i64) {
+    var e Ref[VsEnc] = new(VsEnc{fmt: fmt, ids: idmap_new(), n: 0})
     var roots []i64 = make([]i64, 0)
     var i i64 = 0
     for i < len(ms) {
@@ -1151,10 +1161,14 @@ func vm_snapshot_encode(mut b []u8, ms []Ref[GnoMachine]) {
     vs_w_i64s(mut b, roots)
 }
 
+func vm_snapshot_encode(mut b []u8, ms []Ref[GnoMachine]) {
+    vm_snapshot_encode_ver(mut b, ms, VM_SNAP_FMT_V2)
+}
+
 // Number of records the encoder writes for `ms`: each shared object counts once.
 func vm_snapshot_object_count(ms []Ref[GnoMachine]) i64 {
     var b []u8 = make([]u8, 0)
-    var e Ref[VsEnc] = new(VsEnc{ids: idmap_new(), n: 0})
+    var e Ref[VsEnc] = new(VsEnc{fmt: VM_SNAP_FMT_V2, ids: idmap_new(), n: 0})
     var i i64 = 0
     for i < len(ms) {
         _ = vs_e_machine(mut e, mut b, ms[i])
@@ -1741,6 +1755,11 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
     d.pkgs = xs
 }
 
+// Format 1 -> 2 migration: every format-1 writer compiled bytecode under rules_version 1.
+func vs_migrate_bcfn_v1(mut x Ref[BcFunc]) {
+    x.compile_rules = 1
+}
+
 func vs_d_bcfn(mut r Ref[VsRd], mut d Ref[VsDec]) {
     var x Ref[BcFunc] = new(BcFunc{})
     x.id = vs_r_i64(mut r)
@@ -1775,6 +1794,16 @@ func vs_d_bcfn(mut r Ref[VsRd], mut d Ref[VsDec]) {
     }
     x.upvals = ups
     x.fn_decl = vs_g_fdecl(d, vs_ref(mut r, d, VS_K_FDECL))
+    if d.fmt >= VM_SNAP_FMT_V2 {
+        cr := vs_r_i64(mut r)
+        if r.err == "" && cr < 1 {
+            vs_fail(mut r, "bad compile_rules in snapshot body")
+            return
+        }
+        x.compile_rules = cr
+    } else {
+        vs_migrate_bcfn_v1(mut x)
+    }
     var xs []Ref[BcFunc] = d.bcfns
     vs_add(mut d, VS_K_BCFN, len(xs))
     push(mut xs, x)
@@ -1934,17 +1963,30 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
     x.bank_ops = vs_r_strs(mut r)
     x.tmp_store_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
     x.tmp_attach_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
+    if d.fmt >= VM_SNAP_FMT_V2 {
+        mrv := vs_r_i64(mut r)
+        if r.err == "" && mrv < 1 {
+            vs_fail(mut r, "bad machine rules_version in snapshot body")
+            return
+        }
+        x.rules_version = mrv
+    } else {
+        x.rules_version = 1
+    }
     var xs []Ref[GnoMachine] = d.machines
     vs_add(mut d, VS_K_MACHINE, len(xs))
     push(mut xs, x)
     d.machines = xs
 }
 
-// Reads the VM section at r.pos; returns the machines (all or nothing: nothing outside
-// the result is touched). On a refusal r.err is set and the list is empty.
-func vm_snapshot_decode(mut r Ref[VsRd]) []Ref[GnoMachine] {
+// Reads the VM section at r.pos for snapshot app format `fmt`; returns the machines (all or nothing).
+func vm_snapshot_decode_ver(mut r Ref[VsRd], fmt i64) []Ref[GnoMachine] {
     var none []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
-    var d Ref[VsDec] = new(VsDec{})
+    if fmt < VM_SNAP_FMT_V1 || fmt > VM_SNAP_FMT_V2 {
+        vs_fail(mut r, "unsupported vm snapshot format")
+        return none
+    }
+    var d Ref[VsDec] = new(VsDec{fmt: fmt})
     for r.err == "" {
         kind := vs_r_i64(mut r)
         if r.err != "" || kind == VS_K_END { break }
@@ -1965,6 +2007,11 @@ func vm_snapshot_decode(mut r Ref[VsRd]) []Ref[GnoMachine] {
     return out
 }
 
+// Reads the VM section at r.pos in the current format (VM_SNAP_FMT_V2).
+func vm_snapshot_decode(mut r Ref[VsRd]) []Ref[GnoMachine] {
+    return vm_snapshot_decode_ver(mut r, VM_SNAP_FMT_V2)
+}
+
 // =========================================================================
 // 4. Test probes (read only)
 // =========================================================================
@@ -1974,7 +2021,7 @@ func vm_snapshot_fdecl_records(ms []Ref[GnoMachine], name str) i64 {
     var b []u8 = make([]u8, 0)
     vm_snapshot_encode(mut b, ms)
     var r Ref[VsRd] = new(VsRd{bz: b, pos: 0, err: ""})
-    var d Ref[VsDec] = new(VsDec{})
+    var d Ref[VsDec] = new(VsDec{fmt: VM_SNAP_FMT_V2})
     for r.err == "" {
         kind := vs_r_i64(mut r)
         if r.err != "" || kind == VS_K_END { break }

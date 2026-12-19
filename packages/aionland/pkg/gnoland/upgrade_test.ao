@@ -256,3 +256,80 @@ func test_needs_binary_refuses_next_block() {
     app.needs_binary = sentence
     assert(sentence != "" && gnoland_block_refusal(app, 16) == sentence, "U+1 refused: " + gnoland_block_refusal(app, 16))
 }
+
+func upg_deploy_ctr(mut nd Ref[GnoLandNode], cid str, seq i64, ppath str, pname str, ts i64) i64 {
+    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("upg-alice"))
+    alice := upg_addr("upg-alice")
+    src := "package " + pname + "\nvar count int\nfunc Inc(cur realm) int {\n\tcount = count + 1\n\treturn count\n}\nfunc Get() int {\n\treturn count\n}\n"
+    var fs []MemFile = make([]MemFile, 0)
+    push(mut fs, MemFile{name: "ctr.gno", body: src})
+    mp := MemPackage{name: pname, path: ppath, files: fs}
+    var msgs []MsgData = make([]MsgData, 0)
+    push(mut msgs, vm.make_msg_add_package_data(VMMsgAddPackage{creator: alice, pkg: mp, send: make([]Coin, 0), max_deposit: make([]Coin, 0)}))
+    tx := build_signed_tx(pv_a, cid, 0, seq, msgs, Fee{gas_wanted: 2000000, gas_fee: Coin{denom: "ugnot", amount: 1000}}, "")
+    r := gnoland_broadcast_tx_commit(mut nd, tx, ts)
+    assert(r.err == "" && r.deliver_tx.base.code == 0, "deploy " + ppath + ": " + r.err + " " + r.deliver_tx.base.log)
+    return r.deliver_tx.gas_used
+}
+
+func upg_call_ctr(mut nd Ref[GnoLandNode], cid str, seq i64, ppath str, ts i64) (str, i64) {
+    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("upg-alice"))
+    alice := upg_addr("upg-alice")
+    var msgs []MsgData = make([]MsgData, 0)
+    push(mut msgs, vm.make_msg_call_data(VMMsgCall{caller: alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg_path: ppath, func_name: "Inc", args: make([]str, 0)}))
+    tx := build_signed_tx(pv_a, cid, 0, seq, msgs, Fee{gas_wanted: 2000000, gas_fee: Coin{denom: "ugnot", amount: 1000}}, "")
+    r := gnoland_broadcast_tx_commit(mut nd, tx, ts)
+    assert(r.err == "" && r.deliver_tx.base.code == 0, "call " + ppath + ": " + r.err + " " + r.deliver_tx.base.log)
+    return bytes_to_str(r.deliver_tx.base.data), r.deliver_tx.gas_used
+}
+
+// Compiler change (BC_ADD_CONST) is gated by rules_version: pre-U deploy keeps v1 bytecode and
+// compile_rules=1, post-U deploy of the same source gets v2 bytecode (shorter, uses ADD_CONST, less VM gas).
+func test_rules_version_gates_compiler_and_qbc() {
+    var nd Ref[GnoLandNode] = upg_chain("upg-bc")
+    p1 := "gno.land/r/" + crypto.address_to_bech32(upg_addr("upg-alice")) + "/c1"
+    p2 := "gno.land/r/" + crypto.address_to_bech32(upg_addr("upg-alice")) + "/c2"
+    _ = upg_deploy_ctr(mut nd, "upg-bc", 1, p1, "c1", 1700000002)
+    ra := upg_schedule_tx(mut nd, "upg-bc", "upg-alice", 2, 4, 2, 1700000003)
+    assert(ra.deliver_tx.base.code == 0, "schedule U=4")
+    o1_v1, g1_v1 := upg_call_ctr(mut nd, "upg-bc", 3, p1, 1700000004)
+    assert(nd.app.height == 4 && nd.app.rules_version == 2 && o1_v1 == "1", "at U: " + o1_v1)
+    _ = upg_deploy_ctr(mut nd, "upg-bc", 4, p2, "c2", 1700000005)
+    o1_v2, g1_v2 := upg_call_ctr(mut nd, "upg-bc", 5, p1, 1700000006)
+    o2_v2, g2_v2 := upg_call_ctr(mut nd, "upg-bc", 6, p2, 1700000007)
+    assert(o1_v2 == "2" && o2_v2 == "1", "outputs preserved")
+    assert(g1_v2 - g1_v1 == vm.VM_CALL_GAS_V2 - vm.VM_CALL_GAS_V1, "v1 realm gas shifts only by base gas")
+    assert(g2_v2 < g1_v2, "v2-compiled realm uses less VM gas (BC_ADD_CONST): " + i64_to_str(g2_v2) + " vs " + i64_to_str(g1_v2))
+
+    q1 := gnoland_query(mut nd.app, RequestQuery{path: "vm/qbc", data: str_to_bytes(p1), height: 0, prove: false})
+    q2 := gnoland_query(mut nd.app, RequestQuery{path: "vm/qbc", data: str_to_bytes(p2), height: 0, prove: false})
+    s1 := bytes_to_str(q1.value)
+    s2 := bytes_to_str(q2.value)
+    assert(q1.base.code == 0 && q2.base.code == 0, "vm/qbc ok")
+    assert(str_find(s1, "\"compile_rules\":1") >= 0 && str_find(s1, "ADD_CONST") < 0, "c1 keeps v1 bytecode: " + s1)
+    assert(str_find(s2, "\"compile_rules\":2") >= 0 && str_find(s2, "ADD_CONST") >= 0, "c2 gets v2 bytecode: " + s2)
+}
+
+// Format-2 snapshots whose VM machine rules_version differs from state or whose BcFunc compile_rules
+// exceeds state rules_version are refused without touching the target app.
+func test_snapshot_refuses_inconsistent_vm_rules() {
+    var nd Ref[GnoLandNode] = upg_chain("upg-incons")
+    opts := default_app_options("upg-incons")
+    var dst Ref[GnoLandApp] = new_gnoland_app(opts)
+    // 1. Mismatched base.vm.rules_version
+    var bvm Ref[GnoMachine] = nd.app.base.vm
+    bvm.rules_version = 9
+    bad_vm := encode_non_vm(nd.app)
+    bvm.rules_version = 1
+    e1 := decode_non_vm(bad_vm, opts, mut dst)
+    assert(str_find(e1, "vm rules_version 1/9 differs from the state's rules_version 1") >= 0, "bad vm rv: " + e1)
+    assert(dst.height == 0, "target app untouched after vm rules_version refusal")
+    // 2. BcFunc compile_rules > state rules_version
+    var f0 Ref[BcFunc] = nd.app.vmk.machine.bc_prog.funcs[0]
+    f0.compile_rules = 5
+    bad_cr := encode_non_vm(nd.app)
+    f0.compile_rules = 1
+    e2 := decode_non_vm(bad_cr, opts, mut dst)
+    assert(str_find(e2, "compile_rules 5 exceeds state rules_version 1") >= 0, "bad compile_rules: " + e2)
+    assert(dst.height == 0, "target app untouched after compile_rules refusal")
+}
