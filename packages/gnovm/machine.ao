@@ -336,6 +336,10 @@ func canonical_type_str(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) str
     }
     switch ty.kind {
     case 0:
+        cct := chain_coin_type(pkg, ty)
+        if len(cct) > 0 {
+            return "chain." + cct
+        }
         if len(ty.pkg) > 0 {
             return ty.pkg + "." + ty.name
         }
@@ -384,12 +388,18 @@ func alloc_owner_pkg(m Ref[GnoMachine]) str {
     return m.cur_pkg
 }
 
-// "Coin" or "Coins" when `ty` is that type of the native package `chain` (under any import name), else "".
+// "Coin" or "Coins" when `ty` is that type of the native package `chain` (under any import or alias), else "".
 func chain_coin_type(pkg Ref[GnoPkg], ty Ref[GnoType]) str {
-    if is_nil(ty) || ty.kind != 0 || (ty.name != "Coin" && ty.name != "Coins") || len(ty.pkg) == 0 { return "" }
-    var path str = ty.pkg
-    if !is_nil(pkg) && map_has(pkg.imports, ty.pkg) == 1 { path = map_get(pkg.imports, ty.pkg) }
-    if path == "chain" { return ty.name }
+    var cur Ref[GnoType] = ty
+    var depth i64 = 0
+    for depth < 16 && !is_nil(cur) && cur.kind == 0 && len(cur.pkg) == 0 && !is_nil(pkg) && map_has(pkg.aliases, cur.name) == 1 {
+        cur = map_get(pkg.aliases, cur.name)
+        depth++
+    }
+    if is_nil(cur) || cur.kind != 0 || (cur.name != "Coin" && cur.name != "Coins") || len(cur.pkg) == 0 { return "" }
+    var path str = cur.pkg
+    if !is_nil(pkg) && map_has(pkg.imports, cur.pkg) == 1 { path = map_get(pkg.imports, cur.pkg) }
+    if path == "chain" { return cur.name }
     return ""
 }
 
@@ -440,6 +450,7 @@ func zero_val_for_type(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) 
             coin_t := chain_coin_type(pkg, ty)
             if coin_t == "Coin" {
                 var cv Ref[GnoVal] = make_val(6, "chain.Coin")
+                cv.def_pkg = "chain"
                 cv.owner_pkg = alloc_owner_pkg(m)
                 cv.alloc_gen = m.frame_alloc_gen
                 push(mut cv.field_names, "Denom")
@@ -3618,6 +3629,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             if len(args) >= 1 { d_c = args[0].sval }
             if len(args) >= 2 { a_c = args[1].ival }
             var cv Ref[GnoVal] = make_val(6, "chain.Coin")
+            cv.def_pkg = "chain"
             push(mut cv.field_names, "Denom")
             push(mut cv.field_names, "Amount")
             map_set(mut cv.field_cells, "Denom", heap_alloc(mut m, val_str(d_c)))
@@ -5110,6 +5122,13 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
                 elem: new(GnoType{kind: 2, elem: new(GnoType{kind: 0, name: "string"})}),
             })
             disp_name = "url.Values"
+        } else if chain_coin_type(pkg, ty) == "Coins" {
+            eff_ty = new(GnoType{kind: 2, elem: new_type_named("chain", "Coin")})
+            disp_name = "chain.Coins"
+        } else if chain_coin_type(pkg, ty) == "Coin" {
+            eff_ty = ty
+            disp_name = "chain.Coin"
+            cl_def_pkg = "chain"
         } else if len(ty.pkg) > 0 && map_has(pkg.imports, ty.pkg) == 1 {
             cl_def_pkg = map_get(pkg.imports, ty.pkg)
             if map_has(m.pkgs, cl_def_pkg) == 1 {
@@ -5375,6 +5394,9 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
     var st_ty Ref[GnoType] = ty
     if eff_ty.kind == 6 {
         is_struct_lit = 1
+    } else if chain_coin_type(pkg, eff_ty) == "Coin" {
+        is_struct_lit = 1
+        st_ty = eff_ty
     } else if eff_ty.kind == 0 && !is_nil(pkg) {
         if len(eff_ty.pkg) > 0 && map_has(pkg.imports, eff_ty.pkg) == 1 {
             ipath := map_get(pkg.imports, eff_ty.pkg)
@@ -5624,8 +5646,7 @@ func val_implements_iface_ex(m Ref[GnoMachine], pkg Ref[GnoPkg], xv Ref[GnoVal],
         if nonmut_embed == 1 {
             return -2
         }
-        if found == 0 && tkey == "chain.Coin" && mn == "String" &&
-           len(imeth.params) == 0 && len(imeth.rets) == 1 && !is_nil(imeth.rets[0].ty) && imeth.rets[0].ty.name == "string" {
+        if found == 0 && is_chain_coin_val(m, xv) == 1 && coin_method_iface_match(pkg, mn, imeth) == 1 {
             found = 1
         }
         if found == 0 {
@@ -5643,6 +5664,51 @@ func val_implements_iface(m Ref[GnoMachine], pkg Ref[GnoPkg], xv Ref[GnoVal], if
     return 0
 }
 
+func is_chain_coin_val(m Ref[GnoMachine], v Ref[GnoVal]) i64 {
+    if is_nil(v) { return 0 }
+    var cv Ref[GnoVal] = v
+    if cv.kind == 7 {
+        if cv.target_cell < 0 { return 0 }
+        cv = heap_get(m, cv.target_cell)
+    }
+    if is_nil(cv) || cv.kind != 6 { return 0 }
+    if cv.type_name == "chain.Coin" || (cv.type_name == "Coin" && cv.def_pkg == "chain") {
+        return 1
+    }
+    return 0
+}
+
+func coin_method_iface_match(pkg Ref[GnoPkg], mn str, imeth Ref[GnoFuncDecl]) i64 {
+    if is_nil(imeth) { return 0 }
+    if mn == "String" {
+        if len(imeth.params) == 0 && len(imeth.rets) == 1 && !is_nil(imeth.rets[0].ty) && imeth.rets[0].ty.kind == 0 && imeth.rets[0].ty.name == "string" {
+            return 1
+        }
+        return 0
+    }
+    if mn == "IsZero" || mn == "IsPositive" || mn == "IsNegative" {
+        if len(imeth.params) == 0 && len(imeth.rets) == 1 && !is_nil(imeth.rets[0].ty) && imeth.rets[0].ty.kind == 0 && imeth.rets[0].ty.name == "bool" {
+            return 1
+        }
+        return 0
+    }
+    if mn == "IsEqual" || mn == "IsGTE" || mn == "IsLT" {
+        if len(imeth.params) == 1 && chain_coin_type(pkg, imeth.params[0].ty) == "Coin" &&
+           len(imeth.rets) == 1 && !is_nil(imeth.rets[0].ty) && imeth.rets[0].ty.kind == 0 && imeth.rets[0].ty.name == "bool" {
+            return 1
+        }
+        return 0
+    }
+    if mn == "Add" || mn == "Sub" {
+        if len(imeth.params) == 1 && chain_coin_type(pkg, imeth.params[0].ty) == "Coin" &&
+           len(imeth.rets) == 1 && chain_coin_type(pkg, imeth.rets[0].ty) == "Coin" {
+            return 1
+        }
+        return 0
+    }
+    return 0
+}
+
 func is_coin_method_name(name str) i64 {
     switch name {
     case "String", "IsZero", "IsPositive", "IsNegative", "IsEqual", "IsGTE", "IsLT", "Add", "Sub":
@@ -5653,13 +5719,11 @@ func is_coin_method_name(name str) i64 {
 }
 
 func coin_val_fields(m Ref[GnoMachine], v Ref[GnoVal]) (str, i64, i64) {
-    if is_nil(v) { return "", 0, 0 }
+    if is_chain_coin_val(m, v) == 0 { return "", 0, 0 }
     var cv Ref[GnoVal] = v
     if cv.kind == 7 {
-        if cv.target_cell < 0 { return "", 0, 0 }
         cv = heap_get(m, cv.target_cell)
     }
-    if is_nil(cv) || cv.kind != 6 { return "", 0, 0 }
     var denom str = ""
     var amt i64 = 0
     if map_has(cv.field_cells, "Denom") == 1 {
@@ -5673,6 +5737,7 @@ func coin_val_fields(m Ref[GnoMachine], v Ref[GnoVal]) (str, i64, i64) {
 
 func make_coin_val(mut m Ref[GnoMachine], denom str, amt i64) Ref[GnoVal] {
     var cv Ref[GnoVal] = make_val(6, "chain.Coin")
+    cv.def_pkg = "chain"
     push(mut cv.field_names, "Denom")
     push(mut cv.field_names, "Amount")
     map_set(mut cv.field_cells, "Denom", heap_alloc(mut m, val_str(denom)))
@@ -6220,11 +6285,7 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
         cfv.maker_pkg = m.cur_pkg
         return cfv
     }
-    var coin_chk Ref[GnoVal] = bv
-    if coin_chk.kind == 7 && coin_chk.target_cell >= 0 {
-        coin_chk = heap_get(m, coin_chk.target_cell)
-    }
-    if coin_chk.kind == 6 && coin_chk.type_name == "chain.Coin" && is_coin_method_name(e.name) == 1 {
+    if is_chain_coin_val(m, bv) == 1 && is_coin_method_name(e.name) == 1 {
         var cfv2 Ref[GnoVal] = make_val(9, "coin_method:" + e.name)
         cfv2.bound_recv = bc
         cfv2.fn_id = m.next_fn_id
@@ -7676,7 +7737,7 @@ func gno_try_call_str_method(mut m Ref[GnoMachine], v Ref[GnoVal], mname str) (s
     if v.kind == 7 && v.target_cell < 0 {
         return "", 0
     }
-    if mname == "String" && tkey == "chain.Coin" {
+    if mname == "String" && is_chain_coin_val(m, v) == 1 {
         cd, ca, cok := coin_val_fields(m, v)
         if cok == 1 {
             return i64_to_str(ca) + cd, 1
@@ -9703,8 +9764,14 @@ func pending_without_fn_params(pending Map[str, i64], fn Ref[GnoFuncDecl]) Map[s
     return sub
 }
 
-func val_retype_header(v Ref[GnoVal], new_tn str, new_def_pkg str) Ref[GnoVal] {
+func val_retype_header(v Ref[GnoVal], new_tn_in str, new_def_pkg_in str) Ref[GnoVal] {
     if is_nil(v) { return v }
+    var new_tn str = new_tn_in
+    var new_def_pkg str = new_def_pkg_in
+    if (new_def_pkg == "chain" && new_tn == "Coin") || new_tn == "chain.Coin" {
+        new_tn = "chain.Coin"
+        new_def_pkg = "chain"
+    }
     if v.type_name == new_tn && v.def_pkg == new_def_pkg { return v }
     if v.kind == 8 {
         var mv Ref[GnoVal] = make_val(8, new_tn)
@@ -10534,6 +10601,14 @@ func call_pkg_tx_in(mut m Ref[GnoMachine], outer Ref[BcTxSnapshot], pkgpath str,
     }
     fn := map_get(pkg.funcs, fn_name)
 
+    // Reset per-call gas and trap state BEFORE converting args so stale OOG never poisons [N]byte parsing
+    // and argument allocation gas is metered against this call's own gas_limit.
+    m.gas_used = 0
+    m.gas_limit = gas_limit
+    m.oog = 0
+    m.panicking = 0
+    m.panic_msg = ""
+
     // Parse string arguments according to declared parameter types (1:1 Gno MsgCall coercion)
     var args []Ref[GnoVal] = make([]Ref[GnoVal], 0)
     var is_var i64 = 0
@@ -10555,7 +10630,12 @@ func call_pkg_tx_in(mut m Ref[GnoMachine], outer Ref[BcTxSnapshot], pkgpath str,
         sa := str_args[ai]
         ai++
         av, aerr := convert_call_arg(mut m, pkg, pr.ty, sa)
-        if len(aerr) > 0 { return "", aerr }
+        if len(aerr) > 0 {
+            m.oog = 0
+            m.panicking = 0
+            m.panic_msg = ""
+            return "", aerr
+        }
         push(mut args, av)
         pi++
     }
@@ -10563,17 +10643,36 @@ func call_pkg_tx_in(mut m Ref[GnoMachine], outer Ref[BcTxSnapshot], pkgpath str,
         var_ty := fn.params[fixed_end].ty.elem
         for ai < len(str_args) {
             av, aerr := convert_call_arg(mut m, pkg, var_ty, str_args[ai])
-            if len(aerr) > 0 { return "", aerr }
+            if len(aerr) > 0 {
+                m.oog = 0
+                m.panicking = 0
+                m.panic_msg = ""
+                return "", aerr
+            }
             push(mut args, av)
             ai++
         }
     } else if ai < len(str_args) {
         return "", "too many arguments passed to " + fn_name
     }
-
-    m.gas_limit = gas_limit
+    if m.oog == 1 || m.panicking == 1 {
+        m.oog = 0
+        m.panicking = 0
+        m.panic_msg = ""
+        return "", "out of gas parsing arguments"
+    }
+    arg_gas := m.gas_used
+    if gas_limit > 0 {
+        if arg_gas >= gas_limit {
+            return "", "out of gas parsing arguments"
+        }
+        m.gas_limit = gas_limit - arg_gas
+    } else {
+        m.gas_limit = gas_limit
+    }
     var stats Ref[BcRunStats] = new(BcRunStats{max_alloc: m.max_alloc})
     res, err, _ := bc_exec_tx(mut m, outer, pkgpath, fn_name, args, mut stats)
+    m.gas_used = arg_gas + m.gas_used
     if len(err) > 0 {
         return "", err
     }

@@ -1,5 +1,7 @@
 package vm
 
+import "../../../../tm2/pkg/store"
+
 func ARGS_PATH() str { return "gno.land/r/demo/args" }
 
 func args_src() str {
@@ -230,4 +232,72 @@ func test_call_args_fixed_byte_arrays_and_variadics() {
     push(mut tbad, "YQ==")
     _, etb := tc_call_args(mut tc, pp, "SumTags", tbad, make([]Coin, 0), 5000000)
     assert(str_find(etb, "expected 8 base64 chars") >= 0, "SumTags bad trailing: " + etb)
+}
+
+func test_call_args_byte_array_gas_isolation_and_bounds() {
+    var tc Ref[TestChain] = tc_new("call-args-gas")
+    pp := "gno.land/r/demo/argsgas"
+    src := "package argsgas\n\n" +
+        "func Burn(cur realm) int {\n\ts := 0\n\tfor i := 0; i < 500000; i++ { s += i }\n\treturn s\n}\n" +
+        "func B0(cur realm, b [0]byte) int { return len(b) }\n" +
+        "func B2(cur realm, b [2]byte) string { return string(b[:]) }\n" +
+        "func B4(cur realm, b [4]byte) string { return string(b[:]) }\n" +
+        "func B256(cur realm, b [256]byte) int { return int(b[0]) + int(b[255]) }\n" +
+        "func BHuge(cur realm, b [1000001]byte) int { return len(b) }\n"
+    assert(tc_deploy(mut tc, "argsgas", pp, src) == "")
+
+    // 1. Trigger OOG in one tx; subsequent honest [4]byte & [2]byte calls must NOT be poisoned!
+    _, e_oog := tc_call_args(mut tc, pp, "Burn", make([]str, 0), make([]Coin, 0), 10000)
+    assert(str_find(e_oog, "out of gas") >= 0, "Burn must OOG: " + e_oog)
+
+    var a4 []str = make([]str, 0)
+    push(mut a4, "YWJjZA==")
+    o4, e4 := tc_call_args(mut tc, pp, "B4", a4, make([]Coin, 0), 5000000)
+    assert(e4 == "" && o4 == "abcd", "B4 after OOG must pass: " + o4 + " " + e4)
+    o4b, e4b := tc_call_args(mut tc, pp, "B4", a4, make([]Coin, 0), 5000000)
+    assert(e4b == "" && o4b == "abcd", "B4 2nd call after OOG must pass: " + o4b + " " + e4b)
+
+    var a2 []str = make([]str, 0)
+    push(mut a2, "YWI=")
+    o2, e2 := tc_call_args(mut tc, pp, "B2", a2, make([]Coin, 0), 5000000)
+    assert(e2 == "" && o2 == "ab", "B2 after OOG must pass: " + o2 + " " + e2)
+
+    // 2. [256]byte arg allocation gas is metered against THIS tx's gas_limit and preserved in gas_consumed!
+    // 256 zero bytes in base64 = 342 'A's + "==" (344 chars = ((256+2)/3)*4)
+    var b256_s str = ""
+    var k i64 = 0
+    for k < 342 {
+        b256_s = b256_s + "A"
+        k++
+    }
+    b256_s = b256_s + "=="
+    var a256 []str = make([]str, 0)
+    push(mut a256, b256_s)
+    // vmCall base gas is 2000; gas=2100 leaves 100 < 256 -> must OOG in arg parsing!
+    _, e_tight := tc_call_args(mut tc, pp, "B256", a256, make([]Coin, 0), 2100)
+    assert(str_find(e_tight, "out of gas") >= 0, "B256 tight gas must OOG: " + e_tight)
+
+    // Compare actual consumed gas of B256 vs B0
+    var c0 Ref[Context] = make_test_ctx(mut tc.rms, 2, 5000000)
+    var z0 []str = make([]str, 0)
+    push(mut z0, "")
+    _, eb0 := vm_process_msg(mut tc.vmk, mut c0, make_msg_call_data(VMMsgCall{
+        caller: tc.alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg_path: pp, func_name: "B0", args: z0,
+    }))
+    assert(eb0 == "", eb0)
+    g0 := store.gas_consumed(c0.gas_meter)
+
+    var c256 Ref[Context] = make_test_ctx(mut tc.rms, 2, 5000000)
+    _, eb256 := vm_process_msg(mut tc.vmk, mut c256, make_msg_call_data(VMMsgCall{
+        caller: tc.alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg_path: pp, func_name: "B256", args: a256,
+    }))
+    assert(eb256 == "", eb256)
+    g256 := store.gas_consumed(c256.gas_meter)
+    assert(g256 - g0 >= 256, "B256 must charge >= 256 arg gas over B0: " + i64_to_str(g256 - g0))
+
+    // 3. Array length > MAX_BUILT_ARRAY refused
+    var ah []str = make([]str, 0)
+    push(mut ah, "")
+    _, e_huge := tc_call_args(mut tc, pp, "BHuge", ah, make([]Coin, 0), 5000000)
+    assert(str_find(e_huge, "array length out of range") >= 0, "BHuge: " + e_huge)
 }
