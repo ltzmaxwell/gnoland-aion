@@ -2248,7 +2248,22 @@ func bcc_var_init_decl(vd Ref[GnoVarDecl], idx i64) Ref[GnoFuncDecl] {
 
 // Appends one package (funcs, methods, init() funcs, var initializers) to the machine's program and verifies it.
 // Code is append-only: function ids stay valid for closures kept in realm state. Returns "" or the refusal.
-func bc_add_package(mut m Ref[GnoMachine], pkg Ref[GnoPkg], init_fns []Ref[GnoFuncDecl], vds []Ref[GnoVarDecl], file_name str) str {
+func bc_add_package(mut m Ref[GnoMachine], mut pkg Ref[GnoPkg], init_fns []Ref[GnoFuncDecl], vds []Ref[GnoVarDecl], file_name str) str {
+    return bc_add_package_files(mut m, mut pkg, init_fns, vds, file_name, make([]Map[str, str], 0), make(Map[str, i64]), make(Map[str, i64]), make([]i64, 0), make([]i64, 0))
+}
+
+func bc_add_package_files(
+    mut m Ref[GnoMachine],
+    mut pkg Ref[GnoPkg],
+    init_fns []Ref[GnoFuncDecl],
+    vds []Ref[GnoVarDecl],
+    file_name str,
+    file_imps []Map[str, str],
+    fn_file Map[str, i64],
+    meth_file Map[str, i64],
+    init_files []i64,
+    vd_files []i64
+) str {
     if is_nil(m.bc_prog) {
         m.bc_prog = new(BcProgram{
             code: make([]BcInstr, 0),
@@ -2269,28 +2284,48 @@ func bc_add_package(mut m Ref[GnoMachine], pkg Ref[GnoPkg], init_fns []Ref[GnoFu
         comps: make([]Ref[BcFnCompiler], 0),
         rules_version: rv,
     })
+    saved_imps := pkg.imports
     fks := map_keys(pkg.funcs)
     var fi i64 = 0
     for fi < len(fks) {
+        if map_has(fn_file, fks[fi]) == 1 {
+            fidx := map_get(fn_file, fks[fi])
+            if fidx >= 0 && fidx < len(file_imps) { pkg.imports = file_imps[fidx] }
+        }
         _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.funcs, fks[fi]), pkg.pkgpath + "::" + fks[fi], file_name)
+        pkg.imports = saved_imps
         fi++
     }
     mks := map_keys(pkg.methods)
     var mi i64 = 0
     for mi < len(mks) {
+        if map_has(meth_file, mks[mi]) == 1 {
+            midx := map_get(meth_file, mks[mi])
+            if midx >= 0 && midx < len(file_imps) { pkg.imports = file_imps[midx] }
+        }
         _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.methods, mks[mi]), pkg.pkgpath + "::M::" + mks[mi], file_name)
+        pkg.imports = saved_imps
         mi++
     }
     var ii i64 = 0
     for ii < len(init_fns) {
+        if ii < len(init_files) && init_files[ii] >= 0 && init_files[ii] < len(file_imps) {
+            pkg.imports = file_imps[init_files[ii]]
+        }
         _ = bcc_compile_func_decl(mut env, pkg, init_fns[ii], pkg.pkgpath + "::init." + i64_to_str(ii), file_name)
+        pkg.imports = saved_imps
         ii++
     }
     var vi i64 = 0
     for vi < len(vds) {
+        if vi < len(vd_files) && vd_files[vi] >= 0 && vd_files[vi] < len(file_imps) {
+            pkg.imports = file_imps[vd_files[vi]]
+        }
         _ = bcc_compile_func_decl(mut env, pkg, bcc_var_init_decl(vds[vi], vi), pkg.pkgpath + "::init.var" + i64_to_str(vi), file_name)
+        pkg.imports = saved_imps
         vi++
     }
+    pkg.imports = saved_imps
     if len(prog.err) > 0 {
         return prog.err
     }

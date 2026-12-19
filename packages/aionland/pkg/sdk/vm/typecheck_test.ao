@@ -96,3 +96,161 @@ func test_one_conditional_file_withholds_the_package_badge() {
     h2, n2, e2 := vm_check_and_prove_sources(srcs)
     assert(h2 == "" && n2 == 0 && e2 == "", h2 + e2)
 }
+
+func tc_deploy_two(mut tc Ref[TestChain], name str, body_a str, body_b str) str {
+    var mp MemPackage = tc_pkg(name, "gno.land/r/demo/" + name, body_a)
+    push(mut mp.files, MemFile{name: "b.gno", body: body_b})
+    _, err := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
+        creator: tc.alice, pkg: mp, send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    }), 5000000)
+    return err
+}
+
+func test_per_file_import_scoping_and_cross_file_unused() {
+    var tc Ref[TestChain] = tc_new("typecheck-imports")
+
+    // 1. a.gno imports "strings" unused while b.gno imports and uses "strings" -> MUST refuse
+    e1 := tc_deploy_two(mut tc, "imp1",
+        "package imp1\nimport \"strings\"\nfunc A() string { return \"a\" }\n",
+        "package imp1\nimport \"strings\"\nfunc B() string { return strings.ToUpper(\"b\") }\n")
+    assert(str_find(e1, "imported and not used: \"strings\"") >= 0, "unused in a.gno: " + e1)
+
+    // 2. b.gno uses strings.ToUpper without importing "strings" while a.gno imports it -> MUST refuse
+    e2 := tc_deploy_two(mut tc, "imp2",
+        "package imp2\nimport \"strings\"\nfunc A() string { return strings.ToUpper(\"a\") }\n",
+        "package imp2\nfunc B() string { return strings.ToUpper(\"b\") }\n")
+    assert(str_find(e2, "undefined: strings") >= 0, "unimported in b.gno func: " + e2)
+
+    // 3. b.gno uses strings.Builder in a package-level var/struct without importing "strings" -> MUST refuse
+    e3 := tc_deploy_two(mut tc, "imp3",
+        "package imp3\nimport \"strings\"\nfunc A() string { return strings.ToUpper(\"a\") }\n",
+        "package imp3\nvar B = strings.ToUpper(\"b\")\n")
+    assert(str_find(e3, "undefined: strings") >= 0, "unimported in b.gno var: " + e3)
+
+    e3t := tc_deploy_two(mut tc, "imp3t",
+        "package imp3t\nimport \"chain\"\nvar C1 chain.Coin\n",
+        "package imp3t\ntype Wrap struct { C chain.Coin }\n")
+    assert(str_find(e3t, "is not a type") >= 0 || str_find(e3t, "undefined: chain") >= 0, "unimported in b.gno struct: " + e3t)
+
+    // 4. a.gno uses "strings" ONLY in package-level var init -> MUST accept (not falsely unused!)
+    e4 := tc_deploy_two(mut tc, "imp4",
+        "package imp4\nimport \"strings\"\nvar S = strings.ToUpper(\"ok\")\n",
+        "package imp4\nfunc Get(cur realm) string { return S }\n")
+    assert(e4 == "", "pkg var import use: " + e4)
+    o4, c4 := tc_call(mut tc, "gno.land/r/demo/imp4", "Get")
+    assert(c4 == "" && o4 == "OK", "imp4 Get: " + o4 + " " + c4)
+
+    // 5. a.gno uses "chain" ONLY in struct field type -> MUST accept
+    e5 := tc_deploy_two(mut tc, "imp5",
+        "package imp5\nimport \"chain\"\ntype Bag struct { C chain.Coin }\n",
+        "package imp5\nfunc Zero(cur realm) int64 { var b Bag; return b.C.Amount }\n")
+    assert(e5 == "", "struct field import use: " + e5)
+
+    // 6. Same alias `x` for different packages in a.gno ("strings") and b.gno ("strconv") -> MUST accept and run!
+    e6 := tc_deploy_two(mut tc, "imp6",
+        "package imp6\nimport x \"strings\"\nvar SA = x.ToUpper(\"hi\")\nfunc A(cur realm) string { return SA + x.ToUpper(\"!\") }\n",
+        "package imp6\nimport x \"strconv\"\nvar SB = x.Itoa(42)\nfunc B(cur realm) string { return SB + x.Itoa(7) }\n")
+    assert(e6 == "", "same alias diff paths: " + e6)
+    o6a, c6a := tc_call(mut tc, "gno.land/r/demo/imp6", "A")
+    assert(c6a == "" && o6a == "HI!", "imp6 A: " + o6a + " " + c6a)
+    o6b, c6b := tc_call(mut tc, "gno.land/r/demo/imp6", "B")
+    assert(c6b == "" && o6b == "427", "imp6 B: " + o6b + " " + c6b)
+
+    // 7. b.gno uses math.MaxInt64 in const without importing "math" -> MUST refuse
+    e7 := tc_deploy_two(mut tc, "imp7",
+        "package imp7\nimport \"math\"\nconst A = math.MaxInt8\n",
+        "package imp7\nconst B = math.MaxInt8\n")
+    assert(str_find(e7, "undefined: math") >= 0, "unimported const selector: " + e7)
+}
+
+func test_type44_shift_f4_and_bug402_typechecker_gaps() {
+    var tc Ref[TestChain] = tc_new("typecheck-t18")
+
+    // 1. Local type scoping across blocks, if/else, for, switch, func lit, and across functions
+    e_ok1 := tc_deploy(mut tc, "t44ok", "gno.land/r/demo/t44ok",
+        "package t44ok\n"+
+        "type u struct{ n int }\n"+
+        "func Run(cur realm) int {\n"+
+        "\tx := 1\n"+
+        "\t{\n"+
+        "\t\t_ = x\n"+
+        "\t\ttype x struct{ n int }\n"+
+        "\t\tq := x{9}\n"+
+        "\t\t_ = q.n\n"+
+        "\t}\n"+
+        "\tif true {\n"+
+        "\t\ttype u struct{ s string }\n"+
+        "\t\t_ = u{\"if\"}.s\n"+
+        "\t}\n"+
+        "\tfor i := 0; i < 1; i++ {\n"+
+        "\t\ttype u struct{ s string }\n"+
+        "\t\t_ = u{\"for\"}.s\n"+
+        "\t}\n"+
+        "\tswitch 1 {\n"+
+        "\tcase 1:\n"+
+        "\t\ttype u struct{ s string }\n"+
+        "\t\t_ = u{\"sw\"}.s\n"+
+        "\t}\n"+
+        "\tfn := func() {\n"+
+        "\t\ttype u struct{ s string }\n"+
+        "\t\t_ = u{\"fn\"}.s\n"+
+        "\t}\n"+
+        "\tfn()\n"+
+        "\treturn x + u{3}.n\n"+
+        "}\n"+
+        "func Next(cur realm) int { return u{7}.n }\n")
+    assert(e_ok1 == "", "t44ok deploy: " + e_ok1)
+    o1, c1 := tc_call(mut tc, "gno.land/r/demo/t44ok", "Run")
+    assert(c1 == "" && o1 == "4", "t44ok Run: " + o1 + " " + c1)
+    e_leak := tc_deploy(mut tc, "t44leak", "gno.land/r/demo/t44leak",
+        "package t44leak\nfunc F() { type locT struct{ n int }; _ = locT{1} }\nfunc G() { var v locT; _ = v }\n")
+    assert(str_find(e_leak, "undefined") >= 0, "local type leak must fail: " + e_leak)
+
+    // 2. shift_f4: untyped shift + exact float in integer context accepted; non-int / fractional / untyped refused
+    e_sf_ok := tc_deploy(mut tc, "sfok", "gno.land/r/demo/sfok",
+        "package sfok\n"+
+        "func Calc(cur realm) uint64 {\n"+
+        "\tvar s uint = 33\n"+
+        "\ta := uint64(1<<s + 1.0)\n"+
+        "\tvar b uint64 = 1<<s + 1.0\n"+
+        "\tvar c uint64\n"+
+        "\tc = 1<<s + 1.0\n"+
+        "\t_ = c\n"+
+        "\treturn a + b\n"+
+        "}\n")
+    assert(e_sf_ok == "", "sfok deploy: " + e_sf_ok)
+    os, cs := tc_call(mut tc, "gno.land/r/demo/sfok", "Calc")
+    assert(cs == "" && os == "17179869186", "sfok Calc: " + os + " " + cs)
+
+    e_sfa := tc_deploy(mut tc, "sfa", "gno.land/r/demo/sfa", "package sfa\nfunc F(s uint) string { return string(1<<s + 1.0) }\n")
+    assert(str_find(e_sfa, "typecheck error:") == 0, "shift_f4a: " + e_sfa)
+    e_sfb := tc_deploy(mut tc, "sfb", "gno.land/r/demo/sfb", "package sfb\nfunc F(s uint) uint64 { return uint64(1<<s + 1.2) }\n")
+    assert(str_find(e_sfb, "typecheck error:") == 0, "shift_f4b: " + e_sfb)
+    e_sfc := tc_deploy(mut tc, "sfc", "gno.land/r/demo/sfc", "package sfc\nfunc F(s uint) { u := 1<<s + 1.0; _ = u }\n")
+    assert(str_find(e_sfc, "typecheck error:") == 0, "shift_f4c: " + e_sfc)
+    e_sfd := tc_deploy(mut tc, "sfd", "gno.land/r/demo/sfd", "package sfd\nfunc F(s uint) { println(1<<s + 1.0) }\n")
+    assert(str_find(e_sfd, "typecheck error:") == 0, "shift_f4 println: " + e_sfd)
+
+    // 3. bug402: exact-integer untyped constant arithmetic accepted; typed float / fractional / overflow refused
+    e_b402 := tc_deploy(mut tc, "b402ok", "gno.land/r/demo/b402ok",
+        "package b402ok\n"+
+        "var a = []int64{0.0005 * 1e9, 0.5 * 1e9, 5 * 1e9}\n"+
+        "var b int64 = 0.001 * 1e9\n"+
+        "func Sum(cur realm) int64 { return a[0] + b }\n")
+    assert(e_b402 == "", "b402ok deploy: " + e_b402)
+    ob, cb := tc_call(mut tc, "gno.land/r/demo/b402ok", "Sum")
+    assert(cb == "" && ob == "1500000", "b402ok Sum: " + ob + " " + cb)
+
+    e_b1 := tc_deploy(mut tc, "b402bad1", "gno.land/r/demo/b402bad1", "package b402bad1\nconst f float64 = 1.0\nvar x int64 = f\n")
+    assert(str_find(e_b1, "cannot use") >= 0, "typed float const: " + e_b1)
+    e_b2 := tc_deploy(mut tc, "b402bad2", "gno.land/r/demo/b402bad2", "package b402bad2\nvar x int64 = float64(1) * 1e9\n")
+    assert(str_find(e_b2, "cannot use") >= 0, "float64(1)*1e9: " + e_b2)
+    e_b3 := tc_deploy(mut tc, "b402bad3", "gno.land/r/demo/b402bad3", "package b402bad3\nvar x int64 = 0.5 * 1e0\n")
+    assert(str_find(e_b3, "not an exact integer") >= 0 || str_find(e_b3, "truncated") >= 0, "0.5*1e0: " + e_b3)
+    e_b4 := tc_deploy(mut tc, "b402bad4", "gno.land/r/demo/b402bad4", "package b402bad4\nvar x = []int64{1e20}\n")
+    assert(str_find(e_b4, "overflows") >= 0, "[]int64{1e20}: " + e_b4)
+    e_b5 := tc_deploy(mut tc, "b402bad5", "gno.land/r/demo/b402bad5", "package b402bad5\nvar x = []uint8{256.0}\n")
+    assert(str_find(e_b5, "overflows") >= 0, "[]uint8{256.0}: " + e_b5)
+    e_b6 := tc_deploy(mut tc, "b402bad6", "gno.land/r/demo/b402bad6", "package b402bad6\nconst x = 1.0\nfunc F() { x := 1.0; var y int64 = x; _ = y }\n")
+    assert(str_find(e_b6, "cannot use") >= 0, "shadowed const: " + e_b6)
+}

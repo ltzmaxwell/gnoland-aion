@@ -10006,6 +10006,10 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
     var seen_prev_decls Map[str, i64] = make(Map[str, i64])
     var seen_prev_methods Map[str, i64] = make(Map[str, i64])
     var init_fns []Ref[GnoFuncDecl] = make([]Ref[GnoFuncDecl], 0)
+    var file_imps []Map[str, str] = make([]Map[str, str], 0)
+    var fn_file Map[str, i64] = make(Map[str, i64])
+    var meth_file Map[str, i64] = make(Map[str, i64])
+    var init_files []i64 = make([]i64, 0)
     var fk i64 = 0
     for fk < len(files) {
         cf := files[fk]
@@ -10015,6 +10019,7 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
         }
         var cur_file_decls Map[str, i64] = make(Map[str, i64])
         var cur_file_methods Map[str, i64] = make(Map[str, i64])
+        var cur_file_imps Map[str, str] = make(Map[str, str])
         var ii i64 = 0
         for ii < len(cf.imports) {
             imp := cf.imports[ii]
@@ -10029,8 +10034,10 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                 }
             }
             map_set(mut pkg.imports, al, imp.path)
+            map_set(mut cur_file_imps, al, imp.path)
             ii++
         }
+        push(mut file_imps, cur_file_imps)
         var si i64 = 0
         for si < len(cf.structs) {
             sd := cf.structs[si]
@@ -10102,8 +10109,10 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                     map_set(mut cur_file_methods, mkey_d, 1)
                 }
                 map_set(mut pkg.methods, rname + "." + fn.name, fn)
+                map_set(mut meth_file, rname + "." + fn.name, fk)
             } else if fn.name == "init" {
                 push(mut init_fns, fn)
+                push(mut init_files, fk)
             } else {
                 if len(files) > 1 && fn.name != "_" {
                     if map_has(seen_prev_decls, fn.name) == 1 {
@@ -10112,6 +10121,7 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                     map_set(mut cur_file_decls, fn.name, 1)
                 }
                 map_set(mut pkg.funcs, fn.name, fn)
+                map_set(mut fn_file, fn.name, fk)
             }
             fi++
         }
@@ -10156,11 +10166,13 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
     m.frame_alloc_gen = 0
 
     // Pass 1: Evaluate all package-level constants across all files (multi-pass convergence for forward refs!)
+    var merged_pkg_imps0 Map[str, str] = pkg.imports
     var cpass i64 = 0
     for cpass < 6 {
         var fk3 i64 = 0
         for fk3 < len(files) {
             cf := files[fk3]
+            pkg.imports = file_imps[fk3]
             var last_cinit Ref[GnoExpr] = nil
             var last_cty Ref[GnoType] = nil
             var ci i64 = 0
@@ -10324,11 +10336,15 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
     }
 
     // Pass 2: Evaluate all package-level variables in Go dependency order (pre-bind zero values first!)
+    pkg.imports = merged_pkg_imps0
     var all_vds []Ref[GnoVarDecl] = make([]Ref[GnoVarDecl], 0)
+    var vd_files []i64 = make([]i64, 0)
     var pending_vars Map[str, i64] = make(Map[str, i64])
+    var merged_pkg_imps Map[str, str] = pkg.imports
     var fk4 i64 = 0
     for fk4 < len(files) {
         cf := files[fk4]
+        pkg.imports = file_imps[fk4]
         var vi i64 = 0
         for vi < len(cf.vars) {
             vd := cf.vars[vi]
@@ -10351,6 +10367,7 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                     }
                     if !is_nil(vd.init) {
                         push(mut all_vds, vd)
+                        push(mut vd_files, fk4)
                     }
                 } else {
                     if vd.name != "_" {
@@ -10362,6 +10379,7 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                     }
                     if !is_nil(vd.init) {
                         push(mut all_vds, vd)
+                        push(mut vd_files, fk4)
                         if vd.name != "_" {
                             map_set(mut pending_vars, vd.name, 1)
                         }
@@ -10372,6 +10390,7 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
         }
         fk4++
     }
+    pkg.imports = merged_pkg_imps
     // Initializers and init() funcs run as the package itself, called by the deployer
     saved_cr_init := m.cur_realm
     saved_crv_init := m.cur_realm_val
@@ -10389,7 +10408,7 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
     if m.ast_engine == 0 {
         var bc_file str = m.deploy_file_name
         if len(bc_file) == 0 { bc_file = pkg.pkg_name + ".gno" }
-        berr := bc_add_package(mut m, pkg, init_fns, all_vds, bc_file)
+        berr := bc_add_package_files(mut m, mut pkg, init_fns, all_vds, bc_file, file_imps, fn_file, meth_file, init_files, vd_files)
         if len(berr) > 0 && m.panicking == 0 {
             m_panic(mut m, val_str(berr))
         }
