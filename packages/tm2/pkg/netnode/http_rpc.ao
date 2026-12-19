@@ -14,22 +14,47 @@ func http_find_substr(s str, pat str) i64 {
     return str_find(s, pat)
 }
 
+// Zero-allocation in-place substring search starting at byte offset `start`.
+func http_str_find_from(s str, pat str, start i64) i64 {
+    plen := len(pat)
+    slen := len(s)
+    if plen == 0 || start < 0 || start + plen > slen {
+        return -1
+    }
+    p0 := str_byte(pat, 0)
+    var i i64 = start
+    limit := slen - plen
+    for i <= limit {
+        if str_byte(s, i) == p0 {
+            var k i64 = 1
+            for k < plen && str_byte(s, i + k) == str_byte(pat, k) {
+                k++
+            }
+            if k == plen {
+                return i
+            }
+        }
+        i++
+    }
+    return -1
+}
+
 func http_json_find_str(doc str, key str) (str, bool) {
     pat := "\"" + key + "\":"
     plen := len(pat)
     dlen := len(doc)
     var pos i64 = 0
     for pos + plen <= dlen {
-        rel := str_find(str_slice(doc, pos, dlen), pat)
-        if rel < 0 {
+        idx := http_str_find_from(doc, pat, pos)
+        if idx < 0 {
             return "", false
         }
-        var j i64 = pos + rel + plen
+        var j i64 = idx + plen
         for j < dlen && (str_byte(doc, j) == 32 || str_byte(doc, j) == 9 || str_byte(doc, j) == 10 || str_byte(doc, j) == 13) {
             j++
         }
         if j >= dlen || str_byte(doc, j) != 34 {
-            pos = pos + rel + plen
+            pos = idx + plen
             continue
         }
         j++
@@ -63,11 +88,11 @@ func http_json_find_i64(doc str, key str) (i64, bool) {
     dlen := len(doc)
     var pos i64 = 0
     for pos + plen <= dlen {
-        rel := str_find(str_slice(doc, pos, dlen), pat)
-        if rel < 0 {
+        idx := http_str_find_from(doc, pat, pos)
+        if idx < 0 {
             return 0, false
         }
-        var j i64 = pos + rel + plen
+        var j i64 = idx + plen
         for j < dlen && (str_byte(doc, j) == 32 || str_byte(doc, j) == 9 || str_byte(doc, j) == 10 || str_byte(doc, j) == 13) {
             j++
         }
@@ -84,7 +109,7 @@ func http_json_find_i64(doc str, key str) (i64, bool) {
                 return v, true
             }
         }
-        pos = pos + rel + plen
+        pos = idx + plen
     }
     return 0, false
 }

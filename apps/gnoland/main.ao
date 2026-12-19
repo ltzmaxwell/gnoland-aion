@@ -453,17 +453,40 @@ func is_json_ws(b i64) bool {
     return b == 32 || b == 9 || b == 10 || b == 13
 }
 
+func str_find_from(s str, pat str, start i64) i64 {
+    plen := len(pat)
+    slen := len(s)
+    if plen == 0 || start < 0 || start + plen > slen {
+        return -1
+    }
+    p0 := str_byte(pat, 0)
+    var i i64 = start
+    limit := slen - plen
+    for i <= limit {
+        if str_byte(s, i) == p0 {
+            var k i64 = 1
+            for k < plen && str_byte(s, i + k) == str_byte(pat, k) {
+                k++
+            }
+            if k == plen {
+                return i
+            }
+        }
+        i++
+    }
+    return -1
+}
+
 func json_find_key_value_pos(js str, key str) i64 {
     pat := "\"" + key + "\""
     n := len(js)
     plen := len(pat)
     var search_from i64 = 0
     for search_from + plen <= n {
-        rel := str_find(str_slice(js, search_from, n), pat)
-        if rel < 0 {
+        idx := str_find_from(js, pat, search_from)
+        if idx < 0 {
             return -1
         }
-        idx := search_from + rel
         // Ensure quote isn't escaped
         if idx > 0 && str_byte(js, idx - 1) == 92 {
             search_from = idx + 1

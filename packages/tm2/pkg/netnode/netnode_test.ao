@@ -189,11 +189,80 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
     _, e_over := parse_jsonrpc_body(bytes_to_str(over_bz))
     assert(e_over != "")
 
-    // 4. tcp_read_exact_deadline rejects invalid fd and invalid lengths immediately
+    // 4. Adversarial repeated-key JSON-RPC body stays O(N) (no suffix-slice quadratic blowup)
+    var rep_bz []u8 = make([]u8, 0)
+    push(mut rep_bz, u8(123)) // '{'
+    var ri i64 = 0
+    for ri < 28000 {
+        // append `"id":0,` (7 bytes * 28000 = 196 KiB of non-string decoys before "method")
+        push(mut rep_bz, u8(34))
+        push(mut rep_bz, u8(105))
+        push(mut rep_bz, u8(100))
+        push(mut rep_bz, u8(34))
+        push(mut rep_bz, u8(58))
+        push(mut rep_bz, u8(48))
+        push(mut rep_bz, u8(44))
+        ri++
+    }
+    tail_bz := str_to_bytes("\"method\":\"health\"}")
+    ri = 0
+    for ri < len(tail_bz) {
+        push(mut rep_bz, tail_bz[ri])
+        ri++
+    }
+    rep_body := bytes_to_str(rep_bz)
+    t_rep := time_ms()
+    req_rep, e_rep := parse_jsonrpc_body(rep_body)
+    rep_ms := time_ms() - t_rep
+    assert(e_rep == "" && req_rep.method == "health" && req_rep.id == "0")
+    assert(rep_ms < 1000, "repeated-key JSON-RPC scan must remain O(N)")
+
+    // 5. tcp_read_exact_deadline rejects invalid fd and invalid lengths immediately
     _, e_fd := tcp_read_exact_deadline(-1, 35, 100)
     assert(e_fd != "")
     _, e_zero := tcp_read_exact_deadline(0, 0, 100)
     assert(e_zero != "")
     _, e_max := tcp_read_exact_deadline(0, MAX_P2P_MSG_BYTES + 1, 100)
     assert(e_max != "")
+
+    // 6. tcp_read_exact_deadline honors full 1500ms budget (no 500ms premature timeout) and enforces tight slow-drip deadline
+    dl_lfd := tcp_listen(0)
+    assert(dl_lfd >= 0)
+    dl_port := tcp_port(dl_lfd)
+    t_delay := thread_spawn(func() i64 {
+        sfd := tcp_accept_timeout(dl_lfd, 2000)
+        if sfd < 0 { return 1 }
+        sleep_ms(650)
+        _ = tcp_write(sfd, "abc")
+        _ = tcp_close(sfd)
+        return 0
+    })
+    dl_cfd := tcp_connect("127.0.0.1", dl_port)
+    assert(dl_cfd >= 0)
+    got_dl, e_dl := tcp_read_exact_deadline(dl_cfd, 3, 1500)
+    _ = tcp_close(dl_cfd)
+    assert(thread_join(t_delay) == 0)
+    assert(e_dl == "" && bytes_to_str(got_dl) == "abc")
+
+    t_drip := thread_spawn(func() i64 {
+        sfd := tcp_accept_timeout(dl_lfd, 2000)
+        if sfd < 0 { return 1 }
+        var di i64 = 0
+        for di < 8 {
+            sleep_ms(90)
+            if tcp_write(sfd, "x") <= 0 { break }
+            di++
+        }
+        _ = tcp_close(sfd)
+        return 0
+    })
+    drip_cfd := tcp_connect("127.0.0.1", dl_port)
+    assert(drip_cfd >= 0)
+    t_drip0 := time_ms()
+    _, e_drip := tcp_read_exact_deadline(drip_cfd, 35, 300)
+    drip_dt := time_ms() - t_drip0
+    _ = tcp_close(drip_cfd)
+    _ = thread_join(t_drip)
+    _ = tcp_close(dl_lfd)
+    assert(e_drip != "" && drip_dt < 1200)
 }

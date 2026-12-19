@@ -76,17 +76,15 @@ func tcp_read_exact_deadline(fd i64, want i64, timeout_ms i64) ([]u8, str) {
     for got < want {
         rem_ms := deadline - time_ms()
         if rem_ms <= 0 {
+            _ = tcp_set_timeout(fd, DEFAULT_STS_DEADLINE_MS)
             return make([]u8, 0), "tcp read deadline exceeded"
         }
-        var wait_t i64 = rem_ms
-        if wait_t > 500 {
-            wait_t = 500
-        }
-        _ = tcp_set_timeout(fd, wait_t)
+        _ = tcp_set_timeout(fd, rem_ms)
         rem := want - got
         chunk_s := tcp_read(fd, rem)
         chunk := str_to_bytes(chunk_s)
         if len(chunk) == 0 {
+            _ = tcp_set_timeout(fd, DEFAULT_STS_DEADLINE_MS)
             return make([]u8, 0), "tcp eof or timeout"
         }
         var i i64 = 0
@@ -96,6 +94,7 @@ func tcp_read_exact_deadline(fd i64, want i64, timeout_ms i64) ([]u8, str) {
         }
         got = got + len(chunk)
     }
+    _ = tcp_set_timeout(fd, DEFAULT_STS_DEADLINE_MS)
     return out, ""
 }
 
@@ -260,13 +259,17 @@ func new_mconn_stream_state() Ref[MConnStreamState] {
     })
 }
 
-// Reads one decrypted chunk (<= 1024B) preserving partial STS frame bytes in `raw_buf` on timeout.
-func tcp_secret_read_chunk_buffered(fd i64, mut sc Ref[SecretConnection], mut raw_buf []u8) ([]u8, str) {
+// Reads one decrypted chunk (<= 1024B) preserving partial STS frame bytes in `raw_buf` on timeout,
+// enforcing an absolute monotonic deadline so slow-drip peers cannot stall frame assembly.
+func tcp_secret_read_chunk_buffered_deadline(fd i64, mut sc Ref[SecretConnection], mut raw_buf []u8, deadline i64) ([]u8, str) {
     if fd < 0 {
         return make([]u8, 0), "invalid socket fd"
     }
     want := p2p.SECRET_MAX_WIRE_FRAME
     for len(raw_buf) < want {
+        if time_ms() > deadline {
+            return make([]u8, 0), "tcp read deadline exceeded"
+        }
         rem := want - len(raw_buf)
         chunk_s := tcp_read(fd, rem)
         chunk := str_to_bytes(chunk_s)
@@ -295,6 +298,10 @@ func tcp_secret_read_chunk_buffered(fd i64, mut sc Ref[SecretConnection], mut ra
     raw_buf = rest
     plain, oerr := p2p.secret_open_chunk(mut sc, sealed)
     return plain, oerr
+}
+
+func tcp_secret_read_chunk_buffered(fd i64, mut sc Ref[SecretConnection], mut raw_buf []u8) ([]u8, str) {
+    return tcp_secret_read_chunk_buffered_deadline(fd, mut sc, mut raw_buf, time_ms() + DEFAULT_STS_DEADLINE_MS)
 }
 
 // Reads one decrypted chunk (<= 1024B) from an established TCP SecretConnection within timeout_ms.
@@ -510,7 +517,7 @@ func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[SecretConnection], mu
             st.raw_buf = raw_buf
             return make([]u8, 0), "MConnection header read deadline exceeded"
         }
-        plain, rerr := tcp_secret_read_chunk_buffered(fd, mut sc, mut raw_buf)
+        plain, rerr := tcp_secret_read_chunk_buffered_deadline(fd, mut sc, mut raw_buf, deadline)
         if rerr != "" {
             st.rx_buf = rx_buf
             st.raw_buf = raw_buf
@@ -545,7 +552,7 @@ func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[SecretConnection], mu
             st.raw_buf = raw_buf
             return make([]u8, 0), "MConnection body read deadline exceeded"
         }
-        plain, rerr := tcp_secret_read_chunk_buffered(fd, mut sc, mut raw_buf)
+        plain, rerr := tcp_secret_read_chunk_buffered_deadline(fd, mut sc, mut raw_buf, deadline)
         if rerr != "" {
             st.rx_buf = rx_buf
             st.raw_buf = raw_buf
