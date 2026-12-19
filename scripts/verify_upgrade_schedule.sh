@@ -2,14 +2,15 @@
 set -euo pipefail
 
 # Upgrade schedule on 1 validator: a format-2 snapshot from the real old build (01e6352) loads through
-# the 2->3 migration; gnokey schedules (15, 2); halt heights keep their snapshots; builds patched to
+# the 2->4 migration; gnokey schedules (15, 2); halt heights keep their snapshots; builds patched to
 # MIN_RULES=3 / MAX_RULES=1 refuse or stop. Nodes stop on their own or by SIGTERM only.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 AION_ROOT="${AION_ROOT:-../aion}"
-AIONC="${AIONC:-$AION_ROOT/bin/aionc}"
 AION_ABS="$(cd "$AION_ROOT" && pwd)"
+AIONC="${AIONC:-$AION_ABS/bin/aionc}"
+[[ "$AIONC" == /* ]] || AIONC="$(cd "$(dirname "$AIONC")" && pwd)/$(basename "$AIONC")"
 GNOLAND="${AION_GNOLAND:-$ROOT/bin/gnoland}"
 GNOKEY="${AION_GNOKEY:-$ROOT/bin/gnokey}"
 OLD_REV=01e6352
@@ -128,10 +129,10 @@ stop_node
 [[ "$(tip "$HOME_A")" -eq 10 ]] || fail "old build stopped at $(tip "$HOME_A"), want 10"
 [[ "$(snap_fmt "$HOME_A/snapshots/10.snap")" == 2 ]] || fail "10.snap is not format 2"
 
-echo "[2/11] this tree, halt 12: loads 10 through 2->3, schedules (15, 2) from the authority only"
+echo "[2/11] this tree, halt 12: loads 10 through 2->4, schedules (15, 2) from the authority only"
 start_node "$GNOLAND" "$HOME_A" "$TMP/run12.log" 5000 --halt-height 12
 wait_height 10 "restart on the old home"
-grep -q "migrated $HOME_A/snapshots/10.snap from format 2 to 3" "$LOG" || fail "log shows no 2->3 migration of 10.snap"
+grep -q "migrated $HOME_A/snapshots/10.snap from format 2 to 4" "$LOG" || fail "log shows no 2->4 migration of 10.snap"
 grep -q "loaded snapshot at height 10" "$LOG" || fail "did not load snapshot 10"
 OUT_A="$("$GNOKEY" maketx schedule-upgrade --remote "127.0.0.1:$((BASE + 1))" --broadcast aion-dev-alice "$CHAIN" 15 2 2>&1)" ||
     fail "authority schedule refused: $OUT_A"
@@ -143,7 +144,7 @@ wait_exit 120
 [[ "$RC" -eq 0 ]] || fail "halt at 12 exited $RC"
 grep -q "reached halt height 12" "$LOG" || fail "no halt line"
 [[ "$(tip "$HOME_A")" -eq 12 && -f "$HOME_A/snapshots/12.snap" ]] || fail "want tip 12 and 12.snap, got $(tip "$HOME_A")"
-[[ "$(snap_fmt "$HOME_A/snapshots/12.snap")" == 3 ]] || fail "12.snap is not format 3"
+[[ "$(snap_fmt "$HOME_A/snapshots/12.snap")" == 4 ]] || fail "12.snap is not format 4"
 cp -R "$HOME_A" "$TMP/home12"
 
 echo "[3/11] restart, halt 22: loads 12, passes 15 (rules_version 2), 12.snap survives retention"
@@ -153,7 +154,7 @@ wait_exit 120
 grep -q "loaded snapshot at height 12" "$LOG" || fail "did not load snapshot 12"
 [[ "$(tip "$HOME_A")" -eq 22 && -f "$HOME_A/snapshots/22.snap" ]] || fail "want tip 22 and 22.snap"
 [[ -f "$HOME_A/snapshots/12.snap" ]] || fail "retention deleted the halt snapshot 12.snap: $(ls "$HOME_A/snapshots" | tr '\n' ' ')"
-grep -a -q "AIONSNAP 1 2 22 " "$HOME_A/snapshots/22.snap" || fail "22.snap state is not at rules_version 2"
+grep -a -q "AIONSNAP 2 2 22 " "$HOME_A/snapshots/22.snap" || fail "22.snap state is not at rules_version 2"
 
 echo "[4/11] MIN_RULES=3 build refuses that home"
 start_node "$TMP/min3/gnoland" "$HOME_A" "$TMP/min3.log" 500

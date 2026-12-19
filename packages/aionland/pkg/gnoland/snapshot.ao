@@ -12,7 +12,8 @@ import "../sdk/vm"
 // as one object graph, gnovm/vm_snapshot.ao).
 
 const SNAP_MAGIC str = "AIONSNAP"
-const SNAP_FORMAT_VERSION i64 = 1
+const SNAP_FORMAT_VERSION i64 = 2
+const SNAP_OLDEST_FORMAT i64 = 1
 const SNAP_MAX_I64 i64 = 9223372036854775807
 
 type SnapRd struct {
@@ -465,9 +466,8 @@ func snap_machines(app Ref[GnoLandApp]) []Ref[GnoMachine] {
     return ms
 }
 
-// Writes the committed state; operator settings (app.opts, upgrade_halt_height,
-// base name and min gas price) are left out (D8).
-func encode_non_vm(app Ref[GnoLandApp]) []u8 {
+// Writes the committed state in app format `fmt`; operator settings are left out (D8).
+func encode_non_vm_ver(app Ref[GnoLandApp], fmt i64) []u8 {
     var b []u8 = make([]u8, 0)
     rms := app.base.rms
     snap_w_i64(mut b, app.height)
@@ -525,9 +525,9 @@ func encode_non_vm(app Ref[GnoLandApp]) []u8 {
     }
     snap_w_gno_store(mut b, vmk.machine.store)
     snap_w_gno_store(mut b, app.base.vm.store)
-    gnovm.vm_snapshot_encode(mut b, snap_machines(app))
+    gnovm.vm_snapshot_encode_ver(mut b, snap_machines(app), fmt)
     var out []u8 = make([]u8, 0)
-    snap_w_raw(mut out, SNAP_MAGIC + " " + i64_to_str(SNAP_FORMAT_VERSION) + " " + i64_to_str(app.rules_version) + " " +
+    snap_w_raw(mut out, SNAP_MAGIC + " " + i64_to_str(fmt) + " " + i64_to_str(app.rules_version) + " " +
         i64_to_str(app.height) + " " + bytes_to_hex(rms.last_commit_id.hash) + " " + sha256_hex(bytes_to_str(b)) + "\n")
     var i2 i64 = 0
     for i2 < len(b) {
@@ -535,6 +535,10 @@ func encode_non_vm(app Ref[GnoLandApp]) []u8 {
         i2++
     }
     return out
+}
+
+func encode_non_vm(app Ref[GnoLandApp]) []u8 {
+    return encode_non_vm_ver(app, SNAP_FORMAT_VERSION)
 }
 
 func snap_split_header(bz []u8) ([]str, i64) {
@@ -573,8 +577,9 @@ func decode_non_vm(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
         return "not an AIONSNAP snapshot"
     }
     fv, ok1 := snap_hdr_i64(hdr[1])
-    if !ok1 || fv != SNAP_FORMAT_VERSION {
-        return "unknown snapshot format_version " + hdr[1] + " (this binary reads " + i64_to_str(SNAP_FORMAT_VERSION) + ")"
+    if !ok1 || fv < SNAP_OLDEST_FORMAT || fv > SNAP_FORMAT_VERSION {
+        return "unknown snapshot format_version " + hdr[1] + " (this binary reads " + i64_to_str(SNAP_OLDEST_FORMAT) + " to " +
+            i64_to_str(SNAP_FORMAT_VERSION) + ")"
     }
     if len(hdr) != 6 { return "bad snapshot header" }
     if sha256_hex(bytes_to_str(bz[body_at:len(bz)])) != hdr[5] {
@@ -655,7 +660,7 @@ func decode_non_vm(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     var ms []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
     if r.err == "" {
         var vr Ref[VsRd] = new(VsRd{bz: bz, pos: r.pos, err: ""})
-        ms = gnovm.vm_snapshot_decode(mut vr)
+        ms = gnovm.vm_snapshot_decode_ver(mut vr, fv)
         r.pos = vr.pos
         if vr.err != "" { r.err = vr.err }
     }
@@ -699,6 +704,10 @@ func decode_non_vm(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     var vmk Ref[VMKeeper] = app.vmk
     vmk.machine = ms[0]
     base.vm = ms[1]
+    if fv == 1 {
+        gnovm.m_set_rules_version(mut vmk.machine, body_rv)
+        gnovm.m_set_rules_version(mut base.vm, body_rv)
+    }
     vmk.params = params
     vmk.allow_prefixes = prefixes
     vmk.deposit_addr = dep_addr

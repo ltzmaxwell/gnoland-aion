@@ -27,8 +27,9 @@ type BcScope struct {
 }
 
 type BcCompileEnv struct {
-    prog  Ref[BcProgram]
-    comps []Ref[BcFnCompiler]
+    prog          Ref[BcProgram]
+    comps         []Ref[BcFnCompiler]
+    rules_version i64
 }
 
 type BcFnCompiler struct {
@@ -830,6 +831,7 @@ func bcc_compile_closure(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 
         ret_slots: make([]i64, 0),
         ret_types: make([]Ref[GnoType], 0),
         upvals: make([]BcUpvalSpec, 0),
+        compile_rules: env.rules_version,
     })
     push(mut p.funcs, bfn)
 
@@ -1327,9 +1329,14 @@ func bcc_compile_expr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
             }
         }
         bcc_compile_expr(mut env, ci, e.x)
-        bcc_compile_expr(mut env, ci, e.y)
-        c.shift_ctx_ty = saved_sc2
-        bcc_emit_op(mut env, ci, bcc_binop_code(e.op), 0, 0, e.line)
+        if env.rules_version >= 2 && e.op == "+" && !is_nil(e.y) && e.y.kind == 2 && e.y.ival >= 0 {
+            c.shift_ctx_ty = saved_sc2
+            bcc_emit_op(mut env, ci, BC_ADD_CONST, e.y.ival, 0, e.line)
+        } else {
+            bcc_compile_expr(mut env, ci, e.y)
+            c.shift_ctx_ty = saved_sc2
+            bcc_emit_op(mut env, ci, bcc_binop_code(e.op), 0, 0, e.line)
+        }
     case 9:
         var saved_sc9 str = c.shift_ctx_ty
         if !is_nil(e.x) && e.x.kind == 1 && len(e.args) == 1 && tc_is_int_type_name(e.x.name) == 1 && bcc_lookup_local(env, ci, e.x.name) < 0 {
@@ -2141,6 +2148,7 @@ func bcc_compile_func_decl(mut env Ref[BcCompileEnv], pkg Ref[GnoPkg], fn Ref[Gn
         ret_types: make([]Ref[GnoType], 0),
         upvals: make([]BcUpvalSpec, 0),
         fn_decl: fn,
+        compile_rules: env.rules_version,
     })
     push(mut prog.funcs, bfn)
     map_set(mut prog.func_by_key, key, fn_id)
@@ -2254,9 +2262,12 @@ func bc_add_package(mut m Ref[GnoMachine], pkg Ref[GnoPkg], init_fns []Ref[GnoFu
     fn0 := len(prog.funcs)
     prog.err = ""
     bc_drop_package_keys(mut prog, pkg.pkgpath)
+    var rv i64 = m.rules_version
+    if rv < 1 { rv = 1 }
     var env Ref[BcCompileEnv] = new(BcCompileEnv{
         prog: prog,
         comps: make([]Ref[BcFnCompiler], 0),
+        rules_version: rv,
     })
     fks := map_keys(pkg.funcs)
     var fi i64 = 0
@@ -2326,7 +2337,7 @@ func bc_disasm(prog Ref[BcProgram]) str {
         for ip < bf.end_ip && ip < len(prog.code) {
             ins := prog.code[ip]
             out = out + "  " + i64_to_str(ip) + ": " + bc_op_name(ins.op)
-            if ins.a != 0 || ins.op == BC_CONST_INT || ins.op == BC_LOAD_LOCAL || ins.op == BC_STORE_LOCAL || ins.op == BC_JMP || ins.op == BC_JMP_FALSE || ins.op == BC_JMP_TRUE {
+            if ins.a != 0 || ins.op == BC_CONST_INT || ins.op == BC_ADD_CONST || ins.op == BC_LOAD_LOCAL || ins.op == BC_STORE_LOCAL || ins.op == BC_JMP || ins.op == BC_JMP_FALSE || ins.op == BC_JMP_TRUE {
                 out = out + " a=" + i64_to_str(ins.a)
             }
             if ins.b != 0 {
