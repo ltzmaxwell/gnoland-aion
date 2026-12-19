@@ -1949,13 +1949,14 @@ func stdlib_json_parse_val(mut m Ref[GnoMachine], s str, pos_in i64, mut dst Ref
             return val_nil(), pos, "json: cannot unmarshal object into Go value of type " + dst.type_name
         }
         var use_struct i64 = 0
+        var use_dst_map i64 = 0
         if !is_nil(dst) && dst.kind == 6 {
             if check_val_write_guard(mut m, mut dst, "json.Unmarshal") == 1 {
                 return val_nil(), pos, "write guard violation"
             }
             use_struct = 1
         }
-        var obj Ref[GnoVal] = dst
+        var obj Ref[GnoVal] = nil
         var map_elem_ty str = ""
         var map_def_pkg str = m.cur_pkg
         if use_struct == 0 {
@@ -1966,14 +1967,16 @@ func stdlib_json_parse_val(mut m Ref[GnoMachine], s str, pos_in i64, mut dst Ref
                     obj.elem_type = dst.elem_type
                     obj.def_pkg = dst.def_pkg
                     obj.arr_cell = 0
+                    map_elem_ty = obj.elem_type
+                    if len(obj.def_pkg) > 0 { map_def_pkg = obj.def_pkg }
                 } else {
                     if check_val_write_guard(mut m, mut dst, "json.Unmarshal") == 1 {
                         return val_nil(), pos, "write guard violation"
                     }
-                    obj = dst
+                    use_dst_map = 1
+                    map_elem_ty = dst.elem_type
+                    if len(dst.def_pkg) > 0 { map_def_pkg = dst.def_pkg }
                 }
-                map_elem_ty = obj.elem_type
-                if len(obj.def_pkg) > 0 { map_def_pkg = obj.def_pkg }
             } else {
                 obj = make_val(8, "map[string]any")
                 obj.key_type = "string"
@@ -1983,6 +1986,7 @@ func stdlib_json_parse_val(mut m Ref[GnoMachine], s str, pos_in i64, mut dst Ref
         }
         var i i64 = stdlib_json_skip_ws(s, pos + 1)
         if i < len(s) && str_byte(s, i) == 125 {
+            if use_struct == 1 || use_dst_map == 1 { return dst, i + 1, "" }
             return obj, i + 1, ""
         }
         for i < len(s) {
@@ -2051,15 +2055,23 @@ func stdlib_json_parse_val(mut m Ref[GnoMachine], s str, pos_in i64, mut dst Ref
                     }
                     heap_set(mut m, target_cid, vm_f)
                 }
-            } else {
+            } else if use_dst_map == 1 {
                 var vm_e Ref[GnoVal] = v
-                if obj.is_global == 1 {
+                if dst.is_global == 1 {
                     m.tmp_attach_val = vm_e
                     if attach_to_global_storage(mut m, 0) == 1 {
                         return val_nil(), np2, "write guard violation"
                     }
-                    vm_e.owner_pkg = obj.owner_pkg
+                    vm_e.owner_pkg = dst.owner_pkg
                 }
+                bc_tx_touch_ref(mut m, dst)
+                if map_has(dst.map_entries, k) == 0 {
+                    map_order_add(mut m, mut dst, k)
+                }
+                map_set(mut dst.map_entries, k, heap_alloc(mut m, vm_e))
+                map_set(mut dst.map_key_cells, k, heap_alloc(mut m, val_str(k)))
+            } else {
+                var vm_e Ref[GnoVal] = v
                 if map_has(obj.map_entries, k) == 0 {
                     map_order_add(mut m, mut obj, k)
                 }
@@ -2072,6 +2084,7 @@ func stdlib_json_parse_val(mut m Ref[GnoMachine], s str, pos_in i64, mut dst Ref
                 continue
             }
             if i < len(s) && str_byte(s, i) == 125 {
+                if use_struct == 1 || use_dst_map == 1 { return dst, i + 1, "" }
                 return obj, i + 1, ""
             }
             return val_nil(), i, "json: expected , or }"
@@ -2700,6 +2713,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
             if check_val_write_guard(mut m, mut rv, "url.Values.Del") == 1 { return val_nil() }
             k := args[0].sval
             if map_has(rv.map_entries, k) == 1 {
+                bc_tx_touch_ref(mut m, rv)
                 map_del(mut rv.map_entries, k)
                 map_del(mut rv.map_key_cells, k)
             }
@@ -2715,6 +2729,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
             sl.arr_cell = heap_alloc(mut m, arr)
             sl.length = 1
             sl.capacity = 1
+            bc_tx_touch_ref(mut m, rv)
             if map_has(rv.map_entries, k) == 0 {
                 map_order_add(mut m, mut rv, k)
                 map_set(mut rv.map_key_cells, k, heap_alloc(mut m, val_str(k)))
@@ -2730,6 +2745,8 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
                 var sl Ref[GnoVal] = heap_get(m, map_get(rv.map_entries, k))
                 if sl.kind == 5 && sl.arr_cell >= 0 {
                     var arr Ref[GnoVal] = arr_get(mut m, sl.arr_cell)
+                    bc_tx_touch_ref(mut m, arr)
+                    bc_tx_touch_ref(mut m, sl)
                     push(mut arr.elems, heap_alloc(mut m, val_str(v)))
                     sl.length = sl.length + 1
                     sl.capacity = len(arr.elems)
@@ -2741,6 +2758,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
                 sl.arr_cell = heap_alloc(mut m, arr)
                 sl.length = 1
                 sl.capacity = 1
+                bc_tx_touch_ref(mut m, rv)
                 map_set(mut rv.map_entries, k, heap_alloc(mut m, sl))
                 map_set(mut rv.map_key_cells, k, heap_alloc(mut m, val_str(k)))
                 map_order_add(mut m, mut rv, k)
@@ -3098,6 +3116,7 @@ func eval_time_method(mut m Ref[GnoMachine], bound_recv i64, tmn str, args []Ref
             }
             heap_set(mut m, map_get(tv.field_cells, "_ns"), val_str(frac))
             heap_set(mut m, map_get(tv.field_cells, "_loc"), val_str("UTC"))
+            bc_tx_touch_ref(mut m, tv)
             tv.ival = gno_utc_to_unix(uy, umo, ud, uh, umi, us)
         }
         return val_nil()

@@ -64,6 +64,15 @@ func new_machine(gas_limit i64) Ref[GnoMachine] {
         emitted_events: make([]str, 0),
         bank_ops: make([]str, 0),
         rules_version: 1,
+        tx_stack: make([]Ref[BcTxFrame], 0),
+        tx_next_id: 0,
+        tx_idx_inited: 0,
+        tx_idx_realms: make(Map[str, Ref[BcRealmIdx]]),
+        tx_cell_realms: make(Map[i64, Ref[BcRealmSet]]),
+        tx_ref_ids: idmap_new(),
+        tx_ref_realms: make([]Ref[BcRealmSet], 0),
+        tx_in_rollback: 0,
+        last_reencoded: 0,
     })
 }
 
@@ -170,6 +179,9 @@ func m_evict_pkg(mut m Ref[GnoMachine], pkgpath str) {
             i++
         }
         m.pkgs = clean
+        if is_realm_path(pkgpath) == 1 && m.tx_idx_inited == 1 {
+            bc_idx_unindex_realm(mut m, pkgpath)
+        }
     }
 }
 
@@ -1838,6 +1850,7 @@ func eval_lvalue_with_container(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i6
             }
             zv := zero_val_for_name(mut m, mpkg, bv.elem_type)
             nc := heap_alloc(mut m, zv)
+            bc_tx_touch_ref(mut m, bv)
             map_set(mut bv.map_entries, k, nc)
             map_set(mut bv.map_key_cells, k, heap_alloc(mut m, val_copy(mut m, iv)))
             map_order_add(mut m, mut bv, k)
@@ -2140,6 +2153,7 @@ func eval_call_fnval_ex(
         if bfn == "delete" && len(args) >= 2 && args[0].kind == 8 {
             var dm Ref[GnoVal] = args[0]
             dk := val_map_key(m, args[1], 0)
+            bc_tx_touch_ref(mut m, dm)
             map_del(mut dm.map_entries, dk)
             if map_has(dm.map_key_cells, dk) == 1 { map_del(mut dm.map_key_cells, dk) }
             return val_nil()
@@ -4997,8 +5011,9 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
                     if str_cmp(cur_s, key_s) > 0 {
                         var dst_c i64 = arr.elems[sv.offset + j + 1]
                         if check_write_guard(mut m, dst_c, sv.arr_cell, "sort.Strings") == 1 { return val_nil(), 1 }
-                        var dv Ref[GnoVal] = heap_get(m, dst_c)
+                        var dv Ref[GnoVal] = val_dup(heap_get(m, dst_c))
                         dv.sval = cur_s
+                        _ = heap_set(mut m, dst_c, dv)
                         j--
                     } else {
                         break
@@ -5006,8 +5021,9 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
                 }
                 var ins_c i64 = arr.elems[sv.offset + j + 1]
                 if check_write_guard(mut m, ins_c, sv.arr_cell, "sort.Strings") == 1 { return val_nil(), 1 }
-                var iv Ref[GnoVal] = heap_get(m, ins_c)
+                var iv Ref[GnoVal] = val_dup(heap_get(m, ins_c))
                 iv.sval = key_s
+                _ = heap_set(mut m, ins_c, iv)
                 i++
             }
             return val_nil(), 1
@@ -5030,8 +5046,9 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
                     if cur_v > key_v {
                         var dst_c i64 = arr.elems[sv.offset + j + 1]
                         if check_write_guard(mut m, dst_c, sv.arr_cell, "sort.Ints") == 1 { return val_nil(), 1 }
-                        var dv Ref[GnoVal] = heap_get(m, dst_c)
+                        var dv Ref[GnoVal] = val_dup(heap_get(m, dst_c))
                         dv.ival = cur_v
+                        _ = heap_set(mut m, dst_c, dv)
                         j--
                     } else {
                         break
@@ -5039,8 +5056,9 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
                 }
                 var ins_c i64 = arr.elems[sv.offset + j + 1]
                 if check_write_guard(mut m, ins_c, sv.arr_cell, "sort.Ints") == 1 { return val_nil(), 1 }
-                var iv Ref[GnoVal] = heap_get(m, ins_c)
+                var iv Ref[GnoVal] = val_dup(heap_get(m, ins_c))
                 iv.ival = key_v
+                _ = heap_set(mut m, ins_c, iv)
                 i++
             }
             return val_nil(), 1
@@ -8450,6 +8468,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                     }
                     var mv Ref[GnoVal] = args[0]
                     k := val_format(m, args[1])
+                    bc_tx_touch_ref(mut m, mv)
                     map_del(mut mv.map_entries, k)
                     if map_has(mv.map_key_cells, k) == 1 { map_del(mut mv.map_key_cells, k) }
                 }
@@ -8685,10 +8704,12 @@ func exec_stmt(mut m Ref[GnoMachine], st Ref[GnoStmt], env_id i64, mut defers []
                 } else if is_iface_ty == 0 && !is_nil(st.ty) && (vv.kind == 5 || vv.kind == 8 || vv.kind == 4 || vv.kind == 6 || vv.kind == 9 || vv.kind == 3 || vv.kind == 2) {
                     tcn := gno_resolve_alias_tn(pkg, canonical_type_str(m, pkg, st.ty))
                     if len(tcn) > 0 && tcn != "any" && tcn != "nil" {
-                        vv.type_name = tcn
+                        var ndp str = vv.def_pkg
                         if !is_nil(pkg) && gno_is_builtin_type_name(tcn) == 0 {
-                            vv.def_pkg = pkg.pkgpath
+                            ndp = pkg.pkgpath
                         }
+                        if vv.kind == 9 { vv = val_dup(vv) }
+                        bc_val_set_type(mut m, mut vv, tcn, ndp)
                     }
                 }
                 if !is_nil(st.ty) && st.ty.kind == 1 && vv.kind == 0 {
@@ -8726,7 +8747,7 @@ func exec_stmt(mut m Ref[GnoMachine], st Ref[GnoStmt], env_id i64, mut defers []
                         iv.elem_type = "iface"
                         vv = iv
                     }
-                    vv.iface_slot = 1
+                    bc_val_set_iface_slot(mut m, mut vv)
                 }
                 if st.kind == 14 && !is_nil(vv) {
                     if vv.kind == 11 && vv.fval == 0.0 {
@@ -8882,7 +8903,7 @@ func exec_stmt(mut m Ref[GnoMachine], st Ref[GnoStmt], env_id i64, mut defers []
                             } else if vv.kind == 7 {
                                 vv.elem_type = "iface"
                             }
-                            vv.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut vv)
                         } else {
                             if old.kind != 0 && vv.kind != 0 && gno_is_iface_tn(pkg, old.type_name) == 0 {
                                 if old.kind != vv.kind {
@@ -8918,8 +8939,7 @@ func exec_stmt(mut m Ref[GnoMachine], st Ref[GnoStmt], env_id i64, mut defers []
                                 vv.def_pkg = old.def_pkg
                             }
                             if old.kind == vv.kind && (old.kind == 5 || old.kind == 8 || old.kind == 4 || old.kind == 6 || old.kind == 9 || old.kind == 3 || old.kind == 2) && len(old.type_name) > 0 && old.type_name != "nil" && gno_is_iface_tn(pkg, old.type_name) == 0 {
-                                vv.type_name = old.type_name
-                                vv.def_pkg = old.def_pkg
+                                bc_val_set_type(mut m, mut vv, old.type_name, old.def_pkg)
                             }
                         }
                         var dst_glob i64 = old.is_global
@@ -10153,6 +10173,9 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
     if len(srcs) == 0 {
         return "empty package"
     }
+    m.oog = 0
+    m.panicking = 0
+    m.panic_msg = ""
     var files []Ref[GnoFile] = make([]Ref[GnoFile], 0)
     var fi0 i64 = 0
     for fi0 < len(srcs) {
@@ -10670,7 +10693,7 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                     vv = val_copy(mut m, rhs_vals[tni])
                 }
                 if is_iface_vd == 1 {
-                    vv.iface_slot = 1
+                    bc_val_set_iface_slot(mut m, mut vv)
                     if vv.kind == 7 {
                         vv.elem_type = "iface"
                     }
@@ -10708,20 +10731,29 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                         }
                     }
                 }
-                vv.owner_pkg = ppath
-                vv.is_global = 1
-                vv.alloc_gen = 0
+                if len(vv.owner_pkg) == 0 || vv.owner_pkg == ppath {
+                    bc_tx_touch_ref(mut m, vv)
+                    vv.owner_pkg = ppath
+                    vv.is_global = 1
+                    vv.alloc_gen = 0
+                }
                 if vv.kind == 7 && vv.target_cell >= 0 {
                     var target Ref[GnoVal] = heap_get(m, vv.target_cell)
-                    target.owner_pkg = ppath
-                    target.is_global = 1
-                    target.alloc_gen = 0
+                    if len(target.owner_pkg) == 0 || target.owner_pkg == ppath {
+                        bc_tx_touch_ref(mut m, target)
+                        target.owner_pkg = ppath
+                        target.is_global = 1
+                        target.alloc_gen = 0
+                    }
                 }
                 if vv.kind == 5 && vv.arr_cell >= 0 {
                     var barr Ref[GnoVal] = arr_get(mut m, vv.arr_cell)
-                    barr.owner_pkg = ppath
-                    barr.is_global = 1
-                    barr.alloc_gen = 0
+                    if len(barr.owner_pkg) == 0 || barr.owner_pkg == ppath {
+                        bc_tx_touch_ref(mut m, barr)
+                        barr.owner_pkg = ppath
+                        barr.is_global = 1
+                        barr.alloc_gen = 0
+                    }
                 }
                 vcid := env_lookup_local(m, pkg_env, tname)
                 if vcid >= 0 {

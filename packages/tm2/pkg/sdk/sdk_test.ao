@@ -48,6 +48,7 @@ func test_baseapp_auth_bank_conservation_atomic_rollback_and_iavl_proof() {
 
     del1 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx1})
     assert(abci.response_is_ok(del1.base) && del1.gas_used > 0, "DeliverTx tx1 ok")
+    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after DeliverTx tx1")
 
     // Replay attack with stale seq=0 MUST fail!
     del_replay := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx1})
@@ -55,6 +56,7 @@ func test_baseapp_auth_bank_conservation_atomic_rollback_and_iavl_proof() {
 
     del2 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx2_fail})
     assert(!abci.response_is_ok(del2.base), "overspend tx fails")
+    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after failed DeliverTx tx2")
 
     // Replay of failing tx2_fail MUST ALSO fail because AnteHandler checkpointed seq=2!
     del2_replay := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx2_fail})
@@ -104,6 +106,7 @@ func test_baseapp_gnovm_realm_deploy_call_and_iavl_proof() {
     dres1 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_dep})
     assert(dres1.base.code == 0, "MsgAddPackage failed: " + dres1.base.log)
     assert(bytes_to_str(dres1.base.data) == "deployed:gno.land/r/demo/counter")
+    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after MsgAddPackage")
     _ = baseapp_commit(mut app)
 
     // 2. Call `Inc(7)` and `Inc(35)` via signed MsgCall!
@@ -112,12 +115,14 @@ func test_baseapp_gnovm_realm_deploy_call_and_iavl_proof() {
     tx_c1 := build_signed_call_tx(pv_alice, "gnoland-vm-1", 0, 1, "gno.land/r/demo/counter", "Inc", args1, make([]Coin, 0), fee, "inc7")
     dres2 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_c1})
     assert(dres2.base.code == 0, "MsgCall Inc(7) failed: " + dres2.base.log)
+    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after MsgCall Inc(7)")
 
     var args2 []str = make([]str, 0)
     push(mut args2, "35")
     tx_c2 := build_signed_call_tx(pv_alice, "gnoland-vm-1", 0, 2, "gno.land/r/demo/counter", "Inc", args2, make([]Coin, 0), fee, "inc35")
     dres3 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_c2})
     assert(dres3.base.code == 0, "MsgCall Inc(35) failed: " + dres3.base.log)
+    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after MsgCall Inc(35)")
     _ = baseapp_commit(mut app)
 
     // 3. Query `Get()` via `vm/qeval` -> MUST return "42"!

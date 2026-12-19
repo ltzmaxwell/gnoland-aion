@@ -518,7 +518,7 @@ func bc_store_into_cell(mut m Ref[GnoMachine], pkg Ref[GnoPkg], lc i64, cont_cid
             iv.elem_type = "iface"
             vv = iv
         }
-        vv.iface_slot = 1
+        bc_val_set_iface_slot(mut m, mut vv)
     } else {
         if old.kind != 0 && vv.kind != 0 && gno_is_iface_tn(pkg, old.type_name) == 0 {
             if old.kind != vv.kind {
@@ -980,7 +980,7 @@ func bc_prepare_frame(
                         iv.elem_type = "iface"
                         pv = iv
                     }
-                    pv.iface_slot = 1
+                    bc_val_set_iface_slot(mut m, mut pv)
                 } else if !is_nil(pty) {
                     tcn := gno_resolve_alias_tn(pkg, canonical_type_str(m, pkg, pty))
                     if pv.kind == 1 && tc_is_int_type_name(tcn) == 1 {
@@ -1470,7 +1470,7 @@ func bc_exec_loop(
                     } else if ins.b == 3 {
                         // Re-assignment `x = val` (in-place fast-path for pure local int!)
                         var old_lv Ref[GnoVal] = heap_get(m, cid)
-                        if old_lv.kind == 1 && old_lv.type_name == "int" && old_lv.is_global == 0 && len(old_lv.owner_pkg) == 0 && old_lv.iface_slot == 0 && m.frame_ro_mode == 0 && !is_nil(raw_v) && raw_v.kind == 1 && raw_v.type_name == "int" {
+                        if bc_cell_is_fresh(m, cid) == 1 && old_lv.kind == 1 && old_lv.type_name == "int" && old_lv.is_global == 0 && len(old_lv.owner_pkg) == 0 && old_lv.iface_slot == 0 && m.frame_ro_mode == 0 && !is_nil(raw_v) && raw_v.kind == 1 && raw_v.type_name == "int" {
                             old_lv.ival = raw_v.ival
                         } else {
                             m.tmp_store_val = raw_v
@@ -1515,12 +1515,14 @@ func bc_exec_loop(
                             } else if vv.kind == 5 || vv.kind == 8 || vv.kind == 4 || vv.kind == 6 || vv.kind == 7 || vv.kind == 9 || vv.kind == 3 || vv.kind == 2 {
                                 tcn := gno_resolve_alias_tn(pkg, canonical_type_str(m, pkg, ins.ty))
                                 if len(tcn) > 0 && tcn != "any" && tcn != "nil" {
-                                    vv.type_name = tcn
+                                    var ndp str = vv.def_pkg
                                     if tcn == "chain.Coin" {
-                                        vv.def_pkg = "chain"
+                                        ndp = "chain"
                                     } else if !is_nil(pkg) && gno_is_builtin_type_name(tcn) == 0 {
-                                        vv.def_pkg = pkg.pkgpath
+                                        ndp = pkg.pkgpath
                                     }
+                                    if vv.kind == 7 || vv.kind == 9 { vv = val_dup(vv) }
+                                    bc_val_set_type(mut m, mut vv, tcn, ndp)
                                 }
                             }
                         } else if is_if == 1 && !is_nil(vv) {
@@ -1535,7 +1537,7 @@ func bc_exec_loop(
                                 iv.elem_type = "iface"
                                 vv = iv
                             }
-                            vv.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut vv)
                         }
                         if ins.b == 1 || ins.b == 2 {
                             vv.is_const = ins.b
@@ -1791,7 +1793,7 @@ func bc_exec_loop(
                 stack = stack[0 : len(stack) - 2]
                 if pv.kind == 7 && pv.target_cell >= 0 {
                     var fast_cur Ref[GnoVal] = heap_get(m, pv.target_cell)
-                    if fast_cur.kind == 1 && fast_cur.type_name == "int" && fast_cur.is_global == 0 && len(fast_cur.owner_pkg) == 0 && pv.arr_cell < 0 && m.frame_ro_mode == 0 && !is_nil(rhs_v) && rhs_v.kind == 1 && rhs_v.type_name == "int" && (ins.sval == "+=" || ins.sval == "-=" || ins.sval == "*=") {
+                    if bc_cell_is_fresh(m, pv.target_cell) == 1 && fast_cur.kind == 1 && fast_cur.type_name == "int" && fast_cur.is_global == 0 && len(fast_cur.owner_pkg) == 0 && pv.arr_cell < 0 && m.frame_ro_mode == 0 && !is_nil(rhs_v) && rhs_v.kind == 1 && rhs_v.type_name == "int" && (ins.sval == "+=" || ins.sval == "-=" || ins.sval == "*=") {
                         if ins.sval == "+=" { fast_cur.ival = wrap_add(fast_cur.ival, rhs_v.ival) }
                         else if ins.sval == "-=" { fast_cur.ival = wrap_sub(fast_cur.ival, rhs_v.ival) }
                         else { fast_cur.ival = wrap_mul(fast_cur.ival, rhs_v.ival) }
@@ -1945,7 +1947,7 @@ func bc_exec_loop(
             if ins.a >= 0 && ins.a < len(fr.locals) {
                 cid := fr.locals[ins.a]
                 var cur Ref[GnoVal] = heap_get(m, cid)
-                if cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
+                if bc_cell_is_fresh(m, cid) == 1 && cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
                     cur.ival = wrap_add(cur.ival, 1)
                 } else if cur.kind == 11 {
                     heap_set(mut m, cid, val_float(cur.fval + 1.0, cur.type_name))
@@ -1959,7 +1961,7 @@ func bc_exec_loop(
             if ins.a >= 0 && ins.a < len(fr.locals) {
                 cid := fr.locals[ins.a]
                 var cur Ref[GnoVal] = heap_get(m, cid)
-                if cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
+                if bc_cell_is_fresh(m, cid) == 1 && cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
                     cur.ival = wrap_sub(cur.ival, 1)
                 } else if cur.kind == 11 {
                     heap_set(mut m, cid, val_float(cur.fval - 1.0, cur.type_name))
@@ -2669,6 +2671,7 @@ func bc_exec_loop(
                     }
                     dk := val_map_key(m, args[1], 0)
                     if map_has(dm.map_entries, dk) == 1 {
+                        bc_tx_touch_ref(mut m, dm)
                         map_del(mut dm.map_entries, dk)
                         if map_has(dm.map_key_cells, dk) == 1 {
                             map_del(mut dm.map_key_cells, dk)
@@ -2685,6 +2688,7 @@ func bc_exec_loop(
                             continue
                         }
                         if m_charge(mut m, len(dm.map_keys) * 2) == 1 { continue }
+                        bc_tx_touch_ref(mut m, dm)
                         dm.map_entries = make(Map[str, i64])
                         dm.map_key_cells = make(Map[str, i64])
                         dm.map_keys = make([]str, 0)
@@ -2971,8 +2975,10 @@ func bc_exec_loop(
                     rtcn := gno_resolve_alias_tn(pkg, canonical_type_str(m, pkg, rty0))
                     if len(rtcn) > 0 && rtcn != "any" && rtcn != "nil" && (rval.kind == 1 || rval.kind == 2 || rval.kind == 3 || rval.kind == 4 || rval.kind == 5 || rval.kind == 6 || rval.kind == 8 || rval.kind == 9 || rval.kind == 11) {
                         rval = val_copy(mut m, rval)
-                        rval.type_name = rtcn
-                        if !is_nil(pkg) && gno_is_builtin_type_name(rtcn) == 0 { rval.def_pkg = pkg.pkgpath }
+                        var rdp str = rval.def_pkg
+                        if !is_nil(pkg) && gno_is_builtin_type_name(rtcn) == 0 { rdp = pkg.pkgpath }
+                        if rval.kind == 9 { rval = val_dup(rval) }
+                        bc_val_set_type(mut m, mut rval, rtcn, rdp)
                     }
                 }
             }
@@ -3207,8 +3213,10 @@ func bc_exec_loop(
                         m.next_fn_id = m.next_fn_id + 1
                     }
                     if len(mv.elem_type) > 0 && gno_is_iface_tn(pkg, mv.elem_type) == 0 && (vv.kind == 1 || vv.kind == 2 || vv.kind == 3 || vv.kind == 4 || vv.kind == 5 || vv.kind == 6 || vv.kind == 8 || vv.kind == 9 || vv.kind == 11) {
-                        vv.type_name = gno_resolve_alias_tn(pkg, mv.elem_type)
-                        if !is_nil(pkg) && gno_is_builtin_type_name(vv.type_name) == 0 { vv.def_pkg = pkg.pkgpath }
+                        mtn := gno_resolve_alias_tn(pkg, mv.elem_type)
+                        var mdp str = vv.def_pkg
+                        if !is_nil(pkg) && gno_is_builtin_type_name(mtn) == 0 { mdp = pkg.pkgpath }
+                        bc_val_set_type(mut m, mut vv, mtn, mdp)
                     }
                     if map_has(mv.map_entries, ks) == 0 { push(mut mv.map_keys, ks) }
                     map_set(mut mv.map_entries, ks, heap_alloc(mut m, vv))
@@ -3249,14 +3257,15 @@ func bc_exec_loop(
                             heap_set(mut m, ecid, val_ptr(-1, oldf.type_name))
                         } else {
                             if oldf.iface_slot == 1 {
-                                av.iface_slot = 1
+                                bc_val_set_iface_slot(mut m, mut av)
                                 if av.kind == 7 { av.elem_type = "iface" }
                             } else if oldf.kind == 11 && av.kind == 1 {
                                 av = val_float(val_int_to_f64(av), oldf.type_name)
                             } else if av.kind == oldf.kind && (oldf.kind == 1 || oldf.kind == 2 || oldf.kind == 3 || oldf.kind == 4 || oldf.kind == 5 || oldf.kind == 6 || oldf.kind == 8 || oldf.kind == 9 || oldf.kind == 11) && len(oldf.type_name) > 0 {
                                 if av.kind == 1 { av.ival = apply_int_clamp(av.ival, oldf.type_name) }
-                                av.type_name = oldf.type_name
-                                if len(oldf.def_pkg) > 0 { av.def_pkg = oldf.def_pkg }
+                                var adp str = av.def_pkg
+                                if len(oldf.def_pkg) > 0 { adp = oldf.def_pkg }
+                                bc_val_set_type(mut m, mut av, oldf.type_name, adp)
                             }
                             heap_set(mut m, ecid, av)
                         }
@@ -3278,7 +3287,7 @@ func bc_exec_loop(
                 for fi < n {
                     var av Ref[GnoVal] = val_copy(mut m, vals_in[fi])
                     if sv.elem_type == "interface {}" || sv.elem_type == "any" {
-                        av.iface_slot = 1
+                        bc_val_set_iface_slot(mut m, mut av)
                     }
                     push(mut arr.elems, heap_alloc(mut m, av))
                     fi++
@@ -3308,14 +3317,15 @@ func bc_exec_loop(
                         // keep typed nil slice/map zero value
                     } else {
                         if oldf.iface_slot == 1 {
-                            av.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut av)
                             if av.kind == 7 { av.elem_type = "iface" }
                         } else if oldf.kind == 11 && av.kind == 1 {
                             av = val_float(val_int_to_f64(av), oldf.type_name)
                         } else if av.kind == oldf.kind && (oldf.kind == 1 || oldf.kind == 2 || oldf.kind == 3 || oldf.kind == 4 || oldf.kind == 5 || oldf.kind == 6 || oldf.kind == 8 || oldf.kind == 9 || oldf.kind == 11) && len(oldf.type_name) > 0 {
                             if av.kind == 1 { av.ival = apply_int_clamp(av.ival, oldf.type_name) }
-                            av.type_name = oldf.type_name
-                            if len(oldf.def_pkg) > 0 { av.def_pkg = oldf.def_pkg }
+                            var fdp str = av.def_pkg
+                            if len(oldf.def_pkg) > 0 { fdp = oldf.def_pkg }
+                            bc_val_set_type(mut m, mut av, oldf.type_name, fdp)
                         }
                         heap_set(mut m, fcid, av)
                     }
@@ -3462,7 +3472,7 @@ func bc_exec_loop(
                         var ptn str = "*" + bv.elem_type
                         var ev0 Ref[GnoVal] = heap_get(m, ecid)
                         if ev0.iface_slot == 1 || bv.elem_type == "interface {}" || bv.elem_type == "any" {
-                            ev0.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut ev0)
                             ptn = "*interface {}"
                         }
                         var ep Ref[GnoVal] = val_ptr(ecid, ptn)
@@ -3478,7 +3488,7 @@ func bc_exec_loop(
                         var ptn str = "*" + bv.elem_type
                         var ev0 Ref[GnoVal] = heap_get(m, ecid)
                         if ev0.iface_slot == 1 || bv.elem_type == "interface {}" || bv.elem_type == "any" {
-                            ev0.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut ev0)
                             ptn = "*interface {}"
                         }
                         push(mut stack, val_ptr(ecid, ptn))
@@ -3541,6 +3551,7 @@ func bc_exec_loop(
                                     zv.owner_pkg = mref.owner_pkg
                                 }
                                 ecid = heap_alloc(mut m, zv)
+                                bc_tx_touch_ref(mut m, mref)
                                 map_set(mut mref.map_entries, ks, ecid)
                                 map_set(mut mref.map_key_cells, ks, heap_alloc(mut m, val_copy(mut m, iv)))
                                 map_order_add(mut m, mut mref, ks)

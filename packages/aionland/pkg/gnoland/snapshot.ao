@@ -77,19 +77,22 @@ func snap_r_i64(mut r Ref[SnapRd]) i64 {
         neg = true
         r.pos = r.pos + 1
     }
-    var v i64 = 0
+    var max u64 = u64(9223372036854775807)
+    if neg { max = u64(9223372036854775808) }
+    var v u64 = u64(0)
     var digits i64 = 0
     for r.pos < n && i64(r.bz[r.pos]) != 59 {
         d := i64(r.bz[r.pos]) - 48
-        if d < 0 || d > 9 || (digits == 1 && v == 0) {
+        if d < 0 || d > 9 || (digits == 1 && v == u64(0)) {
             snap_fail(mut r, "bad number in snapshot body")
             return 0
         }
-        if v > (SNAP_MAX_I64 - d) / 10 {
+        du := u64(d)
+        if v > (max - du) / u64(10) {
             snap_fail(mut r, "number too large in snapshot body")
             return 0
         }
-        v = v * 10 + d
+        v = v * u64(10) + du
         digits++
         r.pos = r.pos + 1
     }
@@ -98,12 +101,12 @@ func snap_r_i64(mut r Ref[SnapRd]) i64 {
         return 0
     }
     r.pos = r.pos + 1
-    if neg && v == 0 {
+    if neg && v == u64(0) {
         snap_fail(mut r, "bad number in snapshot body")
         return 0
     }
-    if neg { return 0 - v }
-    return v
+    if neg && v != u64(9223372036854775808) { return 0 - i64(v) }
+    return i64(v)
 }
 
 func snap_r_bytes(mut r Ref[SnapRd]) []u8 {

@@ -167,19 +167,22 @@ func vs_r_i64(mut r Ref[VsRd]) i64 {
         neg = true
         r.pos = r.pos + 1
     }
-    var v i64 = 0
+    var max u64 = u64(9223372036854775807)
+    if neg { max = u64(9223372036854775808) }
+    var v u64 = u64(0)
     var digits i64 = 0
     for r.pos < n && i64(r.bz[r.pos]) != 59 {
         d := i64(r.bz[r.pos]) - 48
-        if d < 0 || d > 9 || (digits == 1 && v == 0) {
+        if d < 0 || d > 9 || (digits == 1 && v == u64(0)) {
             vs_fail(mut r, "bad number in snapshot vm body")
             return 0
         }
-        if v > (VS_MAX_I64 - d) / 10 {
+        du := u64(d)
+        if v > (max - du) / u64(10) {
             vs_fail(mut r, "number too large in snapshot vm body")
             return 0
         }
-        v = v * 10 + d
+        v = v * u64(10) + du
         digits++
         r.pos = r.pos + 1
     }
@@ -188,12 +191,12 @@ func vs_r_i64(mut r Ref[VsRd]) i64 {
         return 0
     }
     r.pos = r.pos + 1
-    if neg && v == 0 {
+    if neg && v == u64(0) {
         vs_fail(mut r, "bad number in snapshot vm body")
         return 0
     }
-    if neg { return 0 - v }
-    return v
+    if neg && v != u64(9223372036854775808) { return 0 - i64(v) }
+    return i64(v)
 }
 
 func vs_r_str(mut r Ref[VsRd]) str {
@@ -1974,6 +1977,15 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
     } else {
         x.rules_version = 1
     }
+    x.tx_stack = make([]Ref[BcTxFrame], 0)
+    x.tx_next_id = 0
+    x.tx_idx_inited = 0
+    x.tx_idx_realms = make(Map[str, Ref[BcRealmIdx]])
+    x.tx_cell_realms = make(Map[i64, Ref[BcRealmSet]])
+    x.tx_ref_ids = idmap_new()
+    x.tx_ref_realms = make([]Ref[BcRealmSet], 0)
+    x.tx_in_rollback = 0
+    x.last_reencoded = 0
     var xs []Ref[GnoMachine] = d.machines
     vs_add(mut d, VS_K_MACHINE, len(xs))
     push(mut xs, x)
