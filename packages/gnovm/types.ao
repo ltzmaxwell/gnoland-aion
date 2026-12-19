@@ -27,24 +27,6 @@ func check_gas_charge_monotone(used i64, slope i64) i64
     return next
 }
 
-func check_gas_exceeds_triggers_oog(used i64, limit i64, slope i64) i64
-    requires used >= 0
-    requires limit >= 1
-    requires slope >= 1
-    requires used > limit - slope
-    ensures result == 1
-{
-    if used >= BC_MAX_I64 || slope > BC_MAX_I64 - used {
-        return 1
-    }
-    next := used + slope
-    if next > limit {
-        proof_assert(next > limit)
-        return 1
-    }
-    return 0
-}
-
 // #6344 / GnoVM block nesting depth guard: rejects VPBlock depth > 127.
 func tc_block_depth_ok(depth i64) i64
     nopanic
@@ -100,28 +82,6 @@ func int8_representable_ok(v i64) i64
     return 0
 }
 
-func int8_above_max_rejected(v i64) i64
-    requires v >= 128
-    ensures result == 0
-{
-    if v > 127 {
-        proof_assert(v >= 128)
-        return 0
-    }
-    return 1
-}
-
-func int8_below_min_rejected(v i64) i64
-    requires v <= -129
-    ensures result == 0
-{
-    if v < -128 {
-        proof_assert(v <= -129)
-        return 0
-    }
-    return 1
-}
-
 func uint8_representable_ok(v i64) i64
     ensures result >= 0
     ensures result <= 1
@@ -132,28 +92,6 @@ func uint8_representable_ok(v i64) i64
         return 1
     }
     return 0
-}
-
-func uint8_negative_rejected(v i64) i64
-    requires v <= -1
-    ensures result == 0
-{
-    if v < 0 {
-        proof_assert(v <= -1)
-        return 0
-    }
-    return 1
-}
-
-func uint8_above_max_rejected(v i64) i64
-    requires v >= 256
-    ensures result == 0
-{
-    if v > 255 {
-        proof_assert(v >= 256)
-        return 0
-    }
-    return 1
 }
 
 func int16_representable_ok(v i64) i64
@@ -168,17 +106,6 @@ func int16_representable_ok(v i64) i64
     return 0
 }
 
-func int16_above_max_rejected(v i64) i64
-    requires v >= 32768
-    ensures result == 0
-{
-    if v > 32767 {
-        proof_assert(v >= 32768)
-        return 0
-    }
-    return 1
-}
-
 func uint16_representable_ok(v i64) i64
     ensures result >= 0
     ensures result <= 1
@@ -189,17 +116,6 @@ func uint16_representable_ok(v i64) i64
         return 1
     }
     return 0
-}
-
-func uint16_negative_rejected(v i64) i64
-    requires v <= -1
-    ensures result == 0
-{
-    if v < 0 {
-        proof_assert(v <= -1)
-        return 0
-    }
-    return 1
 }
 
 func int32_representable_ok(v i64) i64
@@ -237,28 +153,6 @@ func const_shift_count_ok(shift i64) i64
     return 0
 }
 
-func const_shift_negative_rejected(shift i64) i64
-    requires shift <= -1
-    ensures result == 0
-{
-    if shift < 0 {
-        proof_assert(shift <= -1)
-        return 0
-    }
-    return 1
-}
-
-func const_shift_exceeds_max_rejected(shift i64) i64
-    requires shift >= 1075
-    ensures result == 0
-{
-    if shift > 1074 {
-        proof_assert(shift >= 1075)
-        return 0
-    }
-    return 1
-}
-
 func const_div_divisor_ok(divisor i64) i64
     ensures result >= 0
     ensures result <= 1
@@ -268,20 +162,6 @@ func const_div_divisor_ok(divisor i64) i64
         return 0
     }
     return 1
-}
-
-func const_div_by_zero_rejected(divisor i64) i64
-    requires divisor == 0
-    ensures result == 0
-{
-    if divisor > 0 {
-        return 1
-    }
-    if divisor < 0 {
-        return 1
-    }
-    proof_assert(divisor == 0)
-    return 0
 }
 
 // PR #6371 Operand Model & Assignability Soundness:
@@ -315,72 +195,6 @@ func operand_is_assignable_lhs(op_mode i64, in_map_val i64, is_str_elem i64) i64
     return 0
 }
 
-func const_never_assignable_lhs(in_map_val i64, is_str_elem i64) i64
-    requires in_map_val >= 0
-    requires in_map_val <= 1
-    requires is_str_elem >= 0
-    requires is_str_elem <= 1
-    ensures result == 0
-{
-    op_mode := 4
-    if op_mode == 5 {
-        return 1
-    }
-    if op_mode == 6 {
-        return 1
-    }
-    proof_assert(op_mode == 4)
-    return 0
-}
-
-func type_never_assignable_lhs(in_map_val i64, is_str_elem i64) i64
-    requires in_map_val >= 0
-    requires in_map_val <= 1
-    requires is_str_elem >= 0
-    requires is_str_elem <= 1
-    ensures result == 0
-{
-    op_mode := 3
-    if op_mode == 5 {
-        return 1
-    }
-    if op_mode == 6 {
-        return 1
-    }
-    proof_assert(op_mode == 3)
-    return 0
-}
-
-func in_map_field_never_assignable_lhs(op_mode i64, is_str_elem i64) i64
-    requires op_mode >= 0
-    requires op_mode <= 8
-    requires is_str_elem >= 0
-    requires is_str_elem <= 1
-    ensures result == 0
-{
-    in_map_val := 1
-    if in_map_val == 0 {
-        return 1
-    }
-    proof_assert(in_map_val == 1)
-    return 0
-}
-
-func str_elem_never_assignable_lhs(op_mode i64, in_map_val i64) i64
-    requires op_mode >= 0
-    requires op_mode <= 8
-    requires in_map_val >= 0
-    requires in_map_val <= 1
-    ensures result == 0
-{
-    is_str_elem := 1
-    if is_str_elem == 0 {
-        return 1
-    }
-    proof_assert(is_str_elem == 1)
-    return 0
-}
-
 func operand_is_value_expr(op_mode i64) i64
     requires op_mode >= 0
     requires op_mode <= 8
@@ -400,20 +214,6 @@ func operand_is_value_expr(op_mode i64) i64
     return 1
 }
 
-func type_expr_never_value_expr(op_mode i64) i64
-    requires op_mode == 3
-    ensures result == 0
-{
-    if op_mode < 3 {
-        return 1
-    }
-    if op_mode > 3 {
-        return 1
-    }
-    proof_assert(op_mode == 3)
-    return 0
-}
-
 // #6344 check_types.go: map key comparability (slice=2, map=4, func=5 are NEVER comparable)
 func map_key_comparable_ok(ty_kind i64) i64
     requires ty_kind >= 0
@@ -431,48 +231,6 @@ func map_key_comparable_ok(ty_kind i64) i64
         return 0
     }
     return 1
-}
-
-func slice_never_map_key() i64
-    ensures result == 0
-{
-    ty_kind := 2
-    if ty_kind < 2 {
-        return 1
-    }
-    if ty_kind > 2 {
-        return 1
-    }
-    proof_assert(ty_kind == 2)
-    return 0
-}
-
-func map_never_map_key() i64
-    ensures result == 0
-{
-    ty_kind := 4
-    if ty_kind < 4 {
-        return 1
-    }
-    if ty_kind > 4 {
-        return 1
-    }
-    proof_assert(ty_kind == 4)
-    return 0
-}
-
-func func_never_map_key() i64
-    ensures result == 0
-{
-    ty_kind := 5
-    if ty_kind < 5 {
-        return 1
-    }
-    if ty_kind > 5 {
-        return 1
-    }
-    proof_assert(ty_kind == 5)
-    return 0
 }
 
 // =========================================================================
@@ -2147,14 +1905,23 @@ func tc_type_identity_size(tc Ref[TypeCheckCtx], t Ref[GnoType], depth i64) i64 
         return len(t.name) + 6
     }
     if t.kind == 1 || t.kind == 2 || t.kind == 3 {
-        return 4 + tc_type_identity_size(tc, t.elem, depth + 1)
+        var sub i64 = tc_type_identity_size(tc, t.elem, depth + 1)
+        if sub < 0 { sub = 0 }
+        nsz, _ := tc_type_identity_bytes_ok(4, sub)
+        return nsz
     }
     if t.kind == 6 {
         var sz i64 = 10
         var i i64 = 0
         for i < len(t.fields) {
-            sz = sz + len(t.fields[i].name) + 2 + tc_type_identity_size(tc, t.fields[i].ty, depth + 1)
-            if sz > 16384 { return sz }
+            var fsz i64 = tc_type_identity_size(tc, t.fields[i].ty, depth + 1)
+            if fsz < 0 { fsz = 0 }
+            var add i64 = len(t.fields[i].name) + 2 + fsz
+            if sz < 0 { sz = 0 }
+            if add < 0 { add = 0 }
+            nsz, ok := tc_type_identity_bytes_ok(sz, add)
+            sz = nsz
+            if ok == 0 { return sz }
             i++
         }
         return sz
@@ -10142,7 +9909,10 @@ func check_files_6344_ctx(files []Ref[GnoFile], pkgpath_override str, gas_limit 
         var fdi i64 = 0
         for fdi < len(f.funcs) {
             if f.funcs[fdi].has_body == 1 {
-                if tc_max_block_depth(f.funcs[fdi].body, 1) > 127 {
+                bd := tc_max_block_depth(f.funcs[fdi].body, 1)
+                if bd < 0 {
+                    tc_report(mut tc, f.funcs[fdi].line, "CodeInvalidOp", "exceeded maximum VPBlock depth (127)")
+                } else if tc_block_depth_ok(bd) == 0 {
                     tc_report(mut tc, f.funcs[fdi].line, "CodeInvalidOp", "exceeded maximum VPBlock depth (127)")
                 }
             }

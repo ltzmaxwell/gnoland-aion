@@ -507,3 +507,63 @@ func test_coin_methods_fmt_and_map_key_distinctness() {
     ast_err := gnovm.run_file(mut ast_m, ast_src)
     assert(ast_err == "" && str_find(ast_m.stdout, "100ugnot 9ugnot 9ugnot {ugnot 5} 2") >= 0, "AST coin parity: " + ast_m.stdout + " " + ast_err)
 }
+
+func test_banker_high_balance_self_send_and_overflow_guards() {
+    tc0, bob := bt_setup("banker-hi-bal")
+    var tc Ref[TestChain] = tc0
+    till_addr := derive_pkg_address(TILL_PATH())
+    hi := 5000000000000000000
+    bt_fund(mut tc, till_addr, hi)
+
+    // End-to-end high-balance (fb > BC_MAX_I64/2) self-transfer succeeds without false overflow rejection.
+    e_self := bt_call(mut tc, TILL_PATH(), "Pay", till_addr, hi, 0)
+    assert(e_self == "", "high-balance self-send: " + e_self)
+    assert(bt_balance(mut tc, till_addr) == hi)
+
+    // Seed a GnoMachine directly with two high-balance accounts (fb + tb > BC_MAX_I64)
+    // to exercise banker_move_coins overflow, valid high-balance transfer, and error precedence.
+    var m Ref[GnoMachine] = gnovm.new_machine(5000000)
+    hi_path := "gno.land/r/demo/hi"
+    from_b32 := crypto.address_to_bech32(derive_pkg_address(hi_path))
+    to_b32 := crypto.address_to_bech32(bob)
+    gnovm.set_exec_context(mut m, "test-chain", "gno.land", 2, 1700000000, crypto.address_to_bech32(tc.alice), "")
+    gnovm.m_seed_bank_coin(mut m, from_b32, "ugnot", hi)
+    gnovm.m_seed_bank_coin(mut m, to_b32, "ugnot", hi)
+    var srcs []str = make([]str, 0)
+    push(mut srcs, "package hi\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n)\n" +
+        "func Send(cur realm, to address, amt int64) string {\n" +
+        "\tbanker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(), to, chain.Coins{{Denom: \"ugnot\", Amount: amt}})\n" +
+        "\treturn \"ok\"\n}\n")
+    assert(gnovm.deploy_package_files(mut m, hi_path, srcs) == "")
+
+    // 1. Distinct-account overflow (tb + amt > BC_MAX_I64) returns exact recipient overflow error.
+    var a1 []str = make([]str, 0)
+    push(mut a1, to_b32)
+    push(mut a1, i64_to_str(hi))
+    s1 := gnovm.bc_tx_begin(mut m)
+    _, e_ovf := gnovm.call_pkg_tx_in(mut m, s1, hi_path, "Send", a1, 5000000)
+    var rs1 Ref[BcRunStats] = empty_bc_stats()
+    _ = gnovm.bc_tx_rollback(mut m, s1, mut rs1)
+    assert(str_find(e_ovf, "recipient balance overflow in banker.SendCoins") >= 0, "overflow err: " + e_ovf)
+
+    // 2. Valid distinct-account transfer with fb + tb > BC_MAX_I64 but tb + amt <= BC_MAX_I64 succeeds.
+    step := 1000000000000000000
+    var a2 []str = make([]str, 0)
+    push(mut a2, to_b32)
+    push(mut a2, i64_to_str(step))
+    s2 := gnovm.bc_tx_begin(mut m)
+    out2, e_ok := gnovm.call_pkg_tx_in(mut m, s2, hi_path, "Send", a2, 5000000)
+    var rs2 Ref[BcRunStats] = empty_bc_stats()
+    _ = gnovm.bc_tx_commit(mut m, s2, hi_path, mut rs2)
+    assert(e_ok == "" && out2 == "ok", "high-balance valid distinct send: " + out2 + " " + e_ok)
+
+    // 3. Insufficient balance checked before recipient overflow (amt > fb && tb + amt > BC_MAX_I64).
+    var a3 []str = make([]str, 0)
+    push(mut a3, to_b32)
+    push(mut a3, i64_to_str(hi - step + 1))
+    s3 := gnovm.bc_tx_begin(mut m)
+    _, e_ins := gnovm.call_pkg_tx_in(mut m, s3, hi_path, "Send", a3, 5000000)
+    var rs3 Ref[BcRunStats] = empty_bc_stats()
+    _ = gnovm.bc_tx_rollback(mut m, s3, mut rs3)
+    assert(str_find(e_ins, "insufficient coins in banker.SendCoins") >= 0, "insufficient err: " + e_ins)
+}

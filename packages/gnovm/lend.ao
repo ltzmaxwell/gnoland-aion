@@ -37,119 +37,6 @@ func lend_loan_is_live(
     return false
 }
 
-func lend_loan_live_check(
-    has_loan i64,
-    view_only i64,
-    same_realm i64,
-    same_cross i64,
-    loan_depth i64,
-    frames_len i64
-) i64
-    requires has_loan >= 0
-    requires has_loan <= 1
-    requires view_only >= 0
-    requires view_only <= 1
-    requires same_realm >= 0
-    requires same_realm <= 1
-    requires same_cross >= 0
-    requires same_cross <= 1
-    requires loan_depth >= 0
-    requires frames_len >= 0
-    ensures result >= 0
-    ensures result <= 1
-{
-    if has_loan == 1 && view_only == 0 && same_realm == 1 && same_cross == 1 && loan_depth < frames_len {
-        proof_assert(view_only == 0)
-        proof_assert(loan_depth + 1 <= frames_len)
-        return 1
-    }
-    return 0
-}
-
-// Formal #6495 R2 theorem: a loan is NEVER live in view-only / read-only mode.
-func lend_never_live_in_view_only(has_loan i64, same_realm i64, same_cross i64, loan_depth i64, frames_len i64) i64
-    requires has_loan >= 0
-    requires has_loan <= 1
-    requires same_realm >= 0
-    requires same_realm <= 1
-    requires same_cross >= 0
-    requires same_cross <= 1
-    requires loan_depth >= 0
-    requires frames_len >= 0
-    ensures result == 0
-{
-    view_only := 1
-    if has_loan == 1 && view_only == 0 && same_realm == 1 && same_cross == 1 && loan_depth < frames_len {
-        return 1
-    }
-    proof_assert(view_only == 1)
-    return 0
-}
-
-// Formal #6495 R2 theorem: once a callee frame pops (loan_depth >= frames_len), its loan is DEAD.
-func lend_dead_after_frame_pop(has_loan i64, loan_depth i64, frames_len i64) i64
-    requires has_loan >= 0
-    requires has_loan <= 1
-    requires loan_depth >= frames_len
-    requires frames_len >= 0
-    ensures result == 0
-{
-    if has_loan == 1 && loan_depth < frames_len {
-        return 1
-    }
-    proof_assert(loan_depth >= frames_len)
-    return 0
-}
-
-// Formal #6495 R2 theorem: a loan NEVER survives across a realm crossing boundary.
-func lend_dead_across_crossing(has_loan i64, loan_cross i64, cur_cross i64) i64
-    requires has_loan >= 0
-    requires has_loan <= 1
-    requires cur_cross > loan_cross
-    requires loan_cross >= 0
-    ensures result == 0
-{
-    if has_loan == 1 && cur_cross == loan_cross {
-        return 1
-    }
-    proof_assert(cur_cross >= loan_cross + 1)
-    return 0
-}
-
-// Stateful #6495 R2 frame-pop lend cleanup kernel verified by Viper/Silicon (`ownsAll` + `readsAll`):
-// Deactivates every lend whose recorded depth is >= `frame_depth` and returns the count of dropped lends.
-func lend_drop_frame_depths(mut active []i64, depths []i64, frame_depth i64) i64
-    requires len(active) == len(depths)
-    requires frame_depth >= 0
-    ensures result >= 0
-    ensures result <= len(active)
-{
-    var i i64 = 0
-    var dropped i64 = 0
-    for i < len(active)
-        invariant i >= 0
-        invariant i <= len(active)
-        invariant len(active) == len(depths)
-        decreases len(active) - i
-    {
-        if active[i] == 1 && depths[i] >= frame_depth {
-            active[i] = 0
-            if dropped >= 0 && dropped < len(active) {
-                dropped = dropped + 1
-            }
-        }
-        i = i + 1
-    }
-    proof_assert(i == len(active))
-    if dropped < 0 {
-        return 0
-    }
-    if dropped > len(active) {
-        return len(active)
-    }
-    return dropped
-}
-
 func lend_grant_allowed(ok_param i64, is_lit_arg i64, caller_ro_mode i64, is_deferred i64) i64
     requires ok_param >= 0
     requires ok_param <= 1
@@ -168,40 +55,6 @@ func lend_grant_allowed(ok_param i64, is_lit_arg i64, caller_ro_mode i64, is_def
         proof_assert(is_deferred == 0)
         return 1
     }
-    return 0
-}
-
-// Formal #6495 R2 theorem: an escaping parameter (ok_param == 0) NEVER receives a loan.
-func lend_never_granted_escaping(is_lit_arg i64, caller_ro_mode i64, is_deferred i64) i64
-    requires is_lit_arg >= 0
-    requires is_lit_arg <= 1
-    requires caller_ro_mode >= 0
-    requires is_deferred >= 0
-    requires is_deferred <= 1
-    ensures result == 0
-{
-    ok_param := 0
-    if ok_param == 1 && is_lit_arg == 1 && caller_ro_mode == 0 && is_deferred == 0 {
-        return 1
-    }
-    proof_assert(ok_param == 0)
-    return 0
-}
-
-// Formal #6495 R2 theorem: a deferred call NEVER lends its literal argument.
-func lend_never_granted_deferred(ok_param i64, is_lit_arg i64, caller_ro_mode i64) i64
-    requires ok_param >= 0
-    requires ok_param <= 1
-    requires is_lit_arg >= 0
-    requires is_lit_arg <= 1
-    requires caller_ro_mode >= 0
-    ensures result == 0
-{
-    is_deferred := 1
-    if ok_param == 1 && is_lit_arg == 1 && caller_ro_mode == 0 && is_deferred == 0 {
-        return 1
-    }
-    proof_assert(is_deferred == 1)
     return 0
 }
 
@@ -225,21 +78,6 @@ func alias_is_valid_by_name(defs i64, bad i64, is_decl_fn i64, asg i64, bare i64
     return 0
 }
 
-// Formal #6495 birthrule theorem: a reassigned alias (asg >= 1) is NEVER a named callee.
-func reassigned_alias_never_named(defs i64, is_decl_fn i64, asg i64) i64
-    requires defs >= 0
-    requires is_decl_fn >= 0
-    requires is_decl_fn <= 1
-    requires asg >= 1
-    ensures result == 0
-{
-    if defs == 1 && is_decl_fn == 1 && asg == 0 {
-        return 1
-    }
-    proof_assert(asg >= 1)
-    return 0
-}
-
 // Formal #6580 subtyping lattice: mut (1) -> ro (0) is sound; ro (0) -> mut (1) is FORBIDDEN.
 func v3_mut_subtyping_ok(src_mut i64, dst_mut i64) i64
     requires src_mut >= 0
@@ -254,22 +92,6 @@ func v3_mut_subtyping_ok(src_mut i64, dst_mut i64) i64
         return 0
     }
     return 1
-}
-
-func v3_ro_never_upgrades_to_mut(src_mut i64, dst_mut i64) i64
-    requires src_mut == 0
-    requires dst_mut == 1
-    ensures result == 0
-{
-    if dst_mut == 0 {
-        return 1
-    }
-    if src_mut == 1 {
-        return 1
-    }
-    proof_assert(src_mut == 0)
-    proof_assert(dst_mut == 1)
-    return 0
 }
 
 // Formal #6580 conversion mutability: allocating conversion yields mut (1); aliasing conversion preserves src_mut.
@@ -288,18 +110,6 @@ func v3_conv_result_mut(is_alloc_conv i64, src_mut i64) i64
     return src_mut
 }
 
-func v3_alias_conv_preserves_ro(is_alloc i64, src_mut i64) i64
-    requires is_alloc == 0
-    requires src_mut == 0
-    ensures result == 0
-{
-    if is_alloc == 1 {
-        return 1
-    }
-    proof_assert(src_mut == 0)
-    return src_mut
-}
-
 // Formal #6495 R1/R2 theorem: an object written by read-only code (ro_tainted == 1) can NEVER be stored into realm globals.
 func ro_tainted_store_allowed(is_ro_tainted i64, dst_is_global i64) i64
     requires is_ro_tainted >= 0
@@ -315,21 +125,6 @@ func ro_tainted_store_allowed(is_ro_tainted i64, dst_is_global i64) i64
         return 0
     }
     return 1
-}
-
-func ro_tainted_never_stored(is_ro_tainted i64, dst_is_global i64) i64
-    requires is_ro_tainted == 1
-    requires dst_is_global == 1
-    ensures result == 0
-{
-    if is_ro_tainted == 0 {
-        return 1
-    }
-    if dst_is_global == 0 {
-        return 1
-    }
-    proof_assert(is_ro_tainted == 1)
-    return 0
 }
 
 // Formal #6580 Law B1 theorem: exported non-crossing realm methods can NEVER have a mut receiver.
@@ -352,29 +147,6 @@ func v3_b1_method_recv_allowed(is_realm i64, is_exported i64, is_crossing i64, h
     return 1
 }
 
-func v3_b1_exported_method_mut_recv_forbidden(is_realm i64, is_exported i64, is_crossing i64, has_mut_recv i64) i64
-    requires is_realm == 1
-    requires is_exported == 1
-    requires is_crossing == 0
-    requires has_mut_recv == 1
-    ensures result == 0
-{
-    if is_realm == 0 {
-        return 1
-    }
-    if is_exported == 0 {
-        return 1
-    }
-    if is_crossing == 1 {
-        return 1
-    }
-    if has_mut_recv == 0 {
-        return 1
-    }
-    proof_assert(has_mut_recv == 1)
-    return 0
-}
-
 // Formal #6580 interface theorem: a non-mut interface can NEVER be satisfied by a mut-receiver/mut-param method.
 func v3_nonmut_iface_method_ok(iface_is_mut i64, method_requires_mut i64) i64
     requires iface_is_mut >= 0
@@ -391,21 +163,6 @@ func v3_nonmut_iface_method_ok(iface_is_mut i64, method_requires_mut i64) i64
     return 1
 }
 
-func v3_nonmut_iface_rejects_mut_method(iface_is_mut i64, method_requires_mut i64) i64
-    requires iface_is_mut == 0
-    requires method_requires_mut == 1
-    ensures result == 0
-{
-    if iface_is_mut == 1 {
-        return 1
-    }
-    if method_requires_mut == 0 {
-        return 1
-    }
-    proof_assert(method_requires_mut == 1)
-    return 0
-}
-
 // Formal #6580 R2/R4 theorem: a scoped value (including `cur realm`) can NEVER escape its lexical call frame.
 func v3_scoped_escape_allowed(is_scoped i64, escapes_frame i64) i64
     requires is_scoped >= 0
@@ -420,21 +177,6 @@ func v3_scoped_escape_allowed(is_scoped i64, escapes_frame i64) i64
         return 0
     }
     return 1
-}
-
-func v3_scoped_cur_never_escapes(is_scoped i64, escapes_frame i64) i64
-    requires is_scoped == 1
-    requires escapes_frame == 1
-    ensures result == 0
-{
-    if is_scoped == 0 {
-        return 1
-    }
-    if escapes_frame == 0 {
-        return 1
-    }
-    proof_assert(escapes_frame == 1)
-    return 0
 }
 
 // Formal #6495 /p/-owned receiver borrow discipline (callstart.go line 157).

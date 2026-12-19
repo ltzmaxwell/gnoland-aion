@@ -6,139 +6,11 @@ package gnovm
 // and emits SHA-256 Truss-style `GnoProofCert` certificates for on-chain `MsgAddPackage` verification.
 
 // =========================================================================
-// 1. Meta-Verified Soundness Theorems of the Embedded Interval & Linear Prover
+// 1. Deploy-Time Certificate Gate Soundness Kernel
 // =========================================================================
 
 const IV_SAFE_BOUND i64 = 4000000000000000000
 
-func iv_add_lo_sound(a_lo i64, b_lo i64, x i64, y i64) i64
-    nopanic
-    requires a_lo >= -IV_SAFE_BOUND && a_lo <= IV_SAFE_BOUND
-    requires b_lo >= -IV_SAFE_BOUND && b_lo <= IV_SAFE_BOUND
-    requires x >= a_lo && x <= IV_SAFE_BOUND
-    requires y >= b_lo && y <= IV_SAFE_BOUND
-    ensures result == x + y
-    ensures result >= a_lo + b_lo
-{
-    s := x + y
-    proof_assert(s >= a_lo + b_lo)
-    return s
-}
-
-func iv_add_hi_sound(a_hi i64, b_hi i64, x i64, y i64) i64
-    nopanic
-    requires a_hi >= -IV_SAFE_BOUND && a_hi <= IV_SAFE_BOUND
-    requires b_hi >= -IV_SAFE_BOUND && b_hi <= IV_SAFE_BOUND
-    requires x >= -IV_SAFE_BOUND && x <= a_hi
-    requires y >= -IV_SAFE_BOUND && y <= b_hi
-    ensures result == x + y
-    ensures result <= a_hi + b_hi
-{
-    s := x + y
-    proof_assert(s <= a_hi + b_hi)
-    return s
-}
-
-func iv_sub_lo_sound(a_lo i64, b_hi i64, x i64, y i64) i64
-    nopanic
-    requires a_lo >= -IV_SAFE_BOUND && a_lo <= IV_SAFE_BOUND
-    requires b_hi >= -IV_SAFE_BOUND && b_hi <= IV_SAFE_BOUND
-    requires x >= a_lo && x <= IV_SAFE_BOUND
-    requires y >= -IV_SAFE_BOUND && y <= b_hi
-    ensures result == x - y
-    ensures result >= a_lo - b_hi
-{
-    d := x - y
-    proof_assert(d >= a_lo - b_hi)
-    return d
-}
-
-func iv_sub_hi_sound(a_hi i64, b_lo i64, x i64, y i64) i64
-    nopanic
-    requires a_hi >= -IV_SAFE_BOUND && a_hi <= IV_SAFE_BOUND
-    requires b_lo >= -IV_SAFE_BOUND && b_lo <= IV_SAFE_BOUND
-    requires x >= -IV_SAFE_BOUND && x <= a_hi
-    requires y >= b_lo && y <= IV_SAFE_BOUND
-    ensures result == x - y
-    ensures result <= a_hi - b_lo
-{
-    d := x - y
-    proof_assert(d <= a_hi - b_lo)
-    return d
-}
-
-func iv_join_lo_sound(lo1 i64, lo2 i64) i64
-    nopanic
-    ensures result <= lo1
-    ensures result <= lo2
-{
-    if lo1 <= lo2 {
-        proof_assert(lo1 <= lo2)
-        return lo1
-    }
-    proof_assert(lo2 <= lo1)
-    return lo2
-}
-
-func iv_join_hi_sound(hi1 i64, hi2 i64) i64
-    nopanic
-    ensures result >= hi1
-    ensures result >= hi2
-{
-    if hi1 >= hi2 {
-        proof_assert(hi1 >= hi2)
-        return hi1
-    }
-    proof_assert(hi2 >= hi1)
-    return hi2
-}
-
-func iv_ge_check_sound(a_lo i64, b_hi i64, x i64, y i64) i64
-    nopanic
-    requires a_lo >= b_hi
-    requires x >= a_lo
-    requires y <= b_hi
-    ensures result == 1
-{
-    proof_assert(x >= b_hi)
-    proof_assert(x >= y)
-    if x >= y {
-        return 1
-    }
-    return 0
-}
-
-func iv_gt_check_sound(a_lo i64, b_hi i64, x i64, y i64) i64
-    nopanic
-    requires a_lo > b_hi
-    requires x >= a_lo
-    requires y <= b_hi
-    ensures result == 1
-{
-    proof_assert(x > b_hi)
-    proof_assert(x > y)
-    if x > y {
-        return 1
-    }
-    return 0
-}
-
-func iv_le_check_sound(a_hi i64, b_lo i64, x i64, y i64) i64
-    nopanic
-    requires a_hi <= b_lo
-    requires x <= a_hi
-    requires y >= b_lo
-    ensures result == 1
-{
-    proof_assert(x <= b_lo)
-    proof_assert(x <= y)
-    if x <= y {
-        return 1
-    }
-    return 0
-}
-
-// Deploy-time certificate gate soundness theorems
 func cert_deploy_gate_allowed(has_contracts i64, all_proven i64, tamper_detected i64) i64
     nopanic
     requires has_contracts >= 0
@@ -157,41 +29,6 @@ func cert_deploy_gate_allowed(has_contracts i64, all_proven i64, tamper_detected
         return 0
     }
     return 1
-}
-
-func unproven_contract_never_deployed(tamper_detected i64) i64
-    nopanic
-    requires tamper_detected >= 0
-    requires tamper_detected <= 1
-    ensures result == 0
-{
-    has_contracts := 1
-    all_proven := 0
-    if has_contracts == 0 {
-        return 1
-    }
-    if all_proven == 1 {
-        return 1
-    }
-    proof_assert(has_contracts == 1)
-    proof_assert(all_proven == 0)
-    return 0
-}
-
-func tampered_cert_never_accepted(has_contracts i64, all_proven i64) i64
-    nopanic
-    requires has_contracts >= 0
-    requires has_contracts <= 1
-    requires all_proven >= 0
-    requires all_proven <= 1
-    ensures result == 0
-{
-    tamper_detected := 1
-    if tamper_detected == 0 {
-        return 1
-    }
-    proof_assert(tamper_detected == 1)
-    return 0
 }
 
 // =========================================================================

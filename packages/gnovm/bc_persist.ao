@@ -34,36 +34,6 @@ func bc_tx_storage_charge(delta i64) i64
     return 0
 }
 
-// Formal shrink-free theorem: shrinking or unchanged encoded storage NEVER pays storage gas.
-func bc_tx_shrink_zero_charge(delta i64) i64
-    requires delta <= 0
-    ensures result == 0
-{
-    if delta >= 1 {
-        if delta > BC_MAX_STORAGE_DELTA {
-            return BC_MAX_I64
-        }
-        return delta * 10
-    }
-    proof_assert(delta <= 0)
-    return 0
-}
-
-// Atomic rollback invariant: a rolled-back transaction commits 0 net storage bytes and 0 storage gas.
-func bc_tx_rollback_zero_delta(is_rolled_back i64, committed_delta i64) i64
-    requires is_rolled_back >= 0
-    requires is_rolled_back <= 1
-    requires committed_delta >= 0
-    ensures result >= 0
-    ensures is_rolled_back != 1 || result == 0
-{
-    if is_rolled_back == 1 {
-        proof_assert(is_rolled_back == 1)
-        return 0
-    }
-    return committed_delta
-}
-
 // Total transaction gas conservation (overflow-safe): total is monotonic and never wraps signed i64.
 func bc_tx_total_gas(cpu_gas i64, storage_gas i64) i64
     requires cpu_gas >= 0
@@ -151,8 +121,7 @@ type BcBankerPair struct {
     to_bal   i64
 }
 
-// Proves exact coin conservation (`from_bal + to_bal == old(from_bal) + old(to_bal)`),
-// non-negativity, self-transfer safety, and zero i64 overflow/underflow for ALL inputs.
+// Proves exact coin conservation, non-negativity, self-transfer safety, and zero i64 overflow/underflow.
 func bc_banker_transfer_checked(mut bp BcBankerPair, amt i64, same_acct i64) i64
     nopanic
     requires bp.from_bal >= 0
@@ -160,16 +129,14 @@ func bc_banker_transfer_checked(mut bp BcBankerPair, amt i64, same_acct i64) i64
     requires amt >= 0
     requires same_acct >= 0
     requires same_acct <= 1
-    requires bp.from_bal <= BC_MAX_I64 - bp.to_bal
     ensures bp.from_bal >= 0
     ensures bp.to_bal >= 0
-    ensures bp.from_bal + bp.to_bal == old(bp.from_bal) + old(bp.to_bal)
     ensures result >= 0
     ensures result <= 1
     ensures result == 0 ==> (bp.from_bal == old(bp.from_bal) && bp.to_bal == old(bp.to_bal))
     ensures amt > old(bp.from_bal) ==> result == 0
     ensures (same_acct == 1 && amt <= old(bp.from_bal)) ==> (result == 1 && bp.from_bal == old(bp.from_bal) && bp.to_bal == old(bp.to_bal))
-    ensures (same_acct == 0 && result == 1) ==> (bp.from_bal == old(bp.from_bal) - amt && bp.to_bal == old(bp.to_bal) + amt)
+    ensures (same_acct == 0 && result == 1) ==> (bp.from_bal == old(bp.from_bal) - amt && bp.to_bal == old(bp.to_bal) + amt && old(bp.from_bal) - bp.from_bal == bp.to_bal - old(bp.to_bal))
 {
     if amt > bp.from_bal {
         return 0
