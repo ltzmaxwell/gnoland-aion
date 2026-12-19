@@ -119,16 +119,30 @@ func parse_content_length_checked(hdrs str) (i64, i64) {
     return cl_val, 0
 }
 
+func bytes_find_crlfcrlf(bz []u8, start i64) i64 {
+    var i i64 = start
+    if i < 0 { i = 0 }
+    n := len(bz)
+    for i + 3 < n {
+        if bz[i] == 13 && bz[i + 1] == 10 && bz[i + 2] == 13 && bz[i + 3] == 10 {
+            return i
+        }
+        i++
+    }
+    return -1
+}
+
 // Monotonic-deadline bounded HTTP reader resistant to Slowloris & Content-Length overflow.
 // Returns (raw_request, http_err_code) where http_err_code == 0 means complete request.
 func read_http_full(fd i64) (str, i64) {
     deadline := time_ms() + HTTP_READ_DEADLINE_MS
-    var raw str = ""
+    var raw_bz []u8 = make([]u8, 0)
     var sep i64 = -1
+    var scan_from i64 = 0
     for sep < 0 {
         rem := deadline - time_ms()
         if rem <= 0 {
-            if len(raw) == 0 { return "", 0 }
+            if len(raw_bz) == 0 { return "", 0 }
             return "", 408
         }
         var wait_t i64 = rem
@@ -136,24 +150,40 @@ func read_http_full(fd i64) (str, i64) {
         _ = tcp_set_timeout(fd, wait_t)
         chunk := tcp_read(fd, 65536)
         if len(chunk) == 0 {
-            if len(raw) == 0 { return "", 0 }
+            if len(raw_bz) == 0 { return "", 0 }
             return "", 400
         }
-        raw = raw + chunk
-        sep = str_find(raw, "\r\n\r\n")
-        if sep < 0 && len(raw) > MAX_HTTP_HEADER_BYTES {
-            return "", 431
+        cbz := str_to_bytes(chunk)
+        var ci i64 = 0
+        for ci < len(cbz) {
+            push(mut raw_bz, cbz[ci])
+            ci++
+        }
+        sep = bytes_find_crlfcrlf(raw_bz, scan_from)
+        if sep < 0 {
+            if len(raw_bz) > MAX_HTTP_HEADER_BYTES {
+                return "", 431
+            }
+            if len(raw_bz) > 3 {
+                scan_from = len(raw_bz) - 3
+            }
         }
     }
     if sep > MAX_HTTP_HEADER_BYTES {
         return "", 431
     }
-    cl, cl_err := parse_content_length_checked(str_slice(raw, 0, sep))
+    var hdr_bz []u8 = make([]u8, sep)
+    var hi i64 = 0
+    for hi < sep {
+        hdr_bz[hi] = raw_bz[hi]
+        hi++
+    }
+    cl, cl_err := parse_content_length_checked(bytes_to_str(hdr_bz))
     if cl_err != 0 {
         return "", cl_err
     }
     want := sep + 4 + cl
-    for len(raw) < want {
+    for len(raw_bz) < want {
         rem := deadline - time_ms()
         if rem <= 0 {
             return "", 408
@@ -161,19 +191,30 @@ func read_http_full(fd i64) (str, i64) {
         var wait_t i64 = rem
         if wait_t > 500 { wait_t = 500 }
         _ = tcp_set_timeout(fd, wait_t)
-        need := want - len(raw)
+        need := want - len(raw_bz)
         var take i64 = need
         if take > 65536 { take = 65536 }
         chunk := tcp_read(fd, take)
         if len(chunk) == 0 {
             return "", 400
         }
-        raw = raw + chunk
+        cbz := str_to_bytes(chunk)
+        var ci i64 = 0
+        for ci < len(cbz) {
+            push(mut raw_bz, cbz[ci])
+            ci++
+        }
     }
-    if len(raw) > want {
-        raw = str_slice(raw, 0, want)
+    if len(raw_bz) > want {
+        var exact []u8 = make([]u8, want)
+        var ei i64 = 0
+        for ei < want {
+            exact[ei] = raw_bz[ei]
+            ei++
+        }
+        return bytes_to_str(exact), 0
     }
-    return raw, 0
+    return bytes_to_str(raw_bz), 0
 }
 
 func parse_http_req(raw str) (str, str, str) {
@@ -412,17 +453,40 @@ func is_json_ws(b i64) bool {
     return b == 32 || b == 9 || b == 10 || b == 13
 }
 
+func str_find_from(s str, pat str, start i64) i64 {
+    plen := len(pat)
+    slen := len(s)
+    if plen == 0 || start < 0 || start + plen > slen {
+        return -1
+    }
+    p0 := str_byte(pat, 0)
+    var i i64 = start
+    limit := slen - plen
+    for i <= limit {
+        if str_byte(s, i) == p0 {
+            var k i64 = 1
+            for k < plen && str_byte(s, i + k) == str_byte(pat, k) {
+                k++
+            }
+            if k == plen {
+                return i
+            }
+        }
+        i++
+    }
+    return -1
+}
+
 func json_find_key_value_pos(js str, key str) i64 {
     pat := "\"" + key + "\""
     n := len(js)
     plen := len(pat)
     var search_from i64 = 0
     for search_from + plen <= n {
-        rel := str_find(str_slice(js, search_from, n), pat)
-        if rel < 0 {
+        idx := str_find_from(js, pat, search_from)
+        if idx < 0 {
             return -1
         }
-        idx := search_from + rel
         // Ensure quote isn't escaped
         if idx > 0 && str_byte(js, idx - 1) == 92 {
             search_from = idx + 1
@@ -445,7 +509,7 @@ func json_find_key_value_pos(js str, key str) i64 {
 }
 
 // Extracts JSON string value for `"key"`, supporting arbitrary whitespace around `:`
-// and unescaping `\"`, `\\`, `\/`, `\n`, `\r`, `\t`.
+// and unescaping `\"`, `\\`, `\/`, `\n`, `\r`, `\t` in O(N) time.
 func json_extract_str(js str, key str) str {
     pos := json_find_key_value_pos(js, key)
     if pos < 0 || pos >= len(js) || str_byte(js, pos) != 34 {
@@ -453,25 +517,25 @@ func json_extract_str(js str, key str) str {
     }
     var i i64 = pos + 1
     n := len(js)
-    var out str = ""
+    var out []u8 = make([]u8, 0)
     for i < n {
         b := str_byte(js, i)
         if b == 34 {
-            return out
+            return bytes_to_str(out)
         }
         if b == 92 && i + 1 < n {
             nb := str_byte(js, i + 1)
-            if nb == 34 { out = out + "\"" }
-            else if nb == 92 { out = out + "\\" }
-            else if nb == 47 { out = out + "/" }
-            else if nb == 110 { out = out + "\n" }
-            else if nb == 114 { out = out + "\r" }
-            else if nb == 116 { out = out + "\t" }
-            else { out = out + str_slice(js, i + 1, i + 2) }
+            if nb == 34 { push(mut out, u8(34)) }
+            else if nb == 92 { push(mut out, u8(92)) }
+            else if nb == 47 { push(mut out, u8(47)) }
+            else if nb == 110 { push(mut out, u8(10)) }
+            else if nb == 114 { push(mut out, u8(13)) }
+            else if nb == 116 { push(mut out, u8(9)) }
+            else { push(mut out, u8(nb)) }
             i = i + 2
             continue
         }
-        out = out + str_slice(js, i, i + 1)
+        push(mut out, u8(b))
         i++
     }
     return ""
@@ -1906,13 +1970,18 @@ func handle_p2p_sts(
     mut dbs Ref[DiskBlockStore],
     mut dkv Ref[DiskKV]
 ) (bool, bool, bool) {
+    deadline := time_ms() + 1500
     loc_nk := nd.node_key
-    sc0, serr := netnode.tcp_make_secret_connection(pfd, loc_nk)
+    sc0, serr := netnode.tcp_make_secret_connection_timeout(pfd, loc_nk, 1200)
     if serr != "" {
         return false, false, false
     }
+    rem_ms := deadline - time_ms()
+    if rem_ms <= 0 {
+        return false, false, false
+    }
     var sc Ref[SecretConnection] = sc0
-    _, req_bz, rerr := netnode.tcp_mconn_recv_msg(pfd, mut sc)
+    _, req_bz, rerr := netnode.tcp_mconn_recv_msg_timeout(pfd, mut sc, rem_ms)
     if rerr != "" || len(req_bz) == 0 {
         return false, false, false
     }
@@ -4260,7 +4329,7 @@ func run_consensus_validator(
             afd := tcp_accept_timeout(p2p_lfd, 5)
             if afd >= 0 {
                 _ = tcp_set_timeout(afd, 1000)
-                sc_in0, serr_in := netnode.tcp_make_secret_connection(afd, nk)
+                sc_in0, serr_in := netnode.tcp_make_secret_connection_timeout(afd, nk, 1500)
                 if serr_in == "" {
                     var sc_in Ref[SecretConnection] = sc_in0
                     var rx_in []u8 = make([]u8, 0)
@@ -6522,8 +6591,21 @@ func main() i64 {
         for running && sig_shutdown_requested() == 0 && !block_save_failed(dbs) {
             var need_sync bool = false
             var snap_dirty bool = false
-            pfd := tcp_accept_timeout(p2p_fd, 25)
-            if pfd >= 0 {
+            // Drain up to 4 inbound P2P connections per tick within a 200ms budget so hostile
+            // connection bursts cannot starve honest proposals/commits or slow-RPC drains.
+            p2p_tick_start := time_ms()
+            var p2p_handled i64 = 0
+            for p2p_handled < 4 && !block_save_failed(dbs) && sig_shutdown_requested() == 0 {
+                if p2p_handled > 0 && (time_ms() - p2p_tick_start) >= 200 {
+                    break
+                }
+                var acc_wait i64 = 25
+                if p2p_handled > 0 { acc_wait = 1 }
+                pfd := tcp_accept_timeout(p2p_fd, acc_wait)
+                if pfd < 0 {
+                    break
+                }
+                p2p_handled++
                 _ = tcp_set_timeout(pfd, 1500)
                 var did_commit bool = false
                 var want_sync bool = false
@@ -6543,6 +6625,7 @@ func main() i64 {
                     want_sync = ws
                     made_prog = mp
                 }
+                _ = tcp_close(pfd)
                 if did_commit {
                     now_c := time_ms()
                     last_block_ms = now_c
@@ -6550,6 +6633,7 @@ func main() i64 {
                     cur_round = 0
                     did_stagger_sync = false
                     snap_dirty = true
+                    break
                 } else if made_prog {
                     // Active 3-phase consensus message (/p2p/propose or /p2p/precommit) succeeded:
                     // reset stall timer so we never collide with the proposer's imminent /p2p/commit!
@@ -6559,7 +6643,6 @@ func main() i64 {
                 if want_sync {
                     need_sync = true
                 }
-                _ = tcp_close(pfd)
             }
 
             if need_sync {

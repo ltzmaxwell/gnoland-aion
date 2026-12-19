@@ -161,4 +161,52 @@ func test_rpc_proofs_and_dispatch() {
     assert(env.block_results[0].height == 600 - RPC_MAX_BLOCK_RESULTS + 1)
     assert(env.block_results[len(env.block_results) - 1].height == 600)
     assert(len(env.tx_index) == RPC_MAX_TX_INDEX, "tx_index capped at 2048")
+
+    // Malformed / oversized RPC input boundary guards
+    v_max, ok_max := rpc_parse_i64_dec("9223372036854775807")
+    assert(ok_max && v_max == 9223372036854775807)
+    _, ok_ovf1 := rpc_parse_i64_dec("9223372036854775808")
+    assert(!ok_ovf1)
+    _, ok_ovf2 := rpc_parse_i64_dec("9223372036854775810")
+    assert(!ok_ovf2)
+    _, ok_bad := rpc_parse_i64_dec("12x3")
+    assert(!ok_bad)
+
+    // Empty and oversized broadcast_tx_sync rejected
+    var empty_tx_req RPCRequest = empty_req("14", "broadcast_tx_sync")
+    r_etx := rpc_dispatch(mut env, empty_tx_req)
+    assert(r_etx.has_error && r_etx.err_code == JSONRPC_ERR_INVALID_PARAMS)
+    var big_tx_req RPCRequest = empty_req("15", "broadcast_tx_sync")
+    big_tx_req.tx_bytes = make([]u8, RPC_MAX_BODY_BYTES + 1)
+    r_btx := rpc_dispatch(mut env, big_tx_req)
+    assert(r_btx.has_error && r_btx.err_code == JSONRPC_ERR_INVALID_PARAMS)
+
+    // Oversized id and method rejected without reflection amplification
+    var big_id_bz []u8 = make([]u8, 300)
+    var bi i64 = 0
+    for bi < 300 {
+        big_id_bz[bi] = u8(120)
+        bi++
+    }
+    r_bid := rpc_dispatch(mut env, empty_req(bytes_to_str(big_id_bz), "health"))
+    assert(r_bid.has_error && r_bid.err_code == JSONRPC_ERR_INVALID_REQ && r_bid.id == "")
+    r_bm := rpc_dispatch(mut env, empty_req("16", bytes_to_str(big_id_bz)))
+    assert(r_bm.has_error && r_bm.err_code == JSONRPC_ERR_METHOD_MISSING && len(r_bm.err_message) < 64)
+
+    // Oversized abci_query path and data rejected
+    var long_path_bz []u8 = make([]u8, 4200)
+    bi = 0
+    for bi < 4200 {
+        long_path_bz[bi] = u8(97)
+        bi++
+    }
+    var bad_q RPCRequest = empty_req("17", "abci_query")
+    bad_q.path = bytes_to_str(long_path_bz)
+    r_bq := rpc_dispatch(mut env, bad_q)
+    assert(r_bq.has_error && r_bq.err_code == JSONRPC_ERR_INVALID_PARAMS)
+    var bad_qd RPCRequest = empty_req("18", "abci_query")
+    bad_qd.path = "auth"
+    bad_qd.data = make([]u8, RPC_MAX_BODY_BYTES + 1)
+    r_bqd := rpc_dispatch(mut env, bad_qd)
+    assert(r_bqd.has_error && r_bqd.err_code == JSONRPC_ERR_INVALID_PARAMS)
 }
