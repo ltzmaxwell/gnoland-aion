@@ -119,7 +119,7 @@ bash scripts/testchain.sh chaos   # Proposer-kill failover + Fast-Sync test
 bash scripts/testchain.sh down
 ```
 
-### Node snapshots
+### Node snapshots & operations
 
 `gnoland start --data-dir <dir>` writes `<dir>/snapshots/<height>.snap` atomically every `--snapshot-interval`
 blocks (default 100, `0` turns it off), keeps the newest 3 and never deletes a halt-height snapshot. A snapshot holds
@@ -128,6 +128,8 @@ results hash, total txs); none is written while a validator change is pending. O
 snapshot whose app hash the stored chain confirms and re-executes only later blocks; a snapshot with an unknown
 format version stops the node with a message naming the file and both versions. `--full-node` runs a testchain
 node that holds no validator key and never votes.
+
+See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) for validator/keystore key handling (`gnoland secrets`, `gnokey`), Prometheus `/metrics` alerting, and D12 peer snapshot joining (`--snapshot-sync`), and [`docs/UPGRADES.md`](docs/UPGRADES.md) for halt-height upgrades.
 
 ## Licensing
 
