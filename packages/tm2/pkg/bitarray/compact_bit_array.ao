@@ -1,0 +1,279 @@
+package bitarray
+
+import "../amino"
+
+// MSB-first CompactBitArray matching TM2 tm2/pkg/bitarray/compact_bit_array.go.
+// Distinct from consensus BitArray (which is 64-bit LSB-first).
+
+const CBA_MAX_ELEMS i64 = 131072 // 128 KiB = 1,048,576 bits
+const CBA_MAX_BITS  i64 = 1048576
+
+type CompactBitArray struct {
+    extra_bits_stored i64 // 0..7 (0 means full last byte when len(elems) > 0)
+    elems             []u8
+}
+
+// =========================================================================
+// 1. Formally Verified CompactBitArray Bounds Kernels (nopanic)
+// =========================================================================
+
+func cba_extra_valid(extra i64, elems_len i64) bool
+    nopanic
+    ensures result ==> (extra >= 0 && extra < 8 && elems_len >= 0 && elems_len <= CBA_MAX_ELEMS)
+    ensures (extra < 0) ==> !result
+    ensures (extra >= 8) ==> !result
+{
+    if extra < 0 || extra >= 8 {
+        return false
+    }
+    if elems_len < 0 || elems_len > CBA_MAX_ELEMS {
+        return false
+    }
+    if elems_len == 0 {
+        if extra != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+func cba_size_calc(extra i64, elems_len i64) i64
+    nopanic
+    requires extra >= 0 && extra < 8
+    requires elems_len >= 0 && elems_len <= CBA_MAX_ELEMS
+    ensures result >= 0 && result <= CBA_MAX_BITS
+    ensures (elems_len == 0) ==> (result == 0)
+{
+    if elems_len == 0 {
+        return 0
+    }
+    if extra == 0 {
+        return elems_len * 8
+    }
+    return (elems_len - 1) * 8 + extra
+}
+
+func cba_byte_index(i i64, size i64, elems_len i64) i64
+    nopanic
+    requires size >= 0 && elems_len >= 0
+    ensures result >= -1 && result < elems_len
+    ensures (result >= 0) ==> (i >= 0 && i < size)
+{
+    if i < 0 || i >= size {
+        return -1
+    }
+    b := i / 8
+    if b < 0 || b >= elems_len {
+        return -1
+    }
+    proof_assert(b >= 0 && b < elems_len)
+    return b
+}
+
+// MSB-first bit shift within a byte: bit 0 is 1<<7, bit 7 is 1<<0.
+func cba_bit_shift(i i64) i64
+    nopanic
+    requires i >= 0
+    ensures result >= 0 && result <= 7
+{
+    r := i % 8
+    if r < 0 || r >= 8 {
+        return 0
+    }
+    s := 7 - r
+    proof_assert(s >= 0 && s <= 7)
+    return s
+}
+
+// Low-bit mask of unused trailing padding bits in the final byte (MSB-first).
+func cba_pad_mask(extra i64) i64
+    nopanic
+    requires extra >= 0 && extra < 8
+    ensures result >= 0 && result <= 127
+    ensures (extra == 0) ==> (result == 0)
+{
+    if extra == 0 { return 0 }
+    if extra == 1 { return 127 }
+    if extra == 2 { return 63 }
+    if extra == 3 { return 31 }
+    if extra == 4 { return 15 }
+    if extra == 5 { return 7 }
+    if extra == 6 { return 3 }
+    return 1
+}
+
+// =========================================================================
+// 2. CompactBitArray Constructors, Validation, Accessors & Amino Codec
+// =========================================================================
+
+func new_compact_bit_array(bits i64) (CompactBitArray, bool) {
+    empty := CompactBitArray{extra_bits_stored: 0, elems: make([]u8, 0)}
+    if bits <= 0 || bits > CBA_MAX_BITS {
+        return empty, false
+    }
+    n_bytes := num_bytes_for_bits(bits)
+    extra := bits % 8
+    var elems []u8 = make([]u8, 0)
+    var i i64 = 0
+    for i < n_bytes {
+        push(mut elems, u8(0))
+        i++
+    }
+    return CompactBitArray{extra_bits_stored: extra, elems: elems}, true
+}
+
+func cba_validate_basic(cba CompactBitArray) str {
+    n := len(cba.elems)
+    ex := cba.extra_bits_stored
+    if !cba_extra_valid(ex, n) {
+        return "invalid compact bit array extra_bits_stored or length"
+    }
+    if n > 0 && ex > 0 && ex < 8 {
+        mask := cba_pad_mask(ex)
+        last := i64(cba.elems[n - 1]) & 255
+        if (last & mask) != 0 {
+            return "compact bit array has non-zero trailing padding bits"
+        }
+    }
+    return ""
+}
+
+func cba_size(cba CompactBitArray) i64 {
+    n := len(cba.elems)
+    ex := cba.extra_bits_stored
+    if !cba_extra_valid(ex, n) {
+        return 0
+    }
+    if ex >= 0 && ex < 8 && n >= 0 && n <= CBA_MAX_ELEMS {
+        return cba_size_calc(ex, n)
+    }
+    return 0
+}
+
+func cba_get_index(cba CompactBitArray, i i64) bool {
+    if i < 0 {
+        return false
+    }
+    sz := cba_size(cba)
+    n := len(cba.elems)
+    if sz < 0 || n < 0 {
+        return false
+    }
+    bi := cba_byte_index(i, sz, n)
+    if bi < 0 {
+        return false
+    }
+    sh := cba_bit_shift(i)
+    b := i64(cba.elems[bi]) & 255
+    return ((b >> sh) & 1) == 1
+}
+
+func cba_set_index(mut cba CompactBitArray, i i64, v bool) bool {
+    if i < 0 {
+        return false
+    }
+    sz := cba_size(cba)
+    n := len(cba.elems)
+    if sz < 0 || n < 0 {
+        return false
+    }
+    bi := cba_byte_index(i, sz, n)
+    if bi < 0 {
+        return false
+    }
+    sh := cba_bit_shift(i)
+    var es []u8 = cba.elems
+    cur := i64(es[bi]) & 255
+    mask := 1 << sh
+    if v {
+        es[bi] = u8(cur | mask)
+    } else {
+        es[bi] = u8(cur & (255 ^ mask))
+    }
+    cba.elems = es
+    return true
+}
+
+func cba_count(cba CompactBitArray) i64 {
+    sz := cba_size(cba)
+    var cnt i64 = 0
+    var i i64 = 0
+    for i < sz {
+        if cba_get_index(cba, i) {
+            cnt++
+        }
+        i++
+    }
+    return cnt
+}
+
+// Amino encoding: field 1 uvarint extra_bits_stored (omitempty), field 2 bytes elems (omitempty).
+func encode_compact_bit_array(cba CompactBitArray) []u8 {
+    var buf []u8 = make([]u8, 0)
+    if cba.extra_bits_stored > 0 && cba.extra_bits_stored < 8 {
+        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_VARINT)
+        amino.encode_uvarint(mut buf, u64(cba.extra_bits_stored))
+    }
+    if len(cba.elems) > 0 {
+        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.encode_byte_slice(mut buf, cba.elems)
+    }
+    return buf
+}
+
+func cba_bytes_equal(a []u8, b []u8) bool {
+    if len(a) != len(b) {
+        return false
+    }
+    var i i64 = 0
+    for i < len(a) {
+        if a[i] != b[i] {
+            return false
+        }
+        i++
+    }
+    return true
+}
+
+func decode_compact_bit_array(buf []u8) (CompactBitArray, str) {
+    empty := CompactBitArray{extra_bits_stored: 0, elems: make([]u8, 0)}
+    var extra i64 = 0
+    var elems []u8 = make([]u8, 0)
+    var seen_extra bool = false
+    var seen_elems bool = false
+    var off i64 = 0
+    for off < len(buf) {
+        fnum, typ, hlen, err := amino.decode_field_key_at(buf, off)
+        if err != "" {
+            return empty, err
+        }
+        off = off + hlen
+        if fnum == 1 && typ == amino.TYP3_VARINT {
+            if seen_extra { return empty, "duplicate extra_bits_stored field" }
+            seen_extra = true
+            uv, n, e := amino.decode_uvarint_at(buf, off)
+            if e != "" { return empty, e }
+            if uv >= u64(8) { return empty, "invalid compact bit array extra_bits_stored" }
+            extra = i64(uv)
+            off = off + n
+        } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
+            if seen_elems { return empty, "duplicate elems field" }
+            seen_elems = true
+            bs, n, e := amino.decode_byte_slice_at(buf, off)
+            if e != "" { return empty, e }
+            elems = bs
+            off = off + n
+        } else {
+            return empty, "unexpected field in CompactBitArray"
+        }
+    }
+    cba := CompactBitArray{extra_bits_stored: extra, elems: elems}
+    verr := cba_validate_basic(cba)
+    if verr != "" {
+        return empty, verr
+    }
+    if !cba_bytes_equal(buf, encode_compact_bit_array(cba)) {
+        return empty, "non-canonical CompactBitArray encoding"
+    }
+    return cba, ""
+}

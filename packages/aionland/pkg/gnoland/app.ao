@@ -730,33 +730,40 @@ func decode_upstream_sig_bytes(sbz []u8) (Signature, str) {
         if sf == 1 && st == amino.TYP3_BYTE_LENGTH {
             b, sn, sde := amino.decode_byte_slice_at(sbz, soff)
             if sde != "" { return empty, sde }
-            if len(b) == 32 || len(b) == 33 {
+            if len(b) == 0 {
+                pk = make([]u8, 0)
+            } else if len(b) == 32 || len(b) == 33 {
                 pk = b
             } else {
                 env, ae := amino.unmarshal_any(b, 0)
                 if ae != "" { return empty, "invalid pubkey Any: " + ae }
-                if env.type_url != "/tm.PubKeySecp256k1" && env.type_url != "/tm.PubKeyEd25519" {
+                if env.type_url == crypto.TYPE_URL_PUBKEY_MULTISIG {
+                    mpk, me := crypto.decode_multisig_pubkey_amino(b)
+                    if me != "" { return empty, "invalid multisig pubkey: " + me }
+                    pk = crypto.multisig_pubkey_amino_bytes(mpk)
+                } else if env.type_url == "/tm.PubKeySecp256k1" || env.type_url == "/tm.PubKeyEd25519" {
+                    if len(env.value) == 0 {
+                        return empty, "empty pubkey Any value"
+                    }
+                    pf, pt, ph, pe := amino.decode_field_key_at(env.value, 0)
+                    if pe != "" || pf != 1 || pt != amino.TYP3_BYTE_LENGTH {
+                        return empty, "invalid pubkey Any value"
+                    }
+                    raw_pk, pk_n, rpe := amino.decode_byte_slice_at(env.value, ph)
+                    if rpe != "" { return empty, rpe }
+                    if ph + pk_n != len(env.value) {
+                        return empty, "trailing bytes in pubkey Any value"
+                    }
+                    if env.type_url == "/tm.PubKeySecp256k1" && len(raw_pk) != 33 {
+                        return empty, "invalid secp256k1 pubkey length"
+                    }
+                    if env.type_url == "/tm.PubKeyEd25519" && len(raw_pk) != 32 {
+                        return empty, "invalid ed25519 pubkey length"
+                    }
+                    pk = raw_pk
+                } else {
                     return empty, "unsupported pubkey Any type_url: " + env.type_url
                 }
-                if len(env.value) == 0 {
-                    return empty, "empty pubkey Any value"
-                }
-                pf, pt, ph, pe := amino.decode_field_key_at(env.value, 0)
-                if pe != "" || pf != 1 || pt != amino.TYP3_BYTE_LENGTH {
-                    return empty, "invalid pubkey Any value"
-                }
-                raw_pk, pk_n, rpe := amino.decode_byte_slice_at(env.value, ph)
-                if rpe != "" { return empty, rpe }
-                if ph + pk_n != len(env.value) {
-                    return empty, "trailing bytes in pubkey Any value"
-                }
-                if env.type_url == "/tm.PubKeySecp256k1" && len(raw_pk) != 33 {
-                    return empty, "invalid secp256k1 pubkey length"
-                }
-                if env.type_url == "/tm.PubKeyEd25519" && len(raw_pk) != 32 {
-                    return empty, "invalid ed25519 pubkey length"
-                }
-                pk = raw_pk
             }
             soff = soff + sn
         } else if sf == 2 && st == amino.TYP3_BYTE_LENGTH {
@@ -846,7 +853,7 @@ func gnoland_decode_tx(buf []u8) (Tx, str) {
             if e != "" { return empty, e }
             // Disambiguate upstream field 3 (Signature) vs legacy field 3 (gas_fee string)
             var treat_as_sig bool = is_upstream
-            if !treat_as_sig && len(raw3) > 32 && raw3[0] == 10 {
+            if !treat_as_sig && len(raw3) > 32 && (raw3[0] == 10 || raw3[0] == 18) {
                 treat_as_sig = true
                 is_upstream = true
             }
@@ -1317,6 +1324,24 @@ func gnoland_query(mut app Ref[GnoLandApp], req RequestQuery) ResponseQuery {
             pk_json = "{\"@type\":\"/tm.PubKeySecp256k1\",\"value\":\"" + gnoland_encode_base64(acc.pub_key.data) + "\"}"
         } else if acc.has_pub_key && len(acc.pub_key.data) == 32 {
             pk_json = "{\"@type\":\"/tm.PubKeyEd25519\",\"value\":\"" + gnoland_encode_base64(acc.pub_key.data) + "\"}"
+        } else if acc.has_pub_key && len(acc.pub_key.data) > 33 {
+            mpk, me := crypto.decode_multisig_pubkey_amino(acc.pub_key.data)
+            if me == "" {
+                var subs_js str = "["
+                var si i64 = 0
+                for si < len(mpk.pubkeys) {
+                    if si > 0 { subs_js = subs_js + "," }
+                    sk := mpk.pubkeys[si]
+                    if sk.kind == crypto.SUBKEY_KIND_SECP256K1 {
+                        subs_js = subs_js + "{\"@type\":\"/tm.PubKeySecp256k1\",\"value\":\"" + gnoland_encode_base64(sk.data) + "\"}"
+                    } else {
+                        subs_js = subs_js + "{\"@type\":\"/tm.PubKeyEd25519\",\"value\":\"" + gnoland_encode_base64(sk.data) + "\"}"
+                    }
+                    si++
+                }
+                subs_js = subs_js + "]"
+                pk_json = "{\"@type\":\"" + crypto.TYPE_URL_PUBKEY_MULTISIG + "\",\"threshold\":\"" + i64_to_str(mpk.k) + "\",\"pubkeys\":" + subs_js + "}"
+            }
         }
         js := "{\"BaseAccount\":{\"address\":\"" + addr_s + "\",\"coins\":\"" + std.coins_to_string(acc.coins) + "\",\"public_key\":" + pk_json + ",\"account_number\":\"" + i64_to_str(acc.account_number) + "\",\"sequence\":\"" + i64_to_str(acc.sequence) + "\"},\"attributes\":\"0\"}"
         return ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: str_to_bytes(req.path), value: str_to_bytes(js), height: app.height, proof_ok: false}

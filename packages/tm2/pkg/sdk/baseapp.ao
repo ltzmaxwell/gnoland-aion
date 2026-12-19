@@ -2,6 +2,7 @@ package sdk
 
 import "../../../gnovm"
 import "../bft/abci"
+import "../bitarray"
 import "../crypto"
 import "../iavl"
 import "../std"
@@ -166,7 +167,8 @@ func run_ante_handler_multi_ex(
         }
     }
 
-    // Verify every signer's polymorphic pubkey (secp256k1 33B or Ed25519 32B) against its OWN (account_number, sequence) SignDoc!
+    // Verify every signer's polymorphic pubkey (secp256k1 33B, Ed25519 32B, or PubKeyMultisigThreshold).
+    var total_subkeys i64 = 0
     var i i64 = 0
     for i < len(signers) {
         saddr := signers[i]
@@ -176,26 +178,48 @@ func run_ante_handler_multi_ex(
             return "signer account not found"
         }
         var acc BaseAccount = acc0
-        is_secp := len(sig.pub_key.data) == 33
-        is_ed := len(sig.pub_key.data) == 32
-        if !is_secp && !is_ed {
+        var eff_pk []u8 = sig.pub_key.data
+        if len(eff_pk) == 0 {
+            if !acc.has_pub_key {
+                return "missing signature pubkey"
+            }
+            eff_pk = acc.pub_key.data
+        }
+        is_secp := len(eff_pk) == 33
+        is_ed := len(eff_pk) == 32
+        is_ms := len(eff_pk) > 33
+        if !is_secp && !is_ed && !is_ms {
             return "unsupported signature pubkey length"
         }
         var pk_addr Address = crypto.zero_address()
-        if is_secp {
-            pk_addr = crypto.secp256k1_pubkey_address(PubKeySecp256k1{data: sig.pub_key.data})
+        var mpk PubKeyMultisigThreshold = PubKeyMultisigThreshold{k: 0, pubkeys: make([]MultisigSubKey, 0)}
+        if is_ms {
+            mpk0, merr := crypto.decode_multisig_pubkey_amino(eff_pk)
+            if merr != "" {
+                return "invalid multisig pubkey: " + merr
+            }
+            mpk = mpk0
+            total_subkeys = total_subkeys + len(mpk.pubkeys)
+            if !ante_sig_count_valid(total_subkeys, TX_SIG_LIMIT) {
+                return "too many signatures"
+            }
+            pk_addr = crypto.multisig_pubkey_address(mpk)
         } else {
-            pk_addr = crypto.ed25519_pubkey_address(sig.pub_key)
+            total_subkeys = total_subkeys + 1
+            if !ante_sig_count_valid(total_subkeys, TX_SIG_LIMIT) {
+                return "too many signatures"
+            }
+            if is_secp {
+                pk_addr = crypto.secp256k1_pubkey_address(PubKeySecp256k1{data: eff_pk})
+            } else {
+                pk_addr = crypto.ed25519_pubkey_address(PubKeyEd25519{data: eff_pk})
+            }
         }
         if !crypto.address_equals(pk_addr, saddr) {
             return "signature pubkey does not match signer address"
         }
-        if acc.has_pub_key && !crypto.bytes_eq_ct(acc.pub_key.data, sig.pub_key.data) {
+        if acc.has_pub_key && !crypto.bytes_eq_ct(acc.pub_key.data, eff_pk) {
             return "signature pubkey does not match stored account pubkey"
-        }
-        gerr2 := store.gas_consume(mut gm, ED25519_SIG_GAS, "sigVerify")
-        if gerr2 != "" {
-            return gerr2
         }
         sdoc_bin := tx_sign_doc_bytes(ctx.chain_id, acc.account_number, acc.sequence, tx.fee, tx.msgs, tx.memo)
         var sdoc_alt_1 []u8 = make([]u8, 0)
@@ -206,9 +230,58 @@ func run_ante_handler_multi_ex(
         if i < len(alt_sdocs_2) {
             sdoc_alt_2 = alt_sdocs_2[i].data
         }
-        var verified bool = false
-        if is_secp {
-            sp := PubKeySecp256k1{data: sig.pub_key.data}
+        if is_ms {
+            ms, mserr := crypto.decode_multisignature(sig.signature)
+            if mserr != "" {
+                return "invalid multisig signature: " + mserr
+            }
+            if bitarray.cba_size(ms.bit_array) != len(mpk.pubkeys) {
+                return "multisig bit array size mismatch"
+            }
+            if bitarray.cba_count(ms.bit_array) != len(ms.sigs) {
+                return "multisig signature count does not match bit array"
+            }
+            if !crypto.multisig_quorum_met(len(ms.sigs), mpk.k, len(mpk.pubkeys)) {
+                return "not enough signatures for multisig threshold"
+            }
+            var sig_i i64 = 0
+            var ki i64 = 0
+            for ki < len(mpk.pubkeys) {
+                if bitarray.cba_get_index(ms.bit_array, ki) {
+                    sk := mpk.pubkeys[ki]
+                    var sg i64 = ED25519_SIG_GAS
+                    if sk.kind == crypto.SUBKEY_KIND_SECP256K1 {
+                        sg = SECP256K1_SIG_GAS
+                    }
+                    gerr_ms := store.gas_consume(mut gm, sg, "sigVerify")
+                    if gerr_ms != "" {
+                        return gerr_ms
+                    }
+                    sb := ms.sigs[sig_i].data
+                    var sub_ok bool = false
+                    if len(sdoc_alt_1) > 0 && crypto.multisig_subkey_verify(sk, sdoc_alt_1, sb) {
+                        sub_ok = true
+                    }
+                    if !sub_ok && len(sdoc_alt_2) > 0 && crypto.multisig_subkey_verify(sk, sdoc_alt_2, sb) {
+                        sub_ok = true
+                    }
+                    if !sub_ok && crypto.multisig_subkey_verify(sk, sdoc_bin, sb) {
+                        sub_ok = true
+                    }
+                    if !sub_ok {
+                        return "invalid multisig sub-signature at index " + i64_to_str(ki)
+                    }
+                    sig_i++
+                }
+                ki++
+            }
+        } else if is_secp {
+            gerr2 := store.gas_consume(mut gm, SECP256K1_SIG_GAS, "sigVerify")
+            if gerr2 != "" {
+                return gerr2
+            }
+            var verified bool = false
+            sp := PubKeySecp256k1{data: eff_pk}
             if len(sdoc_alt_1) > 0 && crypto.secp256k1_pubkey_verify(sp, sdoc_alt_1, sig.signature) {
                 verified = true
             }
@@ -222,20 +295,26 @@ func run_ante_handler_multi_ex(
                 return "invalid secp256k1 tx signature"
             }
         } else {
-            if len(sdoc_alt_1) > 0 && crypto.ed25519_pubkey_verify(sig.pub_key, sdoc_alt_1, sig.signature) {
+            gerr2 := store.gas_consume(mut gm, ED25519_SIG_GAS, "sigVerify")
+            if gerr2 != "" {
+                return gerr2
+            }
+            var verified bool = false
+            ep := PubKeyEd25519{data: eff_pk}
+            if len(sdoc_alt_1) > 0 && crypto.ed25519_pubkey_verify(ep, sdoc_alt_1, sig.signature) {
                 verified = true
             }
-            if !verified && len(sdoc_alt_2) > 0 && crypto.ed25519_pubkey_verify(sig.pub_key, sdoc_alt_2, sig.signature) {
+            if !verified && len(sdoc_alt_2) > 0 && crypto.ed25519_pubkey_verify(ep, sdoc_alt_2, sig.signature) {
                 verified = true
             }
-            if !verified && crypto.ed25519_pubkey_verify(sig.pub_key, sdoc_bin, sig.signature) {
+            if !verified && crypto.ed25519_pubkey_verify(ep, sdoc_bin, sig.signature) {
                 verified = true
             }
             if !verified {
                 return "invalid Ed25519 tx signature"
             }
         }
-        acc.pub_key = sig.pub_key
+        acc.pub_key = PubKeyEd25519{data: eff_pk}
         acc.has_pub_key = true
         seq_err := std.account_increment_sequence(mut acc)
         if seq_err != "" {

@@ -400,3 +400,26 @@ func build_signed_tx(
     push(mut sigs, Signature{pub_key: pk, signature: sig})
     return sdk.encode_tx(Tx{msgs: msgs, fee: fee, signatures: sigs, memo: memo})
 }
+
+// Helper: builds a PubKeyMultisigThreshold-signed GnoLand Tx (optionally omitting pub_key after first tx).
+func build_multisig_signed_tx(
+    mpk PubKeyMultisigThreshold,
+    indices []i64,
+    sub_sigs []MultisigSigEntry,
+    include_pubkey bool,
+    msgs []MsgData,
+    fee Fee,
+    memo str
+) ([]u8, str) {
+    ms, merr := crypto.multisig_build_signature(len(mpk.pubkeys), indices, sub_sigs)
+    if merr != "" {
+        return make([]u8, 0), merr
+    }
+    var pk_bz []u8 = make([]u8, 0)
+    if include_pubkey {
+        pk_bz = crypto.multisig_pubkey_amino_bytes(mpk)
+    }
+    var sigs []Signature = make([]Signature, 0)
+    push(mut sigs, Signature{pub_key: PubKeyEd25519{data: pk_bz}, signature: crypto.encode_multisignature(ms)})
+    return sdk.encode_tx(Tx{msgs: msgs, fee: fee, signatures: sigs, memo: memo}), ""
+}

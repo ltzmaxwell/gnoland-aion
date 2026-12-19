@@ -1,8 +1,11 @@
 package keyscli
 
+import "../../../tm2/pkg/crypto"
 import "../../../tm2/pkg/sdk"
+import "../../../tm2/pkg/store"
 import "../gnoclient"
 import "../gnoland"
+import "../gnoland/ugnot"
 import "../sdk/vm"
 
 func test_keyscli_keybase_maketx_and_cla() {
@@ -56,4 +59,52 @@ func test_keyscli_keybase_maketx_and_cla() {
     // Key delete
     assert(keybase_delete(mut kb, "bob") == "")
     assert(len(keybase_list(kb)) == 1)
+}
+
+func test_keyscli_multisig_workflow() {
+    var kb Ref[KeyBase] = new_keybase()
+    _, _ = keybase_add_from_secret(mut kb, "k0", "keyscli-ms-0")
+    _, _ = keybase_add_from_secret(mut kb, "k1", "keyscli-ms-1")
+    k2, _ := keybase_add_from_secret(mut kb, "k2", "keyscli-ms-2")
+    var names []str = make([]str, 0)
+    push(mut names, "k0")
+    push(mut names, "k1")
+    push(mut names, "k2")
+    mpk, merr := keyscli_make_multisig_pubkey(kb, names, 2)
+    assert(merr == "", merr)
+    ms_addr := crypto.multisig_pubkey_address(mpk)
+
+    var gs GnoGenesisState = gnoland.default_genesis_state("gnoland-ms-cli")
+    push(mut gs.balances, GenesisBalance{address: ms_addr, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    nd0, _, nerr := gnoland.new_inmemory_node("gnoland-ms-cli", gs, gnoland.default_app_options("ms-cli"))
+    assert(nerr == "", nerr)
+    var nd Ref[GnoLandNode] = nd0
+    var cms0 Ref[CacheMultiStore] = store.rms_cache_multi_store(nd.app.base.rms)
+    acc0, ok0 := sdk.cms_auth_get_account(cms0, ms_addr)
+    assert(ok0)
+
+    var cs []Coin = make([]Coin, 0)
+    push(mut cs, Coin{denom: ugnot.DENOM, amount: 750})
+    var signers []Address = make([]Address, 0)
+    push(mut signers, ms_addr)
+    var msgs []MsgData = make([]MsgData, 0)
+    push(mut msgs, MsgData{
+        type_url: sdk.TYPE_URL_MSG_SEND,
+        signers: signers,
+        payload: sdk.encode_msg_send(MsgSend{from_address: ms_addr, to_address: k2.address, amount: cs}),
+    })
+    s0, e0 := keyscli_sign_multisig_part(kb, "k0", "gnoland-ms-cli", acc0.account_number, 0, 500000, 1000, "ms", msgs)
+    assert(e0 == "", e0)
+    s2, e2 := keyscli_sign_multisig_part(kb, "k2", "gnoland-ms-cli", acc0.account_number, 0, 500000, 1000, "ms", msgs)
+    assert(e2 == "", e2)
+    var idxs []i64 = make([]i64, 0)
+    push(mut idxs, 0)
+    push(mut idxs, 2)
+    var ents []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut ents, MultisigSigEntry{data: s0})
+    push(mut ents, MultisigSigEntry{data: s2})
+    tx_ms, te := keyscli_combine_multisig_tx(mpk, idxs, ents, true, 500000, 1000, "ms", msgs)
+    assert(te == "", te)
+    bc := gnoland.gnoland_broadcast_tx_commit(mut nd, tx_ms, 1700000200)
+    assert(bc.err == "" && bc.deliver_tx.base.code == 0, "keyscli multisig tx failed: " + bc.deliver_tx.base.log)
 }
