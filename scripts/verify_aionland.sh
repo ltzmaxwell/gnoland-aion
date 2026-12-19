@@ -58,6 +58,14 @@ echo "========================================================================="
 echo " Aion.land (1:1 gno.land) Pure-Aion Full Verification Gate (Phases 1-5)"
 echo "========================================================================="
 
+echo "--- Verifying packages/gnovm cert freshness & transitive proof reachability ---"
+if [ ! -f "$CERTS/gnovm.cert.json" ] || [ ! -f "$CERTS/avl.cert.json" ]; then
+    echo "FAIL: $CERTS/gnovm.cert.json missing — run 'make gnovm' first" >&2
+    exit 1
+fi
+"$AIONC" verify-cert --dep-cert "$CERTS/avl.cert.json" packages/gnovm "$CERTS/gnovm.cert.json"
+python3 scripts/proof_use.py --self-test --strict "$CERTS/gnovm.cert.json"
+
 TM2_SDK_DEPS=(
     --dep-cert "$CERTS/avl.cert.json"
     --dep-cert "$CERTS/binary.cert.json"
