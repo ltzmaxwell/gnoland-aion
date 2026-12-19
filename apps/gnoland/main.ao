@@ -6011,6 +6011,11 @@ func main() i64 {
             var wal_lines []str = make([]str, 0)
             if wal_file != "" && file_exists(wal_file) {
                 wraw := file_read_text(wal_file)
+                werr := gnoland.gnoland_wal_check_heights(wraw, dbs.indexed_height, len(wraw) > 0)
+                if werr != "" {
+                    print_str("CRITICAL: " + wal_file + ": " + werr + "\n")
+                    return 1
+                }
                 if len(wraw) > 0 {
                     kept, terr := trim_wal_lines(wal_file, wraw, dbs.indexed_height)
                     if terr != "" {
@@ -6067,6 +6072,13 @@ func main() i64 {
                 print_str("[disk_bs] restore stopped at height " + i64_to_str(rest_h) + ": " + rs.halted + "\n")
             }
         } else {
+            if wal_file != "" && file_exists(wal_file) {
+                werr := gnoland.gnoland_wal_check_heights(file_read_text(wal_file), 999999999999, false)
+                if werr != "" {
+                    print_str("CRITICAL: " + wal_file + ": " + werr + "\n")
+                    return 1
+                }
+            }
             replayed = replay_disk_wal(mut nd, wal_file, mut dbs)
             if block_save_failed(dbs) {
                 print_str("CRITICAL: cannot fill the block store from the log: " + dbs.save_err + "\n")

@@ -17,16 +17,27 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/fns.XXXXXX")"
 PIDS=()
 LOG="$TMP/v.log"
 
+# Every wait has a deadline: SIGTERM, then at most 30 s for the node to exit (never SIGKILL).
+stop() {  # pid
+    local i
+    kill -TERM "$1" 2>/dev/null || return 0
+    for i in $(seq 1 120); do
+        kill -0 "$1" 2>/dev/null || { wait "$1" 2>/dev/null || true; return 0; }
+        sleep 0.25
+    done
+    echo "WARN: pid $1 still running 30 s after SIGTERM" >&2
+}
 cleanup() {
     local p
-    for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill -TERM "$p" 2>/dev/null || true; done
-    for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && wait "$p" 2>/dev/null || true; done
+    for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && stop "$p"; done
     rm -rf "$TMP"
 }
 trap cleanup EXIT
 
 fail() {
     echo "FAIL: $1" >&2
+    declare -F height >/dev/null && echo "heights: V=$(height "$VP") F1=$(height "$F1P") F2=$(height "$F2P")" >&2
+    echo "last fastsync line: $(grep -h '\[fastsync\]' "$LOG" 2>/dev/null | tail -n 1)" >&2
     echo "--- $(basename "$LOG") ---" >&2
     tail -n 25 "$LOG" 2>/dev/null | cut -c1-300 >&2 || true
     exit 1
@@ -42,14 +53,13 @@ start() {  # name, p2p port, peers, data dir, log, extra args...
     local p="$2" peers="$3" dir="$4"
     LOG="$5"
     shift 5
-    "$GNOLAND" start --chain-id "$CHAIN" --val-count 1 --snapshot-interval 0 --rpc-port $((p + 1)) --p2p-port "$p" \
+    "$GNOLAND" start --chain-id "$CHAIN" --val-count 1 --snapshot-interval "${SNAP_IV:-0}" --rpc-port $((p + 1)) --p2p-port "$p" \
         --peers "$peers" --data-dir "$dir" --genesis-params "$TMP/params.toml" --block-ms 1000 "$@" >>"$LOG" 2>&1 &
     PIDS+=($!)
     LAST_PID=$!
 }
-stop() {  # pid
-    kill -TERM "$1" 2>/dev/null || true
-    wait "$1" 2>/dev/null || true
+gk() {  # gnokey with a 60 s deadline where timeout(1) exists (CI)
+    if command -v timeout >/dev/null; then timeout 60 "$GNOKEY" "$@"; else "$GNOKEY" "$@"; fi
 }
 rpc() { curl -sf --max-time 5 "http://127.0.0.1:$(($1 + 1))$2"; }
 height() { rpc "$1" /status 2>/dev/null | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["result"]["sync_info"]["latest_block_height"]))' 2>/dev/null || echo 0; }
@@ -83,7 +93,7 @@ print(int(r["height"]), int(r["tx_result"]["code"]))' 2>/dev/null)" || true
 tx_hash_of() { sed -n 's/.*tx_hash=\([0-9a-fA-F]*\).*/\1/p' <<<"$1" | head -n 1 | tr 'A-F' 'a-f'; }
 commit_send() {  # key, to
     local out
-    out="$("$GNOKEY" maketx send --remote "127.0.0.1:$((VP + 1))" --broadcast "$1" "$CHAIN" "$2" 1000ugnot 2>&1)" ||
+    out="$(gk maketx send --remote "127.0.0.1:$((VP + 1))" --broadcast "$1" "$CHAIN" "$2" 1000ugnot 2>&1)" ||
         fail "send from $1: $out"
     commit_hash "$out"
 }
@@ -94,7 +104,7 @@ sign_send() {  # secret, from addr, to: signed at the current sequence
     an="$(sed -n 's/.*"account_number":"*\([0-9]*\).*/\1/p' <<<"$acct")"
     sq="$(sed -n 's/.*"sequence":"*\([0-9]*\).*/\1/p' <<<"$acct")"
     [[ -n "$an" && -n "$sq" ]] || fail "no account number/sequence for $2: $acct"
-    out="$("$GNOKEY" maketx send "$1" "$CHAIN" "$an" "$sq" "$3" 1000ugnot 200000 1000 2>&1)" || fail "sign from $1: $out"
+    out="$(gk maketx send "$1" "$CHAIN" "$an" "$sq" "$3" 1000ugnot 200000 1000 2>&1)" || fail "sign from $1: $out"
     hex="$(sed -n 's/.*tx_hex=\([0-9a-fA-F]*\).*/\1/p' <<<"$out")"
     [[ -n "$hex" ]] || fail "no signed tx from $1: $out"
     echo "$hex"
@@ -165,7 +175,7 @@ check_node() {  # name, port, log, tx heights...
 }
 
 echo "[1/5] validator, tx blocks: send (commit), 2 sends in one block (sync), schedule-upgrade $UPG_H, send"
-start v "$VP" "$VP,$F1P,$F2P" "$TMP/v" "$TMP/v.log" --val-index 0
+SNAP_IV=3 start v "$VP" "$VP,$F1P,$F2P" "$TMP/v" "$TMP/v.log" --val-index 0
 V_PID=$LAST_PID
 wait_height "$VP" 1 "first block"
 T1="$(commit_send aion-dev-alice "$BOB")"
@@ -175,7 +185,7 @@ SYNC_HASHES="$(sync_send_all "$X2" "$X3")"
 T2="$(sed -n 1p <<<"$SYNC_HASHES")"; T3="$(sed -n 2p <<<"$SYNC_HASHES")"
 [[ "$T2" == "$(tx_hash_of "tx_hash=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(bytes.fromhex(sys.argv[1])).hexdigest())' "$X2")")" ]] || fail "tx hash"
 wait_height "$VP" "$(($(height "$VP") + 1))" "the 2-tx block"
-OUT_U="$("$GNOKEY" maketx schedule-upgrade --remote "127.0.0.1:$((VP + 1))" --broadcast aion-dev-alice "$CHAIN" "$UPG_H" 2 2>&1)" ||
+OUT_U="$(gk maketx schedule-upgrade --remote "127.0.0.1:$((VP + 1))" --broadcast aion-dev-alice "$CHAIN" "$UPG_H" 2 2>&1)" ||
     fail "schedule-upgrade: $OUT_U"
 T4="$(commit_hash "$OUT_U")"
 T5="$(commit_send aion-dev-bob "$ALICE")"
@@ -193,6 +203,7 @@ echo "[2/5] F1 (full node, own node_id) starts after every tx block, halts at S=
 start f1 "$F1P" "$VP,$F1P" "$TMP/f1" "$TMP/f1a.log" --full-node --halt-height "$S"
 F1_PID=$LAST_PID
 for i in $(seq 1 240); do kill -0 "$F1_PID" 2>/dev/null || break; sleep 0.25; done
+kill -0 "$F1_PID" 2>/dev/null && fail "F1 did not halt at $S within 60 s"
 RC=0; wait "$F1_PID" || RC=$?
 [[ "$RC" -eq 0 ]] || fail "F1 halt at $S exited $RC"
 grep -q "reached halt height $S" "$LOG" || fail "F1 did not halt at $S"
@@ -217,7 +228,17 @@ LATER="$(printf '%s\n' $TX_HS | awk -v s="$S" '$1 > s' | tr '\n' ' ')"
 check_node F2 "$F2P" "$TMP/f2.log" $LATER
 stop "$F2_PID"
 
-echo "[5/5] validator still live"
-[[ "$(height "$VP")" -gt "$LAST_TX" ]] || fail "validator stalled"
+echo "[5/5] validator restarts on its home (snapshot + blocks.wal accepted); a fresh full node syncs from it"
+stop "$V_PID"
+SNAP_IV=3 start v "$VP" "$VP,$F1P,$F2P" "$TMP/v" "$TMP/v2.log" --val-index 0
+V_PID=$LAST_PID
+wait_height "$VP" $((LAST_TX + 4)) "validator after restart"
+grep -q "loaded snapshot at height" "$LOG" || fail "validator restart did not load a snapshot"
+! grep -q "CRITICAL" "$LOG" || fail "validator restart: $(grep -m1 CRITICAL "$LOG")"
+start f3 "$F1P" "$VP,$F1P" "$TMP/f3" "$TMP/f3.log" --full-node
+F3_PID=$LAST_PID
+wait_height "$F1P" "$(height "$VP")" "fresh full node after the validator restart"
+! grep -q "peer failed\|verify failed" "$LOG" || fail "fresh full node: $(grep -m1 "peer failed\|verify failed" "$LOG")"
+stop "$F3_PID"
 stop "$V_PID"
 echo "FULLNODE_SYNC_PASS"

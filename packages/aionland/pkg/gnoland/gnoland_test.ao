@@ -497,6 +497,31 @@ func test_produce_block_frames_fast_sync_to_full_node() {
     assert(gnoland_node_height(f) == 2, "full node at height 2")
 }
 
+// blocks.wal whose line k is not block k (older binary skipped heights) is refused; a torn tail is not judged.
+func test_wal_check_heights_refuses_shifted_log() {
+    v0, _, ev := new_testchain_node("walchk-test", 0, 1, 26656)
+    assert(ev == "")
+    var v Ref[GnoLandNode] = v0
+    var ln []str = make([]str, 0)
+    var t i64 = 1
+    for t <= 3 {
+        _, _, e := gnoland_node_produce_block(mut v, 1700000000 + t)
+        assert(e == "", "block made")
+        l, ok := gnoland_bft_export_sync_block(v, t)
+        assert(ok && gnoland_wal_line_height(l) == t, "line holds its height")
+        push(mut ln, l)
+        t++
+    }
+    good := ln[0] + "\n" + ln[1] + "\n" + ln[2] + "\n"
+    assert(gnoland_wal_check_heights(good, 3, true) == "", "log from this binary accepted")
+    assert(gnoland_wal_check_heights(good + "4|0|-1|17", 999, false) == "", "torn tail not judged")
+    assert(gnoland_wal_check_heights(ln[0] + "\n" + ln[2] + "\n" + ln[1] + "\n", 1, true) == "", "only lines up to max_n")
+    werr := gnoland_wal_check_heights(ln[0] + "\n" + ln[2] + "\n", 999, false)
+    assert(str_find(werr, "line 2 holds height 3") >= 0 && str_find(werr, "resync") >= 0, "shifted log refused: " + werr)
+    merr := gnoland_wal_check_heights(ln[0] + "\n", 3, true)
+    assert(str_find(merr, "no line for height 2 of 3") >= 0, "short log refused: " + merr)
+}
+
 func test_tx_limits_match_go_in_check_and_deliver() {
     var gs GnoGenesisState = default_genesis_state("limits-1")
     var keys []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
