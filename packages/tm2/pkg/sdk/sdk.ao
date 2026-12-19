@@ -508,6 +508,37 @@ func auth_get_account(ctx Ref[Context], addr Address) (BaseAccount, bool) {
     return cms_auth_get_account(ctx.cms, addr)
 }
 
+func cms_auth_all_accounts(cms Ref[CacheMultiStore]) []BaseAccount {
+    var out []BaseAccount = make([]BaseAccount, 0)
+    if is_nil(cms) { return out }
+    ak := store.cms_get_kv_store(cms, "auth")
+    _, vs := store.cache_kv_prefix_entries(ak, "a/")
+    var i i64 = 0
+    for i < len(vs) {
+        acc, err := decode_account(str_to_bytes(vs[i]))
+        if err == "" {
+            push(mut out, acc)
+        }
+        i++
+    }
+    return out
+}
+
+func cms_bank_total_supply(cms Ref[CacheMultiStore], denom str) i64 {
+    accs := cms_auth_all_accounts(cms)
+    var tot i64 = 0
+    var i i64 = 0
+    for i < len(accs) {
+        a := std.coins_amount_of(accs[i].coins, denom)
+        if a > 0 {
+            if tot > SDK_MAX_I64 - a { return SDK_MAX_I64 }
+            tot = tot + a
+        }
+        i++
+    }
+    return tot
+}
+
 func auth_set_account(mut ctx Ref[Context], acc BaseAccount) {
     var ak Ref[CacheKVStore] = store.cms_get_kv_store(ctx.cms, "auth")
     store.cache_kv_set(mut ak, auth_acct_key(acc.address), encode_account(acc))
@@ -549,6 +580,22 @@ func bank_add_coins(mut ctx Ref[Context], addr Address, amt []Coin) str {
             account_number: auth_next_account_number(mut ctx),
             sequence: 0,
         }
+    }
+    var ci i64 = 0
+    for ci < len(amt) {
+        c := amt[ci]
+        amt_i := c.amount
+        if amt_i > 0 {
+            cb := std.coins_amount_of(acc.coins, c.denom)
+            if cb < 0 { return "negative account balance" }
+            var sup i64 = cms_bank_total_supply(ctx.cms, c.denom)
+            if sup < cb { sup = cb }
+            if cb >= 0 && sup >= cb && amt_i >= 0 {
+                _, _, ok_m := bank_mint_conserves(cb, sup, amt_i)
+                if !ok_m { return "total supply overflow for denom " + c.denom }
+            }
+        }
+        ci++
     }
     next_cs, err := std.coins_add(acc.coins, amt)
     if err != "" {
