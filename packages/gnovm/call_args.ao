@@ -67,6 +67,29 @@ func parse_float_arg(s str, tname str) (f64, str) {
     return f, ""
 }
 
+func is_byte_type(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) i64 {
+    var cur Ref[GnoType] = ty
+    var cpkg Ref[GnoPkg] = pkg
+    var depth i64 = 0
+    for depth < 32 && !is_nil(cur) && cur.kind == 0 {
+        if len(cur.pkg) > 0 {
+            if is_nil(cpkg) || map_has(cpkg.imports, cur.pkg) == 0 { return 0 }
+            cpkg = m_get_pkg(m, map_get(cpkg.imports, cur.pkg))
+            if is_nil(cpkg) { return 0 }
+        }
+        if !is_nil(cpkg) && map_has(cpkg.aliases, cur.name) == 1 {
+            cur = map_get(cpkg.aliases, cur.name)
+            depth++
+            continue
+        }
+        if len(cur.pkg) == 0 && (cur.name == "byte" || cur.name == "uint8") {
+            return 1
+        }
+        return 0
+    }
+    return 0
+}
+
 // Converts the text of one MsgCall argument to a value of the parameter type `ty` of a function in `pkg`.
 func convert_call_arg(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], s str) (Ref[GnoVal], str) {
     var base Ref[GnoType] = ty
@@ -137,11 +160,47 @@ func convert_call_arg(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], s
             if len(nerr) > 0 { return nil, nerr }
             v = val_int(n, base.name)
         }
-    } else if !is_nil(base) && base.kind == 2 && !is_nil(base.elem) && (base.elem.name == "byte" || base.elem.name == "uint8") {
+    } else if !is_nil(base) && base.kind == 2 && is_byte_type(m, bpkg, base.elem) == 1 {
         bz, berr := stdlib_b64_decode(s, 0)
         if len(berr) > 0 { return nil, "error parsing byte array \"" + s + "\": " + berr }
         if stdlib_b64_encode(bz, 0, 0) != s { return nil, "error parsing byte array \"" + s + "\": not in canonical form" }
         v = eval_type_conv(mut m, pkg, new(GnoType{kind: 2, elem: new_type_named("", "uint8")}), val_str(bytes_to_str(bz)))
+    } else if !is_nil(base) && base.kind == 3 && is_byte_type(m, bpkg, base.elem) == 1 {
+        n := resolve_array_len(m, bpkg, base)
+        if n < 0 || n > MAX_BUILT_ARRAY {
+            return nil, "error parsing byte array: array length out of range"
+        }
+        var want_len i64 = 0
+        if n > 0 {
+            want_len = ((n + 2) / 3) * 4
+        }
+        if len(s) != want_len {
+            return nil, "error parsing byte array \"" + s + "\": expected " + i64_to_str(want_len) + " base64 chars for [" + i64_to_str(n) + "]byte, got " + i64_to_str(len(s))
+        }
+        var bz []u8 = make([]u8, 0)
+        if n > 0 {
+            bz0, berr := stdlib_b64_decode(s, 0)
+            if len(berr) > 0 { return nil, "error parsing byte array \"" + s + "\": " + berr }
+            if len(bz0) != n {
+                return nil, "error parsing byte array \"" + s + "\": expected " + i64_to_str(n) + " bytes, got " + i64_to_str(len(bz0))
+            }
+            if stdlib_b64_encode(bz0, 0, 0) != s {
+                return nil, "error parsing byte array \"" + s + "\": not in canonical form"
+            }
+            bz = bz0
+        }
+        var av Ref[GnoVal] = make_val(4, "[" + i64_to_str(n) + "]uint8")
+        av.elem_type = "uint8"
+        av.length = n
+        var bi i64 = 0
+        for bi < n {
+            if m.panicking == 1 || m.oog == 1 {
+                return nil, "out of gas parsing byte array"
+            }
+            push(mut av.elems, heap_alloc(mut m, val_int(i64(bz[bi]) & 255, "uint8")))
+            bi++
+        }
+        v = av
     }
     if v.kind == 0 { return nil, "unexpected type in contract arg: " + type_to_str(ty) }
     if len(named) > 0 { return val_retype_header(v, named, named_pkg), "" }

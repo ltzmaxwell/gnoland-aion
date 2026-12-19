@@ -80,3 +80,154 @@ func test_call_arguments_have_one_spelling() {
         i++
     }
 }
+
+func test_call_args_fixed_byte_arrays_and_variadics() {
+    var tc Ref[TestChain] = tc_new("call-args-t17")
+    pp := "gno.land/r/demo/args17"
+    src := "package args17\n\nimport (\n\t\"strconv\"\n\t\"strings\"\n)\n\n" +
+        "type Tag [4]byte\ntype B = byte\ntype MyByte byte\nconst K = 4\n\n" +
+        "func B0(cur realm, b [0]byte) int { return len(b) }\n" +
+        "func B2(cur realm, b [2]byte) string { return string(b[:]) }\n" +
+        "func B4(cur realm, b [4]byte) string { return string(b[:]) }\n" +
+        "func B32(cur realm, b [32]byte) int { sum := 0; for _, x := range b { sum += int(x) }; return sum }\n" +
+        "func T4(cur realm, t Tag) string { return string(t[:]) }\n" +
+        "func Alias4(cur realm, b [K]B) string { return string(b[:]) }\n" +
+        "func ArrInt(cur realm, a [3]int) int { return a[0] }\n" +
+        "func ArrMyByte(cur realm, a [4]MyByte) int { return int(a[0]) }\n" +
+        "func Join(cur realm, sep string, xs ...string) string { return strings.Join(xs, sep) }\n" +
+        "func OnlyVar(cur realm, xs ...string) string { return strings.Join(xs, \",\") }\n" +
+        "func Sum(cur realm, ns ...int) int { s := 0; for _, n := range ns { s += n }; return s }\n" +
+        "func ConcatBz(cur realm, bzs ...[]byte) string {\n\tout := \"\"\n\tfor _, b := range bzs { out += string(b) }\n\treturn out\n}\n" +
+        "func SumTags(cur realm, tags ...[4]byte) string {\n\tn := 0\n\tfor _, t := range tags { for _, x := range t { n += int(x) } }\n\treturn strconv.Itoa(len(tags)) + \":\" + strconv.Itoa(n)\n}\n"
+    derr := tc_deploy(mut tc, "args17", pp, src)
+    assert(derr == "", derr)
+
+    // 1. Fixed [N]byte valid cases
+    var a0 []str = make([]str, 0)
+    push(mut a0, "")
+    o0, e0 := tc_call_args(mut tc, pp, "B0", a0, make([]Coin, 0), 5000000)
+    assert(e0 == "" && o0 == "0", "B0: " + o0 + " " + e0)
+
+    var a2 []str = make([]str, 0)
+    push(mut a2, "YWI=") // "ab"
+    o2, e2 := tc_call_args(mut tc, pp, "B2", a2, make([]Coin, 0), 5000000)
+    assert(e2 == "" && o2 == "ab", "B2: " + o2 + " " + e2)
+
+    var a4 []str = make([]str, 0)
+    push(mut a4, "YWJjZA==") // "abcd"
+    o4, e4 := tc_call_args(mut tc, pp, "B4", a4, make([]Coin, 0), 5000000)
+    assert(e4 == "" && o4 == "abcd", "B4: " + o4 + " " + e4)
+
+    // [32]byte of 32 x 0x01: base64 of 32 0x01 bytes = 44 chars
+    var a32 []str = make([]str, 0)
+    push(mut a32, "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+    o32, e32 := tc_call_args(mut tc, pp, "B32", a32, make([]Coin, 0), 5000000)
+    assert(e32 == "" && o32 == "32", "B32: " + o32 + " " + e32)
+
+    ot4, et4 := tc_call_args(mut tc, pp, "T4", a4, make([]Coin, 0), 5000000)
+    assert(et4 == "" && ot4 == "abcd", "T4 named: " + ot4 + " " + et4)
+
+    oa4, ea4 := tc_call_args(mut tc, pp, "Alias4", a4, make([]Coin, 0), 5000000)
+    assert(ea4 == "" && oa4 == "abcd", "Alias4 [K]B: " + oa4 + " " + ea4)
+
+    // 2. Fixed [N]byte refusals: wrong encoded len, wrong decoded len with same 4-char encoded len, non-canonical pad bits, [3]int, [4]MyByte
+    var bad_b0 []str = make([]str, 0)
+    push(mut bad_b0, "AAAA")
+    _, eb0 := tc_call_args(mut tc, pp, "B0", bad_b0, make([]Coin, 0), 5000000)
+    assert(str_find(eb0, "expected 0 base64 chars") >= 0, "B0 non-empty: " + eb0)
+
+    // Same 4-char encoded length: "YQ==" (1 byte) and "YWJj" (3 bytes) must BOTH be refused for [2]byte!
+    var b2_1 []str = make([]str, 0)
+    push(mut b2_1, "YQ==")
+    _, eb2_1 := tc_call_args(mut tc, pp, "B2", b2_1, make([]Coin, 0), 5000000)
+    assert(str_find(eb2_1, "expected 2 bytes, got 1") >= 0, "B2 1-byte: " + eb2_1)
+
+    var b2_3 []str = make([]str, 0)
+    push(mut b2_3, "YWJj")
+    _, eb2_3 := tc_call_args(mut tc, pp, "B2", b2_3, make([]Coin, 0), 5000000)
+    assert(str_find(eb2_3, "expected 2 bytes, got 3") >= 0, "B2 3-byte: " + eb2_3)
+
+    // Non-canonical base64 for [2]byte: "YWJ=" has non-zero unused low bits vs canonical "YWI="
+    var b2_nc []str = make([]str, 0)
+    push(mut b2_nc, "YWJ=")
+    _, eb2_nc := tc_call_args(mut tc, pp, "B2", b2_nc, make([]Coin, 0), 5000000)
+    assert(str_find(eb2_nc, "not in canonical form") >= 0, "B2 non-canonical: " + eb2_nc)
+
+    // Wrong encoded length for [4]byte (unpadded 6 chars)
+    var b4_short []str = make([]str, 0)
+    push(mut b4_short, "YWJjZA")
+    _, eb4_s := tc_call_args(mut tc, pp, "B4", b4_short, make([]Coin, 0), 5000000)
+    assert(str_find(eb4_s, "expected 8 base64 chars") >= 0, "B4 short: " + eb4_s)
+
+    var ai []str = make([]str, 0)
+    push(mut ai, "AAAA")
+    _, e_ai := tc_call_args(mut tc, pp, "ArrInt", ai, make([]Coin, 0), 5000000)
+    assert(str_find(e_ai, "unexpected type in contract arg") >= 0, "ArrInt: " + e_ai)
+
+    _, e_mb := tc_call_args(mut tc, pp, "ArrMyByte", a4, make([]Coin, 0), 5000000)
+    assert(str_find(e_mb, "unexpected type in contract arg") >= 0, "ArrMyByte: " + e_mb)
+
+    // 3. Variadic crossing calls: 0, 1, and 3 args + missing fixed arg + malformed trailing arg
+    _, e_jmiss := tc_call_args(mut tc, pp, "Join", make([]str, 0), make([]Coin, 0), 5000000)
+    assert(str_find(e_jmiss, "missing argument") >= 0, "Join missing sep: " + e_jmiss)
+
+    var j0 []str = make([]str, 0)
+    push(mut j0, "-")
+    oj0, ej0 := tc_call_args(mut tc, pp, "Join", j0, make([]Coin, 0), 5000000)
+    assert(ej0 == "" && oj0 == "", "Join 0 var: " + oj0 + " " + ej0)
+
+    var j1 []str = make([]str, 0)
+    push(mut j1, "-")
+    push(mut j1, "solo")
+    oj1, ej1 := tc_call_args(mut tc, pp, "Join", j1, make([]Coin, 0), 5000000)
+    assert(ej1 == "" && oj1 == "solo", "Join 1 var: " + oj1 + " " + ej1)
+
+    var j3 []str = make([]str, 0)
+    push(mut j3, "-")
+    push(mut j3, "a")
+    push(mut j3, "b")
+    push(mut j3, "c")
+    oj3, ej3 := tc_call_args(mut tc, pp, "Join", j3, make([]Coin, 0), 5000000)
+    assert(ej3 == "" && oj3 == "a-b-c", "Join 3 var: " + oj3 + " " + ej3)
+
+    ov0, ev0 := tc_call_args(mut tc, pp, "OnlyVar", make([]str, 0), make([]Coin, 0), 5000000)
+    assert(ev0 == "" && ov0 == "", "OnlyVar 0: " + ov0 + " " + ev0)
+    var ov_a []str = make([]str, 0)
+    push(mut ov_a, "x")
+    push(mut ov_a, "y")
+    ov2, ev2 := tc_call_args(mut tc, pp, "OnlyVar", ov_a, make([]Coin, 0), 5000000)
+    assert(ev2 == "" && ov2 == "x,y", "OnlyVar 2: " + ov2 + " " + ev2)
+
+    os0, es0 := tc_call_args(mut tc, pp, "Sum", make([]str, 0), make([]Coin, 0), 5000000)
+    assert(es0 == "" && os0 == "0", "Sum 0: " + os0 + " " + es0)
+    var sa []str = make([]str, 0)
+    push(mut sa, "10")
+    push(mut sa, "20")
+    push(mut sa, "-5")
+    os3, es3 := tc_call_args(mut tc, pp, "Sum", sa, make([]Coin, 0), 5000000)
+    assert(es3 == "" && os3 == "25", "Sum 3: " + os3 + " " + es3)
+    var sbad []str = make([]str, 0)
+    push(mut sbad, "10")
+    push(mut sbad, "nope")
+    _, esb := tc_call_args(mut tc, pp, "Sum", sbad, make([]Coin, 0), 5000000)
+    assert(str_find(esb, "invalid syntax") >= 0, "Sum bad trailing: " + esb)
+
+    var bza []str = make([]str, 0)
+    push(mut bza, "YWJj")
+    push(mut bza, "ZGVm")
+    obz, ebz := tc_call_args(mut tc, pp, "ConcatBz", bza, make([]Coin, 0), 5000000)
+    assert(ebz == "" && obz == "abcdef", "ConcatBz: " + obz + " " + ebz)
+
+    ot0, et0 := tc_call_args(mut tc, pp, "SumTags", make([]str, 0), make([]Coin, 0), 5000000)
+    assert(et0 == "" && ot0 == "0:0", "SumTags 0: " + ot0 + " " + et0)
+    var ta []str = make([]str, 0)
+    push(mut ta, "AQIDBA==") // [1,2,3,4] -> 10
+    push(mut ta, "AQEBAQ==") // [1,1,1,1] -> 4
+    ot2, et2 := tc_call_args(mut tc, pp, "SumTags", ta, make([]Coin, 0), 5000000)
+    assert(et2 == "" && ot2 == "2:14", "SumTags 2: " + ot2 + " " + et2)
+    var tbad []str = make([]str, 0)
+    push(mut tbad, "AQIDBA==")
+    push(mut tbad, "YQ==")
+    _, etb := tc_call_args(mut tc, pp, "SumTags", tbad, make([]Coin, 0), 5000000)
+    assert(str_find(etb, "expected 8 base64 chars") >= 0, "SumTags bad trailing: " + etb)
+}

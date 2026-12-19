@@ -2633,6 +2633,14 @@ func eval_call_fnval_ex(
         }
         return val_nil()
     }
+    // Built-in `chain.Coin` methods matching upstream chain/coins.gno
+    if len(fv.type_name) > 12 && str_slice(fv.type_name, 0, 12) == "coin_method:" {
+        cmn := str_slice(fv.type_name, 12, len(fv.type_name))
+        if fv.bound_recv >= 0 {
+            return eval_coin_method(mut m, fv.bound_recv, cmn, args)
+        }
+        return val_nil()
+    }
     // Built-in `time.Time` methods (.Unix(), .UnixNano(), .IsZero(), .Format(), .UTC(), .Before(), .After(), .Clock(), .UnmarshalText(), ...)
     if len(fv.type_name) > 12 && str_slice(fv.type_name, 0, 12) == "time_method:" {
         tmn := str_slice(fv.type_name, 12, len(fv.type_name))
@@ -3511,7 +3519,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             var i i64 = 0
             for i < len(args) {
                 if i > 0 { line = line + " " }
-                line = line + val_format(m, args[i])
+                line = line + fmt_val_to_str(mut m, args[i])
                 i++
             }
             return val_str(line), 1
@@ -3520,7 +3528,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             var i i64 = 0
             for i < len(args) {
                 if i > 0 { line = line + " " }
-                line = line + val_format(m, args[i])
+                line = line + fmt_val_to_str(mut m, args[i])
                 i++
             }
             m.stdout = m.stdout + line + "\n"
@@ -3529,7 +3537,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             var line str = ""
             var i i64 = 0
             for i < len(args) {
-                line = line + val_format(m, args[i])
+                line = line + fmt_val_to_str(mut m, args[i])
                 i++
             }
             m.stdout = m.stdout + line
@@ -5616,6 +5624,10 @@ func val_implements_iface_ex(m Ref[GnoMachine], pkg Ref[GnoPkg], xv Ref[GnoVal],
         if nonmut_embed == 1 {
             return -2
         }
+        if found == 0 && tkey == "chain.Coin" && mn == "String" &&
+           len(imeth.params) == 0 && len(imeth.rets) == 1 && !is_nil(imeth.rets[0].ty) && imeth.rets[0].ty.name == "string" {
+            found = 1
+        }
         if found == 0 {
             return 0
         }
@@ -5629,6 +5641,101 @@ func val_implements_iface(m Ref[GnoMachine], pkg Ref[GnoPkg], xv Ref[GnoVal], if
         return 1
     }
     return 0
+}
+
+func is_coin_method_name(name str) i64 {
+    switch name {
+    case "String", "IsZero", "IsPositive", "IsNegative", "IsEqual", "IsGTE", "IsLT", "Add", "Sub":
+        return 1
+    default:
+        return 0
+    }
+}
+
+func coin_val_fields(m Ref[GnoMachine], v Ref[GnoVal]) (str, i64, i64) {
+    if is_nil(v) { return "", 0, 0 }
+    var cv Ref[GnoVal] = v
+    if cv.kind == 7 {
+        if cv.target_cell < 0 { return "", 0, 0 }
+        cv = heap_get(m, cv.target_cell)
+    }
+    if is_nil(cv) || cv.kind != 6 { return "", 0, 0 }
+    var denom str = ""
+    var amt i64 = 0
+    if map_has(cv.field_cells, "Denom") == 1 {
+        denom = heap_get(m, map_get(cv.field_cells, "Denom")).sval
+    }
+    if map_has(cv.field_cells, "Amount") == 1 {
+        amt = heap_get(m, map_get(cv.field_cells, "Amount")).ival
+    }
+    return denom, amt, 1
+}
+
+func make_coin_val(mut m Ref[GnoMachine], denom str, amt i64) Ref[GnoVal] {
+    var cv Ref[GnoVal] = make_val(6, "chain.Coin")
+    push(mut cv.field_names, "Denom")
+    push(mut cv.field_names, "Amount")
+    map_set(mut cv.field_cells, "Denom", heap_alloc(mut m, val_str(denom)))
+    map_set(mut cv.field_cells, "Amount", heap_alloc(mut m, val_int(amt, "int64")))
+    return cv
+}
+
+func eval_coin_method(mut m Ref[GnoMachine], recv_cell i64, cmn str, args []Ref[GnoVal]) Ref[GnoVal] {
+    denom, amt, ok := coin_val_fields(m, heap_get(m, recv_cell))
+    if ok == 0 {
+        m_panic(mut m, val_str("runtime error: invalid memory address or nil pointer dereference"))
+        return val_nil()
+    }
+    switch cmn {
+    case "String":
+        return val_str(i64_to_str(amt) + denom)
+    case "IsZero":
+        if amt == 0 { return val_bool(1) }
+        return val_bool(0)
+    case "IsPositive":
+        if amt > 0 { return val_bool(1) }
+        return val_bool(0)
+    case "IsNegative":
+        if amt < 0 { return val_bool(1) }
+        return val_bool(0)
+    case "IsEqual", "IsGTE", "IsLT", "Add", "Sub":
+        if len(args) < 1 { return val_nil() }
+        od, oa, ook := coin_val_fields(m, args[0])
+        if ook == 0 {
+            m_panic(mut m, val_str("invalid coin argument"))
+            return val_nil()
+        }
+        if denom != od {
+            m_panic(mut m, val_str("cannot compare coins of different denominations: " + denom + " and " + od))
+            return val_nil()
+        }
+        if cmn == "IsEqual" {
+            if amt == oa { return val_bool(1) }
+            return val_bool(0)
+        }
+        if cmn == "IsGTE" {
+            if amt >= oa { return val_bool(1) }
+            return val_bool(0)
+        }
+        if cmn == "IsLT" {
+            if amt < oa { return val_bool(1) }
+            return val_bool(0)
+        }
+        if cmn == "Add" {
+            if (oa > 0 && amt > 9223372036854775807 - oa) || (oa < 0 && amt < -9223372036854775808 - oa) {
+                m_panic(mut m, val_str("coin addition overflow"))
+                return val_nil()
+            }
+            return make_coin_val(mut m, denom, amt + oa)
+        }
+        if (oa < 0 && amt > 9223372036854775807 + oa) || (oa > 0 && amt < -9223372036854775808 + oa) {
+            m_panic(mut m, val_str("coin subtraction overflow"))
+            return val_nil()
+        }
+        return make_coin_val(mut m, denom, amt - oa)
+    default:
+        return val_nil()
+    }
 }
 
 func banker_valid_denom(d str) i64 {
@@ -6112,6 +6219,18 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
         m.next_fn_id = m.next_fn_id + 1
         cfv.maker_pkg = m.cur_pkg
         return cfv
+    }
+    var coin_chk Ref[GnoVal] = bv
+    if coin_chk.kind == 7 && coin_chk.target_cell >= 0 {
+        coin_chk = heap_get(m, coin_chk.target_cell)
+    }
+    if coin_chk.kind == 6 && coin_chk.type_name == "chain.Coin" && is_coin_method_name(e.name) == 1 {
+        var cfv2 Ref[GnoVal] = make_val(9, "coin_method:" + e.name)
+        cfv2.bound_recv = bc
+        cfv2.fn_id = m.next_fn_id
+        m.next_fn_id = m.next_fn_id + 1
+        cfv2.maker_pkg = m.cur_pkg
+        return cfv2
     }
     if bv.kind == 6 && (bv.type_name == "time.Time" || (bv.type_name == "Time" && bv.def_pkg == "time")) {
         var tfv Ref[GnoVal] = make_val(9, "time_method:" + e.name)
@@ -7556,6 +7675,12 @@ func gno_try_call_str_method(mut m Ref[GnoMachine], v Ref[GnoVal], mname str) (s
     }
     if v.kind == 7 && v.target_cell < 0 {
         return "", 0
+    }
+    if mname == "String" && tkey == "chain.Coin" {
+        cd, ca, cok := coin_val_fields(m, v)
+        if cok == 1 {
+            return i64_to_str(ca) + cd, 1
+        }
     }
     var mpkg Ref[GnoPkg] = m_get_pkg(m, m.cur_pkg)
     var dp str = v.def_pkg
@@ -10411,9 +10536,18 @@ func call_pkg_tx_in(mut m Ref[GnoMachine], outer Ref[BcTxSnapshot], pkgpath str,
 
     // Parse string arguments according to declared parameter types (1:1 Gno MsgCall coercion)
     var args []Ref[GnoVal] = make([]Ref[GnoVal], 0)
+    var is_var i64 = 0
+    var fixed_end i64 = len(fn.params)
+    if len(fn.params) > fn.is_crossing {
+        last_pr := fn.params[len(fn.params) - 1]
+        if !is_nil(last_pr.ty) && last_pr.ty.kind == 8 {
+            is_var = 1
+            fixed_end = len(fn.params) - 1
+        }
+    }
     var ai i64 = 0
     var pi i64 = fn.is_crossing
-    for pi < len(fn.params) {
+    for pi < fixed_end {
         pr := fn.params[pi]
         if ai >= len(str_args) {
             return "", "missing argument for parameter " + pr.name + " in " + fn_name
@@ -10425,7 +10559,15 @@ func call_pkg_tx_in(mut m Ref[GnoMachine], outer Ref[BcTxSnapshot], pkgpath str,
         push(mut args, av)
         pi++
     }
-    if ai < len(str_args) {
+    if is_var == 1 {
+        var_ty := fn.params[fixed_end].ty.elem
+        for ai < len(str_args) {
+            av, aerr := convert_call_arg(mut m, pkg, var_ty, str_args[ai])
+            if len(aerr) > 0 { return "", aerr }
+            push(mut args, av)
+            ai++
+        }
+    } else if ai < len(str_args) {
         return "", "too many arguments passed to " + fn_name
     }
 
