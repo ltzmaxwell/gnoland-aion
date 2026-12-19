@@ -908,6 +908,33 @@ func encode_sync_block_line(rec CommittedBlockRecord) str {
     return escape_wire_nl(rec.prop_wire) + "@@" + escape_wire_nl(rec.precommits_wire)
 }
 
+// Block height at the start of a blocks.wal line ("<h>|<round>|..."), or -1 when it has none.
+func gnoland_wal_line_height(line str) i64 {
+    bar := str_find(line, "|")
+    if bar <= 0 { return -1 }
+    return str_to_i64(str_slice(line, 0, bar))
+}
+
+// Complete line k of blocks.wal (k <= max_n) must hold block k, and with need_all lines 1..max_n must all
+// be there; returns "" or why the dir must be resynced.
+func gnoland_wal_check_heights(raw str, max_n i64, need_all bool) str {
+    lines := split_char(raw, 10)
+    var i i64 = 0
+    for i + 1 < len(lines) && i < max_n {
+        h := gnoland_wal_line_height(lines[i])
+        if h != i + 1 {
+            return "blocks.wal line " + i64_to_str(i + 1) + " holds height " + i64_to_str(h) + ", want " +
+                i64_to_str(i + 1) + " (the log does not match the block store); resync this data dir from an empty one"
+        }
+        i++
+    }
+    if need_all && i < max_n {
+        return "blocks.wal has no line for height " + i64_to_str(i + 1) + " of " + i64_to_str(max_n) +
+            " stored blocks (the log is incomplete); resync this data dir from an empty one"
+    }
+    return ""
+}
+
 func gnoland_bft_export_sync_block(nd Ref[GnoLandNode], height i64) (str, bool) {
     if is_nil(nd) || height < 1 || height > len(nd.committed_blocks) {
         return "", false

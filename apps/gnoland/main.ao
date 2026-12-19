@@ -1044,6 +1044,10 @@ func fast_sync_from_peers(
         cand := cands[ci]
         var next_h i64 = gnoland.gnoland_node_height(nd) + 1
         for next_h <= cand.height && !block_save_failed(dbs) {
+            // --halt-height: stop at the halt block instead of failing on the next one.
+            if nd.app.opts.halt_height > 0 && next_h > nd.app.opts.halt_height {
+                break
+            }
             c, frame := p2p_get_peer(p2p_transport, loc_nk, cand.peer, "/p2p/block?height=" + i64_to_str(next_h))
             if c != 200 || len(frame) == 0 {
                 break
@@ -1056,7 +1060,7 @@ func fast_sync_from_peers(
             }
             persist_committed_block_all(wal_file, mut dbs, mut dkv, nd)
             synced = synced + 1
-            print_str("[fastsync] caught up height=" + i64_to_str(next_h) + " app_hash=" + str_slice(ah, 0, 16) + "...\n")
+            print_str("[fastsync] caught up height=" + i64_to_str(next_h) + " app_hash=" + ah + "\n")
             _ = flush_stdout()
             next_h = next_h + 1
         }
@@ -6005,8 +6009,15 @@ func main() i64 {
         }
         if !is_nil(dbs) && dbs.indexed_height >= 1 {
             var wal_lines []str = make([]str, 0)
-            if wal_file != "" && file_exists(wal_file) {
-                wraw := file_read_text(wal_file)
+            if wal_file != "" {
+                // An absent or empty log next to stored blocks is refused like a short one.
+                var wraw str = ""
+                if file_exists(wal_file) { wraw = file_read_text(wal_file) }
+                werr := gnoland.gnoland_wal_check_heights(wraw, dbs.indexed_height, true)
+                if werr != "" {
+                    print_str("CRITICAL: " + wal_file + ": " + werr + "\n")
+                    return 1
+                }
                 if len(wraw) > 0 {
                     kept, terr := trim_wal_lines(wal_file, wraw, dbs.indexed_height)
                     if terr != "" {
@@ -6063,6 +6074,13 @@ func main() i64 {
                 print_str("[disk_bs] restore stopped at height " + i64_to_str(rest_h) + ": " + rs.halted + "\n")
             }
         } else {
+            if wal_file != "" && file_exists(wal_file) {
+                werr := gnoland.gnoland_wal_check_heights(file_read_text(wal_file), 999999999999, false)
+                if werr != "" {
+                    print_str("CRITICAL: " + wal_file + ": " + werr + "\n")
+                    return 1
+                }
+            }
             replayed = replay_disk_wal(mut nd, wal_file, mut dbs)
             if block_save_failed(dbs) {
                 print_str("CRITICAL: cannot fill the block store from the log: " + dbs.save_err + "\n")
@@ -6105,7 +6123,9 @@ func main() i64 {
         push(mut boot_fields, LogField{key: "rpc", val: "127.0.0.1:" + i64_to_str(rpc_port)})
         push(mut boot_fields, LogField{key: "p2p", val: "127.0.0.1:" + i64_to_str(p2p_port)})
         print_str(log.format_console(LogRecord{level: log.LEVEL_INFO, ts_sec: time_ms() / 1000, module: "gnoland", msg: "node started", fields: boot_fields}) + "\n")
-        print_str("[val-" + i64_to_str(val_idx) + "] READY chain_id=" + chain_id + " vals=" + i64_to_str(val_cnt) + " height=" + i64_to_str(gnoland.gnoland_node_height(nd)) + " pv_hrs=" + i64_to_str(nd.cs.priv_val.state.height) + "/" + i64_to_str(nd.cs.priv_val.state.round) + "/" + i64_to_str(nd.cs.priv_val.state.step) + " disk_bs_restored=" + i64_to_str(disk_bs_restored) + " tx_blocks_replayed=" + i64_to_str(tx_blocks_replayed) + " wal_replayed=" + i64_to_str(replayed) + " fast_synced=" + i64_to_str(synced) + " p2p_transport=" + p2p_transport + " rpc=127.0.0.1:" + i64_to_str(rpc_port) + " p2p=127.0.0.1:" + i64_to_str(p2p_port) + " genesis_pkgs=" + i64_to_str(rep.txs_ok) + "\n")
+        var ready_is_val str = "0"
+        if gnoland.gnoland_bft_is_validator(nd) { ready_is_val = "1" }
+        print_str("[val-" + i64_to_str(val_idx) + "] READY chain_id=" + chain_id + " vals=" + i64_to_str(val_cnt) + " height=" + i64_to_str(gnoland.gnoland_node_height(nd)) + " pv_hrs=" + i64_to_str(nd.cs.priv_val.state.height) + "/" + i64_to_str(nd.cs.priv_val.state.round) + "/" + i64_to_str(nd.cs.priv_val.state.step) + " disk_bs_restored=" + i64_to_str(disk_bs_restored) + " tx_blocks_replayed=" + i64_to_str(tx_blocks_replayed) + " wal_replayed=" + i64_to_str(replayed) + " fast_synced=" + i64_to_str(synced) + " p2p_transport=" + p2p_transport + " rpc=127.0.0.1:" + i64_to_str(rpc_port) + " p2p=127.0.0.1:" + i64_to_str(p2p_port) + " genesis_pkgs=" + i64_to_str(rep.txs_ok) + " node_id=" + p2p.node_key_id(nd.node_key) + " validator=" + ready_is_val + "\n")
         _ = flush_stdout()
 
         // Spawn Multi-Threaded Snapshot-Isolated HTTP RPC Worker Pool (4 concurrent OS threads)!

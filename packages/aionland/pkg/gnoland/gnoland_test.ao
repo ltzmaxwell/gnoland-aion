@@ -465,6 +465,67 @@ func limit_test_coins(app Ref[GnoLandApp], addr Address) []Coin {
 }
 
 // CheckTx and DeliverTx must agree, and match what Go's default auth params accept.
+// Blocks made by gnoland_node_produce_block (1-validator broadcast_tx_commit) serve a sync frame per height.
+func test_produce_block_frames_fast_sync_to_full_node() {
+    v0, _, ev := new_testchain_node("psync-test", 0, 1, 26656)
+    f0, _, ef := new_testchain_full_node("psync-test", 1, 26666)
+    assert(ev == "" && ef == "")
+    var v Ref[GnoLandNode] = v0
+    var f Ref[GnoLandNode] = f0
+    pv_bob := testchain_dev_privkey("bob")
+    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_bob))
+    charlie := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(testchain_dev_privkey("charlie")))
+    var signers []Address = make([]Address, 0)
+    push(mut signers, bob)
+    var ms []MsgData = make([]MsgData, 0)
+    push(mut ms, MsgData{type_url: sdk.TYPE_URL_MSG_SEND, signers: signers,
+        payload: sdk.encode_msg_send(MsgSend{from_address: bob, to_address: charlie, amount: vm.ugnot_coins(100)})})
+    fee := Fee{gas_wanted: 500000, gas_fee: Coin{denom: "ugnot", amount: 500}}
+    bc := gnoland_broadcast_tx_commit(mut v, build_signed_tx(pv_bob, "psync-test", 1, 0, ms, fee, "s0"), 1700000010)
+    assert(bc.err == "" && bc.deliver_tx.base.code == 0 && bc.height == 1, "send committed at height 1")
+    _, _, e2 := gnoland_node_produce_block(mut v, 1700000011)
+    assert(e2 == "", "empty block 2")
+    var h i64 = 1
+    for h <= 2 {
+        frame, ok := gnoland_bft_export_sync_block(v, h)
+        assert(ok, "frame exported")
+        ah, aerr := gnoland_bft_apply_sync_block(mut f, frame)
+        assert(aerr == "", "full node applies frame: " + aerr)
+        assert(ah == v.committed_blocks[h - 1].app_hash_hex, "app hash matches validator")
+        h++
+    }
+    assert(gnoland_node_height(f) == 2, "full node at height 2")
+}
+
+// blocks.wal whose line k is not block k (older binary skipped heights) is refused; a torn tail is not judged.
+func test_wal_check_heights_refuses_shifted_log() {
+    v0, _, ev := new_testchain_node("walchk-test", 0, 1, 26656)
+    assert(ev == "")
+    var v Ref[GnoLandNode] = v0
+    var ln []str = make([]str, 0)
+    var t i64 = 1
+    for t <= 3 {
+        _, _, e := gnoland_node_produce_block(mut v, 1700000000 + t)
+        assert(e == "", "block made")
+        l, ok := gnoland_bft_export_sync_block(v, t)
+        assert(ok && gnoland_wal_line_height(l) == t, "line holds its height")
+        push(mut ln, l)
+        t++
+    }
+    good := ln[0] + "\n" + ln[1] + "\n" + ln[2] + "\n"
+    assert(gnoland_wal_check_heights(good, 3, true) == "", "log from this binary accepted")
+    assert(gnoland_wal_check_heights(good + "4|0|-1|17", 999, false) == "", "torn tail not judged")
+    assert(gnoland_wal_check_heights(ln[0] + "\n" + ln[2] + "\n" + ln[1] + "\n", 1, true) == "", "only lines up to max_n")
+    werr := gnoland_wal_check_heights(ln[0] + "\n" + ln[2] + "\n", 999, false)
+    assert(str_find(werr, "line 2 holds height 3") >= 0 && str_find(werr, "resync") >= 0, "shifted log refused: " + werr)
+    merr := gnoland_wal_check_heights(ln[0] + "\n", 3, true)
+    assert(str_find(merr, "no line for height 2 of 3") >= 0, "short log refused: " + merr)
+    // Absent and empty blocks.wal both read as "": refused next to stored blocks, fine for a new home.
+    eerr := gnoland_wal_check_heights("", 8, true)
+    assert(str_find(eerr, "no line for height 1 of 8") >= 0 && str_find(eerr, "incomplete") >= 0, "empty log refused: " + eerr)
+    assert(gnoland_wal_check_heights("", 0, true) == "", "new home with no blocks and no log starts")
+}
+
 func test_tx_limits_match_go_in_check_and_deliver() {
     var gs GnoGenesisState = default_genesis_state("limits-1")
     var keys []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
