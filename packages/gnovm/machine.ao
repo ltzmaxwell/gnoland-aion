@@ -341,6 +341,12 @@ func canonical_type_str(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) str
             return "chain." + cct
         }
         if len(ty.pkg) > 0 {
+            if map_has(m.pkgs, ty.pkg) == 1 {
+                xpkg_c := map_get(m.pkgs, ty.pkg)
+                if !is_nil(xpkg_c) && len(xpkg_c.pkg_name) > 0 {
+                    return xpkg_c.pkg_name + "." + ty.name
+                }
+            }
             return ty.pkg + "." + ty.name
         }
         if ty.name == "byte" {
@@ -9957,6 +9963,192 @@ func deploy_package_at(mut m Ref[GnoMachine], pkgpath_override str, src str) str
 
 // Multi-file package deployment: merges all `.gno` source files of a package into one GnoPkg,
 // runs PR #6495 static passes on every file, evaluates all constants/vars, and runs all init() funcs in order.
+func gno_resolve_type_pkgs(mut ty Ref[GnoType], imps Map[str, str], depth i64) {
+    if is_nil(ty) || depth > 32 { return }
+    if len(ty.pkg) > 0 && map_has(imps, ty.pkg) == 1 {
+        ty.pkg = map_get(imps, ty.pkg)
+    }
+    gno_resolve_type_pkgs(mut ty.elem, imps, depth + 1)
+    gno_resolve_type_pkgs(mut ty.key_ty, imps, depth + 1)
+    gno_resolve_expr_type_pkgs(mut ty.arr_len_expr, imps, depth + 1)
+    var i i64 = 0
+    for i < len(ty.params) {
+        var pt Ref[GnoType] = ty.params[i]
+        gno_resolve_type_pkgs(mut pt, imps, depth + 1)
+        i++
+    }
+    var j i64 = 0
+    for j < len(ty.rets) {
+        var rt Ref[GnoType] = ty.rets[j]
+        gno_resolve_type_pkgs(mut rt, imps, depth + 1)
+        j++
+    }
+    var k i64 = 0
+    for k < len(ty.fn_params) {
+        var fp Ref[GnoParam] = ty.fn_params[k]
+        if !is_nil(fp) { gno_resolve_type_pkgs(mut fp.ty, imps, depth + 1) }
+        k++
+    }
+    var l i64 = 0
+    for l < len(ty.fn_rets) {
+        var fr Ref[GnoParam] = ty.fn_rets[l]
+        if !is_nil(fr) { gno_resolve_type_pkgs(mut fr.ty, imps, depth + 1) }
+        l++
+    }
+    var m i64 = 0
+    for m < len(ty.fields) {
+        var fl Ref[GnoField] = ty.fields[m]
+        if !is_nil(fl) { gno_resolve_type_pkgs(mut fl.ty, imps, depth + 1) }
+        m++
+    }
+}
+
+func gno_resolve_expr_type_pkgs(mut e Ref[GnoExpr], imps Map[str, str], depth i64) {
+    if is_nil(e) || depth > 64 { return }
+    gno_resolve_type_pkgs(mut e.ty, imps, 0)
+    gno_resolve_type_pkgs(mut e.resolved_ty, imps, 0)
+    gno_resolve_expr_type_pkgs(mut e.x, imps, depth + 1)
+    gno_resolve_expr_type_pkgs(mut e.y, imps, depth + 1)
+    gno_resolve_expr_type_pkgs(mut e.z, imps, depth + 1)
+    var i i64 = 0
+    for i < len(e.args) {
+        var a Ref[GnoExpr] = e.args[i]
+        gno_resolve_expr_type_pkgs(mut a, imps, depth + 1)
+        i++
+    }
+    var j i64 = 0
+    for j < len(e.key_exprs) {
+        var ke Ref[GnoExpr] = e.key_exprs[j]
+        gno_resolve_expr_type_pkgs(mut ke, imps, depth + 1)
+        j++
+    }
+    var k i64 = 0
+    for k < len(e.fn_params) {
+        var fp Ref[GnoParam] = e.fn_params[k]
+        if !is_nil(fp) { gno_resolve_type_pkgs(mut fp.ty, imps, 0) }
+        k++
+    }
+    var l i64 = 0
+    for l < len(e.fn_rets) {
+        var fr Ref[GnoParam] = e.fn_rets[l]
+        if !is_nil(fr) { gno_resolve_type_pkgs(mut fr.ty, imps, 0) }
+        l++
+    }
+    var b i64 = 0
+    for b < len(e.body) {
+        var bs Ref[GnoStmt] = e.body[b]
+        gno_resolve_stmt_type_pkgs(mut bs, imps, depth + 1)
+        b++
+    }
+}
+
+func gno_resolve_stmt_type_pkgs(mut st Ref[GnoStmt], imps Map[str, str], depth i64) {
+    if is_nil(st) || depth > 64 { return }
+    gno_resolve_type_pkgs(mut st.ty, imps, 0)
+    gno_resolve_expr_type_pkgs(mut st.expr, imps, depth + 1)
+    gno_resolve_expr_type_pkgs(mut st.cond, imps, depth + 1)
+    var i i64 = 0
+    for i < len(st.lhs) {
+        var le Ref[GnoExpr] = st.lhs[i]
+        gno_resolve_expr_type_pkgs(mut le, imps, depth + 1)
+        i++
+    }
+    var j i64 = 0
+    for j < len(st.rhs) {
+        var re Ref[GnoExpr] = st.rhs[j]
+        gno_resolve_expr_type_pkgs(mut re, imps, depth + 1)
+        j++
+    }
+    gno_resolve_stmt_type_pkgs(mut st.init_stmt, imps, depth + 1)
+    gno_resolve_stmt_type_pkgs(mut st.post_stmt, imps, depth + 1)
+    gno_resolve_stmt_type_pkgs(mut st.else_stmt, imps, depth + 1)
+    var b i64 = 0
+    for b < len(st.body) {
+        var bs Ref[GnoStmt] = st.body[b]
+        gno_resolve_stmt_type_pkgs(mut bs, imps, depth + 1)
+        b++
+    }
+    var c i64 = 0
+    for c < len(st.cases) {
+        var cs Ref[GnoStmt] = st.cases[c]
+        gno_resolve_stmt_type_pkgs(mut cs, imps, depth + 1)
+        c++
+    }
+}
+
+func gno_resolve_file_type_pkgs(cf Ref[GnoFile], imps Map[str, str]) {
+    var si i64 = 0
+    for si < len(cf.structs) {
+        sd := cf.structs[si]
+        var fi i64 = 0
+        for fi < len(sd.fields) {
+            var fl Ref[GnoField] = sd.fields[fi]
+            if !is_nil(fl) { gno_resolve_type_pkgs(mut fl.ty, imps, 0) }
+            fi++
+        }
+        si++
+    }
+    var ifi i64 = 0
+    for ifi < len(cf.ifaces) {
+        id := cf.ifaces[ifi]
+        var mi i64 = 0
+        for mi < len(id.methods) {
+            md := id.methods[mi]
+            var pi i64 = 0
+            for pi < len(md.params) {
+                var p Ref[GnoParam] = md.params[pi]
+                if !is_nil(p) { gno_resolve_type_pkgs(mut p.ty, imps, 0) }
+                pi++
+            }
+            var ri i64 = 0
+            for ri < len(md.rets) {
+                var r Ref[GnoParam] = md.rets[ri]
+                if !is_nil(r) { gno_resolve_type_pkgs(mut r.ty, imps, 0) }
+                ri++
+            }
+            mi++
+        }
+        ifi++
+    }
+    var ti i64 = 0
+    for ti < len(cf.types) {
+        var td Ref[GnoTypeDecl] = cf.types[ti]
+        gno_resolve_type_pkgs(mut td.ty, imps, 0)
+        ti++
+    }
+    var vi i64 = 0
+    for vi < len(cf.vars) {
+        var vd Ref[GnoVarDecl] = cf.vars[vi]
+        gno_resolve_type_pkgs(mut vd.ty, imps, 0)
+        gno_resolve_expr_type_pkgs(mut vd.init, imps, 0)
+        vi++
+    }
+    var fi2 i64 = 0
+    for fi2 < len(cf.funcs) {
+        var fn Ref[GnoFuncDecl] = cf.funcs[fi2]
+        gno_resolve_type_pkgs(mut fn.recv_ty, imps, 0)
+        var pi2 i64 = 0
+        for pi2 < len(fn.params) {
+            var p2 Ref[GnoParam] = fn.params[pi2]
+            if !is_nil(p2) { gno_resolve_type_pkgs(mut p2.ty, imps, 0) }
+            pi2++
+        }
+        var ri2 i64 = 0
+        for ri2 < len(fn.rets) {
+            var r2 Ref[GnoParam] = fn.rets[ri2]
+            if !is_nil(r2) { gno_resolve_type_pkgs(mut r2.ty, imps, 0) }
+            ri2++
+        }
+        var bi i64 = 0
+        for bi < len(fn.body) {
+            var bs Ref[GnoStmt] = fn.body[bi]
+            gno_resolve_stmt_type_pkgs(mut bs, imps, 0)
+            bi++
+        }
+        fi2++
+    }
+}
+
 func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []str) str {
     if len(srcs) == 0 {
         return "empty package"
@@ -10034,8 +10226,13 @@ func deploy_package_files(mut m Ref[GnoMachine], pkgpath_override str, srcs []st
                 }
             }
             map_set(mut pkg.imports, al, imp.path)
+            map_set(mut pkg.imports, imp.path, imp.path)
             map_set(mut cur_file_imps, al, imp.path)
+            map_set(mut cur_file_imps, imp.path, imp.path)
             ii++
+        }
+        if len(files) > 1 {
+            gno_resolve_file_type_pkgs(cf, cur_file_imps)
         }
         push(mut file_imps, cur_file_imps)
         var si i64 = 0
