@@ -2787,6 +2787,15 @@ func tc_expr_type(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoT
            map_get(tc.imports_map, e.x.x.name) == "chain" && e.x.name == "NewCoin" {
             return new_type_named(e.x.x.name, "Coin")
         }
+        if !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && is_coin_method_name(e.x.name) == 1 {
+            var crx9 Ref[GnoType] = tc_expr_type(tc, e.x.x, locals)
+            if !is_nil(crx9) && crx9.kind == 1 && !is_nil(crx9.elem) { crx9 = crx9.elem }
+            if tc_is_chain_coin_type(tc, crx9) == 1 {
+                if e.x.name == "String" { return new_type_named("", "string") }
+                if e.x.name == "Add" || e.x.name == "Sub" { return new_type_named("chain", "Coin") }
+                return new_type_named("", "bool")
+            }
+        }
         if !is_nil(e.x) && e.x.kind == 1 {
             if e.x.name == "len" || e.x.name == "cap" {
                 return new_type_named("", "int")
@@ -5197,7 +5206,9 @@ func tc_mark_uses_call(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                         tc_report(mut tc, e.line, "CodeAssignability", "wrong argument count in call to chain.Coin." + e.x.name + "; want 1 got " + i64_to_str(len(e.args)))
                     } else {
                         at0 := tc_expr_type(tc, e.args[0], locals)
-                        if !is_nil(at0) && tc_is_chain_coin_type(tc, at0) == 0 {
+                        if e.args[0].kind == 6 || (e.args[0].kind == 1 && e.args[0].name == "nil") {
+                            tc_report(mut tc, e.line, "CodeAssignability", "cannot use nil as chain.Coin in argument to chain.Coin." + e.x.name)
+                        } else if !is_nil(at0) && tc_is_chain_coin_type(tc, at0) == 0 {
                             tc_report(mut tc, e.line, "CodeAssignability", "cannot use " + type_to_str(at0) + " as chain.Coin in argument to chain.Coin." + e.x.name)
                         }
                     }
