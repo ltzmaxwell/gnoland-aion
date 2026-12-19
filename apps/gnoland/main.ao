@@ -637,12 +637,314 @@ func append_line_fsync(path str, line str) str {
     return ""
 }
 
+const WAL_IDX_REC_SIZE i64 = 12
+const WAL_STREAM_CHUNK i64 = 65536
+const CONS_CACHE_MAX_BLOCKS i64 = 256
+const CONS_CACHE_MAX_TXS i64 = 2048
+
+func encode_wal_idx_entry(off i64, ln i64) []u8 {
+    var rec []u8 = make([]u8, 0)
+    var s i64 = 56
+    for s >= 0 {
+        push(mut rec, u8((u64(off) >> u64(s)) & u64(255)))
+        s = s - 8
+    }
+    s = 24
+    for s >= 0 {
+        push(mut rec, u8((u64(ln) >> u64(s)) & u64(255)))
+        s = s - 8
+    }
+    return rec
+}
+
+func decode_wal_idx_entry(rec []u8) (i64, i64, bool) {
+    if len(rec) != WAL_IDX_REC_SIZE { return 0, 0, false }
+    var off u64 = u64(0)
+    var i i64 = 0
+    for i < 8 {
+        off = (off << u64(8)) | u64(rec[i])
+        i++
+    }
+    var ln u64 = u64(0)
+    for i < 12 {
+        ln = (ln << u64(8)) | u64(rec[i])
+        i++
+    }
+    return i64(off), i64(ln), true
+}
+
+func append_wal_line_indexed(wal_file str, h i64, line str) str {
+    fd := file_open(wal_file, 1)
+    if fd < 0 { return "failed to open WAL file: " + wal_file }
+    var sz i64 = file_size(fd)
+    if sz < 0 { sz = 0 }
+    var lead str = ""
+    if sz > 0 {
+        tail := file_pread(fd, sz - 1, 1)
+        if len(tail) == 1 && tail[0] != 10 { lead = "\n" }
+    }
+    line_off := sz + len(lead)
+    data := str_to_bytes(lead + line + "\n")
+    w := file_pwrite(fd, sz, data)
+    if w != len(data) {
+        _ = file_close(fd)
+        return "short WAL write"
+    }
+    if file_fsync(fd) < 0 {
+        _ = file_close(fd)
+        return "WAL fsync failed"
+    }
+    _ = file_close(fd)
+    if h >= 1 {
+        idx_path := wal_file + ".idx"
+        want_prev := (h - 1) * WAL_IDX_REC_SIZE
+        var need_rebuild bool = false
+        if h > 1 && !file_exists(idx_path) {
+            need_rebuild = true
+        }
+        if !need_rebuild {
+            ifd := file_open(idx_path, 1)
+            if ifd < 0 { return "failed to open WAL index: " + idx_path }
+            if file_size(ifd) != want_prev {
+                _ = file_close(ifd)
+                need_rebuild = true
+            } else {
+                rec := encode_wal_idx_entry(line_off, len(line))
+                iw := file_pwrite(ifd, want_prev, rec)
+                if iw != len(rec) {
+                    _ = file_close(ifd)
+                    return "short WAL index write"
+                }
+                if file_fsync(ifd) < 0 {
+                    _ = file_close(ifd)
+                    return "WAL index fsync failed"
+                }
+                _ = file_close(ifd)
+            }
+        }
+        if need_rebuild {
+            rerr := rebuild_wal_index_readonly(wal_file)
+            if rerr != "" { return rerr }
+        }
+    }
+    return ""
+}
+
+func truncate_file_streaming(path str, keep_bytes i64) str {
+    src := file_open(path, 0)
+    if src < 0 { return "cannot open " + path }
+    tmp := path + ".tmp"
+    _ = file_remove(tmp)
+    dst := file_open(tmp, 1)
+    if dst < 0 {
+        _ = file_close(src)
+        return "cannot open " + tmp
+    }
+    var off i64 = 0
+    for off < keep_bytes {
+        var want i64 = WAL_STREAM_CHUNK
+        if keep_bytes - off < want { want = keep_bytes - off }
+        buf := file_pread(src, off, want)
+        if len(buf) != want {
+            _ = file_close(dst)
+            _ = file_close(src)
+            _ = file_remove(tmp)
+            return "short read during streaming truncate"
+        }
+        if file_pwrite(dst, off, buf) != want {
+            _ = file_close(dst)
+            _ = file_close(src)
+            _ = file_remove(tmp)
+            return "short write during streaming truncate"
+        }
+        off = off + want
+    }
+    if file_fsync(dst) < 0 {
+        _ = file_close(dst)
+        _ = file_close(src)
+        _ = file_remove(tmp)
+        return "fsync failed during streaming truncate"
+    }
+    _ = file_close(dst)
+    _ = file_close(src)
+    if file_rename(tmp, path) < 0 {
+        _ = file_remove(tmp)
+        return "rename failed during streaming truncate"
+    }
+    return ""
+}
+
+// Verifies every 12B entry in blocks.wal.idx has positive length, monotonic non-overlapping
+// offsets within `wsz`, and height 1 & `max_n` prefixes match `blocks.wal` (rejects sparse holes).
+func wal_idx_valid_fast(wfd i64, ifd i64, max_n i64, wsz i64) bool {
+    if max_n < 1 || file_size(ifd) != max_n * WAL_IDX_REC_SIZE { return false }
+    const IDX_CHUNK i64 = 65520 // 5460 * 12
+    var pos i64 = 0
+    var total i64 = max_n * WAL_IDX_REC_SIZE
+    var prev_end i64 = 0
+    var first_off i64 = -1
+    var first_ln i64 = 0
+    var last_off i64 = -1
+    var last_ln i64 = 0
+    for pos < total {
+        var want i64 = IDX_CHUNK
+        if total - pos < want { want = total - pos }
+        buf := file_pread(ifd, pos, want)
+        if len(buf) != want { return false }
+        var j i64 = 0
+        for j < want {
+            var rec []u8 = make([]u8, 0)
+            var k i64 = 0
+            for k < WAL_IDX_REC_SIZE {
+                push(mut rec, buf[j + k])
+                k++
+            }
+            off, ln, ok := decode_wal_idx_entry(rec)
+            if !ok || ln <= 0 || off < prev_end || off + ln + 1 > wsz { return false }
+            if first_off < 0 {
+                first_off = off
+                first_ln = ln
+            }
+            last_off = off
+            last_ln = ln
+            prev_end = off + ln + 1
+            j = j + WAL_IDX_REC_SIZE
+        }
+        pos = pos + want
+    }
+    if first_off != 0 || last_off + last_ln + 1 != wsz { return false }
+    var p1 i64 = first_ln
+    if p1 > 32 { p1 = 32 }
+    if gnoland.gnoland_wal_line_height(bytes_to_str(file_pread(wfd, first_off, p1))) != 1 { return false }
+    var pn i64 = last_ln
+    if pn > 32 { pn = 32 }
+    return gnoland.gnoland_wal_line_height(bytes_to_str(file_pread(wfd, last_off, pn))) == max_n
+}
+
+// Rebuilds blocks.wal.idx over ALL complete lines without ever mutating or truncating blocks.wal.
+func rebuild_wal_index_readonly(wal_file str) str {
+    return check_and_index_wal_streaming(wal_file, 999999999999, false, false)
+}
+
+// Streams blocks.wal in 64 KiB chunks to verify heights 1..max_n, optionally trim torn/extra tails, and build blocks.wal.idx.
+func check_and_index_wal_streaming(wal_file str, max_n i64, need_all bool, allow_truncate bool) str {
+    if max_n <= 0 { return "" }
+    idx_path := wal_file + ".idx"
+    if allow_truncate && file_exists(wal_file) && file_exists(idx_path) {
+        wfd := file_open(wal_file, 0)
+        ifd := file_open(idx_path, 0)
+        if wfd >= 0 && ifd >= 0 {
+            if wal_idx_valid_fast(wfd, ifd, max_n, file_size(wfd)) {
+                _ = file_close(ifd)
+                _ = file_close(wfd)
+                return ""
+            }
+            _ = file_close(ifd)
+            _ = file_close(wfd)
+        } else {
+            if wfd >= 0 { _ = file_close(wfd) }
+            if ifd >= 0 { _ = file_close(ifd) }
+        }
+    }
+    if !file_exists(wal_file) {
+        if need_all {
+            return "blocks.wal has no line for height 1 of " + i64_to_str(max_n) +
+                " stored blocks (the log is incomplete); resync this data dir from an empty one"
+        }
+        return ""
+    }
+    fd := file_open(wal_file, 0)
+    if fd < 0 { return "cannot open " + wal_file }
+    fsz := file_size(fd)
+    var idx_buf []u8 = make([]u8, 0)
+    var line_idx i64 = 0
+    var line_start i64 = 0
+    var valid_end i64 = 0
+    var pfx_bytes []u8 = make([]u8, 0)
+    var off i64 = 0
+    for off < fsz && line_idx < max_n {
+        var want i64 = WAL_STREAM_CHUNK
+        if fsz - off < want { want = fsz - off }
+        chunk := file_pread(fd, off, want)
+        if len(chunk) == 0 { break }
+        var ci i64 = 0
+        for ci < len(chunk) && line_idx < max_n {
+            b := chunk[ci]
+            if b == u8(10) {
+                line_end := off + ci
+                h := gnoland.gnoland_wal_line_height(bytes_to_str(pfx_bytes))
+                if h != line_idx + 1 {
+                    _ = file_close(fd)
+                    return "blocks.wal line " + i64_to_str(line_idx + 1) + " holds height " + i64_to_str(h) +
+                        ", want " + i64_to_str(line_idx + 1) + " (the log does not match the block store); resync this data dir from an empty one"
+                }
+                rec := encode_wal_idx_entry(line_start, line_end - line_start)
+                var ri i64 = 0
+                for ri < len(rec) {
+                    push(mut idx_buf, rec[ri])
+                    ri++
+                }
+                line_idx++
+                line_start = line_end + 1
+                valid_end = line_start
+                pfx_bytes = make([]u8, 0)
+            } else if len(pfx_bytes) < 32 {
+                push(mut pfx_bytes, b)
+            }
+            ci++
+        }
+        off = off + len(chunk)
+    }
+    _ = file_close(fd)
+    if need_all && line_idx < max_n {
+        return "blocks.wal has no line for height " + i64_to_str(line_idx + 1) + " of " + i64_to_str(max_n) +
+            " stored blocks (the log is incomplete); resync this data dir from an empty one"
+    }
+    if allow_truncate && valid_end < fsz {
+        terr := truncate_file_streaming(wal_file, valid_end)
+        if terr != "" { return "cannot repair " + wal_file + ": " + terr }
+    }
+    if len(idx_buf) > 0 {
+        ierr := storage.write_file_atomic(idx_path, idx_buf)
+        if ierr != "" { return "cannot write " + idx_path + ": " + ierr }
+    }
+    return ""
+}
+
+func read_wal_line_indexed_once(wal_file str, height i64) (str, bool) {
+    idx_path := wal_file + ".idx"
+    if !file_exists(idx_path) { return "", false }
+    ifd := file_open(idx_path, 0)
+    if ifd < 0 { return "", false }
+    rec := file_pread(ifd, (height - 1) * WAL_IDX_REC_SIZE, WAL_IDX_REC_SIZE)
+    _ = file_close(ifd)
+    off, ln, ok := decode_wal_idx_entry(rec)
+    if !ok || off < 0 || ln <= 0 { return "", false }
+    wfd := file_open(wal_file, 0)
+    if wfd < 0 { return "", false }
+    raw := file_pread(wfd, off, ln)
+    _ = file_close(wfd)
+    if len(raw) != ln { return "", false }
+    s := bytes_to_str(raw)
+    if gnoland.gnoland_wal_line_height(s) != height { return "", false }
+    return s, true
+}
+
+func read_wal_line_indexed(wal_file str, height i64) (str, bool) {
+    if wal_file == "" || height < 1 || !file_exists(wal_file) { return "", false }
+    s, ok := read_wal_line_indexed_once(wal_file, height)
+    if ok { return s, true }
+    // Rebuild full read-only index without touching blocks.wal, then retry once.
+    _ = rebuild_wal_index_readonly(wal_file)
+    return read_wal_line_indexed_once(wal_file, height)
+}
+
 // Saves the newest block to the log first, then to the block store and state.db.
 func save_tip_block(wal_file str, mut dbs Ref[DiskBlockStore], mut dkv Ref[DiskKV], nd Ref[GnoLandNode]) str {
     h := gnoland.gnoland_node_height(nd)
     line, has_line := gnoland.gnoland_bft_export_sync_block(nd, h)
     if has_line && len(line) > 0 {
-        werr := append_line_fsync(wal_file, line)
+        werr := append_wal_line_indexed(wal_file, h, line)
         if werr != "" { return werr }
     }
     blk, seen, ok := gnoland.gnoland_bft_tip_block_commit(nd)
@@ -669,6 +971,11 @@ func persist_committed_block_all(wal_file str, mut dbs Ref[DiskBlockStore], mut 
         print_str("CRITICAL STOP: block " + i64_to_str(gnoland.gnoland_node_height(nd)) + " was not saved: " + err + "\n")
         _ = flush_stdout()
         return
+    }
+    h := gnoland.gnoland_node_height(nd)
+    if h > gnoland.MAX_COMMITTED_BLOCKS_RAM && !is_nil(nd.block_store) {
+        var bs_p Ref[BlockStore] = nd.block_store
+        blockstore.bs_prune_below(mut bs_p, h - gnoland.MAX_COMMITTED_BLOCKS_RAM + 1)
     }
     write_snapshot_if_due(nd)
 }
@@ -840,7 +1147,7 @@ func write_snapshot_now(nd Ref[GnoLandNode], h i64, halt i64, old []i64) str {
 
 // Newest snapshot at or below the block store tip whose app hash the chain confirms (block H+1's
 // header, or state.db's latest_app_hash at the tip). Returns (height or 0, restore state, fatal error).
-func load_newest_snapshot(mut nd Ref[GnoLandNode], dir str, dbs Ref[DiskBlockStore], dkv Ref[DiskKV], wal_lines []str) (i64, Ref[BftRestoreState], str) {
+func load_newest_snapshot(mut nd Ref[GnoLandNode], dir str, dbs Ref[DiskBlockStore], dkv Ref[DiskKV], wal_file str) (i64, Ref[BftRestoreState], str) {
     hs := snapshot_heights(dir, dbs.indexed_height, false)
     var i i64 = len(hs) - 1
     for i >= 0 {
@@ -889,12 +1196,15 @@ func load_newest_snapshot(mut nd Ref[GnoLandNode], dir str, dbs Ref[DiskBlockSto
                 i64_to_str(gnoland.NODE_SNAP_FORMAT_VERSION) + " (writer rules_version " + i64_to_str(ns.writer_min_rules) +
                 ".." + i64_to_str(ns.writer_max_rules) + ")\n")
         }
-        var k i64 = 1
+        // Hydrate only the recent committed_blocks window; older /p2p/block requests use blocks.wal.idx in O(1).
+        var start_k i64 = h - gnoland.MAX_COMMITTED_BLOCKS_RAM + 1
+        if start_k < 1 { start_k = 1 }
+        var k i64 = start_k
         var cur Block = blk_h
-        if h > 1 {
-            b1, _, e1 := storage.disk_bs_load_block_indexed(dbs, 1)
-            if e1 != "" { return 0, nil, "snapshot " + path + ": block 1: " + e1 }
-            cur = b1
+        if start_k < h {
+            bsk, _, esk := storage.disk_bs_load_block_indexed(dbs, start_k)
+            if esk != "" { return 0, nil, "snapshot " + path + ": block " + i64_to_str(start_k) + ": " + esk }
+            cur = bsk
         }
         for k <= h {
             var after []u8 = ns.app_hash
@@ -905,8 +1215,7 @@ func load_newest_snapshot(mut nd Ref[GnoLandNode], dir str, dbs Ref[DiskBlockSto
                 after = bn.header.app_hash
                 next = bn
             }
-            var sl str = ""
-            if k - 1 < len(wal_lines) { sl = wal_lines[k - 1] }
+            sl, _ := read_wal_line_indexed(wal_file, k)
             gnoland.gnoland_bft_restore_record(mut nd, cur, sl, after, len(ns.vals.validators))
             cur = next
             k++
@@ -983,6 +1292,9 @@ func replay_disk_wal(mut nd Ref[GnoLandNode], wal_file str, mut dbs Ref[DiskBloc
             print_str("[wal] ERROR truncating torn tail: " + terr + "\n")
             _ = flush_stdout()
         }
+    }
+    if replayed > 0 {
+        _ = rebuild_wal_index_readonly(wal_file)
     }
     return replayed
 }
@@ -1174,7 +1486,7 @@ func handle_rpc_http(
     if path == "/metrics" {
         h_m := gnoland.gnoland_node_height(nd)
         mp_m := mempool.mp_size(nd.mempool)
-        tx_m := len(nd.tx_res_list)
+        tx_m := nd.total_txs_delivered
         ev_m := len(nd.evidence_pool)
         pkg_m := len(nd.app.vmk.pkg_metas)
         var prom str = "# HELP tendermint_consensus_height Latest committed block height\n"
@@ -1191,7 +1503,7 @@ func handle_rpc_http(
         prom = prom + "tendermint_p2p_peers " + i64_to_str(peer_count) + "\n"
         prom = prom + "# HELP aionland_blocks_committed_total Total committed blocks\n"
         prom = prom + "# TYPE aionland_blocks_committed_total counter\n"
-        prom = prom + "aionland_blocks_committed_total " + i64_to_str(len(nd.committed_blocks)) + "\n"
+        prom = prom + "aionland_blocks_committed_total " + i64_to_str(h_m) + "\n"
         prom = prom + "# HELP aionland_txs_delivered_total Total delivered transactions\n"
         prom = prom + "# TYPE aionland_txs_delivered_total counter\n"
         prom = prom + "aionland_txs_delivered_total " + i64_to_str(tx_m) + "\n"
@@ -1483,7 +1795,11 @@ func handle_p2p_route(
         h := str_to_i64(weburl.url_query_get(query, "height"))
         frame, ok := gnoland.gnoland_bft_export_sync_block(nd, h)
         if !ok {
-            return 404, "block not found", false, false, false
+            dframe, dok := read_wal_line_indexed(wal_file, h)
+            if !dok {
+                return 404, "block not found", false, false, false
+            }
+            return 200, dframe, false, false, false
         }
         return 200, frame, false, false, false
     }
@@ -1519,6 +1835,9 @@ func handle_p2p_route(
         if is_fresh {
             perr := persist_pv_state(pv_state_file, nd)
             if perr != "" {
+                if !is_nil(dbs) && dbs.save_err == "" { dbs.save_err = "priv_validator_state fsync failed: " + perr }
+                print_str("CRITICAL STOP: priv_validator_state was not saved: " + perr + "\n")
+                _ = flush_stdout()
                 return 500, "priv_validator_state fsync failed: " + perr, false, false, false
             }
         }
@@ -1534,6 +1853,9 @@ func handle_p2p_route(
         if is_fresh {
             perr := persist_pv_state(pv_state_file, nd)
             if perr != "" {
+                if !is_nil(dbs) && dbs.save_err == "" { dbs.save_err = "priv_validator_state fsync failed: " + perr }
+                print_str("CRITICAL STOP: priv_validator_state was not saved: " + perr + "\n")
+                _ = flush_stdout()
                 return 500, "priv_validator_state fsync failed: " + perr, false, false, false
             }
         }
@@ -1633,7 +1955,8 @@ func run_proposer_bft2_round(
     }
     perr1 := persist_pv_state(pv_state_file, nd)
     if perr1 != "" {
-        print_str("[proposer r=" + i64_to_str(round) + "] CRITICAL priv_validator_state fsync failed: " + perr1 + "\n")
+        if !is_nil(dbs) && dbs.save_err == "" { dbs.save_err = "priv_validator_state fsync failed: " + perr1 }
+        print_str("CRITICAL STOP: priv_validator_state was not saved (proposer r=" + i64_to_str(round) + "): " + perr1 + "\n")
         _ = flush_stdout()
         return false, false
     }
@@ -1684,7 +2007,8 @@ func run_proposer_bft2_round(
     }
     perr2 := persist_pv_state(pv_state_file, nd)
     if perr2 != "" {
-        print_str("[proposer r=" + i64_to_str(round) + "] CRITICAL priv_validator_state fsync failed: " + perr2 + "\n")
+        if !is_nil(dbs) && dbs.save_err == "" { dbs.save_err = "priv_validator_state fsync failed: " + perr2 }
+        print_str("CRITICAL STOP: priv_validator_state was not saved (proposer r=" + i64_to_str(round) + "): " + perr2 + "\n")
         _ = flush_stdout()
         return false, peer_ahead
     }
@@ -3149,6 +3473,42 @@ func cons_track_addr(mut tracked []str, addr str) {
     }
 }
 
+func cons_prune_caches(
+    mut blocks_by_height Map[i64, str],
+    mut raw_blocks_by_height Map[i64, Block],
+    mut txs_by_hash Map[str, str],
+    mut recent_tx_hashes []str,
+    cur_h i64
+) {
+    if cur_h > CONS_CACHE_MAX_BLOCKS {
+        cutoff := cur_h - CONS_CACHE_MAX_BLOCKS
+        bks := map_keys(blocks_by_height)
+        var i i64 = 0
+        for i < len(bks) {
+            if bks[i] <= cutoff {
+                map_del(mut blocks_by_height, bks[i])
+                map_del(mut raw_blocks_by_height, bks[i])
+            }
+            i++
+        }
+    }
+    if len(recent_tx_hashes) > CONS_CACHE_MAX_TXS {
+        drop := len(recent_tx_hashes) - CONS_CACHE_MAX_TXS
+        var di i64 = 0
+        for di < drop {
+            map_del(mut txs_by_hash, recent_tx_hashes[di])
+            di++
+        }
+        var kept []str = make([]str, 0)
+        var ki i64 = drop
+        for ki < len(recent_tx_hashes) {
+            push(mut kept, recent_tx_hashes[ki])
+            ki++
+        }
+        recent_tx_hashes = kept
+    }
+}
+
 // Executes a committed Block on Pure-Aion's real GnoLandApp, returning (app_hash, results_hash, validator_updates).
 func cons_apply_block_to_app(
     mut app Ref[GnoLandApp],
@@ -3609,6 +3969,7 @@ func run_consensus_validator(
                     last_results_hash = rh_r
                     map_set(mut blocks_by_height, blk_r.header.height, format_tm2_block_result_json(blk_r, bid_r))
                     map_set(mut raw_blocks_by_height, blk_r.header.height, blk_r)
+                    cons_prune_caches(mut blocks_by_height, mut raw_blocks_by_height, mut txs_by_hash, mut recent_tx_hashes, blk_r.header.height)
                     last_height = blk_r.header.height
                     last_bid = bid_r
                     last_commit = cm_r
@@ -4347,6 +4708,7 @@ func run_consensus_validator(
                                         last_results_hash = rh_c
                                         map_set(mut blocks_by_height, cur_height, format_tm2_block_result_json(blk_h, bid_c))
                                         map_set(mut raw_blocks_by_height, cur_height, blk_h)
+                                        cons_prune_caches(mut blocks_by_height, mut raw_blocks_by_height, mut txs_by_hash, mut recent_tx_hashes, cur_height)
                                         disk_err = cons_append_block_disk(blocks_db_path, blk_h, blk_h1.last_commit)
                                         if disk_err != "" { break }
                                         cons_evict_committed_txs(mut pending_txs, mut pending_txs_seen, blk_h.txs)
@@ -4853,6 +5215,7 @@ func run_consensus_validator(
                     last_results_hash = rh_cm
                     map_set(mut blocks_by_height, cur_height, format_tm2_block_result_json(commit_blk, pc_maj_bid))
                     map_set(mut raw_blocks_by_height, cur_height, commit_blk)
+                    cons_prune_caches(mut blocks_by_height, mut raw_blocks_by_height, mut txs_by_hash, mut recent_tx_hashes, cur_height)
                     disk_err = cons_append_block_disk(blocks_db_path, commit_blk, commit_obj)
                     if disk_err != "" { break }
                     cons_evict_committed_txs(mut pending_txs, mut pending_txs_seen, commit_blk.txs)
@@ -4988,7 +5351,7 @@ func run_consensus_validator(
 func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count i64, tracked_addrs []str) RpcReadSnapshot {
     h_m := gnoland.gnoland_node_height(nd)
     mp_m := mempool.mp_size(nd.mempool)
-    tx_m := len(nd.tx_res_list)
+    tx_m := nd.total_txs_delivered
     ev_m := len(nd.evidence_pool)
     pkg_m := len(nd.app.vmk.pkg_metas)
 
@@ -5012,7 +5375,7 @@ func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count 
     prom = prom + "tendermint_p2p_peers " + i64_to_str(peer_count) + "\n"
     prom = prom + "# HELP aionland_blocks_committed_total Total committed blocks\n"
     prom = prom + "# TYPE aionland_blocks_committed_total counter\n"
-    prom = prom + "aionland_blocks_committed_total " + i64_to_str(len(nd.committed_blocks)) + "\n"
+    prom = prom + "aionland_blocks_committed_total " + i64_to_str(h_m) + "\n"
     prom = prom + "# HELP aionland_txs_delivered_total Total delivered transactions\n"
     prom = prom + "# TYPE aionland_txs_delivered_total counter\n"
     prom = prom + "aionland_txs_delivered_total " + i64_to_str(tx_m) + "\n"
@@ -6008,28 +6371,16 @@ func main() i64 {
             }
         }
         if !is_nil(dbs) && dbs.indexed_height >= 1 {
-            var wal_lines []str = make([]str, 0)
             if wal_file != "" {
-                // An absent or empty log next to stored blocks is refused like a short one.
-                var wraw str = ""
-                if file_exists(wal_file) { wraw = file_read_text(wal_file) }
-                werr := gnoland.gnoland_wal_check_heights(wraw, dbs.indexed_height, true)
+                werr := check_and_index_wal_streaming(wal_file, dbs.indexed_height, true, true)
                 if werr != "" {
                     print_str("CRITICAL: " + wal_file + ": " + werr + "\n")
                     return 1
                 }
-                if len(wraw) > 0 {
-                    kept, terr := trim_wal_lines(wal_file, wraw, dbs.indexed_height)
-                    if terr != "" {
-                        print_str("CRITICAL: cannot repair " + wal_file + ": " + terr + "\n")
-                        return 1
-                    }
-                    wal_lines = kept
-                }
             }
             var rs Ref[BftRestoreState] = gnoland.gnoland_bft_restore_init(nd)
             var rh i64 = 1
-            snap_h, snap_rs, snap_err := load_newest_snapshot(mut nd, data_dir + "/snapshots", dbs, dkv, wal_lines)
+            snap_h, snap_rs, snap_err := load_newest_snapshot(mut nd, data_dir + "/snapshots", dbs, dkv, wal_file)
             if snap_err != "" {
                 print_str("CRITICAL: " + snap_err + "\n")
                 return 1
@@ -6051,8 +6402,7 @@ func main() i64 {
                     print_str("CRITICAL: indexed block load failed at height " + i64_to_str(rh) + ": " + lerr + "\n")
                     return 1
                 }
-                var sl str = ""
-                if rh - 1 < len(wal_lines) { sl = wal_lines[rh - 1] }
+                sl, _ := read_wal_line_indexed(wal_file, rh)
                 aerr := gnoland.gnoland_bft_restore_apply(mut nd, mut rs, blk_i, cm_i, sl, false)
                 if aerr != "" {
                     print_str("CRITICAL: DiskBlockStore restore failed: " + aerr + "\n")
@@ -6089,6 +6439,11 @@ func main() i64 {
         }
         // 2. Fast-Sync any missed blocks from live peers before binding/joining consensus!
         synced := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv)
+        if block_save_failed(dbs) {
+            storage.disk_bs_close(mut dbs)
+            storage.disk_kv_close(mut dkv)
+            return 1
+        }
         stop_why, stop_code := node_stop_reason(nd, halt_height)
         if stop_why != "" {
             var stop_rc i64 = stop_code

@@ -888,7 +888,7 @@ func gnoland_bft_handle_commit(mut nd Ref[GnoLandNode], precommits_wire str) (st
 
     ah_hex := bytes_to_hex(app_hash)
     bh_hex := bytes_to_hex(types.block_hash(blk))
-    push(mut nd.committed_blocks, CommittedBlockRecord{
+    gnoland_push_committed_block(mut nd, CommittedBlockRecord{
         height: blk.header.height,
         round: com_round,
         ts_sec: blk.header.time_sec,
@@ -936,10 +936,19 @@ func gnoland_wal_check_heights(raw str, max_n i64, need_all bool) str {
 }
 
 func gnoland_bft_export_sync_block(nd Ref[GnoLandNode], height i64) (str, bool) {
-    if is_nil(nd) || height < 1 || height > len(nd.committed_blocks) {
+    if is_nil(nd) || height < 1 || len(nd.committed_blocks) == 0 {
         return "", false
     }
-    return encode_sync_block_line(nd.committed_blocks[height - 1]), true
+    var base i64 = nd.committed_blocks_base
+    if base < 1 { base = nd.committed_blocks[0].height }
+    idx := height - base
+    if idx < 0 || idx >= len(nd.committed_blocks) {
+        return "", false
+    }
+    if nd.committed_blocks[idx].height != height {
+        return "", false
+    }
+    return encode_sync_block_line(nd.committed_blocks[idx]), true
 }
 
 // Fast-Sync / Disk WAL Replay: verifies proposer Ed25519 signature + >2/3 Precommit quorum
@@ -1075,6 +1084,9 @@ func fast_forward_rms_version(mut rms Ref[RootMultiStore], target_v i64, app_has
                 _, _, berr = bptree.bp_save_version_checked(mut bpt)
             }
             si++
+        }
+        if target_v > IAVL_KEEP_VERSIONS {
+            store.rms_prune_below(mut rms, target_v - IAVL_KEEP_VERSIONS)
         }
     }
 }
@@ -1227,7 +1239,7 @@ func gnoland_bft_restore_apply(mut nd Ref[GnoLandNode], mut rs Ref[BftRestoreSta
             pcw = unescape_wire_nl(str_slice(sync_line, sep + 2, len(sync_line)))
         }
     }
-    push(mut nd.committed_blocks, CommittedBlockRecord{
+    gnoland_push_committed_block(mut nd, CommittedBlockRecord{
         height: blk.header.height,
         round: 0,
         ts_sec: blk.header.time_sec,

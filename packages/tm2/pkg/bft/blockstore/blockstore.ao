@@ -89,6 +89,30 @@ func blockstore_slot_index(base i64, height i64, query_h i64, count i64) i64
     return idx
 }
 
+// Proves safe front-drop count when pruning heights < `min_h` while keeping at least the tip block.
+func blockstore_prune_drop_count(base i64, height i64, min_h i64, count i64) i64
+    nopanic
+    requires base >= 1
+    requires height >= base
+    requires count == height - base + 1
+    ensures result >= 0
+    ensures result < count
+    ensures base + result >= 1
+    ensures base + result <= height
+    ensures count - result == height - (base + result) + 1
+{
+    if min_h <= base {
+        return 0
+    }
+    var eff i64 = min_h
+    if eff > height {
+        eff = height
+    }
+    drop := eff - base
+    proof_assert(drop >= 0 && drop < count)
+    return drop
+}
+
 // =========================================================================
 // 2. BlockStore Operations (SaveBlock, LoadBlock, LoadBlockMeta, LoadPart, LoadCommit)
 // =========================================================================
@@ -258,4 +282,35 @@ func bs_load_block_part(bs Ref[BlockStore], h i64, part_idx i64) (Part, bool) {
         return types.empty_part(), false
     }
     return ps.parts[part_idx], true
+}
+
+// Drops blocks below `min_h` from RAM while always retaining at least the latest tip block.
+func bs_prune_below(mut bs Ref[BlockStore], min_h i64) {
+    if is_nil(bs) {
+        return
+    }
+    b := bs.base
+    he := bs.height
+    n := len(bs.items)
+    if b < 1 {
+        return
+    }
+    if he < b {
+        return
+    }
+    if n != he - b + 1 {
+        return
+    }
+    drop := blockstore_prune_drop_count(b, he, min_h, n)
+    if drop <= 0 {
+        return
+    }
+    var kept []StoredBlock = make([]StoredBlock, 0)
+    var i i64 = drop
+    for i < n {
+        push(mut kept, bs.items[i])
+        i++
+    }
+    bs.items = kept
+    bs.base = b + drop
 }

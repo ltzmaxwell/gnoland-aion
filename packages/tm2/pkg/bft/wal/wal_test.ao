@@ -35,3 +35,19 @@ func test_wal_write_crash_tail_and_search_end_height() {
     _, found99 := wal_search_for_end_height(recovered, 99)
     assert(!found99, "missing EndHeight(99) returns false")
 }
+
+func test_wal_prune_below_bounds_records_and_raw() {
+    var w Ref[ConsensusWAL] = new_wal()
+    var h i64 = 1
+    for h <= 120 {
+        assert(wal_write(mut w, WAL_MSG_PROPOSAL, h, str_to_bytes("prop-" + i64_to_str(h))) == "")
+        assert(wal_write_end_height(mut w, h) == "")
+        h++
+    }
+    raw_before := len(w.raw)
+    wal_prune_below(mut w, 101)
+    assert(len(w.records) == 40, "kept 20 heights * 2 records")
+    assert(len(w.raw) < raw_before / 3, "raw bytes shrunk proportionally")
+    re := wal_open_from_bytes(w.raw)
+    assert(len(re.records) == 40 && re.records[0].height == 101 && re.records[39].height == 120)
+}

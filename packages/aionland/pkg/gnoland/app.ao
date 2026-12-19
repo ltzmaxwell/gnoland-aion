@@ -1265,10 +1265,17 @@ func gnoland_end_block(mut app Ref[GnoLandApp], req RequestEndBlock) ResponseEnd
     return resp
 }
 
+const IAVL_KEEP_VERSIONS i64 = 256
+
 func gnoland_commit(mut app Ref[GnoLandApp]) ResponseCommit {
     resp := sdk.baseapp_commit(mut app.base)
     if resp.base.code == 0 {
         app.app_hash = resp.data
+        var rms Ref[RootMultiStore] = app.base.rms
+        ver := store.rms_last_commit_id(rms).version
+        if ver > IAVL_KEEP_VERSIONS {
+            store.rms_prune_below(mut rms, ver - IAVL_KEEP_VERSIONS)
+        }
     }
     return resp
 }

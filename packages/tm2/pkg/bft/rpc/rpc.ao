@@ -293,6 +293,9 @@ func new_environment(
     })
 }
 
+const RPC_MAX_BLOCK_RESULTS i64 = 512
+const RPC_MAX_TX_INDEX i64 = 2048
+
 func env_index_block_results(
     mut env Ref[Environment],
     height i64,
@@ -303,6 +306,15 @@ func env_index_block_results(
     if !is_nil(env) {
         var brs []BlockResultsEntry = env.block_results
         push(mut brs, BlockResultsEntry{height: height, deliver_txs: deliver_res, end_block: end_res})
+        if len(brs) > RPC_MAX_BLOCK_RESULTS {
+            var trimmed_brs []BlockResultsEntry = make([]BlockResultsEntry, 0)
+            var bi i64 = len(brs) - RPC_MAX_BLOCK_RESULTS
+            for bi < len(brs) {
+                push(mut trimmed_brs, brs[bi])
+                bi++
+            }
+            brs = trimmed_brs
+        }
         env.block_results = brs
 
         var idx []TxResultEntry = env.tx_index
@@ -317,6 +329,15 @@ func env_index_block_results(
                 result: deliver_res[i],
             })
             i++
+        }
+        if len(idx) > RPC_MAX_TX_INDEX {
+            var trimmed_idx []TxResultEntry = make([]TxResultEntry, 0)
+            var ti i64 = len(idx) - RPC_MAX_TX_INDEX
+            for ti < len(idx) {
+                push(mut trimmed_idx, idx[ti])
+                ti++
+            }
+            idx = trimmed_idx
         }
         env.tx_index = idx
     }
