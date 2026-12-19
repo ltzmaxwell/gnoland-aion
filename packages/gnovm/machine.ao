@@ -56,6 +56,8 @@ func new_machine(gas_limit i64) Ref[GnoMachine] {
         block_time_sec: 1234567890,
         origin_send_str: "",
         origin_send_rem: make(Map[str, i64]),
+        bank_coins: make(Map[str, i64]),
+        bank_totals: make(Map[str, i64]),
         allow_testing: 1,
         ast_engine: 0,
         deploy_file_name: "",
@@ -127,6 +129,7 @@ func m_set_rules_version(mut m Ref[GnoMachine], rv i64) {
 func m_clear_bank_coins(mut m Ref[GnoMachine]) {
     if !is_nil(m) {
         m.bank_coins = make(Map[str, i64])
+        m.bank_totals = make(Map[str, i64])
     }
 }
 
@@ -146,6 +149,12 @@ func m_set_onchain_mode(mut m Ref[GnoMachine], max_alloc_bytes i64) {
 func m_seed_bank_coin(mut m Ref[GnoMachine], addr str, denom str, amount i64) {
     if !is_nil(m) && len(addr) > 0 && len(denom) > 0 {
         map_set(mut m.bank_coins, addr + ":" + denom, amount)
+    }
+}
+
+func m_seed_bank_total(mut m Ref[GnoMachine], denom str, amount i64) {
+    if !is_nil(m) && len(denom) > 0 {
+        map_set(mut m.bank_totals, denom, amount)
     }
 }
 
@@ -2342,6 +2351,9 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("invalid denom: " + denom_s))
                         return val_nil()
                     }
+                    if str_find(addr_s, ":") >= 0 || str_find(addr_s, "|") >= 0 {
+                        return val_int(0, "int64")
+                    }
                     bk := addr_s + ":" + denom_s
                     if map_has(m.bank_coins, bk) == 1 {
                         return val_int(map_get(m.bank_coins, bk), "int64")
@@ -2356,9 +2368,8 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("invalid denom: " + denom_s))
                         return val_nil()
                     }
-                    tk := "__total__:" + denom_s
-                    if map_has(m.bank_coins, tk) == 1 {
-                        return val_int(map_get(m.bank_coins, tk), "int64")
+                    if map_has(m.bank_totals, denom_s) == 1 {
+                        return val_int(map_get(m.bank_totals, denom_s), "int64")
                     }
                     return val_int(0, "int64")
                 }
@@ -2388,6 +2399,10 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("banker cannot issue denom not owned by realm: " + denom_s))
                         return val_nil()
                     }
+                    if str_find(addr_s, ":") >= 0 || str_find(addr_s, "|") >= 0 {
+                        m_panic(mut m, val_str("invalid address in banker.IssueCoin"))
+                        return val_nil()
+                    }
                     bk := addr_s + ":" + denom_s
                     var cur_b i64 = 0
                     if map_has(m.bank_coins, bk) == 1 { cur_b = map_get(m.bank_coins, bk) }
@@ -2395,15 +2410,14 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("banker balance overflow"))
                         return val_nil()
                     }
-                    tk := "__total__:" + denom_s
                     var cur_t i64 = 0
-                    if map_has(m.bank_coins, tk) == 1 { cur_t = map_get(m.bank_coins, tk) }
+                    if map_has(m.bank_totals, denom_s) == 1 { cur_t = map_get(m.bank_totals, denom_s) }
                     if cur_t > 9223372036854775807 - amt {
                         m_panic(mut m, val_str("banker total supply overflow"))
                         return val_nil()
                     }
                     map_set(mut m.bank_coins, bk, cur_b + amt)
-                    map_set(mut m.bank_coins, tk, cur_t + amt)
+                    map_set(mut m.bank_totals, denom_s, cur_t + amt)
                     push(mut m.bank_ops, "issue|" + addr_s + "|" + denom_s + "|" + i64_to_str(amt) + "|" + bv.sval)
                 }
                 return val_nil()
@@ -2432,6 +2446,10 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("banker can only remove coins from realm address"))
                         return val_nil()
                     }
+                    if str_find(addr_s, ":") >= 0 || str_find(addr_s, "|") >= 0 {
+                        m_panic(mut m, val_str("invalid address in banker.RemoveCoin"))
+                        return val_nil()
+                    }
                     bk := addr_s + ":" + denom_s
                     var cur_b i64 = 0
                     if map_has(m.bank_coins, bk) == 1 { cur_b = map_get(m.bank_coins, bk) }
@@ -2439,12 +2457,14 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("insufficient balance to remove coin"))
                         return val_nil()
                     }
-                    tk := "__total__:" + denom_s
                     var cur_t i64 = 0
-                    if map_has(m.bank_coins, tk) == 1 { cur_t = map_get(m.bank_coins, tk) }
-                    if cur_t < amt { cur_t = amt }
+                    if map_has(m.bank_totals, denom_s) == 1 { cur_t = map_get(m.bank_totals, denom_s) }
+                    if cur_t < amt {
+                        m_panic(mut m, val_str("banker total supply underflow"))
+                        return val_nil()
+                    }
                     map_set(mut m.bank_coins, bk, cur_b - amt)
-                    map_set(mut m.bank_coins, tk, cur_t - amt)
+                    map_set(mut m.bank_totals, denom_s, cur_t - amt)
                     push(mut m.bank_ops, "remove|" + addr_s + "|" + denom_s + "|" + i64_to_str(amt) + "|" + bv.sval)
                 }
                 return val_nil()
@@ -2464,18 +2484,15 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("can only send coins from realm that created banker \"" + bv.realm_addr + "\", not \"" + from_s + "\""))
                         return val_nil()
                     }
+                    if str_find(from_s, ":") >= 0 || str_find(from_s, "|") >= 0 || str_find(to_s, ":") >= 0 || str_find(to_s, "|") >= 0 {
+                        m_panic(mut m, val_str("invalid address in banker.SendCoins"))
+                        return val_nil()
+                    }
                     // A run script acts as its caller: whatever banker it uses, it spends at most the run's `send`.
                     var capped i64 = 0
                     if m.allow_testing == 0 && (bv.ival == 1 || (from_s == m.origin_addr && to_s != from_s)) { capped = 1 }
-                    // A contract may recover from the panic, so a refused send must move nothing.
-                    coins0 := m.bank_coins
-                    rem0 := m.origin_send_rem
-                    ops0 := m.bank_ops
                     serr := banker_move_coins(mut m, from_s, to_s, args[2], capped, bv.sval)
                     if len(serr) > 0 {
-                        m.bank_coins = coins0
-                        m.origin_send_rem = rem0
-                        m.bank_ops = ops0
                         m_panic(mut m, val_str(serr))
                         return val_nil()
                     }
@@ -2485,25 +2502,27 @@ func eval_call_fnval_ex(
                 var addr_g str = ""
                 if len(args) >= 1 { addr_g = args[0].sval }
                 var arr_g Ref[GnoVal] = make_val(4, "[]chain.Coin")
-                // Keys are `address:denom` in sorted order, so every node lists the same coins
-                bks := map_keys(m.bank_coins)
-                if m_charge(mut m, len(bks)) == 1 { return val_nil() }
-                pre_g := addr_g + ":"
-                var bki i64 = 0
-                for bki < len(bks) {
-                    bkg := bks[bki]
-                    bki++
-                    if len(bkg) <= len(pre_g) || str_slice(bkg, 0, len(pre_g)) != pre_g { continue }
-                    amt_g := map_get(m.bank_coins, bkg)
-                    if amt_g > 0 {
-                        var cv Ref[GnoVal] = make_val(6, "chain.Coin")
-                        push(mut cv.field_names, "Denom")
-                        push(mut cv.field_names, "Amount")
-                        map_set(mut cv.field_cells, "Denom", heap_alloc(mut m, val_str(str_slice(bkg, len(pre_g), len(bkg)))))
-                        map_set(mut cv.field_cells, "Amount", heap_alloc(mut m, val_int(amt_g, "int64")))
-                        push(mut arr_g.elems, heap_alloc(mut m, cv))
+                if str_find(addr_g, ":") < 0 {
+                    // Keys are `address:denom` in sorted order, so every node lists the same coins
+                    bks := map_keys(m.bank_coins)
+                    pre_g := addr_g + ":"
+                    var bki i64 = 0
+                    for bki < len(bks) {
+                        bkg := bks[bki]
+                        bki++
+                        if len(bkg) <= len(pre_g) || str_slice(bkg, 0, len(pre_g)) != pre_g { continue }
+                        amt_g := map_get(m.bank_coins, bkg)
+                        if amt_g > 0 {
+                            var cv Ref[GnoVal] = make_val(6, "chain.Coin")
+                            push(mut cv.field_names, "Denom")
+                            push(mut cv.field_names, "Amount")
+                            map_set(mut cv.field_cells, "Denom", heap_alloc(mut m, val_str(str_slice(bkg, len(pre_g), len(bkg)))))
+                            map_set(mut cv.field_cells, "Amount", heap_alloc(mut m, val_int(amt_g, "int64")))
+                            push(mut arr_g.elems, heap_alloc(mut m, cv))
+                        }
                     }
                 }
+                if m_charge(mut m, 1 + len(arr_g.elems)) == 1 { return val_nil() }
                 var sl Ref[GnoVal] = make_val(5, "chain.Coins")
                 sl.arr_cell = heap_alloc(mut m, arr_g)
                 sl.offset = 0
@@ -5636,39 +5655,85 @@ func banker_valid_denom(d str) i64 {
     return 1
 }
 
+func banker_undo_move(mut m Ref[GnoMachine], uk []str, uv []i64, rk []str, rv []i64, ops0 i64) {
+    var i i64 = len(uk) - 1
+    for i >= 0 {
+        map_set(mut m.bank_coins, uk[i], uv[i])
+        i = i - 1
+    }
+    i = len(rk) - 1
+    for i >= 0 {
+        map_set(mut m.origin_send_rem, rk[i], rv[i])
+        i = i - 1
+    }
+    if len(m.bank_ops) > ops0 {
+        var nops []str = make([]str, 0)
+        var j i64 = 0
+        for j < ops0 {
+            push(mut nops, m.bank_ops[j])
+            j++
+        }
+        m.bank_ops = nops
+    }
+}
+
 // Moves `coins` in the VM's view of balances and queues them for the bank. Returns "" or the refusal.
 func banker_move_coins(mut m Ref[GnoMachine], from_s str, to_s str, coins Ref[GnoVal], capped i64, realm str) str {
     if coins.kind != 5 || coins.arr_cell < 0 { return "" }
     arr := arr_get(mut m, coins.arr_cell)
+    var uk []str = make([]str, 0)
+    var uv []i64 = make([]i64, 0)
+    var rk []str = make([]str, 0)
+    var rv []i64 = make([]i64, 0)
+    ops0 := len(m.bank_ops)
     var ci i64 = 0
     for ci < coins.length {
         elem := heap_get(m, arr.elems[coins.offset + ci])
         ci++
-        if elem.kind != 6 { return "invalid coin in banker.SendCoins" }
+        if elem.kind != 6 {
+            banker_undo_move(mut m, uk, uv, rk, rv, ops0)
+            return "invalid coin in banker.SendCoins"
+        }
         var d_s str = "ugnot"
         var a_v i64 = 0
         if map_has(elem.field_cells, "Denom") == 1 { d_s = heap_get(m, map_get(elem.field_cells, "Denom")).sval }
         if map_has(elem.field_cells, "Amount") == 1 { a_v = heap_get(m, map_get(elem.field_cells, "Amount")).ival }
-        if a_v < 0 { return "negative send amount" }
+        if a_v < 0 {
+            banker_undo_move(mut m, uk, uv, rk, rv, ops0)
+            return "negative send amount"
+        }
         if a_v == 0 { continue }
         if capped == 1 {
             var orem i64 = 0
             if map_has(m.origin_send_rem, d_s) == 1 { orem = map_get(m.origin_send_rem, d_s) }
             if orem < a_v {
+                banker_undo_move(mut m, uk, uv, rk, rv, ops0)
                 return "cannot send \"" + i64_to_str(a_v) + d_s + "\", limit \"" + m.origin_send_str + "\" exceeded: \"" + i64_to_str(orem) + d_s + "\" left"
             }
+            push(mut rk, d_s)
+            push(mut rv, orem)
             map_set(mut m.origin_send_rem, d_s, orem - a_v)
         }
         fk := from_s + ":" + d_s
         var fb i64 = 0
         if map_has(m.bank_coins, fk) == 1 { fb = map_get(m.bank_coins, fk) }
-        if fb < a_v { return "insufficient coins in banker.SendCoins" }
+        if fb < a_v {
+            banker_undo_move(mut m, uk, uv, rk, rv, ops0)
+            return "insufficient coins in banker.SendCoins"
+        }
+        push(mut uk, fk)
+        push(mut uv, fb)
         map_set(mut m.bank_coins, fk, fb - a_v)
         // Read after the subtraction: sender and recipient may be the same
         tk := to_s + ":" + d_s
         var tb i64 = 0
         if map_has(m.bank_coins, tk) == 1 { tb = map_get(m.bank_coins, tk) }
-        if tb > 9223372036854775807 - a_v { return "recipient balance overflow in banker.SendCoins" }
+        if tb > 9223372036854775807 - a_v {
+            banker_undo_move(mut m, uk, uv, rk, rv, ops0)
+            return "recipient balance overflow in banker.SendCoins"
+        }
+        push(mut uk, tk)
+        push(mut uv, tb)
         map_set(mut m.bank_coins, tk, tb + a_v)
         push(mut m.bank_ops, "send|" + from_s + "|" + to_s + "|" + d_s + "|" + i64_to_str(a_v) + "|" + realm)
     }

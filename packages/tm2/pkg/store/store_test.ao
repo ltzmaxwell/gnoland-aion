@@ -101,3 +101,36 @@ func test_root_multi_store_bptree_matches_upstream_go_apphash() {
     // Parent not yet flushed to rms -> rms still clean
     assert(!bptree.bp_has(bpt, str_to_bytes("beta")), "parent cms still isolated from rms")
 }
+
+func test_cache_kv_nested_prefix_entries() {
+    var rms Ref[RootMultiStore] = new_root_multi_store()
+    _ = rms_mount_store(mut rms, "auth")
+    var c0 Ref[CacheMultiStore] = rms_cache_multi_store(rms)
+    var k0 Ref[CacheKVStore] = cms_get_kv_store(c0, "auth")
+    cache_kv_set(mut k0, str_to_bytes("a/c"), str_to_bytes("v_c"))
+    cache_kv_set(mut k0, str_to_bytes("a/a"), str_to_bytes("v_a"))
+    cache_kv_set(mut k0, str_to_bytes("a/b"), str_to_bytes("v_b"))
+    cache_kv_set(mut k0, str_to_bytes("b/z"), str_to_bytes("other"))
+    cms_write(mut c0)
+    _, _, cerr := rms_commit(mut rms)
+    assert(cerr == "", "commit ok")
+
+    var p_cms Ref[CacheMultiStore] = rms_cache_multi_store(rms)
+    var pk Ref[CacheKVStore] = cms_get_kv_store(p_cms, "auth")
+    cache_kv_set(mut pk, str_to_bytes("a/b"), str_to_bytes("v_b2"))
+    cache_kv_delete(mut pk, str_to_bytes("a/c"))
+    cache_kv_set(mut pk, str_to_bytes("a/d"), str_to_bytes("v_d"))
+
+    var ch_cms Ref[CacheMultiStore] = cms_branch(p_cms)
+    var ck Ref[CacheKVStore] = cms_get_kv_store(ch_cms, "auth")
+    cache_kv_delete(mut ck, str_to_bytes("a/a"))
+    cache_kv_set(mut ck, str_to_bytes("a/c"), str_to_bytes("v_c_reborn"))
+    cache_kv_set(mut ck, str_to_bytes("a/e"), str_to_bytes("v_e"))
+
+    ks, vs := cache_kv_prefix_entries(ck, "a/")
+    assert(len(ks) == 4 && len(vs) == 4, "4 live keys under a/")
+    assert(ks[0] == "a/b" && vs[0] == "v_b2", "parent overwrite kept")
+    assert(ks[1] == "a/c" && vs[1] == "v_c_reborn", "child resurrects parent delete")
+    assert(ks[2] == "a/d" && vs[2] == "v_d", "parent insert visible")
+    assert(ks[3] == "a/e" && vs[3] == "v_e", "child insert visible")
+}
