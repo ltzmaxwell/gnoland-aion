@@ -159,3 +159,19 @@ func test_bank_add_coins_total_supply_overflow_across_accounts() {
     assert(str_find(oerr, "total supply overflow") >= 0, "expected supply overflow, got: " + oerr)
     assert(cms_bank_total_supply(ctx.cms, "ugnot") == SDK_MAX_I64)
 }
+
+func test_decode_account_rejects_corrupted_multisig_pubkey() {
+    a1 := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("acc-ms-bad"))))
+    var garbage []u8 = make([]u8, 50)
+    garbage[0] = u8(255)
+    acc := BaseAccount{
+        address: a1,
+        coins: make([]Coin, 0),
+        pub_key: PubKeyEd25519{data: garbage},
+        has_pub_key: true,
+        account_number: 1,
+        sequence: 0,
+    }
+    _, derr := decode_account(encode_account(acc))
+    assert(str_find(derr, "invalid stored multisig pubkey") >= 0, "corrupted >33B pubkey must fail decode_account: " + derr)
+}

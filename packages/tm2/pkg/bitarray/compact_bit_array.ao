@@ -207,18 +207,32 @@ func cba_count(cba CompactBitArray) i64 {
     return cnt
 }
 
-// Amino encoding: field 1 varint extra_bits_stored (omitempty), field 2 bytes elems (omitempty).
+// Amino encoding: field 1 uvarint extra_bits_stored (omitempty), field 2 bytes elems (omitempty).
 func encode_compact_bit_array(cba CompactBitArray) []u8 {
     var buf []u8 = make([]u8, 0)
-    if cba.extra_bits_stored != 0 {
+    if cba.extra_bits_stored > 0 && cba.extra_bits_stored < 8 {
         _ = amino.encode_field_key(mut buf, 1, amino.TYP3_VARINT)
-        amino.encode_varint(mut buf, cba.extra_bits_stored)
+        amino.encode_uvarint(mut buf, u64(cba.extra_bits_stored))
     }
     if len(cba.elems) > 0 {
         _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
         amino.encode_byte_slice(mut buf, cba.elems)
     }
     return buf
+}
+
+func cba_bytes_equal(a []u8, b []u8) bool {
+    if len(a) != len(b) {
+        return false
+    }
+    var i i64 = 0
+    for i < len(a) {
+        if a[i] != b[i] {
+            return false
+        }
+        i++
+    }
+    return true
 }
 
 func decode_compact_bit_array(buf []u8) (CompactBitArray, str) {
@@ -237,9 +251,10 @@ func decode_compact_bit_array(buf []u8) (CompactBitArray, str) {
         if fnum == 1 && typ == amino.TYP3_VARINT {
             if seen_extra { return empty, "duplicate extra_bits_stored field" }
             seen_extra = true
-            v, n, e := amino.decode_varint_at(buf, off)
+            uv, n, e := amino.decode_uvarint_at(buf, off)
             if e != "" { return empty, e }
-            extra = v
+            if uv >= u64(8) { return empty, "invalid compact bit array extra_bits_stored" }
+            extra = i64(uv)
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
             if seen_elems { return empty, "duplicate elems field" }
@@ -256,6 +271,9 @@ func decode_compact_bit_array(buf []u8) (CompactBitArray, str) {
     verr := cba_validate_basic(cba)
     if verr != "" {
         return empty, verr
+    }
+    if !cba_bytes_equal(buf, encode_compact_bit_array(cba)) {
+        return empty, "non-canonical CompactBitArray encoding"
     }
     return cba, ""
 }

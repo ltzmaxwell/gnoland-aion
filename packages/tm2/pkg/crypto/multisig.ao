@@ -90,11 +90,11 @@ func multisig_subkey_amino_bytes(sk MultisigSubKey) []u8 {
     return ed25519_pubkey_amino_bytes(PubKeyEd25519{data: sk.data})
 }
 
-// Amino Proto3 Any encoding: Any{"/tm.PubKeyMultisigThreshold", field1(k), repeated field2(sub-Any)}.
+// Amino Proto3 Any encoding: Any{"/tm.PubKeyMultisig", field1(uvarint k), repeated field2(sub-Any)}.
 func multisig_pubkey_amino_bytes(mpk PubKeyMultisigThreshold) []u8 {
     var inner []u8 = make([]u8, 0)
     _ = amino.encode_field_key(mut inner, 1, amino.TYP3_VARINT)
-    amino.encode_varint(mut inner, mpk.k)
+    amino.encode_uvarint(mut inner, u64(mpk.k))
     var i i64 = 0
     for i < len(mpk.pubkeys) {
         sub_any := multisig_subkey_amino_bytes(mpk.pubkeys[i])
@@ -156,9 +156,12 @@ func decode_multisig_pubkey_amino(buf []u8) (PubKeyMultisigThreshold, str) {
         if fnum == 1 && typ == amino.TYP3_VARINT {
             if seen_k { return empty, "duplicate threshold k in multisig pubkey" }
             seen_k = true
-            v, n, ve := amino.decode_varint_at(env.value, off)
+            kv, n, ve := amino.decode_uvarint_at(env.value, off)
             if ve != "" { return empty, ve }
-            k = v
+            if kv == u64(0) || kv > u64(MAX_MULTISIG_KEYS) {
+                return empty, "invalid multisig threshold k"
+            }
+            k = i64(kv)
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
             if len(pks) >= MAX_MULTISIG_KEYS {
@@ -248,13 +251,17 @@ func decode_multisignature(buf []u8) (Multisignature, str) {
             return empty, "unexpected field in Multisignature"
         }
     }
-    if !seen_ba {
+    if !seen_ba || len(ba.elems) == 0 {
         return empty, "missing bit_array in Multisignature"
     }
     if len(sigs) == 0 {
         return empty, "empty signatures in Multisignature"
     }
-    return Multisignature{bit_array: ba, sigs: sigs}, ""
+    ms := Multisignature{bit_array: ba, sigs: sigs}
+    if !bytes_eq_ct(buf, encode_multisignature(ms)) {
+        return empty, "non-canonical Multisignature encoding"
+    }
+    return ms, ""
 }
 
 func multisig_subkey_verify(sk MultisigSubKey, msg []u8, sig []u8) bool {
