@@ -23,6 +23,7 @@ import "../../packages/tm2/pkg/crypto/tmhash"
 import "../../packages/tm2/pkg/netnode"
 import "../../packages/tm2/pkg/p2p"
 import "../../packages/tm2/pkg/storage"
+import "../../packages/tm2/pkg/store"
 
 // 1:1 pure-Aion gno.land/cmd/gnoland — Full Multi-Validator BFT2 Daemon:
 // - Encrypted Binary TCP P2P (X25519 + HKDF-SHA256 + ChaCha20-Poly1305 SecretConnection + MConnection)
@@ -1073,14 +1074,140 @@ func save_tip_block(wal_file str, mut dbs Ref[DiskBlockStore], mut dkv Ref[DiskK
     return storage.disk_kv_set(mut dkv, str_to_bytes("latest_app_hash"), nd.app.app_hash)
 }
 
+type NodeMetricStats struct {
+    snap_latest_height      i64
+    snapshots_written_total i64
+    disk_save_errors_total  i64
+}
+
+func format_prometheus_base(
+    height i64,
+    round i64,
+    validators i64,
+    p2p_peers i64,
+    mempool_size i64,
+    mempool_bytes i64,
+    blocks_committed i64,
+    txs_delivered i64,
+    evidence_detected i64,
+    vm_packages_active i64,
+    rules_version i64,
+    upgrade_scheduled_height i64,
+    snapshot_latest_height i64,
+    snapshots_written_total i64,
+    disk_save_errors_total i64
+) str {
+    var p str = "# HELP tendermint_consensus_height Latest committed block height\n"
+    p = p + "# TYPE tendermint_consensus_height gauge\n"
+    p = p + "tendermint_consensus_height " + i64_to_str(height) + "\n"
+    p = p + "# HELP tendermint_consensus_round Current consensus round\n"
+    p = p + "# TYPE tendermint_consensus_round gauge\n"
+    p = p + "tendermint_consensus_round " + i64_to_str(round) + "\n"
+    p = p + "# HELP tendermint_consensus_validators Number of validators in active set\n"
+    p = p + "# TYPE tendermint_consensus_validators gauge\n"
+    p = p + "tendermint_consensus_validators " + i64_to_str(validators) + "\n"
+    p = p + "# HELP tendermint_p2p_peers Configured or connected P2P peers\n"
+    p = p + "# TYPE tendermint_p2p_peers gauge\n"
+    p = p + "tendermint_p2p_peers " + i64_to_str(p2p_peers) + "\n"
+    p = p + "# HELP tendermint_mempool_size Current transactions in mempool\n"
+    p = p + "# TYPE tendermint_mempool_size gauge\n"
+    p = p + "tendermint_mempool_size " + i64_to_str(mempool_size) + "\n"
+    p = p + "# HELP tendermint_mempool_bytes Current total bytes of transactions in mempool\n"
+    p = p + "# TYPE tendermint_mempool_bytes gauge\n"
+    p = p + "tendermint_mempool_bytes " + i64_to_str(mempool_bytes) + "\n"
+    p = p + "# HELP aionland_blocks_committed_total Total committed blocks\n"
+    p = p + "# TYPE aionland_blocks_committed_total counter\n"
+    p = p + "aionland_blocks_committed_total " + i64_to_str(blocks_committed) + "\n"
+    p = p + "# HELP aionland_txs_delivered_total Total delivered transactions\n"
+    p = p + "# TYPE aionland_txs_delivered_total counter\n"
+    p = p + "aionland_txs_delivered_total " + i64_to_str(txs_delivered) + "\n"
+    p = p + "# HELP aionland_evidence_detected_total Pending BFT2 double-sign evidence count\n"
+    p = p + "# TYPE aionland_evidence_detected_total counter\n"
+    p = p + "aionland_evidence_detected_total " + i64_to_str(evidence_detected) + "\n"
+    p = p + "# HELP aionland_vm_packages_active Total registered GnoVM packages\n"
+    p = p + "# TYPE aionland_vm_packages_active gauge\n"
+    p = p + "aionland_vm_packages_active " + i64_to_str(vm_packages_active) + "\n"
+    p = p + "# HELP aionland_rules_version Active chain rules version\n"
+    p = p + "# TYPE aionland_rules_version gauge\n"
+    p = p + "aionland_rules_version " + i64_to_str(rules_version) + "\n"
+    p = p + "# HELP aionland_upgrade_scheduled_height Scheduled upgrade halt height or 0 if none\n"
+    p = p + "# TYPE aionland_upgrade_scheduled_height gauge\n"
+    p = p + "aionland_upgrade_scheduled_height " + i64_to_str(upgrade_scheduled_height) + "\n"
+    p = p + "# HELP aionland_snapshot_latest_height Newest state snapshot height written or loaded\n"
+    p = p + "# TYPE aionland_snapshot_latest_height gauge\n"
+    p = p + "aionland_snapshot_latest_height " + i64_to_str(snapshot_latest_height) + "\n"
+    p = p + "# HELP aionland_snapshots_written_total Total state snapshots written since node start\n"
+    p = p + "# TYPE aionland_snapshots_written_total counter\n"
+    p = p + "aionland_snapshots_written_total " + i64_to_str(snapshots_written_total) + "\n"
+    p = p + "# HELP aionland_disk_save_errors_total Total persistent storage save errors observed\n"
+    p = p + "# TYPE aionland_disk_save_errors_total counter\n"
+    p = p + "aionland_disk_save_errors_total " + i64_to_str(disk_save_errors_total) + "\n"
+    return p
+}
+
+func format_prometheus_live_tail(rpc_requests_total i64, rpc_errors_total i64, uptime_seconds i64) str {
+    var p str = "# HELP aionland_rpc_requests_total Total HTTP RPC requests received\n"
+    p = p + "# TYPE aionland_rpc_requests_total counter\n"
+    p = p + "aionland_rpc_requests_total " + i64_to_str(rpc_requests_total) + "\n"
+    p = p + "# HELP aionland_rpc_errors_total Total HTTP RPC 4xx and 5xx error responses\n"
+    p = p + "# TYPE aionland_rpc_errors_total counter\n"
+    p = p + "aionland_rpc_errors_total " + i64_to_str(rpc_errors_total) + "\n"
+    p = p + "# HELP aionland_uptime_seconds Node process uptime in seconds\n"
+    p = p + "# TYPE aionland_uptime_seconds gauge\n"
+    p = p + "aionland_uptime_seconds " + i64_to_str(uptime_seconds) + "\n"
+    return p
+}
+
+func format_prometheus_metrics(
+    height i64,
+    round i64,
+    validators i64,
+    p2p_peers i64,
+    mempool_size i64,
+    mempool_bytes i64,
+    blocks_committed i64,
+    txs_delivered i64,
+    evidence_detected i64,
+    vm_packages_active i64,
+    rules_version i64,
+    upgrade_scheduled_height i64,
+    snapshot_latest_height i64,
+    snapshots_written_total i64,
+    disk_save_errors_total i64,
+    rpc_requests_total i64,
+    rpc_errors_total i64,
+    uptime_seconds i64
+) str {
+    return format_prometheus_base(
+        height, round, validators, p2p_peers, mempool_size, mempool_bytes,
+        blocks_committed, txs_delivered, evidence_detected, vm_packages_active,
+        rules_version, upgrade_scheduled_height, snapshot_latest_height,
+        snapshots_written_total, disk_save_errors_total
+    ) + format_prometheus_live_tail(rpc_requests_total, rpc_errors_total, uptime_seconds)
+}
+
+func app_upgrade_scheduled_height(app Ref[GnoLandApp]) i64 {
+    if is_nil(app) || is_nil(app.base) || is_nil(app.base.rms) { return 0 }
+    up_h, _ := gnoland.gnoland_cms_upgrade_at(store.rms_cache_multi_store(app.base.rms))
+    if up_h < 0 { return 0 }
+    return up_h
+}
+
+func http_resp_is_error(resp str) bool {
+    if len(resp) < 12 { return false }
+    b := str_byte(resp, 9)
+    return b == 52 || b == 53
+}
+
 // Keeps the first error in dbs.save_err; the main loop stops on it.
-func persist_committed_block_all(wal_file str, mut dbs Ref[DiskBlockStore], mut dkv Ref[DiskKV], nd Ref[GnoLandNode]) {
+func persist_committed_block_all(wal_file str, mut dbs Ref[DiskBlockStore], mut dkv Ref[DiskKV], nd Ref[GnoLandNode], mut mstats Ref[NodeMetricStats]) {
     if is_nil(nd) || is_nil(dbs) || dbs.save_err != "" {
         return
     }
     err := save_tip_block(wal_file, mut dbs, mut dkv, nd)
     if err != "" {
         dbs.save_err = err
+        if !is_nil(mstats) { mstats.disk_save_errors_total = mstats.disk_save_errors_total + 1 }
         print_str("CRITICAL STOP: block " + i64_to_str(gnoland.gnoland_node_height(nd)) + " was not saved: " + err + "\n")
         _ = flush_stdout()
         return
@@ -1090,7 +1217,7 @@ func persist_committed_block_all(wal_file str, mut dbs Ref[DiskBlockStore], mut 
         var bs_p Ref[BlockStore] = nd.block_store
         blockstore.bs_prune_below(mut bs_p, h - gnoland.MAX_COMMITTED_BLOCKS_RAM + 1)
     }
-    write_snapshot_if_due(nd)
+    write_snapshot_if_due(nd, mut mstats)
 }
 
 // Valid heights from snapshots/heights (at or below tip); with `fix`, one warning and a rewrite
@@ -1129,7 +1256,7 @@ func node_stop_reason(nd Ref[GnoLandNode], halt i64) (str, i64) {
 
 // A halt on any path (live, replay, sync) leaves a listed H.snap whatever the interval;
 // returns "" or why it could not, and the node then exits non-zero.
-func write_halt_snapshot(nd Ref[GnoLandNode], halt i64) str {
+func write_halt_snapshot(nd Ref[GnoLandNode], halt i64, mut mstats Ref[NodeMetricStats]) str {
     if halt <= 0 || nd.app.needs_binary != "" { return "" }
     h := gnoland.gnoland_node_height(nd)
     if h != halt { return "the node is at height " + i64_to_str(h) + ", not at the halt height" }
@@ -1141,7 +1268,12 @@ func write_halt_snapshot(nd Ref[GnoLandNode], halt i64) str {
         return rerr
     }
     if gnoland.gnoland_snapshot_blocked(nd) { return "a validator update is pending at the halt height" }
-    return write_snapshot_now(nd, h, halt, old)
+    werr := write_snapshot_now(nd, h, halt, old)
+    if werr == "" && !is_nil(mstats) {
+        if h > mstats.snap_latest_height { mstats.snap_latest_height = h }
+        mstats.snapshots_written_total = mstats.snapshots_written_total + 1
+    }
+    return werr
 }
 
 func node_halt_height(nd Ref[GnoLandNode]) i64 {
@@ -1151,7 +1283,7 @@ func node_halt_height(nd Ref[GnoLandNode]) i64 {
 
 // At each multiple of snap_interval (or the first later height with no validator change in flight)
 // and at the halt height; keeps the newest 3 plus any halt-height snapshot. A failed write only warns.
-func write_snapshot_if_due(nd Ref[GnoLandNode]) {
+func write_snapshot_if_due(nd Ref[GnoLandNode], mut mstats Ref[NodeMetricStats]) {
     if is_nil(nd) || nd.snap_dir == "" || nd.snap_interval <= 0 { return }
     // Block U applied rules this binary cannot run: keep only snapshots taken at or before U-1.
     if nd.app.needs_binary != "" { return }
@@ -1169,7 +1301,12 @@ func write_snapshot_if_due(nd Ref[GnoLandNode]) {
     if why != "" { print_str("[snapshot] skip height " + i64_to_str(h) + ": " + why + "\n") }
     if !due { return }
     werr := write_snapshot_now(nd, h, halt, old)
-    if werr != "" { print_str("[snapshot] warn: " + werr + "\n") }
+    if werr != "" {
+        print_str("[snapshot] warn: " + werr + "\n")
+    } else if !is_nil(mstats) {
+        if h > mstats.snap_latest_height { mstats.snap_latest_height = h }
+        mstats.snapshots_written_total = mstats.snapshots_written_total + 1
+    }
 }
 
 // Halt heights in snapshots/halts (never deleted by retention), with h added when h > 0.
@@ -1669,7 +1806,8 @@ func fast_sync_from_peers(
     my_p2p_port i64,
     wal_file str,
     mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV]
+    mut dkv Ref[DiskKV],
+    mut mstats Ref[NodeMetricStats]
 ) i64 {
     if is_nil(nd) || len(peers) == 0 {
         return 0
@@ -1726,7 +1864,7 @@ func fast_sync_from_peers(
                 _ = flush_stdout()
                 break
             }
-            persist_committed_block_all(wal_file, mut dbs, mut dkv, nd)
+            persist_committed_block_all(wal_file, mut dbs, mut dkv, nd, mut mstats)
             synced = synced + 1
             print_str("[fastsync] caught up height=" + i64_to_str(next_h) + " app_hash=" + ah + "\n")
             _ = flush_stdout()
@@ -1798,10 +1936,13 @@ func handle_rpc_http(
     tx_gossip_ch Chan[str],
     peer_count i64,
     val_count i64,
+    cur_round i64,
     wal_file str,
     pv_state_file str,
     mut dbs Ref[DiskBlockStore],
     mut dkv Ref[DiskKV],
+    mut mstats Ref[NodeMetricStats],
+    pool RpcPool,
     allow_shutdown bool,
     raw str
 ) (str, bool) {
@@ -1841,34 +1982,31 @@ func handle_rpc_http(
     // Prometheus /metrics exposition endpoint (text/plain; version=0.0.4)
     if path == "/metrics" {
         h_m := gnoland.gnoland_node_height(nd)
+        var r_m i64 = cur_round
+        if nd.cs.round > r_m { r_m = nd.cs.round }
+        if r_m < 0 { r_m = 0 }
         mp_m := mempool.mp_size(nd.mempool)
+        var mp_b i64 = nd.mempool.txs_bytes
+        if mp_b < 0 { mp_b = 0 }
         tx_m := nd.total_txs_delivered
         ev_m := len(nd.evidence_pool)
         pkg_m := len(nd.app.vmk.pkg_metas)
-        var prom str = "# HELP tendermint_consensus_height Latest committed block height\n"
-        prom = prom + "# TYPE tendermint_consensus_height gauge\n"
-        prom = prom + "tendermint_consensus_height " + i64_to_str(h_m) + "\n"
-        prom = prom + "# HELP tendermint_consensus_validators Number of validators in active set\n"
-        prom = prom + "# TYPE tendermint_consensus_validators gauge\n"
-        prom = prom + "tendermint_consensus_validators " + i64_to_str(val_count) + "\n"
-        prom = prom + "# HELP tendermint_mempool_size Current transactions in mempool\n"
-        prom = prom + "# TYPE tendermint_mempool_size gauge\n"
-        prom = prom + "tendermint_mempool_size " + i64_to_str(mp_m) + "\n"
-        prom = prom + "# HELP tendermint_p2p_peers Configured P2P peers\n"
-        prom = prom + "# TYPE tendermint_p2p_peers gauge\n"
-        prom = prom + "tendermint_p2p_peers " + i64_to_str(peer_count) + "\n"
-        prom = prom + "# HELP aionland_blocks_committed_total Total committed blocks\n"
-        prom = prom + "# TYPE aionland_blocks_committed_total counter\n"
-        prom = prom + "aionland_blocks_committed_total " + i64_to_str(h_m) + "\n"
-        prom = prom + "# HELP aionland_txs_delivered_total Total delivered transactions\n"
-        prom = prom + "# TYPE aionland_txs_delivered_total counter\n"
-        prom = prom + "aionland_txs_delivered_total " + i64_to_str(tx_m) + "\n"
-        prom = prom + "# HELP aionland_evidence_detected_total Pending BFT2 double-sign evidence count\n"
-        prom = prom + "# TYPE aionland_evidence_detected_total counter\n"
-        prom = prom + "aionland_evidence_detected_total " + i64_to_str(ev_m) + "\n"
-        prom = prom + "# HELP aionland_vm_packages_active Total registered GnoVM packages\n"
-        prom = prom + "# TYPE aionland_vm_packages_active gauge\n"
-        prom = prom + "aionland_vm_packages_active " + i64_to_str(pkg_m) + "\n"
+        rv_m := nd.app.rules_version
+        up_m := app_upgrade_scheduled_height(nd.app)
+        var snap_h_m i64 = 0
+        var snap_w_m i64 = 0
+        var disk_e_m i64 = 0
+        if !is_nil(mstats) {
+            snap_h_m = mstats.snap_latest_height
+            snap_w_m = mstats.snapshots_written_total
+            disk_e_m = mstats.disk_save_errors_total
+        }
+        if block_save_failed(dbs) && disk_e_m == 0 { disk_e_m = 1 }
+        prom := format_prometheus_metrics(
+            h_m, r_m, val_count, peer_count, mp_m, mp_b,
+            h_m, tx_m, ev_m, pkg_m, rv_m, up_m, snap_h_m, snap_w_m, disk_e_m,
+            rpc_pool_sum_slots(pool.req_slots), rpc_pool_sum_slots(pool.err_slots), rpc_pool_uptime_sec(pool)
+        )
         return http_resp(200, "OK", "text/plain; version=0.0.4; charset=utf-8", prom), false
     }
 
@@ -1974,7 +2112,7 @@ func handle_rpc_http(
                 _ = flush_stdout()
                 return http_resp(500, "Internal Server Error", "application/json", "{\"code\":1,\"log\":\"priv_validator_state persist failed\"}"), true
             }
-            persist_committed_block_all(wal_file, mut dbs, mut dkv, nd)
+            persist_committed_block_all(wal_file, mut dbs, mut dkv, nd, mut mstats)
             var dcode i64 = 0
             var dlog str = ""
             var ddata str = ""
@@ -2089,7 +2227,7 @@ func handle_rpc_http(
                     if len(dres) > 0 {
                         del_resp = dres[len(dres) - 1]
                     }
-                    persist_committed_block_all(wal_file, mut dbs, mut dkv, nd)
+                    persist_committed_block_all(wal_file, mut dbs, mut dkv, nd, mut mstats)
                 }
             }
             del_js := "{\"ResponseBase\":" + format_response_base_amino_json(del_resp.base) + ",\"GasWanted\":\"" + i64_to_str(del_resp.gas_wanted) + "\",\"GasUsed\":\"" + i64_to_str(del_resp.gas_used) + "\"}"
@@ -2142,6 +2280,7 @@ func handle_p2p_route(
     pv_state_file str,
     mut dbs Ref[DiskBlockStore],
     mut dkv Ref[DiskKV],
+    mut mstats Ref[NodeMetricStats],
     path str,
     query str,
     body str
@@ -2317,7 +2456,7 @@ func handle_p2p_route(
         if err != "" {
             return 409, err, false, true, false
         }
-        persist_committed_block_all(wal_file, mut dbs, mut dkv, nd)
+        persist_committed_block_all(wal_file, mut dbs, mut dkv, nd, mut mstats)
         print_str("[val] committed height=" + i64_to_str(gnoland.gnoland_node_height(nd)) + " app_hash=" + str_slice(ah, 0, 16) + "...\n")
         _ = flush_stdout()
         return 200, ah, true, false, true
@@ -2340,11 +2479,12 @@ func handle_p2p_http(
     pv_state_file str,
     mut dbs Ref[DiskBlockStore],
     mut dkv Ref[DiskKV],
+    mut mstats Ref[NodeMetricStats],
     raw str
 ) (str, bool, bool, bool) {
     _, target, body := parse_http_req(raw)
     path, query := split_target_path_query(target)
-    code, rbody, did_commit, want_sync, made_prog := handle_p2p_route(mut nd, wal_file, pv_state_file, mut dbs, mut dkv, path, query, body)
+    code, rbody, did_commit, want_sync, made_prog := handle_p2p_route(mut nd, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats, path, query, body)
     return http_resp(code, http_reason_for(code), "text/plain", rbody), did_commit, want_sync, made_prog
 }
 
@@ -2355,7 +2495,8 @@ func handle_p2p_sts(
     wal_file str,
     pv_state_file str,
     mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV]
+    mut dkv Ref[DiskKV],
+    mut mstats Ref[NodeMetricStats]
 ) (bool, bool, bool) {
     deadline := time_ms() + 1500
     loc_nk := nd.node_key
@@ -2381,7 +2522,7 @@ func handle_p2p_sts(
         body = str_slice(req_s, nl + 1, len(req_s))
     }
     path, query := split_target_path_query(target)
-    code, rbody, did_commit, want_sync, made_prog := handle_p2p_route(mut nd, wal_file, pv_state_file, mut dbs, mut dkv, path, query, body)
+    code, rbody, did_commit, want_sync, made_prog := handle_p2p_route(mut nd, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats, path, query, body)
     _ = netnode.tcp_mconn_send_msg(pfd, mut sc, u8(32), str_to_bytes(i64_to_str(code) + "\n" + rbody))
     return did_commit, want_sync, made_prog
 }
@@ -2400,6 +2541,7 @@ func run_proposer_bft2_round(
     pv_state_file str,
     mut dbs Ref[DiskBlockStore],
     mut dkv Ref[DiskKV],
+    mut mstats Ref[NodeMetricStats],
     ts_sec i64
 ) (bool, bool) {
     if !gnoland.gnoland_bft_is_proposer_round(nd, round) {
@@ -2497,7 +2639,7 @@ func run_proposer_bft2_round(
         _ = flush_stdout()
         return false, peer_ahead
     }
-    persist_committed_block_all(wal_file, mut dbs, mut dkv, nd)
+    persist_committed_block_all(wal_file, mut dbs, mut dkv, nd, mut mstats)
 
     i = 0
     for i < len(peers) {
@@ -2561,9 +2703,12 @@ type RpcSlowWork struct {
 }
 
 type RpcPool struct {
-    snap_mu  Mutex[RpcReadSnapshot]
-    slow_req Chan[RpcSlowWork]
-    stop_mu  Mutex[i64]
+    snap_mu   Mutex[RpcReadSnapshot]
+    slow_req  Chan[RpcSlowWork]
+    stop_mu   Mutex[i64]
+    start_ms  i64
+    req_slots []Mutex[i64]
+    err_slots []Mutex[i64]
 }
 
 func empty_rpc_read_snapshot(chain_id str, moniker str, node_id str) RpcReadSnapshot {
@@ -2582,7 +2727,7 @@ func empty_rpc_read_snapshot(chain_id str, moniker str, node_id str) RpcReadSnap
         cons_params_json: "{\"block_height\":\"0\",\"consensus_params\":{\"Block\":{\"MaxTxBytes\":\"1000000\",\"MaxDataBytes\":\"2000000\",\"MaxBlockBytes\":\"0\",\"MaxGas\":\"3000000000\",\"TimeIotaMS\":\"100\"},\"Validator\":{\"PubKeyTypeURLs\":[\"/tm.PubKeyEd25519\"]}}}",
         recent_blocks_json: "{\"height\":0,\"blocks\":[]}",
         recent_txs_json: "{\"height\":0,\"txs\":[]}",
-        metrics_prom: "# HELP gnoland_block_height Current committed block height\n# TYPE gnoland_block_height gauge\ngnoland_block_height 0\n",
+        metrics_prom: format_prometheus_base(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0),
         blocks_by_height: make(Map[i64, str]),
         txs_by_hash: make(Map[str, str]),
         abci_query_cache: make(Map[str, str]),
@@ -2591,12 +2736,47 @@ func empty_rpc_read_snapshot(chain_id str, moniker str, node_id str) RpcReadSnap
     }
 }
 
-func new_rpc_pool(init_snap RpcReadSnapshot) RpcPool {
+func new_rpc_pool(init_snap RpcReadSnapshot, num_workers i64) RpcPool {
+    var nw i64 = num_workers
+    if nw < 1 { nw = 1 }
+    var reqs []Mutex[i64] = make([]Mutex[i64], 0)
+    var errs []Mutex[i64] = make([]Mutex[i64], 0)
+    var i i64 = 0
+    for i <= nw {
+        push(mut reqs, make(Mutex[i64], 0))
+        push(mut errs, make(Mutex[i64], 0))
+        i++
+    }
     return RpcPool{
         snap_mu: make(Mutex[RpcReadSnapshot], init_snap),
         slow_req: make(Chan[RpcSlowWork], 64),
         stop_mu: make(Mutex[i64], 0),
+        start_ms: time_ms(),
+        req_slots: reqs,
+        err_slots: errs,
     }
+}
+
+func rpc_pool_inc_slot(slots []Mutex[i64], idx i64) {
+    if idx >= 0 && idx < len(slots) {
+        _ = mutex_set(slots[idx], mutex_get(slots[idx]) + 1)
+    }
+}
+
+func rpc_pool_sum_slots(slots []Mutex[i64]) i64 {
+    var total i64 = 0
+    var i i64 = 0
+    for i < len(slots) {
+        total = total + mutex_get(slots[i])
+        i++
+    }
+    return total
+}
+
+func rpc_pool_uptime_sec(pool RpcPool) i64 {
+    up := (time_ms() - pool.start_ms) / 1000
+    if up < 0 { return 0 }
+    return up
 }
 
 func rpc_pool_publish(pool RpcPool, snap RpcReadSnapshot) {
@@ -2646,7 +2826,7 @@ func json_extract_i64(doc str, key str) i64 {
     return str_to_i64(str_slice(doc, pos, end))
 }
 
-func try_serve_rpc_from_snapshot(snap RpcReadSnapshot, raw str) (str, bool) {
+func try_serve_rpc_from_snapshot(pool RpcPool, snap RpcReadSnapshot, raw str) (str, bool) {
     method, target, body := parse_http_req(raw)
     if method == "OPTIONS" {
         return http_resp(204, "No Content", "text/plain", ""), true
@@ -2654,7 +2834,12 @@ func try_serve_rpc_from_snapshot(snap RpcReadSnapshot, raw str) (str, bool) {
     path, query := split_target_path_query(target)
 
     if path == "/metrics" {
-        return http_resp(200, "OK", "text/plain; version=0.0.4; charset=utf-8", snap.metrics_prom), true
+        live_prom := snap.metrics_prom + format_prometheus_live_tail(
+            rpc_pool_sum_slots(pool.req_slots),
+            rpc_pool_sum_slots(pool.err_slots),
+            rpc_pool_uptime_sec(pool)
+        )
+        return http_resp(200, "OK", "text/plain; version=0.0.4; charset=utf-8", live_prom), true
     }
     if path == "/blocks" && query == "" {
         return http_resp(200, "OK", "application/json", snap.recent_blocks_json), true
@@ -2819,6 +3004,7 @@ func forward_rpc_to_main(pool RpcPool, raw str) str {
 func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
     ch_fds := make(Chan[i64], 256)
     var tids []i64 = make([]i64, 0)
+    var acc_slot i64 = len(pool.req_slots) - 1
 
     // Acceptor OS thread (strict non-blocking overload shedding — never blocks shutdown!)
     acc_tid := thread_spawn(func() i64 {
@@ -2826,6 +3012,8 @@ func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
             cfd := tcp_accept_timeout(rpc_fd, 150)
             if cfd >= 0 {
                 if chan_try_send(ch_fds, cfd) <= 0 {
+                    rpc_pool_inc_slot(pool.req_slots, acc_slot)
+                    rpc_pool_inc_slot(pool.err_slots, acc_slot)
                     _ = tcp_set_timeout(cfd, 200)
                     _ = tcp_write(cfd, http_resp(503, "Service Unavailable", "application/json", "{\"error\":\"rpc worker queue full\"}"))
                     _ = tcp_close(cfd)
@@ -2840,6 +3028,7 @@ func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
     // Concurrent HTTP worker OS threads
     var wi i64 = 0
     for wi < num_workers {
+        slot_idx := wi
         wtid := thread_spawn(func() i64 {
             for true {
                 cfd, ok := chan_recv(ch_fds)
@@ -2848,6 +3037,8 @@ func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
                 }
                 raw, rcode := read_http_full(cfd)
                 if rcode != 0 {
+                    rpc_pool_inc_slot(pool.req_slots, slot_idx)
+                    rpc_pool_inc_slot(pool.err_slots, slot_idx)
                     if rcode == 413 {
                         _ = tcp_write(cfd, http_resp(413, "Payload Too Large", "application/json", "{\"error\":\"request body exceeds 4 MiB limit\"}"))
                     } else if rcode == 431 {
@@ -2860,6 +3051,7 @@ func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
                 } else if len(raw) > 0 {
                     ws_key, is_ws := netnode.ws_is_upgrade_request(raw)
                     if is_ws {
+                        rpc_pool_inc_slot(pool.req_slots, slot_idx)
                         _ = tcp_write(cfd, netnode.ws_format_handshake_response(ws_key))
                         ws_deadline := time_ms() + 10000
                         var ws_rx []u8 = make([]u8, 0)
@@ -2899,12 +3091,16 @@ func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
                                 } else if wop == netnode.WS_OP_PING {
                                     _ = tcp_write(cfd, bytes_to_str(netnode.ws_encode_frame(netnode.WS_OP_PONG, wpay)))
                                 } else if wop == netnode.WS_OP_TEXT {
+                                    rpc_pool_inc_slot(pool.req_slots, slot_idx)
                                     wreq := "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\r\n" + bytes_to_str(wpay)
                                     snap := mutex_get(pool.snap_mu)
-                                    whttp0, fast_ok := try_serve_rpc_from_snapshot(snap, wreq)
+                                    whttp0, fast_ok := try_serve_rpc_from_snapshot(pool, snap, wreq)
                                     var whttp str = whttp0
                                     if !fast_ok {
                                         whttp = forward_rpc_to_main(pool, wreq)
+                                    }
+                                    if http_resp_is_error(whttp) {
+                                        rpc_pool_inc_slot(pool.err_slots, slot_idx)
                                     }
                                     wsep := str_find(whttp, "\r\n\r\n")
                                     var wbody str = whttp
@@ -2930,14 +3126,17 @@ func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
                             }
                         }
                     } else {
+                        rpc_pool_inc_slot(pool.req_slots, slot_idx)
                         snap := mutex_get(pool.snap_mu)
-                        resp, fast_ok := try_serve_rpc_from_snapshot(snap, raw)
-                        if fast_ok {
-                            _ = tcp_write_all_node(cfd, resp)
-                        } else {
-                            slow_r := forward_rpc_to_main(pool, raw)
-                            _ = tcp_write_all_node(cfd, slow_r)
+                        resp, fast_ok := try_serve_rpc_from_snapshot(pool, snap, raw)
+                        var out_resp str = resp
+                        if !fast_ok {
+                            out_resp = forward_rpc_to_main(pool, raw)
                         }
+                        if http_resp_is_error(out_resp) {
+                            rpc_pool_inc_slot(pool.err_slots, slot_idx)
+                        }
+                        _ = tcp_write_all_node(cfd, out_resp)
                     }
                 }
                 _ = tcp_close(cfd)
@@ -3788,7 +3987,11 @@ func cons_build_snapshot(
     blocks_by_height Map[i64, str],
     txs_by_hash Map[str, str],
     recent_tx_hashes []str,
-    tracked_addrs []str
+    tracked_addrs []str,
+    cur_round i64,
+    mp_size i64,
+    mp_bytes i64,
+    disk_save_errs i64
 ) RpcReadSnapshot {
     bh_hex := crypto.bytes_to_hex(last_bid.hash)
     ah_hex := crypto.bytes_to_hex(last_app_hash)
@@ -3880,8 +4083,15 @@ func cons_build_snapshot(
     }
     rtxs = rtxs + "]}"
 
-    metrics := "# HELP gnoland_block_height Current committed block height\n# TYPE gnoland_block_height gauge\ngnoland_block_height " + i64_to_str(last_height) + "\n" +
-        "# HELP gnoland_total_txs Total committed transactions\n# TYPE gnoland_total_txs counter\ngnoland_total_txs " + i64_to_str(total_txs) + "\n"
+    var cons_r i64 = cur_round
+    if cons_r < 0 { cons_r = 0 }
+    var cons_mpb i64 = mp_bytes
+    if cons_mpb < 0 { cons_mpb = 0 }
+    metrics := format_prometheus_base(
+        last_height, cons_r, types.valset_size(vs_cur), peer_cnt, mp_size, cons_mpb,
+        last_height, total_txs, 0, len(app.vmk.pkg_metas), app.rules_version,
+        app_upgrade_scheduled_height(app), 0, 0, disk_save_errs
+    )
 
     return RpcReadSnapshot{
         chain_id: chain_id,
@@ -4459,7 +4669,7 @@ func run_consensus_validator(
     nk := load_cons_node_key(data_dir, pv_priv.seed)
     node_id := p2p.node_key_id(nk)
     var rpc_fd i64 = -1
-    var pool RpcPool = new_rpc_pool(empty_rpc_read_snapshot(chain_id, moniker, node_id))
+    var pool RpcPool = new_rpc_pool(empty_rpc_read_snapshot(chain_id, moniker, node_id), 8)
     var rpc_tids []i64 = make([]i64, 0)
     if rpc_port > 0 {
         rpc_fd = tcp_listen(rpc_port)
@@ -4470,7 +4680,8 @@ func run_consensus_validator(
         init_snap := cons_build_snapshot(
             mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.voting_power,
             last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
-            peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs
+            peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
+            0, 0, 0, 0
         )
         rpc_pool_publish(pool, init_snap)
         rpc_tids = spawn_rpc_worker_pool(rpc_fd, 8, pool)
@@ -4738,10 +4949,13 @@ func run_consensus_validator(
                         _ = cons_peer_send_msg(mut p_new, p2p.CH_CONS_STATE, types.encode_new_round_step_any(cur_height, cur_round, cur_step, 0, last_commit_round))
                         _ = cons_peer_send_msg(mut p_new, p2p.CH_BLOCKCHAIN, blockchain.encode_bc_msg(BlockchainWireMsg{kind: blockchain.BC_MSG_STATUS_REQUEST, height: 0, block: blockchain.empty_block()}))
                         if rpc_port > 0 {
+                            var de_in i64 = 0
+                            if disk_err != "" { de_in = 1 }
                             snap_in := cons_build_snapshot(
                                 mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.voting_power,
                                 last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
-                                peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs
+                                peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
+                                cur_round, len(pending_txs), pending_txs_bytes, de_in
                             )
                             rpc_pool_publish(pool, snap_in)
                         }
@@ -4791,10 +5005,13 @@ func run_consensus_validator(
                             _ = cons_peer_send_msg(mut pd, p2p.CH_BLOCKCHAIN, blockchain.encode_bc_msg(BlockchainWireMsg{kind: blockchain.BC_MSG_STATUS_REQUEST, height: 0, block: blockchain.empty_block()}))
                             last_nrs_ms = now_conn_ms
                             if rpc_port > 0 {
+                                var de_c i64 = 0
+                                if disk_err != "" { de_c = 1 }
                                 snap_c := cons_build_snapshot(
                                     mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.voting_power,
                                     last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
-                                    peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs
+                                    peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
+                                    cur_round, len(pending_txs), pending_txs_bytes, de_c
                                 )
                                 rpc_pool_publish(pool, snap_c)
                             }
@@ -5229,10 +5446,13 @@ func run_consensus_validator(
                                         round_start_ms = time_ms()
                                         height_start_ms = round_start_ms
                                         if rpc_port > 0 {
+                                            var de_cu i64 = 0
+                                            if disk_err != "" { de_cu = 1 }
                                             snap_cu := cons_build_snapshot(
                                                 mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.voting_power,
                                                 last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
-                                                peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs
+                                                peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
+                                                cur_round, len(pending_txs), pending_txs_bytes, de_cu
                                             )
                                             rpc_pool_publish(pool, snap_cu)
                                         }
@@ -5709,10 +5929,13 @@ func run_consensus_validator(
                     _ = flush_stdout()
 
                     if rpc_port > 0 {
+                        var de_ok i64 = 0
+                        if disk_err != "" { de_ok = 1 }
                         snap_ok := cons_build_snapshot(
                             mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.voting_power,
                             last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
-                            peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs
+                            peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
+                            cur_round, len(pending_txs), pending_txs_bytes, de_ok
                         )
                         rpc_pool_publish(pool, snap_ok)
                     }
@@ -5804,12 +6027,28 @@ func run_consensus_validator(
     return 0
 }
 
-func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count i64, tracked_addrs []str) RpcReadSnapshot {
+func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count i64, cur_round i64, dbs Ref[DiskBlockStore], mstats Ref[NodeMetricStats], tracked_addrs []str) RpcReadSnapshot {
     h_m := gnoland.gnoland_node_height(nd)
+    var r_m i64 = cur_round
+    if nd.cs.round > r_m { r_m = nd.cs.round }
+    if r_m < 0 { r_m = 0 }
     mp_m := mempool.mp_size(nd.mempool)
+    var mp_b i64 = nd.mempool.txs_bytes
+    if mp_b < 0 { mp_b = 0 }
     tx_m := nd.total_txs_delivered
     ev_m := len(nd.evidence_pool)
     pkg_m := len(nd.app.vmk.pkg_metas)
+    rv_m := nd.app.rules_version
+    up_m := app_upgrade_scheduled_height(nd.app)
+    var snap_h_m i64 = 0
+    var snap_w_m i64 = 0
+    var disk_e_m i64 = 0
+    if !is_nil(mstats) {
+        snap_h_m = mstats.snap_latest_height
+        snap_w_m = mstats.snapshots_written_total
+        disk_e_m = mstats.disk_save_errors_total
+    }
+    if block_save_failed(dbs) && disk_e_m == 0 { disk_e_m = 1 }
 
     st_r := gnoland.gnoland_rpc_dispatch(mut nd, RPCRequest{jsonrpc: "2.0", id: "1", method: "status", height: 0, min_height: 0, max_height: 0, page: 1, per_page: 30, path: "", data: make([]u8, 0), tx_bytes: make([]u8, 0), hash_hex: "", prove: false})
     ni_r := gnoland.gnoland_rpc_dispatch(mut nd, RPCRequest{jsonrpc: "2.0", id: "1", method: "net_info", height: 0, min_height: 0, max_height: 0, page: 1, per_page: 30, path: "", data: make([]u8, 0), tx_bytes: make([]u8, 0), hash_hex: "", prove: false})
@@ -5817,30 +6056,10 @@ func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count 
     ai_r := gnoland.gnoland_rpc_dispatch(mut nd, RPCRequest{jsonrpc: "2.0", id: "1", method: "abci_info", height: 0, min_height: 0, max_height: 0, page: 1, per_page: 30, path: "", data: make([]u8, 0), tx_bytes: make([]u8, 0), hash_hex: "", prove: false})
     cp_js := "{\"block_height\":\"" + i64_to_str(h_m) + "\",\"consensus_params\":{\"Block\":{\"MaxTxBytes\":\"1000000\",\"MaxDataBytes\":\"2000000\",\"MaxBlockBytes\":\"0\",\"MaxGas\":\"3000000000\",\"TimeIotaMS\":\"100\"},\"Validator\":{\"PubKeyTypeURLs\":[\"/tm.PubKeyEd25519\"]}}}"
 
-    var prom str = "# HELP tendermint_consensus_height Latest committed block height\n"
-    prom = prom + "# TYPE tendermint_consensus_height gauge\n"
-    prom = prom + "tendermint_consensus_height " + i64_to_str(h_m) + "\n"
-    prom = prom + "# HELP tendermint_consensus_validators Number of validators in active set\n"
-    prom = prom + "# TYPE tendermint_consensus_validators gauge\n"
-    prom = prom + "tendermint_consensus_validators " + i64_to_str(val_count) + "\n"
-    prom = prom + "# HELP tendermint_mempool_size Current transactions in mempool\n"
-    prom = prom + "# TYPE tendermint_mempool_size gauge\n"
-    prom = prom + "tendermint_mempool_size " + i64_to_str(mp_m) + "\n"
-    prom = prom + "# HELP tendermint_p2p_peers Configured P2P peers\n"
-    prom = prom + "# TYPE tendermint_p2p_peers gauge\n"
-    prom = prom + "tendermint_p2p_peers " + i64_to_str(peer_count) + "\n"
-    prom = prom + "# HELP aionland_blocks_committed_total Total committed blocks\n"
-    prom = prom + "# TYPE aionland_blocks_committed_total counter\n"
-    prom = prom + "aionland_blocks_committed_total " + i64_to_str(h_m) + "\n"
-    prom = prom + "# HELP aionland_txs_delivered_total Total delivered transactions\n"
-    prom = prom + "# TYPE aionland_txs_delivered_total counter\n"
-    prom = prom + "aionland_txs_delivered_total " + i64_to_str(tx_m) + "\n"
-    prom = prom + "# HELP aionland_evidence_detected_total Pending BFT2 double-sign evidence count\n"
-    prom = prom + "# TYPE aionland_evidence_detected_total counter\n"
-    prom = prom + "aionland_evidence_detected_total " + i64_to_str(ev_m) + "\n"
-    prom = prom + "# HELP aionland_vm_packages_active Total registered GnoVM packages\n"
-    prom = prom + "# TYPE aionland_vm_packages_active gauge\n"
-    prom = prom + "aionland_vm_packages_active " + i64_to_str(pkg_m) + "\n"
+    prom := format_prometheus_base(
+        h_m, r_m, val_count, peer_count, mp_m, mp_b,
+        h_m, tx_m, ev_m, pkg_m, rv_m, up_m, snap_h_m, snap_w_m, disk_e_m
+    )
 
     var blks Map[i64, str] = make(Map[i64, str])
     var start_h i64 = h_m - 31
@@ -6932,6 +7151,7 @@ func main() i64 {
         var disk_bs_restored i64 = 0
         var tx_blocks_replayed i64 = 0
         var replayed i64 = 0
+        var mstats Ref[NodeMetricStats] = new(NodeMetricStats{snap_latest_height: 0, snapshots_written_total: 0, disk_save_errors_total: 0})
         if !is_nil(dkv) {
             kv_h_bz, kv_ok := storage.disk_kv_get(dkv, str_to_bytes("latest_height"))
             if kv_ok && len(kv_h_bz) > 0 && !is_nil(dbs) {
@@ -6953,6 +7173,8 @@ func main() i64 {
                 return 1
             }
             disk_bs_restored = joined_h
+            mstats.snap_latest_height = joined_h
+            mstats.snapshots_written_total = mstats.snapshots_written_total + 1
             print_str("[snapshot-sync] joined at height " + i64_to_str(joined_h) + " sha256=" + norm_trust_sha + " (base_height=" + i64_to_str(joined_h) + ", zero genesis replay)\n")
             _ = flush_stdout()
         } else if !is_nil(dbs) && dbs.indexed_height >= 1 {
@@ -6995,6 +7217,7 @@ func main() i64 {
             if snap_h > 0 {
                 rs = snap_rs
                 rh = snap_h + 1
+                mstats.snap_latest_height = snap_h
             }
             for rh <= dbs.indexed_height {
                 blk_i, cm_i, lerr := storage.disk_bs_load_block_indexed(dbs, rh)
@@ -7038,7 +7261,7 @@ func main() i64 {
             }
         }
         // 2. Fast-Sync any missed blocks from live peers before binding/joining consensus!
-        synced := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv)
+        synced := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv, mut mstats)
         if block_save_failed(dbs) {
             storage.disk_bs_close(mut dbs)
             storage.disk_kv_close(mut dkv)
@@ -7048,7 +7271,7 @@ func main() i64 {
         if stop_why != "" {
             var stop_rc i64 = stop_code
             if stop_code == 0 {
-                hserr := write_halt_snapshot(nd, halt_height)
+                hserr := write_halt_snapshot(nd, halt_height, mut mstats)
                 if hserr != "" {
                     print_str("CRITICAL: halt height " + i64_to_str(halt_height) + " reached but no halt snapshot: " + hserr + "\n")
                     stop_rc = 1
@@ -7088,7 +7311,7 @@ func main() i64 {
         var tracked_rpc_addrs []str = make([]str, 0)
         push(mut tracked_rpc_addrs, "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
         push(mut tracked_rpc_addrs, "g1f4v282mwyhu29afke4vq5r2xzcm6z3ftnugcnv")
-        rpc_pool := new_rpc_pool(build_node_rpc_snapshot(mut nd, val_cnt, len(peers), tracked_rpc_addrs))
+        rpc_pool := new_rpc_pool(build_node_rpc_snapshot(mut nd, val_cnt, len(peers), 0, dbs, mstats, tracked_rpc_addrs), rpc_workers)
         rpc_worker_tids := spawn_rpc_worker_pool(rpc_fd, rpc_workers, rpc_pool)
 
         var running bool = true
@@ -7144,14 +7367,14 @@ func main() i64 {
                 if p2p_transport == "http" {
                     praw, prcode := read_http_full(pfd)
                     if prcode == 0 && len(praw) > 0 {
-                        presp, dc, ws, mp := handle_p2p_http(mut nd, wal_file, pv_state_file, mut dbs, mut dkv, praw)
+                        presp, dc, ws, mp := handle_p2p_http(mut nd, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats, praw)
                         _ = tcp_write(pfd, presp)
                         did_commit = dc
                         want_sync = ws
                         made_prog = mp
                     }
                 } else {
-                    dc, ws, mp := handle_p2p_sts(pfd, mut nd, wal_file, pv_state_file, mut dbs, mut dkv)
+                    dc, ws, mp := handle_p2p_sts(pfd, mut nd, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats)
                     did_commit = dc
                     want_sync = ws
                     made_prog = mp
@@ -7177,7 +7400,7 @@ func main() i64 {
             }
 
             if need_sync {
-                got := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv)
+                got := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv, mut mstats)
                 if got > 0 {
                     now_s := time_ms()
                     last_block_ms = now_s
@@ -7193,7 +7416,7 @@ func main() i64 {
             for slow_drained < 8 && !block_save_failed(dbs) {
                 slow_work, has_slow := chan_try_recv(rpc_pool.slow_req)
                 if !has_slow { break }
-                rresp, stop := handle_rpc_http(mut nd, tx_gossip_ch, len(peers), val_cnt, wal_file, pv_state_file, mut dbs, mut dkv, allow_shutdown, slow_work.raw)
+                rresp, stop := handle_rpc_http(mut nd, tx_gossip_ch, len(peers), val_cnt, cur_round, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats, rpc_pool, allow_shutdown, slow_work.raw)
                 rpc_reply_slow(slow_work, rresp)
                 snap_dirty = true
                 if stop { running = false }
@@ -7206,6 +7429,7 @@ func main() i64 {
                 last_stall_ms = now_r
                 last_block_ms = now_r
                 did_stagger_sync = false
+                snap_dirty = true
             }
 
             now_ms := time_ms()
@@ -7215,7 +7439,7 @@ func main() i64 {
             // Staggered deadlock-free Fast-Sync fallback (distinct ms offset per val_idx, never during own proposal!)
             if !did_stagger_sync && stall_ms >= stagger_sync_ms && !gnoland.gnoland_bft_is_proposer_round(nd, cur_round) {
                 did_stagger_sync = true
-                got := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv)
+                got := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv, mut mstats)
                 if got > 0 {
                     now_fs := time_ms()
                     last_block_ms = now_fs
@@ -7234,6 +7458,7 @@ func main() i64 {
                 signed_here := pvs.height == gnoland.gnoland_node_height(nd) + 1 && pvs.round >= cur_round
                 if (val_cnt > 1 || signed_here) && cur_round < gnoland.TESTCHAIN_MAX_ROUNDS {
                     cur_round = cur_round + 1
+                    snap_dirty = true
                     print_str("[val-" + i64_to_str(val_idx) + "] timeoutPropose -> escalating to round " + i64_to_str(cur_round) + " at height " + i64_to_str(gnoland.gnoland_node_height(nd) + 1) + "\n")
                     _ = flush_stdout()
                 }
@@ -7251,7 +7476,7 @@ func main() i64 {
                     if ts <= prev_ts {
                         ts = prev_ts + 1
                     }
-                    committed, peer_ahead := run_proposer_bft2_round(mut nd, cur_round, p2p_transport, peers, p2p_port, val_cnt, wal_file, pv_state_file, mut dbs, mut dkv, ts)
+                    committed, peer_ahead := run_proposer_bft2_round(mut nd, cur_round, p2p_transport, peers, p2p_port, val_cnt, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats, ts)
                     if committed {
                         now_ok := time_ms()
                         last_stall_ms = now_ok
@@ -7260,7 +7485,7 @@ func main() i64 {
                         did_stagger_sync = false
                         snap_dirty = true
                     } else if peer_ahead {
-                        got_pa := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv)
+                        got_pa := fast_sync_from_peers(mut nd, p2p_transport, peers, p2p_port, wal_file, mut dbs, mut dkv, mut mstats)
                         now_pa := time_ms()
                         last_block_ms = now_pa
                         if got_pa > 0 {
@@ -7278,13 +7503,13 @@ func main() i64 {
             }
 
             if snap_dirty {
-                rpc_pool_publish(rpc_pool, build_node_rpc_snapshot(mut nd, val_cnt, len(peers), tracked_rpc_addrs))
+                rpc_pool_publish(rpc_pool, build_node_rpc_snapshot(mut nd, val_cnt, len(peers), cur_round, dbs, mstats, tracked_rpc_addrs))
             }
             lw, lc := node_stop_reason(nd, halt_height)
             if lw != "" {
                 var lrc i64 = lc
                 if lc == 0 {
-                    lherr := write_halt_snapshot(nd, halt_height)
+                    lherr := write_halt_snapshot(nd, halt_height, mut mstats)
                     if lherr != "" {
                         print_str("CRITICAL: halt height " + i64_to_str(halt_height) + " reached but no halt snapshot: " + lherr + "\n")
                         lrc = 1
