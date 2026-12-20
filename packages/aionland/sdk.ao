@@ -471,6 +471,7 @@ func markdown_to_html(md str) str {
 }
 
 func web_render(mut app Ref[AionLandApp], route str) str {
+    attr_footer := "<footer>Built on <a href=\"https://gno.land\" rel=\"noopener noreferrer\">gno.land</a></footer>"
     // Check `$source` suffix for on-chain source inspection
     src_idx := str_find(route, "$source")
     if src_idx > 0 {
@@ -478,9 +479,9 @@ func web_render(mut app Ref[AionLandApp], route str) str {
         pkgpath := "gno.land" + pkg_rel
         src, ok := tm2.iavl_get(app.store, "vm/src/" + pkgpath)
         if ok == 0 {
-            return "<html><body><h1>404 Source Not Found</h1></body></html>"
+            return "<html><body><h1>404 Source Not Found</h1>" + attr_footer + "</body></html>"
         }
-        return "<html><body><h1>Source: " + pkgpath + "</h1><pre>" + src + "</pre></body></html>"
+        return "<html><body><h1>Source: " + pkgpath + "</h1><pre>" + src + "</pre>" + attr_footer + "</body></html>"
     }
     if len(route) >= 3 && str_slice(route, 0, 3) == "/r/" {
         pkgpath := "gno.land" + route
@@ -488,15 +489,15 @@ func web_render(mut app Ref[AionLandApp], route str) str {
         push(mut args, "")
         md, err := gnovm.call_pkg_tx(mut app.vm, pkgpath, "Render", args, 500000)
         if len(err) > 0 {
-            return "<html><body><h1>Render Error</h1><pre>" + err + "</pre></body></html>"
+            return "<html><body><h1>Render Error</h1><pre>" + err + "</pre>" + attr_footer + "</body></html>"
         }
         cert_h, has_cert := tm2.iavl_get(app.store, "vm/cert/" + pkgpath)
-        var badge str = ""
+        var badge str = attr_footer
         if has_cert == 1 {
-            badge = "<footer data-gnoprove-cert=\"" + cert_h + "\">verified</footer>"
+            badge = "<footer data-gnoprove-cert=\"" + cert_h + "\">verified &middot; Built on <a href=\"https://gno.land\" rel=\"noopener noreferrer\">gno.land</a></footer>"
         }
         return "<html><body>" + markdown_to_html(md) + badge + "</body></html>"
     }
     rh := tm2.iavl_root_hash(app.store)
-    return "<html><body><h1>aion.land</h1><p>height=" + i64_to_str(app.height) + " root=" + rh + "</p></body></html>"
+    return "<html><body><h1>aion.land</h1><p>height=" + i64_to_str(app.height) + " root=" + rh + "</p>" + attr_footer + "</body></html>"
 }
