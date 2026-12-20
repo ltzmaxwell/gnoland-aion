@@ -12,9 +12,71 @@ import "../../pkg/storage"
 // TCP P2P accept/dial with real X25519+ChaCha20-Poly1305 SecretConnection,
 // per-peer reader/writer threads, and chan_select event-driven BFT2/Fast-Sync loop).
 
+func remove_connected_addr(connected_addrs Mutex[[]str], addr str) {
+    if len(addr) == 0 { return }
+    with mut cur := connected_addrs {
+        var next_a []str = make([]str, 0)
+        var j i64 = 0
+        for j < len(cur) {
+            if cur[j] != addr {
+                push(mut next_a, cur[j])
+            }
+            j++
+        }
+        cur = next_a
+    }
+}
+
+func wait_rpc_reply(reply_ch Chan[str], stopping Mutex[i64], timeout_ms i64) (str, bool) {
+    var waited i64 = 0
+    for waited < timeout_ms {
+        if sig_shutdown_requested() != 0 || mutex_get(stopping) != 0 {
+            return "", false
+        }
+        resp_s, ok := chan_recv_timeout(reply_ch, 100)
+        if ok {
+            return resp_s, true
+        }
+        waited = waited + 100
+    }
+    return "", false
+}
+
 func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSControlEvent], stop_ch Chan[i64]) i64 {
     return thread_spawn(func() i64 {
+        ws_done_ch := make(Chan[i64], 128)
+        ws_stopping := make(Mutex[i64], 0)
+        var ws_ids []i64 = make([]i64, 0)
+        var ws_tids []i64 = make([]i64, 0)
+        var ws_pcs []PeerConn = make([]PeerConn, 0)
+        var ws_chs []Chan[str] = make([]Chan[str], 0)
+        var next_ws_id i64 = 1
+
         for true {
+            for true {
+                done_id, dok := chan_try_recv(ws_done_ch)
+                if !dok { break }
+                var n_ids []i64 = make([]i64, 0)
+                var n_tids []i64 = make([]i64, 0)
+                var n_pcs []PeerConn = make([]PeerConn, 0)
+                var n_chs []Chan[str] = make([]Chan[str], 0)
+                var k i64 = 0
+                for k < len(ws_ids) {
+                    if ws_ids[k] == done_id {
+                        _ = thread_join(ws_tids[k])
+                    } else {
+                        push(mut n_ids, ws_ids[k])
+                        push(mut n_tids, ws_tids[k])
+                        push(mut n_pcs, ws_pcs[k])
+                        push(mut n_chs, ws_chs[k])
+                    }
+                    k++
+                }
+                ws_ids = n_ids
+                ws_tids = n_tids
+                ws_pcs = n_pcs
+                ws_chs = n_chs
+            }
             if sig_shutdown_requested() != 0 {
                 break
             }
@@ -23,7 +85,7 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                 break
             }
             cfd := tcp_accept_timeout(lfd, 50)
-            if cfd < 0 {
+            if cfd <= 0 {
                 continue
             }
             _ = tcp_set_timeout(cfd, 3000)
@@ -31,10 +93,16 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
             if len(raw) > 0 {
                 ws_key, is_ws := netnode.ws_is_upgrade_request(raw)
                 if is_ws {
+                    if len(ws_tids) >= 64 {
+                        _ = tcp_close(cfd)
+                        continue
+                    }
                     _ = tcp_write(cfd, netnode.ws_format_handshake_response(ws_key))
                     ws_out_ch := make(Chan[str], 64)
                     ws_fd := cfd
                     ws_pc := netnode.new_peer_conn(ws_fd)
+                    my_ws_id := next_ws_id
+                    next_ws_id++
                     ws_tx_tid := thread_spawn(func() i64 {
                         for true {
                             if netnode.peer_conn_is_closed(ws_pc) { break }
@@ -49,11 +117,11 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                         }
                         return 0
                     })
-                    _ = thread_spawn(func() i64 {
-                        _ = tcp_set_timeout(ws_fd, 5000)
+                    ws_rx_tid := thread_spawn(func() i64 {
+                        _ = tcp_set_timeout(ws_fd, 4000)
                         var active_subs []str = make([]str, 0)
                         for true {
-                            if sig_shutdown_requested() != 0 || netnode.peer_conn_is_closed(ws_pc) { break }
+                            if sig_shutdown_requested() != 0 || mutex_get(ws_stopping) != 0 || netnode.peer_conn_is_closed(ws_pc) { break }
                             chunk := tcp_read(ws_fd, 65536)
                             if len(chunk) == 0 {
                                 break
@@ -70,19 +138,22 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                                     _ = chan_try_send(ws_out_ch, rpc.rpc_response_to_json(rpc.rpc_err("0", rpc.JSONRPC_ERR_PARSE, perr)))
                                 } else if req.method == "subscribe" {
                                     push(mut active_subs, req.id)
-                                    _ = chan_send(ws_ctrl_ch, WSControlEvent{is_subscribe: true, sub_id: req.id, query: req.path, out_ch: ws_out_ch})
+                                    _ = chan_try_send(ws_ctrl_ch, WSControlEvent{is_subscribe: true, sub_id: req.id, query: req.path, out_ch: ws_out_ch})
                                     _ = chan_try_send(ws_out_ch, rpc.rpc_response_to_json(rpc.rpc_ok(req.id, "{}")))
                                 } else if req.method == "unsubscribe" || req.method == "unsubscribe_all" {
-                                    _ = chan_send(ws_ctrl_ch, WSControlEvent{is_subscribe: false, sub_id: req.id, query: req.path, out_ch: ws_out_ch})
+                                    _ = chan_try_send(ws_ctrl_ch, WSControlEvent{is_subscribe: false, sub_id: req.id, query: req.path, out_ch: ws_out_ch})
                                     _ = chan_try_send(ws_out_ch, rpc.rpc_response_to_json(rpc.rpc_ok(req.id, "{}")))
                                 } else {
                                     reply_ch := make(Chan[str], 1)
-                                    _ = chan_send(rpc_ch, HTTPRPCJob{req: req, reply_ch: reply_ch})
-                                    resp_s, ok := chan_recv_timeout(reply_ch, 15000)
-                                    if ok {
-                                        _ = chan_try_send(ws_out_ch, resp_s)
+                                    if chan_try_send(rpc_ch, HTTPRPCJob{req: req, reply_ch: reply_ch}) > 0 {
+                                        resp_s, ok := wait_rpc_reply(reply_ch, ws_stopping, 15000)
+                                        if ok {
+                                            _ = chan_try_send(ws_out_ch, resp_s)
+                                        } else {
+                                            _ = chan_try_send(ws_out_ch, rpc.rpc_response_to_json(rpc.rpc_err(req.id, rpc.JSONRPC_ERR_INTERNAL, "rpc timeout")))
+                                        }
                                     } else {
-                                        _ = chan_try_send(ws_out_ch, rpc.rpc_response_to_json(rpc.rpc_err(req.id, rpc.JSONRPC_ERR_INTERNAL, "rpc timeout")))
+                                        _ = chan_try_send(ws_out_ch, rpc.rpc_response_to_json(rpc.rpc_err(req.id, rpc.JSONRPC_ERR_INTERNAL, "rpc overloaded")))
                                     }
                                 }
                             }
@@ -96,8 +167,13 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                         _ = chan_close(ws_out_ch)
                         _ = thread_join(ws_tx_tid)
                         netnode.peer_conn_close(ws_pc)
+                        _ = chan_try_send(ws_done_ch, my_ws_id)
                         return 0
                     })
+                    push(mut ws_ids, my_ws_id)
+                    push(mut ws_tids, ws_rx_tid)
+                    push(mut ws_pcs, ws_pc)
+                    push(mut ws_chs, ws_out_ch)
                     continue
                 }
                 req, perr := netnode.parse_http_rpc_request(raw)
@@ -106,17 +182,32 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                     body = rpc.rpc_response_to_json(rpc.rpc_err("0", rpc.JSONRPC_ERR_PARSE, perr))
                 } else {
                     reply_ch := make(Chan[str], 1)
-                    _ = chan_send(rpc_ch, HTTPRPCJob{req: req, reply_ch: reply_ch})
-                    resp_s, ok := chan_recv_timeout(reply_ch, 15000)
-                    if ok {
-                        body = resp_s
+                    if chan_try_send(rpc_ch, HTTPRPCJob{req: req, reply_ch: reply_ch}) > 0 {
+                        resp_s, ok := wait_rpc_reply(reply_ch, ws_stopping, 15000)
+                        if ok {
+                            body = resp_s
+                        } else {
+                            body = rpc.rpc_response_to_json(rpc.rpc_err(req.id, rpc.JSONRPC_ERR_INTERNAL, "rpc timeout"))
+                        }
                     } else {
-                        body = rpc.rpc_response_to_json(rpc.rpc_err(req.id, rpc.JSONRPC_ERR_INTERNAL, "rpc timeout"))
+                        body = rpc.rpc_response_to_json(rpc.rpc_err(req.id, rpc.JSONRPC_ERR_INTERNAL, "rpc overloaded"))
                     }
                 }
                 _ = tcp_write(cfd, netnode.format_http_json_response(body))
             }
             _ = tcp_close(cfd)
+        }
+        with mut st := ws_stopping { st = 1 }
+        var k i64 = 0
+        for k < len(ws_pcs) {
+            netnode.peer_conn_mark_closed(ws_pcs[k])
+            _ = chan_close(ws_chs[k])
+            k++
+        }
+        k = 0
+        for k < len(ws_tids) {
+            _ = thread_join(ws_tids[k])
+            k++
         }
         return 0
     })
@@ -153,54 +244,101 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
     // 1. Spawn HTTP/1.1 JSON-RPC 2.0 + RFC 6455 /websocket server thread
     t_rpc := spawn_http_rpc_server(rpc_lfd, rpc_in_ch, ws_ctrl_ch, rpc_stop)
 
-    // 2. Spawn inbound P2P TCP accept + X25519/ChaCha20-Poly1305 SecretConnection + NodeInfo thread
+    // 2. Spawn inbound P2P TCP accept + bounded handshake worker pool
     t_p2p := thread_spawn(func() i64 {
+        hs_ch := make(Chan[i64], 64)
+        hs_stop := make(Mutex[i64], 0)
+        var hs_tids []i64 = make([]i64, 0)
+        var wi i64 = 0
+        for wi < 8 {
+            wtid := thread_spawn(func() i64 {
+                for true {
+                    cfd, ok := chan_recv(hs_ch)
+                    if !ok { break }
+                    if sig_shutdown_requested() != 0 || mutex_get(hs_stop) != 0 {
+                        _ = tcp_close(cfd)
+                        continue
+                    }
+                    _ = tcp_set_timeout(cfd, 1500)
+                    sc0, herr := netnode.tcp_make_secret_connection(cfd, loc_nk)
+                    if herr != "" {
+                        _ = tcp_close(cfd)
+                        continue
+                    }
+                    var sc Ref[SecretConnection] = sc0
+                    rem_id := crypto.address_to_bech32(crypto.ed25519_pubkey_address(sc.rem_pubkey))
+                    if rem_id == loc_id {
+                        _ = tcp_close(cfd)
+                        continue
+                    }
+                    rem_ni, nerr := netnode.tcp_exchange_node_info(cfd, mut sc, loc_ni)
+                    if nerr != "" || rem_ni.network != loc_ni.network {
+                        _ = tcp_close(cfd)
+                        continue
+                    }
+                    if sig_shutdown_requested() != 0 || mutex_get(hs_stop) != 0 {
+                        _ = tcp_close(cfd)
+                        continue
+                    }
+                    has_sc := netnode.node_has_sync_commit_channel(rem_ni)
+                    sc_val := SecretConnection{
+                        recv_key: sc.recv_key, send_key: sc.send_key, challenge: sc.challenge,
+                        rem_pubkey: sc.rem_pubkey, recv_nonce: sc.recv_nonce, send_nonce: sc.send_nonce,
+                    }
+                    if chan_try_send(conn_ch, PeerConnectedEvent{peer_id: rem_id, addr_key: "", fd: cfd, sc: sc_val, supports_sync_commit: has_sc}) <= 0 {
+                        _ = tcp_close(cfd)
+                    }
+                }
+                return 0
+            })
+            push(mut hs_tids, wtid)
+            wi++
+        }
         for true {
             if sig_shutdown_requested() != 0 { break }
             _, stopped := chan_try_recv(p2p_stop)
             if stopped { break }
             cfd := tcp_accept_timeout(p2p_lfd, 50)
-            if cfd < 0 { continue }
-            _ = tcp_set_timeout(cfd, 3000)
-            _ = thread_spawn(func() i64 {
-                sc0, herr := netnode.tcp_make_secret_connection(cfd, loc_nk)
-                if herr != "" {
-                    _ = tcp_close(cfd)
-                    return 0
-                }
-                var sc Ref[SecretConnection] = sc0
-                rem_id := crypto.address_to_bech32(crypto.ed25519_pubkey_address(sc.rem_pubkey))
-                if rem_id == loc_id {
-                    _ = tcp_close(cfd)
-                    return 0
-                }
-                rem_ni, nerr := netnode.tcp_exchange_node_info(cfd, mut sc, loc_ni)
-                if nerr != "" || rem_ni.network != loc_ni.network {
-                    _ = tcp_close(cfd)
-                    return 0
-                }
-                has_sc := netnode.node_has_sync_commit_channel(rem_ni)
-                sc_val := SecretConnection{
-                    recv_key: sc.recv_key, send_key: sc.send_key, challenge: sc.challenge,
-                    rem_pubkey: sc.rem_pubkey, recv_nonce: sc.recv_nonce, send_nonce: sc.send_nonce,
-                }
-                if chan_try_send(conn_ch, PeerConnectedEvent{peer_id: rem_id, addr_key: "", fd: cfd, sc: sc_val, supports_sync_commit: has_sc}) <= 0 {
-                    _ = tcp_close(cfd)
-                }
-                return 0
-            })
+            if cfd <= 0 { continue }
+            if chan_try_send(hs_ch, cfd) <= 0 {
+                _ = tcp_close(cfd)
+            }
+        }
+        with mut hs := hs_stop { hs = 1 }
+        _ = chan_close(hs_ch)
+        var wj i64 = 0
+        for wj < len(hs_tids) {
+            _ = thread_join(hs_tids[wj])
+            wj++
+        }
+        for true {
+            rem_fd, rok := chan_try_recv(hs_ch)
+            if !rok { break }
+            if rem_fd > 0 {
+                _ = tcp_close(rem_fd)
+            }
         }
         return 0
     })
 
     // 3. Spawn outbound P2P dialer thread (auto-connects & auto-reconnects to --peers!)
     t_dial := thread_spawn(func() i64 {
-        for true {
+        var dial_done bool = false
+        for !dial_done {
             if sig_shutdown_requested() != 0 { break }
             _, stopped := chan_try_recv(dial_stop)
             if stopped { break }
             var i i64 = 0
             for i < len(peer_addrs) {
+                if sig_shutdown_requested() != 0 {
+                    dial_done = true
+                    break
+                }
+                _, stopped_i := chan_try_recv(dial_stop)
+                if stopped_i {
+                    dial_done = true
+                    break
+                }
                 addr := peer_addrs[i]
                 var already bool = false
                 with cur := connected_addrs {
@@ -217,8 +355,8 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                     host, port, ok := netnode.split_host_port(addr)
                     if ok {
                         cfd := tcp_connect(host, port)
-                        if cfd >= 0 {
-                            _ = tcp_set_timeout(cfd, 3000)
+                        if cfd > 0 {
+                            _ = tcp_set_timeout(cfd, 1500)
                             sc0, herr := netnode.tcp_make_secret_connection(cfd, loc_nk)
                             if herr == "" {
                                 var sc Ref[SecretConnection] = sc0
@@ -236,6 +374,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                                         }
                                         if chan_try_send(conn_ch, PeerConnectedEvent{peer_id: rem_id, addr_key: addr, fd: cfd, sc: sc_val, supports_sync_commit: has_sc}) <= 0 {
                                             _ = tcp_close(cfd)
+                                            remove_connected_addr(connected_addrs, addr)
                                         }
                                     } else {
                                         _ = tcp_close(cfd)
@@ -251,7 +390,9 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                 }
                 i++
             }
-            sleep_ms(300)
+            if !dial_done {
+                sleep_ms(300)
+            }
         }
         return 0
     })
@@ -279,19 +420,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
             if ok {
                 if netnode.daemon_find_peer(d.peers, ev.peer_id) >= 0 {
                     _ = tcp_close(ev.fd)
-                    if len(ev.addr_key) > 0 {
-                        with mut cur := connected_addrs {
-                            var next_a []str = make([]str, 0)
-                            var j i64 = 0
-                            for j < len(cur) {
-                                if cur[j] != ev.addr_key {
-                                    push(mut next_a, cur[j])
-                                }
-                                j++
-                            }
-                            cur = next_a
-                        }
-                    }
+                    remove_connected_addr(connected_addrs, ev.addr_key)
                 } else {
                     send_ch := make(Chan[OutboundP2PMsg], 256)
                     fd := ev.fd
@@ -395,19 +524,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                     _ = thread_join(removed_rx_tid)
                 }
                 netnode.daemon_sync_net_info_peers(mut d)
-                if len(removed_addr) > 0 {
-                    with mut cur := connected_addrs {
-                        var next_a []str = make([]str, 0)
-                        var j i64 = 0
-                        for j < len(cur) {
-                            if cur[j] != removed_addr {
-                                push(mut next_a, cur[j])
-                            }
-                            j++
-                        }
-                        cur = next_a
-                    }
-                }
+                remove_connected_addr(connected_addrs, removed_addr)
             }
         } else if which == 4 {
             _, _ = chan_try_recv(stop_ch)
@@ -437,6 +554,14 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
     _ = thread_join(t_rpc)
     _ = thread_join(t_p2p)
     _ = thread_join(t_dial)
+    _ = chan_close(conn_ch)
+    for true {
+        rem_ev, rok := chan_try_recv(conn_ch)
+        if !rok { break }
+        if rem_ev.fd > 0 {
+            _ = tcp_close(rem_ev.fd)
+        }
+    }
     _ = tcp_close(rpc_lfd)
     _ = tcp_close(p2p_lfd)
     i = 0
