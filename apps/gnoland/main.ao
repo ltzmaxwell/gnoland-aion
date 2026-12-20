@@ -3775,6 +3775,7 @@ func json_extract_obj_slice(raw str, key str) str {
             pos++
         }
         if pos >= n || str_byte(raw, pos) != 34 { return "" }
+        if has_esc { return "" }
         k := str_slice(raw, kstart, pos)
         pos = json_skip_ws(raw, pos + 1)
         if pos >= n || str_byte(raw, pos) != 58 { return "" }
@@ -3783,7 +3784,8 @@ func json_extract_obj_slice(raw str, key str) str {
         vstart := pos
         vb := str_byte(raw, pos)
         if vb == 123 || vb == 91 {
-            var depth i64 = 0
+            var bstack []u8 = make([]u8, 0)
+            var btop i64 = 0
             var in_str bool = false
             for pos < n {
                 b := str_byte(raw, pos)
@@ -3794,11 +3796,21 @@ func json_extract_obj_slice(raw str, key str) str {
                     }
                     if b == 34 { in_str = false }
                 } else {
-                    if b == 34 { in_str = true }
-                    else if b == 123 || b == 91 { depth++ }
-                    else if b == 125 || b == 93 {
-                        depth--
-                        if depth == 0 {
+                    if b == 34 {
+                        in_str = true
+                    } else if b == 123 || b == 91 {
+                        var exp u8 = 125
+                        if b == 91 { exp = 93 }
+                        if btop < len(bstack) {
+                            bstack[btop] = exp
+                        } else {
+                            push(mut bstack, exp)
+                        }
+                        btop++
+                    } else if b == 125 || b == 93 {
+                        if btop <= 0 || bstack[btop - 1] != u8(b) { return "" }
+                        btop--
+                        if btop == 0 {
                             pos++
                             break
                         }
@@ -3806,7 +3818,7 @@ func json_extract_obj_slice(raw str, key str) str {
                 }
                 pos++
             }
-            if depth != 0 { return "" }
+            if btop != 0 { return "" }
         } else if vb == 34 {
             pos++
             for pos < n && str_byte(raw, pos) != 34 {
@@ -6928,19 +6940,30 @@ func main() i64 {
                         return 1
                     }
                 }
-                // Also guard parent <data-dir>/priv_validator_state.json when sec_dir ends with /secrets.
+                // Also guard parent <data-dir>/priv_validator_state.json when sec_dir targets a secrets dir.
                 var sd_trim str = sec_dir
-                for len(sd_trim) > 1 && str_byte(sd_trim, len(sd_trim) - 1) == 47 {
-                    sd_trim = str_slice(sd_trim, 0, len(sd_trim) - 1)
+                for true {
+                    if len(sd_trim) > 1 && str_byte(sd_trim, len(sd_trim) - 1) == 47 {
+                        sd_trim = str_slice(sd_trim, 0, len(sd_trim) - 1)
+                    } else if len(sd_trim) > 2 && str_slice(sd_trim, len(sd_trim) - 2, len(sd_trim)) == "/." {
+                        sd_trim = str_slice(sd_trim, 0, len(sd_trim) - 2)
+                    } else {
+                        break
+                    }
                 }
-                if len(sd_trim) > 8 && str_slice(sd_trim, len(sd_trim) - 8, len(sd_trim)) == "/secrets" {
-                    pvs_parent := str_slice(sd_trim, 0, len(sd_trim) - 8) + "/priv_validator_state.json"
-                    if file_exists(pvs_parent) {
-                        fpv_p, pe_p := storage.load_priv_validator_state(pvs_parent, dummy_pv)
-                        if pe_p != "" || is_nil(fpv_p) || fpv_p.state.height > 0 || fpv_p.state.round > 0 || fpv_p.state.step > 0 {
-                            print_str("error: refusing to overwrite secrets under active validator home (" + pvs_parent + " has height > 0 or is unreadable) even with --force\n")
-                            return 1
-                        }
+                var pvs_parent str = ""
+                if sd_trim == "secrets" {
+                    pvs_parent = "priv_validator_state.json"
+                } else if sd_trim == "/secrets" {
+                    pvs_parent = "/priv_validator_state.json"
+                } else if len(sd_trim) > 8 && str_slice(sd_trim, len(sd_trim) - 8, len(sd_trim)) == "/secrets" {
+                    pvs_parent = str_slice(sd_trim, 0, len(sd_trim) - 8) + "/priv_validator_state.json"
+                }
+                if pvs_parent != "" && file_exists(pvs_parent) {
+                    fpv_p, pe_p := storage.load_priv_validator_state(pvs_parent, dummy_pv)
+                    if pe_p != "" || is_nil(fpv_p) || fpv_p.state.height > 0 || fpv_p.state.round > 0 || fpv_p.state.step > 0 {
+                        print_str("error: refusing to overwrite secrets under active validator home (" + pvs_parent + " has height > 0 or is unreadable) even with --force\n")
+                        return 1
                     }
                 }
                 if !force_init {

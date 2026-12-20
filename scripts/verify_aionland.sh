@@ -263,6 +263,8 @@ echo "  gnokey:  $gnokey_out"
     cp -R "$sec_tmp/v1/." "$sec_tmp/cons_home/secrets/"
     printf '{"height":"7","round":"0","step":3}\n' > "$sec_tmp/cons_home/priv_validator_state.json"
     ! ./bin/gnoland secrets init --force --data-dir "$sec_tmp/cons_home/secrets" >/dev/null 2>&1 || { echo "FAIL: secrets init --force overwrote active parent consensus-val home"; exit 1; }
+    ! (cd "$sec_tmp/cons_home" && "$OLDPWD/bin/gnoland" secrets init --force --data-dir secrets >/dev/null 2>&1) || { echo "FAIL: secrets init --force bypassed via relative secrets"; exit 1; }
+    ! (cd "$sec_tmp/cons_home" && "$OLDPWD/bin/gnoland" secrets init --force --data-dir secrets/. >/dev/null 2>&1) || { echo "FAIL: secrets init --force bypassed via secrets/."; exit 1; }
     g1="$(./bin/gnoland secrets get --data-dir "$sec_tmp/v1")"
     [[ "$g1" == *"validator_address=$a1"* && "$g1" == *"node_id=$n1"* ]] || { echo "FAIL: secrets get mismatch: $g1"; exit 1; }
     v1="$(./bin/gnoland secrets verify --data-dir "$sec_tmp/v1")"
@@ -271,6 +273,12 @@ echo "  gnokey:  $gnokey_out"
     cp -R "$sec_tmp/v1" "$sec_tmp/bad_dup_key"
     python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("\"priv_key\":", "\"priv_key\":{},\"priv_key\":", 1); open(p,"w").write(s)' "$sec_tmp/bad_dup_key/priv_validator_key.json"
     ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_dup_key" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted duplicate priv_key"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_uesc_key"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().strip()[:-1] + ",\"\\u0070riv_key\":{\"value\":\"evil\"}}\n"; open(p,"w").write(s)' "$sec_tmp/bad_uesc_key/priv_validator_key.json"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_uesc_key" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted unicode-escaped duplicate priv_key"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_bracket"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("{", "{\"x\":[},", 1); open(p,"w").write(s)' "$sec_tmp/bad_bracket/priv_validator_key.json"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_bracket" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted mismatched brackets"; exit 1; }
     cp -R "$sec_tmp/v1" "$sec_tmp/bad_nested_key"
     python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("{", "{\"wrapper\":{\"priv_key\":{\"value\":\"dead\"}},", 1); open(p,"w").write(s)' "$sec_tmp/bad_nested_key/priv_validator_key.json"
     ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_nested_key" >/dev/null 2>&1 || { echo "FAIL: secrets verify failed on nested unrelated priv_key"; exit 1; }
