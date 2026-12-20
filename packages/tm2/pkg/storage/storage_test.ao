@@ -418,6 +418,11 @@ func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     var db Ref[DiskBlockStore] = db0
     assert(db.base_height == 1 && db.indexed_height == 0)
     assert(disk_bs_set_base_height(mut db, 10) == "")
+    assert(db.base_height == 10 && file_exists(bs_base_path + ".base"))
+    // T28: setting base_height back to 1 on empty store must delete stale .base file
+    assert(disk_bs_set_base_height(mut db, 1) == "")
+    assert(db.base_height == 1 && !file_exists(bs_base_path + ".base"), "stale .base must be deleted when setting base_h=1")
+    assert(disk_bs_set_base_height(mut db, 10) == "")
     assert(db.base_height == 10)
     // Saving height 9 (< base_height) or 11 (!= base_height when empty) must fail
     b9 := state.state_make_block(st, 9, make([]Bytes, 0), types.empty_commit(), addr, 1700000009)

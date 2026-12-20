@@ -1992,11 +1992,17 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
     d.machines = xs
 }
 
-func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i64, nfuncs i64) {
+const VS_MAX_LAZY_LEN i64 = 1000000000
+
+func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i64, nfuncs i64, max_alloc i64) {
     if is_nil(v) || r.err != "" { return }
     nheap := len(heap)
     if v.arr_cell < -2 || v.arr_cell >= nheap {
         vs_fail(mut r, "val arr_cell out of range in snapshot vm body")
+        return
+    }
+    if v.arr_cell == -2 && v.kind != 3 && v.kind != 4 && v.kind != 5 {
+        vs_fail(mut r, "val arr_cell -2 sentinel invalid for kind in snapshot vm body")
         return
     }
     if v.target_cell < -2 || v.target_cell >= nheap {
@@ -2019,15 +2025,53 @@ func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i
         vs_fail(mut r, "val slice bounds negative in snapshot vm body")
         return
     }
+    var lazy_cap i64 = VS_MAX_LAZY_LEN
+    if max_alloc > 0 && max_alloc < lazy_cap {
+        lazy_cap = max_alloc
+    }
+    if v.kind == 3 {
+        if v.arr_cell == -2 {
+            if v.length > lazy_cap || len(v.sval) != 0 {
+                vs_fail(mut r, "lazy string bounds invalid in snapshot vm body")
+                return
+            }
+        } else if v.arr_cell != -1 {
+            vs_fail(mut r, "string arr_cell invalid in snapshot vm body")
+            return
+        }
+    }
+    if v.kind == 4 {
+        if v.arr_cell == -2 {
+            if v.length > lazy_cap || len(v.elems) != 0 {
+                vs_fail(mut r, "lazy array bounds invalid in snapshot vm body")
+                return
+            }
+        } else {
+            if v.arr_cell != -1 || len(v.elems) != v.length {
+                vs_fail(mut r, "array elems length mismatch in snapshot vm body")
+                return
+            }
+        }
+    }
     if v.kind == 5 {
         if v.length > v.capacity {
             vs_fail(mut r, "slice length exceeds capacity in snapshot vm body")
             return
         }
-        if v.arr_cell >= 0 {
+        if v.arr_cell == -1 {
+            if v.offset != 0 || v.length != 0 || v.capacity != 0 {
+                vs_fail(mut r, "nil slice has non-zero bounds in snapshot vm body")
+                return
+            }
+        } else if v.arr_cell == -2 {
+            if v.offset != 0 || (v.elem_type != "byte" && v.elem_type != "uint8") || v.capacity > lazy_cap {
+                vs_fail(mut r, "lazy slice bounds invalid in snapshot vm body")
+                return
+            }
+        } else {
             arr := heap[v.arr_cell]
-            if is_nil(arr) {
-                vs_fail(mut r, "slice backing array cell is nil in snapshot vm body")
+            if is_nil(arr) || arr.kind != 4 {
+                vs_fail(mut r, "slice backing cell is not an array in snapshot vm body")
                 return
             }
             var backed_len i64 = len(arr.elems)
@@ -2212,15 +2256,15 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
             vs_fail(mut r, "nil heap cell in snapshot vm body")
             return
         }
-        vs_validate_val(mut r, x.heap[i], x.heap, nenvs, nfuncs)
+        vs_validate_val(mut r, x.heap[i], x.heap, nenvs, nfuncs, x.max_alloc)
         i++
     }
-    vs_validate_val(mut r, x.panic_val, x.heap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.defer_panic_val, x.heap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.ret_val, x.heap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.cur_realm_val, x.heap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.tmp_store_val, x.heap, nenvs, nfuncs)
-    vs_validate_val(mut r, x.tmp_attach_val, x.heap, nenvs, nfuncs)
+    vs_validate_val(mut r, x.panic_val, x.heap, nenvs, nfuncs, x.max_alloc)
+    vs_validate_val(mut r, x.defer_panic_val, x.heap, nenvs, nfuncs, x.max_alloc)
+    vs_validate_val(mut r, x.ret_val, x.heap, nenvs, nfuncs, x.max_alloc)
+    vs_validate_val(mut r, x.cur_realm_val, x.heap, nenvs, nfuncs, x.max_alloc)
+    vs_validate_val(mut r, x.tmp_store_val, x.heap, nenvs, nfuncs, x.max_alloc)
+    vs_validate_val(mut r, x.tmp_attach_val, x.heap, nenvs, nfuncs, x.max_alloc)
     if r.err != "" { return }
     i = 0
     for i < nenvs {
@@ -2242,6 +2286,33 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
                 return
             }
             j++
+        }
+        i++
+    }
+    // Reject any cycle in env.parent_id chains (O(N) 3-color traversal).
+    var env_vis []i64 = make([]i64, nenvs)
+    i = 0
+    for i < nenvs {
+        if env_vis[i] == 0 {
+            var cur_e i64 = i
+            var path []i64 = make([]i64, 0)
+            for cur_e >= 0 {
+                if env_vis[cur_e] == 1 {
+                    vs_fail(mut r, "env parent_id cycle in snapshot vm body")
+                    return
+                }
+                if env_vis[cur_e] == 2 {
+                    break
+                }
+                env_vis[cur_e] = 1
+                push(mut path, cur_e)
+                cur_e = x.envs[cur_e].parent_id
+            }
+            var pi_e i64 = 0
+            for pi_e < len(path) {
+                env_vis[path[pi_e]] = 2
+                pi_e++
+            }
         }
         i++
     }

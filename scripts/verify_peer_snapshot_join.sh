@@ -217,6 +217,16 @@ if "$GNOLAND" start --chain-id "$CHAIN" --val-count 4 --full-node --snapshot-syn
     fail "--snapshot-sync with wrong sha256 unexpectedly succeeded"
 fi
 grep -q "no peer offered snapshot matching" "$TMP/bad2.log" || fail "missing mismatch error in bad2.log"
+
+mkdir -p "$TMP/bad_base"
+printf '10\n' > "$TMP/bad_base/blockstore.db.base"
+if "$GNOLAND" start --chain-id "$CHAIN" --val-count 4 --full-node --snapshot-sync \
+    --trust-snapshot-sha256 "$SNAP_SHA" \
+    --rpc-port $((BASE + 41)) --p2p-port $((BASE + 40)) --peers "$PEERS" \
+    --data-dir "$TMP/bad_base" --block-ms 250 >"$TMP/bad_base.log" 2>&1; then
+    fail "--snapshot-sync with stale .base metadata unexpectedly succeeded"
+fi
+grep -q "requires an empty data-dir" "$TMP/bad_base.log" || fail "missing stale .base refusal in bad_base.log"
 echo "  [OK] fail-closed D12 checks passed"
 
 echo "[4/6] join fresh full node via --snapshot-sync at height $SNAP_H (zero genesis replay)"

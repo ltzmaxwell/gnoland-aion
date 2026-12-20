@@ -27,7 +27,8 @@ gnoland secrets verify --data-dir /var/lib/aionland/secrets
 Key guarantees enforced by `gnoland secrets`:
 
 - **No hardcoded default seed:** `gnoland secrets init` always draws 32 bytes of OS CSPRNG entropy separately for `priv_validator_key.json` and `node_key.json` (exiting `1` if the OS CSPRNG fails). Pass an explicit positional `[dev_seed]` only for reproducible local/CI clusters.
-- **Overwrite protection:** `gnoland secrets init --data-dir <dir>` refuses to overwrite an existing `priv_validator_key.json`, `node_key.json`, or `priv_validator_state.json` unless `--force` is passed.
+- **Overwrite protection:** `gnoland secrets init --data-dir <dir>` refuses to overwrite an existing `priv_validator_key.json`, `node_key.json`, or `priv_validator_state.json` unless `--force` is passed, and **always refuses** (even with `--force`) if an existing `priv_validator_state.json` (in `<dir>` or its parent `<data-dir>` when `<dir>` is `<data-dir>/secrets`) has `height > 0` or is unreadable.
+- **Template vs live watermark path (`consensus-val`):** `gnoland secrets init --data-dir <data-dir>/secrets` initializes `secrets/priv_validator_key.json`, `secrets/node_key.json`, and an initial height-0 template at `secrets/priv_validator_state.json`. Once started, `gnoland consensus-val --data-dir <data-dir>` maintains the **live** signing watermark at `<data-dir>/priv_validator_state.json` (and `<data-dir>/consensus_lock.json`).
 - **Fail-closed on-disk verification:** `gnoland secrets verify --data-dir <dir>` checks that all three files exist, validates `priv_validator_key.json` (`pub_key.value` and `address` match the derived Ed25519 key + non-small-order check + live Ed25519 sign/verify roundtrip), validates `node_key.json` (`node_id` matches the derived Ed25519 node key + live sign/verify roundtrip), and parses `priv_validator_state.json` HRS bounds. Any missing, corrupt, or mismatched file exits `1`.
 
 ### Double-Sign Protection (`priv_validator_state.json`)
@@ -37,7 +38,7 @@ BFT2 consensus tracks the validator's highest signed `(height, round, step)` wat
 - If persisting `priv_validator_state.json` or a committed block fails (e.g., full disk or unwritable volume), the node triggers `CRITICAL STOP` and exits `1` rather than risking an unrecorded signature.
 - **Never** run two validator processes with the same `priv_validator_key.json`.
 - **Never** delete, truncate, or reset `priv_validator_state.json` on an active validator.
-- **Safe validator migration:** send `SIGTERM` to the old node, confirm the process has fully exited, copy `priv_validator_key.json`, `<data-dir>/secrets/node_key.json`, the **live** `<data-dir>/priv_validator_state.json` (not an unused height-0 template inside `<data-dir>/secrets/`), and `<data-dir>/consensus_lock.json` (for `consensus-val`, preserving `0600` permissions) to the new host, verify the keys, and only then start the replacement node.
+- **Safe validator migration:** disable and mask the old host's supervisor unit (`systemctl disable --now gnoland && systemctl mask gnoland`, or equivalent) so it cannot auto-restart after reboot, confirm the old process has fully exited on `SIGTERM`, copy `priv_validator_key.json`, `<data-dir>/secrets/node_key.json`, the **live** `<data-dir>/priv_validator_state.json` (not the unused height-0 template inside `<data-dir>/secrets/`), and `<data-dir>/consensus_lock.json` (for `consensus-val`, preserving `0600` permissions) to the new host, verify the keys, and only then start the replacement node.
 
 ### P2P Identity Pinning (`node_key.json`)
 
