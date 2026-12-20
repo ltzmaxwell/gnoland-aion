@@ -46,7 +46,7 @@ func tcp_chunk_take(rem i64, max_chunk i64) i64
 // =========================================================================
 
 func tcp_write_all(fd i64, data []u8) str {
-    if fd < 0 {
+    if fd <= 0 {
         return "invalid socket fd"
     }
     if len(data) == 0 {
@@ -59,8 +59,54 @@ func tcp_write_all(fd i64, data []u8) str {
     return ""
 }
 
+// Guarded peer socket handle preventing send-after-close and double-close traps.
+type PeerConn struct {
+    fd        i64
+    closed_mu Mutex[i64] // 0 = open, 1 = closing, 2 = closed
+}
+
+func new_peer_conn(fd i64) PeerConn {
+    var init_st i64 = 0
+    if fd <= 0 { init_st = 2 }
+    return PeerConn{fd: fd, closed_mu: make(Mutex[i64], init_st)}
+}
+
+func peer_conn_is_closed(c PeerConn) bool {
+    return c.fd <= 0 || mutex_get(c.closed_mu) != 0
+}
+
+func peer_conn_mark_closed(c PeerConn) {
+    with mut st := c.closed_mu {
+        if st == 0 {
+            st = 1
+        }
+    }
+}
+
+// Idempotent close: calls tcp_close at most once after marking the connection closed.
+func peer_conn_close(c PeerConn) {
+    if c.fd <= 0 { return }
+    var do_close bool = false
+    with mut st := c.closed_mu {
+        if st < 2 {
+            st = 2
+            do_close = true
+        }
+    }
+    if do_close {
+        _ = tcp_close(c.fd)
+    }
+}
+
+func peer_conn_write_all(c PeerConn, data []u8) str {
+    if peer_conn_is_closed(c) {
+        return "peer connection closed"
+    }
+    return tcp_write_all(c.fd, data)
+}
+
 func tcp_read_exact_deadline(fd i64, want i64, timeout_ms i64) ([]u8, str) {
-    if fd < 0 {
+    if fd <= 0 {
         return make([]u8, 0), "invalid socket fd"
     }
     if !tcp_read_len_valid(want) {
@@ -109,7 +155,7 @@ func tcp_read_exact(fd i64, want i64) ([]u8, str) {
 // Performs the exact upstream TM2 SecretConnection handshake over a live POSIX TCP socket
 // within a bounded monotonic deadline, rejecting invalid 3-byte ephemeral headers immediately.
 func tcp_make_secret_connection_timeout(fd i64, loc_nk NodeKey, timeout_ms i64) (Ref[SecretConnection], str) {
-    if fd < 0 {
+    if fd <= 0 {
         return nil, "invalid socket fd"
     }
     var eff_ms i64 = timeout_ms
@@ -262,7 +308,7 @@ func new_mconn_stream_state() Ref[MConnStreamState] {
 // Reads one decrypted chunk (<= 1024B) preserving partial STS frame bytes in `raw_buf` on timeout,
 // enforcing an absolute monotonic deadline so slow-drip peers cannot stall frame assembly.
 func tcp_secret_read_chunk_buffered_deadline(fd i64, mut sc Ref[SecretConnection], mut raw_buf []u8, deadline i64) ([]u8, str) {
-    if fd < 0 {
+    if fd <= 0 {
         return make([]u8, 0), "invalid socket fd"
     }
     want := p2p.SECRET_MAX_WIRE_FRAME
@@ -388,6 +434,53 @@ func tcp_mconn_send_msg(fd i64, mut sc Ref[SecretConnection], ch_id u8, msg []u8
             return serr
         }
         werr := tcp_write_all(fd, sealed)
+        if werr != "" {
+            return werr
+        }
+        if is_eof {
+            done = true
+        }
+    }
+    return ""
+}
+
+func peer_conn_mconn_send_pong(c PeerConn, mut sc Ref[SecretConnection]) str {
+    if peer_conn_is_closed(c) {
+        return "peer connection closed"
+    }
+    sealed, serr := p2p.secret_seal_chunk(mut sc, p2p.encode_mconn_pong())
+    if serr != "" {
+        return serr
+    }
+    return peer_conn_write_all(c, sealed)
+}
+
+func peer_conn_mconn_send_msg(c PeerConn, mut sc Ref[SecretConnection], ch_id u8, msg []u8) str {
+    var off i64 = 0
+    var done bool = false
+    for !done {
+        if peer_conn_is_closed(c) {
+            return "peer connection closed"
+        }
+        rem := len(msg) - off
+        var take i64 = 0
+        if rem > 0 {
+            take = tcp_chunk_take(rem, 900)
+        }
+        var chunk []u8 = make([]u8, take)
+        var i i64 = 0
+        for i < take {
+            chunk[i] = msg[off + i]
+            i++
+        }
+        off = off + take
+        is_eof := off >= len(msg)
+        pm := p2p.encode_mconn_msg(PacketMsg{channel_id: ch_id, eof: is_eof, bytes: chunk})
+        sealed, serr := p2p.secret_seal_chunk(mut sc, pm)
+        if serr != "" {
+            return serr
+        }
+        werr := peer_conn_write_all(c, sealed)
         if werr != "" {
             return werr
         }
