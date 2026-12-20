@@ -52,6 +52,8 @@ type ActivePeer struct {
     peer_id              str
     addr_key             str
     fd                   i64
+    conn                 PeerConn
+    rx_tid               i64
     send_ch              Chan[OutboundP2PMsg]
     height               i64
     supports_sync_commit bool
@@ -387,7 +389,7 @@ func daemon_find_peer_addr(peers []ActivePeer, addr_key str) i64 {
 
 func daemon_send_to_peer(peers []ActivePeer, peer_id str, ch_id u8, payload []u8) {
     idx := daemon_find_peer(peers, peer_id)
-    if idx >= 0 {
+    if idx >= 0 && !peer_conn_is_closed(peers[idx].conn) {
         _ = chan_try_send(peers[idx].send_ch, OutboundP2PMsg{ch_id: ch_id, payload: payload})
     }
 }
@@ -395,7 +397,9 @@ func daemon_send_to_peer(peers []ActivePeer, peer_id str, ch_id u8, payload []u8
 func daemon_broadcast(peers []ActivePeer, ch_id u8, payload []u8) {
     var i i64 = 0
     for i < len(peers) {
-        _ = chan_try_send(peers[i].send_ch, OutboundP2PMsg{ch_id: ch_id, payload: payload})
+        if !peer_conn_is_closed(peers[i].conn) {
+            _ = chan_try_send(peers[i].send_ch, OutboundP2PMsg{ch_id: ch_id, payload: payload})
+        }
         i++
     }
 }

@@ -266,3 +266,101 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
     _ = tcp_close(dl_lfd)
     assert(e_drip != "" && drip_dt < 1200)
 }
+
+func test_peer_conn_closed_send_and_concurrent_disconnect() {
+    // 1. Direct red->green: close PeerConn then send must return error, never abort process
+    assert(tcp_write_all(0, str_to_bytes("x")) != "")
+    lfd := tcp_listen(0)
+    assert(lfd > 0)
+    port := tcp_port(lfd)
+    srv_nk := p2p.node_key_from_seed(str_to_bytes("peer-conn-srv-t27"))
+    cli_nk := p2p.node_key_from_seed(str_to_bytes("peer-conn-cli-t27"))
+
+    t_srv := thread_spawn(func() i64 {
+        sfd := tcp_accept_timeout(lfd, 3000)
+        if sfd <= 0 { return 1 }
+        _, herr := tcp_make_secret_connection(sfd, srv_nk)
+        _ = tcp_close(sfd)
+        if herr != "" { return 2 }
+        return 0
+    })
+    cfd := tcp_connect("127.0.0.1", port)
+    assert(cfd > 0)
+    sc0, cerr := tcp_make_secret_connection(cfd, cli_nk)
+    assert(cerr == "")
+    var sc Ref[SecretConnection] = sc0
+    assert(thread_join(t_srv) == 0)
+
+    pc := new_peer_conn(cfd)
+    peer_conn_close(pc)
+    peer_conn_close(pc) // idempotent second close must not trap
+    assert(peer_conn_is_closed(pc))
+    assert(peer_conn_write_all(pc, str_to_bytes("after-close")) != "")
+    assert(peer_conn_mconn_send_pong(pc, mut sc) != "")
+    assert(peer_conn_mconn_send_msg(pc, mut sc, p2p.CH_CONS_VOTE, str_to_bytes("after-close")) != "")
+
+    // 2. Concurrent TX + RX disconnect race stress (20 cycles: TX floods send_ch while RX closes on peer hangup)
+    var iter i64 = 0
+    for iter < 20 {
+        t_s2 := thread_spawn(func() i64 {
+            sfd := tcp_accept_timeout(lfd, 3000)
+            if sfd <= 0 { return 1 }
+            _, herr := tcp_make_secret_connection(sfd, srv_nk)
+            sleep_ms(5)
+            _ = tcp_close(sfd)
+            if herr != "" { return 2 }
+            return 0
+        })
+        c2 := tcp_connect("127.0.0.1", port)
+        assert(c2 > 0)
+        sc2_0, e2 := tcp_make_secret_connection(c2, cli_nk)
+        assert(e2 == "")
+        sc_rx_v := SecretConnection{
+            recv_key: sc2_0.recv_key, send_key: make([]u8, 0), challenge: sc2_0.challenge,
+            rem_pubkey: sc2_0.rem_pubkey, recv_nonce: sc2_0.recv_nonce, send_nonce: 0,
+        }
+        sc_tx_v := SecretConnection{
+            recv_key: make([]u8, 0), send_key: sc2_0.send_key, challenge: sc2_0.challenge,
+            rem_pubkey: sc2_0.rem_pubkey, recv_nonce: 0, send_nonce: sc2_0.send_nonce,
+        }
+        pc2 := new_peer_conn(c2)
+        send_ch := make(Chan[OutboundP2PMsg], 64)
+        var k i64 = 0
+        for k < 16 {
+            _ = chan_try_send(send_ch, OutboundP2PMsg{ch_id: p2p.CH_CONS_VOTE, payload: str_to_bytes("race-msg-payload")})
+            k++
+        }
+        tx_tid := thread_spawn(func() i64 {
+            var sc_t Ref[SecretConnection] = new(sc_tx_v)
+            for true {
+                if peer_conn_is_closed(pc2) { break }
+                m, ok := chan_recv(send_ch)
+                if !ok || peer_conn_is_closed(pc2) { break }
+                if peer_conn_mconn_send_msg(pc2, mut sc_t, m.ch_id, m.payload) != "" {
+                    peer_conn_mark_closed(pc2)
+                    break
+                }
+            }
+            return 0
+        })
+        rx_tid := thread_spawn(func() i64 {
+            var sc_r Ref[SecretConnection] = new(sc_rx_v)
+            var rx_buf []u8 = make([]u8, 0)
+            for true {
+                if peer_conn_is_closed(pc2) { break }
+                _, _, _, rerr := tcp_mconn_recv_packet_stream_timeout(c2, mut sc_r, mut rx_buf, 1000)
+                if rerr != "" { break }
+            }
+            peer_conn_mark_closed(pc2)
+            _ = chan_close(send_ch)
+            _ = thread_join(tx_tid)
+            peer_conn_close(pc2)
+            return 0
+        })
+        assert(thread_join(t_s2) == 0)
+        assert(thread_join(rx_tid) == 0)
+        assert(peer_conn_is_closed(pc2))
+        iter++
+    }
+    _ = tcp_close(lfd)
+}
