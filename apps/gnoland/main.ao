@@ -1010,7 +1010,7 @@ func check_and_index_wal_streaming(wal_file str, max_h i64, need_all bool, allow
 }
 
 func read_wal_line_indexed_once(wal_file str, base_h i64, height i64) (str, bool) {
-    if height < base_h { return "", false }
+    if height < base_h || height > storage.DISK_BS_MAX_HEIGHT { return "", false }
     idx_path := wal_file + ".idx"
     if !file_exists(idx_path) { return "", false }
     ifd := file_open(idx_path, 0)
@@ -1030,7 +1030,7 @@ func read_wal_line_indexed_once(wal_file str, base_h i64, height i64) (str, bool
 }
 
 func read_wal_line_indexed(wal_file str, height i64) (str, bool) {
-    if wal_file == "" || height < 1 || !file_exists(wal_file) { return "", false }
+    if wal_file == "" || height < 1 || height > storage.DISK_BS_MAX_HEIGHT || !file_exists(wal_file) { return "", false }
     base_h, berr := wal_read_base(wal_file)
     if berr != "" || height < base_h { return "", false }
     s, ok := read_wal_line_indexed_once(wal_file, base_h, height)
@@ -1650,15 +1650,24 @@ func peer_snapshot_sync_join(
     if !crypto.bytes_eq_ct(types.block_hash(blk_h), ns.last_bid.hash) {
         return 0, "snapshot block hash differs from snapshot last_block_id"
     }
-    if len(sync_line_h) == 0 || str_find(sync_line_h, "\n") >= 0 || str_find(sync_line_h, "\r") >= 0 ||
-        str_find(sync_line_h, "@@") <= 0 || gnoland.gnoland_wal_line_height(sync_line_h) != snap_h {
-        return 0, "snapshot block sync_line missing or malformed for height " + i64_to_str(snap_h)
+    if !crypto.bytes_eq_ct(blk_h.header.data_hash, types.txs_hash(blk_h.txs)) {
+        return 0, "snapshot block data_hash mismatch"
+    }
+    if !crypto.bytes_eq_ct(blk_h.header.validators_hash, types.valset_hash(ns.last_vals)) {
+        return 0, "snapshot block validators_hash differs from snapshot last_vals"
+    }
+    if !crypto.bytes_eq_ct(blk_h.header.next_validators_hash, types.valset_hash(ns.vals)) {
+        return 0, "snapshot block next_validators_hash differs from snapshot vals"
+    }
+    sl_err := gnoland.gnoland_verify_snapshot_sync_line(sync_line_h, blk_h, ns, chain_id)
+    if sl_err != "" {
+        return 0, "snapshot block sync_line verification failed: " + sl_err
     }
     verr_h := types.verify_commit(ns.last_vals, chain_id, ns.last_bid, ns.height, cm_h)
     if verr_h != "" {
         return 0, "snapshot block commit verification failed: " + verr_h
     }
-    // If peer is past snap_h, also verify block H+1 confirms ns.app_hash under ns.vals!
+    // If peer is past snap_h, also verify block H+1 confirms ns.app_hash & ns.last_bid under ns.vals!
     hc, hbody := p2p_get_peer(transport, loc_nk, src_peer, "/p2p/height")
     if hc == 200 && str_to_i64(hbody) > snap_h {
         blk_n, cm_n, _, nerr := peer_snapshot_fetch_block(transport, loc_nk, src_peer, snap_h + 1)
@@ -1667,6 +1676,9 @@ func peer_snapshot_sync_join(
         }
         if blk_n.header.height != snap_h + 1 || blk_n.header.chain_id != chain_id {
             return 0, "next block H+1 height or chain_id mismatch"
+        }
+        if !crypto.bytes_eq_ct(blk_n.header.last_block_id.hash, ns.last_bid.hash) {
+            return 0, "next block H+1 last_block_id differs from snapshot last_block_id"
         }
         if !crypto.bytes_eq_ct(blk_n.header.app_hash, ns.app_hash) {
             return 0, "next block H+1 app_hash differs from snapshot app_hash"
@@ -1709,8 +1721,10 @@ func peer_snapshot_sync_join(
         if wlerr != "" { return 0, wlerr }
     }
     if !is_nil(dkv) {
-        _ = storage.disk_kv_set(mut dkv, str_to_bytes("latest_height"), str_to_bytes(i64_to_str(snap_h)))
-        _ = storage.disk_kv_set(mut dkv, str_to_bytes("latest_app_hash"), ns.app_hash)
+        kerr1 := storage.disk_kv_set(mut dkv, str_to_bytes("latest_height"), str_to_bytes(i64_to_str(snap_h)))
+        if kerr1 != "" { return 0, "failed to persist latest_height: " + kerr1 }
+        kerr2 := storage.disk_kv_set(mut dkv, str_to_bytes("latest_app_hash"), ns.app_hash)
+        if kerr2 != "" { return 0, "failed to persist latest_app_hash: " + kerr2 }
     }
     gnoland.gnoland_bft_restore_record(mut nd, blk_h, sync_line_h, ns.app_hash, len(ns.vals.validators))
     _, _, ferr := gnoland.gnoland_bft_restore_finish(mut nd, rs)
@@ -2342,6 +2356,11 @@ func handle_p2p_route(
         h := str_to_i64(weburl.url_query_get(query, "height"))
         if h < 1 {
             return 400, "invalid height", false, false, false
+        }
+        var bs_base_sb i64 = 1
+        if !is_nil(dbs) && dbs.base_height > 1 { bs_base_sb = dbs.base_height }
+        if h < bs_base_sb || h > gnoland.gnoland_node_height(nd) {
+            return 404, "block not found", false, false, false
         }
         var blk Block = blockchain.empty_block()
         var cm Commit = types.empty_commit()
@@ -3025,9 +3044,14 @@ func spawn_rpc_worker_pool(rpc_fd i64, num_workers i64, pool RpcPool) []i64 {
     })
     push(mut tids, acc_tid)
 
-    // Concurrent HTTP worker OS threads
+    // Concurrent HTTP worker OS threads (clamped to pool slot count so slot_idx never collides with acc_slot)
+    var eff_workers i64 = num_workers
+    var max_w i64 = len(pool.req_slots) - 1
+    if max_w < 0 { max_w = 0 }
+    if eff_workers < 0 { eff_workers = 0 }
+    if eff_workers > max_w { eff_workers = max_w }
     var wi i64 = 0
-    for wi < num_workers {
+    for wi < eff_workers {
         slot_idx := wi
         wtid := thread_spawn(func() i64 {
             for true {
@@ -3701,43 +3725,113 @@ func parse_priv_validator_key_json(raw str) (PrivKeyEd25519, PubKeyEd25519, Addr
     return priv, pub, addr, ""
 }
 
-// Extracts JSON object slice "{ ... }" following `"key":`
+func json_skip_ws(raw str, start i64) i64 {
+    var pos i64 = start
+    n := len(raw)
+    for pos < n {
+        b := str_byte(raw, pos)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            pos++
+        } else {
+            break
+        }
+    }
+    return pos
+}
+
+// Extracts top-level JSON object slice "{ ... }" for `key`, rejecting nested/string matches and duplicate keys.
 func json_extract_obj_slice(raw str, key str) str {
-    pat := "\"" + key + "\""
-    idx := str_find(raw, pat)
-    if idx < 0 { return "" }
-    var pos i64 = idx + len(pat)
-    for pos < len(raw) && (str_byte(raw, pos) == 32 || str_byte(raw, pos) == 9 || str_byte(raw, pos) == 10 || str_byte(raw, pos) == 13) {
-        pos++
-    }
-    if pos >= len(raw) || str_byte(raw, pos) != 58 { return "" }
+    n := len(raw)
+    var pos i64 = json_skip_ws(raw, 0)
+    if pos >= n || str_byte(raw, pos) != 123 { return "" }
     pos++
-    for pos < len(raw) && (str_byte(raw, pos) == 32 || str_byte(raw, pos) == 9 || str_byte(raw, pos) == 10 || str_byte(raw, pos) == 13) {
+    var found bool = false
+    var matched str = ""
+    var entries i64 = 0
+    for true {
+        pos = json_skip_ws(raw, pos)
+        if pos >= n { return "" }
+        if str_byte(raw, pos) == 125 {
+            pos = json_skip_ws(raw, pos + 1)
+            if pos != n { return "" }
+            if found { return matched }
+            return ""
+        }
+        if entries > 0 {
+            if str_byte(raw, pos) != 44 { return "" }
+            pos = json_skip_ws(raw, pos + 1)
+            if pos >= n { return "" }
+        }
+        if str_byte(raw, pos) != 34 { return "" }
         pos++
-    }
-    if pos >= len(raw) || str_byte(raw, pos) != 123 { return "" }
-    var depth i64 = 0
-    var in_str bool = false
-    var i i64 = pos
-    for i < len(raw) {
-        b := str_byte(raw, i)
-        if in_str {
-            if b == 92 {
-                i = i + 2
+        kstart := pos
+        var has_esc bool = false
+        for pos < n && str_byte(raw, pos) != 34 {
+            if str_byte(raw, pos) == 92 {
+                has_esc = true
+                pos = pos + 2
                 continue
             }
-            if b == 34 { in_str = false }
-        } else {
-            if b == 34 { in_str = true }
-            else if b == 123 { depth++ }
-            else if b == 125 {
-                depth--
-                if depth == 0 {
-                    return str_slice(raw, pos, i + 1)
-                }
-            }
+            pos++
         }
-        i++
+        if pos >= n || str_byte(raw, pos) != 34 { return "" }
+        k := str_slice(raw, kstart, pos)
+        pos = json_skip_ws(raw, pos + 1)
+        if pos >= n || str_byte(raw, pos) != 58 { return "" }
+        pos = json_skip_ws(raw, pos + 1)
+        if pos >= n { return "" }
+        vstart := pos
+        vb := str_byte(raw, pos)
+        if vb == 123 || vb == 91 {
+            var depth i64 = 0
+            var in_str bool = false
+            for pos < n {
+                b := str_byte(raw, pos)
+                if in_str {
+                    if b == 92 {
+                        pos = pos + 2
+                        continue
+                    }
+                    if b == 34 { in_str = false }
+                } else {
+                    if b == 34 { in_str = true }
+                    else if b == 123 || b == 91 { depth++ }
+                    else if b == 125 || b == 93 {
+                        depth--
+                        if depth == 0 {
+                            pos++
+                            break
+                        }
+                    }
+                }
+                pos++
+            }
+            if depth != 0 { return "" }
+        } else if vb == 34 {
+            pos++
+            for pos < n && str_byte(raw, pos) != 34 {
+                if str_byte(raw, pos) == 92 {
+                    pos = pos + 2
+                    continue
+                }
+                pos++
+            }
+            if pos >= n || str_byte(raw, pos) != 34 { return "" }
+            pos++
+        } else {
+            for pos < n {
+                b := str_byte(raw, pos)
+                if b == 44 || b == 125 || b == 32 || b == 9 || b == 10 || b == 13 { break }
+                pos++
+            }
+            if pos == vstart { return "" }
+        }
+        if !has_esc && k == key {
+            if found || vb != 123 { return "" }
+            matched = str_slice(raw, vstart, pos)
+            found = true
+        }
+        entries++
     }
     return ""
 }
@@ -4403,6 +4497,18 @@ func cons_peer_close(mut p Ref[ConsPeerConn]) {
     }
 }
 
+func cons_count_active_peers(peers []ConsPeerSlot) i64 {
+    var cnt i64 = 0
+    var i i64 = 0
+    for i < len(peers) {
+        if !is_nil(peers[i].conn) && peers[i].conn.fd >= 0 {
+            cnt++
+        }
+        i++
+    }
+    return cnt
+}
+
 func cons_count_inbound_open(peers []ConsPeerSlot) i64 {
     var cnt i64 = 0
     var i i64 = 0
@@ -4892,7 +4998,25 @@ func run_consensus_validator(
     }
 
     var disk_err str = ""
+    var cons_snap_dirty bool = false
+    var last_pub_peers i64 = cons_count_active_peers(peers)
     for sig_shutdown_requested() == 0 {
+        if rpc_port > 0 {
+            cur_act_peers := cons_count_active_peers(peers)
+            if cons_snap_dirty || cur_act_peers != last_pub_peers {
+                var de_d i64 = 0
+                if disk_err != "" { de_d = 1 }
+                snap_d := cons_build_snapshot(
+                    mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.voting_power,
+                    last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
+                    peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
+                    cur_round, len(pending_txs), pending_txs_bytes, de_d
+                )
+                rpc_pool_publish(pool, snap_d)
+                cons_snap_dirty = false
+                last_pub_peers = cur_act_peers
+            }
+        }
         // 5a. Handle any pending slow/write HTTP RPC requests via per-request reply channels!
         slow_work, has_slow := chan_try_recv(pool.slow_req)
         if has_slow {
@@ -4991,6 +5115,7 @@ func run_consensus_validator(
                             push(mut pending_txs, merkle.bytes_of(tx_bz))
                             pending_txs_bytes = pending_txs_bytes + len(tx_bz)
                             push(mut outbound_txs_queue, merkle.bytes_of(tx_bz))
+                            cons_snap_dirty = true
                         }
                         sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rid + ",\"result\":{\"error\":null,\"data\":null,\"log\":\"\",\"hash\":\"" + hb64 + "\"}}")
                     }
@@ -5399,6 +5524,7 @@ func run_consensus_validator(
                                 push(mut pending_txs, merkle.bytes_of(tx_bz))
                                 pending_txs_bytes = pending_txs_bytes + len(tx_bz)
                                 cons_broadcast_msg(peers, p2p.CH_MEMPOOL, pay, pi_rx)
+                                cons_snap_dirty = true
                             }
                         }
                     }
@@ -5720,6 +5846,7 @@ func run_consensus_validator(
             round_start_ms = time_ms()
             cons_broadcast_msg(peers, p2p.CH_CONS_STATE, types.encode_new_round_step_any(cur_height, cur_round, CONS_STEP_PROPOSE, 0, last_commit_round), -1)
             last_nrs_ms = round_start_ms
+            cons_snap_dirty = true
             continue
         }
 
@@ -6016,9 +6143,11 @@ func run_consensus_validator(
                             mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.voting_power,
                             last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
                             peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
-                            cur_round, len(pending_txs), pending_txs_bytes, de_ok
+                            0, len(pending_txs), pending_txs_bytes, de_ok
                         )
                         rpc_pool_publish(pool, snap_ok)
+                        cons_snap_dirty = false
+                        last_pub_peers = cons_count_active_peers(peers)
                     }
 
                     cur_height = last_height + 1
@@ -6084,6 +6213,7 @@ func run_consensus_validator(
                 round_start_ms = time_ms()
                 cons_broadcast_msg(peers, p2p.CH_CONS_STATE, types.encode_new_round_step_any(cur_height, cur_round, CONS_STEP_PROPOSE, 0, last_commit_round), -1)
                 last_nrs_ms = round_start_ms
+                cons_snap_dirty = true
             }
         }
     }
@@ -6745,8 +6875,8 @@ func main() i64 {
                     return 1
                 }
                 sec_dir = args_get(si + 1)
-                if sec_dir == "" {
-                    print_str("error: --data-dir cannot be empty\n")
+                if sec_dir == "" || (len(sec_dir) >= 2 && str_slice(sec_dir, 0, 2) == "--") {
+                    print_str("error: --data-dir requires a valid directory path\n")
                     return 1
                 }
                 si = si + 2
@@ -6787,10 +6917,37 @@ func main() i64 {
             return 0
         }
         if sub == "init" {
-            if sec_dir != "" && !force_init {
-                if file_exists(sec_dir + "/priv_validator_key.json") || file_exists(sec_dir + "/node_key.json") || file_exists(sec_dir + "/priv_validator_state.json") {
-                    print_str("error: refusing to overwrite existing validator secrets in " + sec_dir + " (pass --force to overwrite; never delete priv_validator_state.json on a live validator)\n")
-                    return 1
+            if sec_dir != "" {
+                // Never overwrite an active or unreadable signing watermark (even with --force).
+                pvs_here := sec_dir + "/priv_validator_state.json"
+                dummy_pv := PrivKeyEd25519{seed: make([]u8, 32), pub: make([]u8, 32)}
+                if file_exists(pvs_here) {
+                    fpv_h, pe_h := storage.load_priv_validator_state(pvs_here, dummy_pv)
+                    if pe_h != "" || is_nil(fpv_h) || fpv_h.state.height > 0 || fpv_h.state.round > 0 || fpv_h.state.step > 0 {
+                        print_str("error: refusing to overwrite active or unreadable priv_validator_state.json in " + sec_dir + " even with --force (height > 0 watermark protects against double-signing)\n")
+                        return 1
+                    }
+                }
+                // Also guard parent <data-dir>/priv_validator_state.json when sec_dir ends with /secrets.
+                var sd_trim str = sec_dir
+                for len(sd_trim) > 1 && str_byte(sd_trim, len(sd_trim) - 1) == 47 {
+                    sd_trim = str_slice(sd_trim, 0, len(sd_trim) - 1)
+                }
+                if len(sd_trim) > 8 && str_slice(sd_trim, len(sd_trim) - 8, len(sd_trim)) == "/secrets" {
+                    pvs_parent := str_slice(sd_trim, 0, len(sd_trim) - 8) + "/priv_validator_state.json"
+                    if file_exists(pvs_parent) {
+                        fpv_p, pe_p := storage.load_priv_validator_state(pvs_parent, dummy_pv)
+                        if pe_p != "" || is_nil(fpv_p) || fpv_p.state.height > 0 || fpv_p.state.round > 0 || fpv_p.state.step > 0 {
+                            print_str("error: refusing to overwrite secrets under active validator home (" + pvs_parent + " has height > 0 or is unreadable) even with --force\n")
+                            return 1
+                        }
+                    }
+                }
+                if !force_init {
+                    if file_exists(sec_dir + "/priv_validator_key.json") || file_exists(sec_dir + "/node_key.json") || file_exists(pvs_here) {
+                        print_str("error: refusing to overwrite existing validator secrets in " + sec_dir + " (pass --force to overwrite; never delete priv_validator_state.json on a live validator)\n")
+                        return 1
+                    }
                 }
             }
             var pv PrivKeyEd25519 = PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)}
@@ -6972,8 +7129,16 @@ func main() i64 {
             var s_dir str = ""
             var si i64 = 3
             for si < args_len() {
-                if args_get(si) == "--data-dir" && si + 1 < args_len() {
+                if args_get(si) == "--data-dir" {
+                    if si + 1 >= args_len() {
+                        print_str("error: --data-dir requires a directory argument\n")
+                        return 1
+                    }
                     s_dir = args_get(si + 1)
+                    if s_dir == "" || (len(s_dir) >= 2 && str_slice(s_dir, 0, 2) == "--") {
+                        print_str("error: --data-dir requires a valid directory path\n")
+                        return 1
+                    }
                     si = si + 2
                 } else {
                     si++
@@ -7399,8 +7564,12 @@ func main() i64 {
             }
         }
         if snapshot_sync {
-            if (!is_nil(dbs) && dbs.indexed_height >= 1) || (wal_file != "" && file_exists(wal_file) && len(file_read_text(wal_file)) > 0) {
-                print_str("CRITICAL: --snapshot-sync requires an empty data-dir (existing blocks found)\n")
+            var has_stale_base bool = false
+            if !is_nil(dbs) && (dbs.base_height > 1 || file_exists(dbs.path + ".base")) { has_stale_base = true }
+            if wal_file != "" && file_exists(wal_file + ".base") { has_stale_base = true }
+            if (!is_nil(dbs) && dbs.indexed_height >= 1) || has_stale_base ||
+                (wal_file != "" && file_exists(wal_file) && len(file_read_text(wal_file)) > 0) {
+                print_str("CRITICAL: --snapshot-sync requires an empty data-dir (existing blocks or .base metadata found)\n")
                 return 1
             }
             joined_h, jerr := peer_snapshot_sync_join(mut nd, p2p_transport, peers, p2p_port, chain_id, norm_trust_sha, data_dir + "/snapshots", wal_file, mut dbs, mut dkv)

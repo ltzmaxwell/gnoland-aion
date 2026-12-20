@@ -13,13 +13,17 @@ func vs_roundtrip_err(m Ref[GnoMachine]) str {
 func make_valid_snap_machine() Ref[GnoMachine] {
     var m Ref[GnoMachine] = new_machine(0)
     var v0 Ref[GnoVal] = val_int(42, "int")
-    // Legitimate -2 sentinels (lazy zero array, SetRealm, error-pointer) must be accepted.
-    v0.arr_cell = -2
+    // Legitimate -2 sentinels (SetRealm, error-pointer; lazy zero array on kind==4) must be accepted.
     v0.realm_prev = -2
     v0.target_cell = -2
+    var lazy_arr Ref[GnoVal] = make_val(4, "[100000]byte")
+    lazy_arr.elem_type = "byte"
+    lazy_arr.length = 100000
+    lazy_arr.arr_cell = -2
     var hp []Ref[GnoVal] = make([]Ref[GnoVal], 0)
     push(mut hp, v0)
     push(mut hp, val_nil())
+    push(mut hp, lazy_arr)
     m.heap = hp
     var evs []Ref[GnoEnv] = make([]Ref[GnoEnv], 0)
     var ev0 Ref[GnoEnv] = new(GnoEnv{parent_id: -1, vars: make(Map[str, i64]), pkg_path: "p"})
@@ -65,7 +69,7 @@ func test_vm_snapshot_d12_range_checks() {
     // 2. free_cells OOB & duplicate rejected
     var m1 Ref[GnoMachine] = make_valid_snap_machine()
     var fc1 []i64 = make([]i64, 0)
-    push(mut fc1, 2)
+    push(mut fc1, 3)
     m1.free_cells = fc1
     assert(vs_roundtrip_err(m1) != "")
 
@@ -82,7 +86,7 @@ func test_vm_snapshot_d12_range_checks() {
     assert(vs_roundtrip_err(m3) != "")
 
     var m4 Ref[GnoMachine] = make_valid_snap_machine()
-    m4.gc_live = 3
+    m4.gc_live = 4
     assert(vs_roundtrip_err(m4) != "")
 
     // 4. Value arr_cell == -3, env_id OOB, elems OOB, bc_fn_id OOB rejected
@@ -180,8 +184,9 @@ func test_vm_snapshot_d12_range_checks() {
     var ael19 []i64 = make([]i64, 0)
     push(mut ael19, 0)
     arr19.elems = ael19
+    arr19.length = 1
     var sl19 Ref[GnoVal] = make_val(5, "[]int")
-    sl19.arr_cell = 2
+    sl19.arr_cell = 3
     sl19.offset = 1
     sl19.length = 1
     sl19.capacity = 1
@@ -209,4 +214,56 @@ func test_vm_snapshot_d12_range_checks() {
     fn22[0] = nil
     p22.funcs = fn22
     assert(vs_roundtrip_err(m22) != "")
+
+    // 8. T28: slice nil-bounds, slice non-array backing, -2 on non-lazy kind, array len mismatch, lazy cap, env cycles
+    var m23 Ref[GnoMachine] = make_valid_snap_machine()
+    var sl23 Ref[GnoVal] = make_val(5, "[]int")
+    sl23.arr_cell = -1
+    sl23.length = 1
+    sl23.capacity = 1
+    var hp23 []Ref[GnoVal] = m23.heap
+    push(mut hp23, sl23)
+    m23.heap = hp23
+    assert(vs_roundtrip_err(m23) != "")
+
+    var m24 Ref[GnoMachine] = make_valid_snap_machine()
+    var sl24 Ref[GnoVal] = make_val(5, "[]int")
+    sl24.arr_cell = 0 // heap[0] is val_int (kind 1), not array (kind 4)
+    sl24.length = 0
+    sl24.capacity = 0
+    var hp24 []Ref[GnoVal] = m24.heap
+    push(mut hp24, sl24)
+    m24.heap = hp24
+    assert(vs_roundtrip_err(m24) != "")
+
+    var m25 Ref[GnoMachine] = make_valid_snap_machine()
+    var v25 Ref[GnoVal] = m25.heap[0]
+    v25.arr_cell = -2 // invalid on kind == 1
+    assert(vs_roundtrip_err(m25) != "")
+
+    var m26 Ref[GnoMachine] = make_valid_snap_machine()
+    var arr26 Ref[GnoVal] = make_val(4, "[2]int")
+    arr26.length = 2 // elems is empty
+    var hp26 []Ref[GnoVal] = m26.heap
+    push(mut hp26, arr26)
+    m26.heap = hp26
+    assert(vs_roundtrip_err(m26) != "")
+
+    var m27 Ref[GnoMachine] = make_valid_snap_machine()
+    m27.max_alloc = 50000 // lazy_arr at heap[2] has length 100000 > max_alloc
+    assert(vs_roundtrip_err(m27) != "")
+
+    var m28 Ref[GnoMachine] = make_valid_snap_machine()
+    var ev28_0 Ref[GnoEnv] = m28.envs[0]
+    ev28_0.parent_id = 0 // self-cycle
+    assert(vs_roundtrip_err(m28) != "")
+
+    var m29 Ref[GnoMachine] = make_valid_snap_machine()
+    var ev29_0 Ref[GnoEnv] = m29.envs[0]
+    ev29_0.parent_id = 1
+    var ev29_1 Ref[GnoEnv] = new(GnoEnv{parent_id: 0, vars: make(Map[str, i64]), pkg_path: "p2"})
+    var evs29 []Ref[GnoEnv] = m29.envs
+    push(mut evs29, ev29_1)
+    m29.envs = evs29
+    assert(vs_roundtrip_err(m29) != "")
 }

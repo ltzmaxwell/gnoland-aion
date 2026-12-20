@@ -1,6 +1,8 @@
 package gnoland
 
 import "../../../gnovm"
+import "../../../tm2/pkg/bft/types"
+import "../../../tm2/pkg/crypto"
 import "../../../tm2/pkg/iavl"
 import "../../../tm2/pkg/sdk"
 import "../../../tm2/pkg/store"
@@ -688,21 +690,41 @@ func decode_non_vm(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     if len(params.approver.data) != 0 && len(params.approver.data) != 20 {
         return "snapshot vm_params approver address length invalid"
     }
+    var seen_vu Map[str, bool] = make(Map[str, bool])
     i = 0
     for i < len(vus) {
-        if len(vus[i].address.data) != 20 || len(vus[i].pub_key.data) != 32 || vus[i].power < 0 {
+        if len(vus[i].address.data) != 20 || len(vus[i].pub_key.data) != 32 || vus[i].power < 0 || vus[i].power > types.MAX_TOTAL_VOTING_POWER {
             return "snapshot pending_val_update invalid"
         }
+        if crypto.ed25519_is_small_order(vus[i].pub_key.data) {
+            return "snapshot pending_val_update pubkey small-order"
+        }
+        if !crypto.address_equals(vus[i].address, crypto.ed25519_pubkey_address(vus[i].pub_key)) {
+            return "snapshot pending_val_update address mismatch"
+        }
+        vk := bytes_to_hex(vus[i].address.data)
+        if map_has(seen_vu, vk) {
+            return "snapshot duplicate pending_val_update address"
+        }
+        map_set(mut seen_vu, vk, true)
         i++
     }
     pidx_ks := map_keys(pidx)
+    var seen_pi Map[i64, bool] = make(Map[i64, bool])
     i = 0
     for i < len(pidx_ks) {
         pi := map_get(pidx, pidx_ks[i])
         if pi < 0 || pi >= len(metas) {
             return "snapshot pkg_idx out of range"
         }
+        if metas[pi].pkg_path != pidx_ks[i] || map_has(seen_pi, pi) {
+            return "snapshot pkg_idx path mismatch"
+        }
+        map_set(mut seen_pi, pi, true)
         i++
+    }
+    if len(pidx_ks) != len(metas) {
+        return "snapshot pkg_idx count differs from pkg_metas"
     }
     var rebuilt []u8 = make([]u8, 0)
     if cver > 0 {

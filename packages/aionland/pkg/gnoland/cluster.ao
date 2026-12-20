@@ -915,6 +915,119 @@ func gnoland_wal_line_height(line str) i64 {
     return str_to_i64(str_slice(line, 0, bar))
 }
 
+// Cryptographically verifies a peer-supplied sync_line for snapshot height H against blk and ns.last_vals.
+func gnoland_verify_snapshot_sync_line(sync_line str, blk Block, ns NodeSnapshot, chain_id str) str {
+    if len(sync_line) == 0 || str_find(sync_line, "\n") >= 0 || str_find(sync_line, "\r") >= 0 {
+        return "snapshot sync_line empty or multiline"
+    }
+    sep := str_find(sync_line, "@@")
+    if sep <= 0 {
+        return "snapshot sync_line missing @@ separator"
+    }
+    prop_wire := unescape_wire_nl(str_slice(sync_line, 0, sep))
+    precommits_wire := unescape_wire_nl(str_slice(sync_line, sep + 2, len(sync_line)))
+    lines := split_char(prop_wire, 10)
+    if len(lines) == 0 {
+        return "snapshot sync_line empty proposal"
+    }
+    hdr := split_char(lines[0], 124)
+    if len(hdr) != 5 {
+        return "snapshot sync_line malformed proposal header"
+    }
+    p_h := str_to_i64(hdr[0])
+    p_r := str_to_i64(hdr[1])
+    p_pol := str_to_i64(hdr[2])
+    ts_sec := str_to_i64(hdr[3])
+    prop_sig := hex_to_bytes(hdr[4])
+    if p_h != ns.height || p_h != blk.header.height {
+        return "snapshot sync_line height mismatch"
+    }
+    if !testchain_round_valid(p_r) || p_pol < -1 || p_pol >= p_r {
+        return "snapshot sync_line invalid round or pol_round"
+    }
+    if ts_sec != blk.header.time_sec {
+        return "snapshot sync_line timestamp mismatch"
+    }
+    var txs []Bytes = make([]Bytes, 0)
+    var ti i64 = 1
+    for ti < len(lines) {
+        if len(lines[ti]) > 0 {
+            push(mut txs, Bytes{data: hex_to_bytes(lines[ti])})
+        }
+        ti++
+    }
+    if len(txs) != len(blk.txs) {
+        return "snapshot sync_line tx count mismatch"
+    }
+    var tx_i i64 = 0
+    for tx_i < len(txs) {
+        if !crypto.bytes_eq_ct(txs[tx_i].data, blk.txs[tx_i].data) {
+            return "snapshot sync_line tx payload mismatch"
+        }
+        tx_i++
+    }
+    if is_nil(ns.last_vals) || len(ns.last_vals.validators) == 0 || ns.last_vals.total_voting_power <= 0 {
+        return "snapshot sync_line missing last_vals"
+    }
+    var vs_p Ref[ValidatorSet] = types.valset_copy(ns.last_vals)
+    if p_r > 0 {
+        types.valset_increment_proposer_priority(mut vs_p, p_r)
+    }
+    proposer, ok_p := types.valset_get_proposer(vs_p)
+    if !ok_p || !crypto.address_equals(proposer.address, blk.header.proposer_address) {
+        return "snapshot sync_line proposer mismatch"
+    }
+    if !crypto.bytes_eq_ct(types.block_hash(blk), ns.last_bid.hash) {
+        return "snapshot sync_line block hash mismatch"
+    }
+    prop := Proposal{
+        height: p_h, round: p_r, pol_round: p_pol,
+        block_id: ns.last_bid, timestamp_sec: ts_sec, signature: prop_sig,
+    }
+    psb, psbe := types.proposal_sign_bytes(chain_id, prop)
+    if psbe != "" || !crypto.ed25519_pubkey_verify(proposer.pub_key, psb, prop_sig) {
+        return "snapshot sync_line invalid proposal signature"
+    }
+    votes, verr := decode_votes_bundle(precommits_wire)
+    if verr != "" || len(votes) == 0 {
+        return "snapshot sync_line malformed precommits"
+    }
+    vals := ns.last_vals.validators
+    var seen Map[i64, bool] = make(Map[i64, bool])
+    var power i64 = 0
+    var vi i64 = 0
+    for vi < len(votes) {
+        v := votes[vi]
+        if v.vote_type != types.PRECOMMIT_TYPE || v.height != p_h || v.round != p_r {
+            return "snapshot sync_line precommit height/round/type mismatch"
+        }
+        if !types.block_id_equals(v.block_id, ns.last_bid) {
+            return "snapshot sync_line precommit block_id mismatch"
+        }
+        if v.validator_index < 0 || v.validator_index >= len(vals) {
+            return "snapshot sync_line precommit validator_index out of range"
+        }
+        if map_has(seen, v.validator_index) {
+            return "snapshot sync_line duplicate precommit validator"
+        }
+        val := vals[v.validator_index]
+        if !crypto.address_equals(v.validator_address, val.address) {
+            return "snapshot sync_line precommit validator address mismatch"
+        }
+        vsb, vsbe := types.vote_sign_bytes(chain_id, v)
+        if vsbe != "" || !crypto.ed25519_pubkey_verify(val.pub_key, vsb, v.signature) {
+            return "snapshot sync_line invalid precommit signature"
+        }
+        map_set(mut seen, v.validator_index, true)
+        power = power + val.voting_power
+        vi++
+    }
+    if 3 * power <= 2 * ns.last_vals.total_voting_power {
+        return "snapshot sync_line lacks >2/3 precommit power"
+    }
+    return ""
+}
+
 // Complete line k of blocks.wal (k <= max_n) must hold block k, and with need_all lines 1..max_n must all
 // be there; returns "" or why the dir must be resynced.
 func gnoland_wal_check_heights(raw str, max_n i64, need_all bool) str {

@@ -239,3 +239,88 @@ func test_node_snapshot_format2_migrates() {
     _, merr, mfatal := node_snapshot_decode(mis)
     assert(mfatal && str_find(merr, "app format version 2, format 3 expects 1") >= 0, "mismatch: " + merr)
 }
+
+func test_t28_snapshot_sync_line_and_app_validation() {
+    // 1. Verify gnoland_verify_snapshot_sync_line accepts honest tx-block sync_line and rejects forged sig/tx/precommits
+    var src Ref[GnoLandNode] = ns_test_node()
+    blk, _, ok := gnoland_bft_tip_block_commit(src)
+    assert(ok && blk.header.height == 3 && len(blk.txs) == 1, "tip blk h3 with 1 tx")
+    sl, ok_sl := gnoland_bft_export_sync_block(src, 3)
+    assert(ok_sl && len(sl) > 0, "sync_line")
+    ns_bz := node_snapshot_encode(src)
+    ns, nse, _ := node_snapshot_decode(ns_bz)
+    assert(nse == "", "ns decode: " + nse)
+    assert(gnoland_verify_snapshot_sync_line(sl, blk, ns, "nsnap-test") == "", "honest sync_line must pass")
+    // Forged dummy sync_line with valid height prefix & @@ must be refused
+    assert(gnoland_verify_snapshot_sync_line("3|0|-1|1700000003|deadbeef@@forged", blk, ns, "nsnap-test") != "", "forged sync_line refused")
+    // Wrong chain_id breaks signature verification
+    assert(gnoland_verify_snapshot_sync_line(sl, blk, ns, "wrong-chain") != "", "wrong chain_id refused")
+    // Corrupted precommit signature after @@ must be refused
+    sep := str_find(sl, "@@")
+    assert(sep > 0)
+    bad_sl := str_slice(sl, 0, sep + 2) + "00" + str_slice(sl, sep + 4, len(sl))
+    assert(gnoland_verify_snapshot_sync_line(bad_sl, blk, ns, "nsnap-test") != "", "tampered precommits refused")
+    // Stripping tx payload from proposal wire must be refused
+    nl_esc := str_find(sl, ";")
+    assert(nl_esc > 0 && nl_esc < sep, "tx block sync_line contains escaped newline")
+    no_tx_sl := str_slice(sl, 0, nl_esc) + str_slice(sl, sep, len(sl))
+    assert(gnoland_verify_snapshot_sync_line(no_tx_sl, blk, ns, "nsnap-test") != "", "missing tx sync_line refused")
+
+    // 2. Verify snapshot.ao rejects mismatched pkg_idx and invalid pending_val_updates (small-order, addr mismatch, duplicate)
+    var app Ref[GnoLandApp] = src.app
+    var orig_vus []ValidatorUpdate = app.pending_val_updates
+    var bad_pk_d []u8 = make([]u8, 32)
+    bad_pk_d[0] = 1 // identity point (small-order)
+    bad_pk := PubKeyEd25519{data: bad_pk_d}
+    var vus_so []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    push(mut vus_so, ValidatorUpdate{address: crypto.ed25519_pubkey_address(bad_pk), pub_key: bad_pk, power: 10})
+    app.pending_val_updates = vus_so
+    b_so := encode_non_vm(app)
+    app.pending_val_updates = orig_vus
+    dst0, _, _ := new_testchain_node("nsnap-test", 0, 1, 26657)
+    var dst_app Ref[GnoLandApp] = dst0.app
+    e_so := decode_non_vm(b_so, default_app_options("nsnap-test"), mut dst_app)
+    assert(str_find(e_so, "small-order") >= 0, "small-order vu refused: " + e_so)
+
+    pv_g := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("t28-vu-good-seed"))
+    pk_g := crypto.ed25519_privkey_pubkey(pv_g)
+    var wa_d []u8 = crypto.ed25519_pubkey_address(pk_g).data
+    wa_d[0] = wa_d[0] ^ 255
+    wrong_addr := Address{data: wa_d}
+    var vus_am []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    push(mut vus_am, ValidatorUpdate{address: wrong_addr, pub_key: pk_g, power: 10})
+    app.pending_val_updates = vus_am
+    b_am := encode_non_vm(app)
+    app.pending_val_updates = orig_vus
+    e_am := decode_non_vm(b_am, default_app_options("nsnap-test"), mut dst_app)
+    assert(str_find(e_am, "address mismatch") >= 0, "addr mismatch vu refused: " + e_am)
+
+    var vus_dup []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    push(mut vus_dup, ValidatorUpdate{address: crypto.ed25519_pubkey_address(pk_g), pub_key: pk_g, power: 10})
+    push(mut vus_dup, ValidatorUpdate{address: crypto.ed25519_pubkey_address(pk_g), pub_key: pk_g, power: 20})
+    app.pending_val_updates = vus_dup
+    b_dup := encode_non_vm(app)
+    app.pending_val_updates = orig_vus
+    e_dup := decode_non_vm(b_dup, default_app_options("nsnap-test"), mut dst_app)
+    assert(str_find(e_dup, "duplicate pending_val_update") >= 0, "dup vu refused: " + e_dup)
+
+    var vmk Ref[VMKeeper] = app.vmk
+    assert(len(vmk.pkg_metas) > 0, "genesis node must have pkg_metas")
+    var orig_pidx Map[str, i64] = vmk.pkg_idx
+    var bad_pidx Map[str, i64] = make(Map[str, i64])
+    pks := map_keys(orig_pidx)
+    var ki i64 = 0
+    for ki < len(pks) {
+        if ki == 0 {
+            map_set(mut bad_pidx, "gno.land/r/forged/mismatch", map_get(orig_pidx, pks[ki]))
+        } else {
+            map_set(mut bad_pidx, pks[ki], map_get(orig_pidx, pks[ki]))
+        }
+        ki++
+    }
+    vmk.pkg_idx = bad_pidx
+    b_pi := encode_non_vm(app)
+    vmk.pkg_idx = orig_pidx
+    e_pi := decode_non_vm(b_pi, default_app_options("nsnap-test"), mut dst_app)
+    assert(str_find(e_pi, "pkg_idx") >= 0, "mismatched pkg_idx refused: " + e_pi)
+}
