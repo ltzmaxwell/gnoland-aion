@@ -244,6 +244,40 @@ gnokey_out="$(./bin/gnokey addr alice test-seed && ./bin/gnokey cla sign test-se
 echo "  gnokey:  $gnokey_out"
 [[ "$gnokey_out" == *"verified=1"* ]] || { echo "FAIL: gnokey smoke"; exit 1; }
 
+(
+    sec_tmp="$(mktemp -d "${TMPDIR:-/tmp}/aion_secrets_smoke.XXXXXX")"
+    trap 'rm -rf "$sec_tmp"' EXIT
+    s1="$(./bin/gnoland secrets init --data-dir "$sec_tmp/v1")"
+    s2="$(./bin/gnoland secrets init --data-dir "$sec_tmp/v2")"
+    a1="$(echo "$s1" | sed -n 's/.*validator_address=\([^ ]*\).*/\1/p')"
+    a2="$(echo "$s2" | sed -n 's/.*validator_address=\([^ ]*\).*/\1/p')"
+    n1="$(echo "$s1" | sed -n 's/.*node_id=\([^ ]*\).*/\1/p')"
+    n2="$(echo "$s2" | sed -n 's/.*node_id=\([^ ]*\).*/\1/p')"
+    [[ -n "$a1" && -n "$a2" && "$a1" != "$a2" && "$n1" != "$n2" ]] || { echo "FAIL: secrets init CSPRNG collision"; exit 1; }
+    ! ./bin/gnoland secrets init --data-dir "$sec_tmp/v1" >/dev/null 2>&1 || { echo "FAIL: secrets init overwrote without --force"; exit 1; }
+    g1="$(./bin/gnoland secrets get --data-dir "$sec_tmp/v1")"
+    [[ "$g1" == *"validator_address=$a1"* && "$g1" == *"node_id=$n1"* ]] || { echo "FAIL: secrets get mismatch: $g1"; exit 1; }
+    v1="$(./bin/gnoland secrets verify --data-dir "$sec_tmp/v1")"
+    [[ "$v1" == *"secrets_ok address=$a1"* && "$v1" == *"files=3"* ]] || { echo "FAIL: secrets verify failed: $v1"; exit 1; }
+    ! ./bin/gnoland secrets verify >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted missing args"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_addr"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace(sys.argv[2], "g100000000000000000000000000000000000000"); open(p,"w").write(s)' "$sec_tmp/bad_addr/priv_validator_key.json" "$a1"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_addr" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted tampered address"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/missing_state"
+    rm -f "$sec_tmp/missing_state/priv_validator_state.json"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/missing_state" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted missing priv_validator_state.json"; exit 1; }
+    mnem="$(./bin/gnokey generate)"
+    ka="$(./bin/gnokey add op1 --home "$sec_tmp/ks1" --mnemonic "$mnem" --password "OpTestPass!2026")"
+    kaddr="$(echo "$ka" | sed -n 's/.*address=\([^ ]*\).*/\1/p')"
+    [[ -n "$kaddr" ]] || { echo "FAIL: gnokey add failed: $ka"; exit 1; }
+    ! ./bin/gnokey export op1 --home "$sec_tmp/ks1" --password "WrongPass" --out "$sec_tmp/bad.armor" >/dev/null 2>&1 || { echo "FAIL: gnokey export accepted wrong password"; exit 1; }
+    ./bin/gnokey export op1 --home "$sec_tmp/ks1" --password "OpTestPass!2026" --out "$sec_tmp/op1.armor" >/dev/null
+    ! ./bin/gnokey import op2 "$sec_tmp/op1.armor" --home "$sec_tmp/ks2" --password "WrongPass" >/dev/null 2>&1 || { echo "FAIL: gnokey import accepted wrong password"; exit 1; }
+    ki="$(./bin/gnokey import op2 "$sec_tmp/op1.armor" --home "$sec_tmp/ks2" --password "OpTestPass!2026")"
+    [[ "$ki" == *"address=$kaddr"* ]] || { echo "FAIL: gnokey import address mismatch: $ki"; exit 1; }
+    echo "  secrets+keystore: OK (CSPRNG, overwrite guard, verify fail-closed, gnokey add/export/import)"
+)
+
 gnoweb_out="$(./bin/gnoweb --chain-id aionland-smoke --smoke)"
 echo "  gnoweb:  $gnoweb_out"
 [[ "$gnoweb_out" == *"gnoweb_smoke_ok home_status=200"* ]] || { echo "FAIL: gnoweb smoke"; exit 1; }
