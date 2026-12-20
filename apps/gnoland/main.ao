@@ -3662,18 +3662,20 @@ func parse_priv_validator_key_json(raw str) (PrivKeyEd25519, PubKeyEd25519, Addr
     empty_priv := PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)}
     empty_pub := PubKeyEd25519{data: make([]u8, 0)}
     empty_addr := crypto.zero_address()
-    idx := str_find(raw, "\"priv_key\"")
-    if idx < 0 {
-        return empty_priv, empty_pub, empty_addr, "missing priv_key in priv_validator_key.json"
+    priv_obj := json_extract_obj_slice(raw, "priv_key")
+    if priv_obj == "" {
+        return empty_priv, empty_pub, empty_addr, "missing priv_key object in priv_validator_key.json"
     }
-    sub := str_slice(raw, idx, len(raw))
-    val_b64 := json_extract_str(sub, "value")
+    val_b64 := json_extract_str(priv_obj, "value")
     if len(val_b64) == 0 {
         return empty_priv, empty_pub, empty_addr, "missing priv_key.value"
     }
     priv_bz := decode_base64_bytes(val_b64)
     if len(priv_bz) != 64 && len(priv_bz) != 32 {
         return empty_priv, empty_pub, empty_addr, "priv_key.value must decode to 32 or 64 bytes"
+    }
+    if val_b64 != gnoland.gnoland_encode_base64(priv_bz) {
+        return empty_priv, empty_pub, empty_addr, "priv_key.value is not valid canonical base64"
     }
     var seed32 []u8 = make([]u8, 32)
     var si i64 = 0
@@ -3699,13 +3701,18 @@ func parse_priv_validator_key_json(raw str) (PrivKeyEd25519, PubKeyEd25519, Addr
     return priv, pub, addr, ""
 }
 
-// Extracts JSON object slice "{ ... }" following `"key"`
+// Extracts JSON object slice "{ ... }" following `"key":`
 func json_extract_obj_slice(raw str, key str) str {
     pat := "\"" + key + "\""
     idx := str_find(raw, pat)
     if idx < 0 { return "" }
     var pos i64 = idx + len(pat)
-    for pos < len(raw) && (str_byte(raw, pos) == 32 || str_byte(raw, pos) == 9 || str_byte(raw, pos) == 10 || str_byte(raw, pos) == 13 || str_byte(raw, pos) == 58) {
+    for pos < len(raw) && (str_byte(raw, pos) == 32 || str_byte(raw, pos) == 9 || str_byte(raw, pos) == 10 || str_byte(raw, pos) == 13) {
+        pos++
+    }
+    if pos >= len(raw) || str_byte(raw, pos) != 58 { return "" }
+    pos++
+    for pos < len(raw) && (str_byte(raw, pos) == 32 || str_byte(raw, pos) == 9 || str_byte(raw, pos) == 10 || str_byte(raw, pos) == 13) {
         pos++
     }
     if pos >= len(raw) || str_byte(raw, pos) != 123 { return "" }
@@ -6738,6 +6745,10 @@ func main() i64 {
                     return 1
                 }
                 sec_dir = args_get(si + 1)
+                if sec_dir == "" {
+                    print_str("error: --data-dir cannot be empty\n")
+                    return 1
+                }
                 si = si + 2
             } else if sa == "--force" {
                 force_init = true

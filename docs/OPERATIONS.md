@@ -37,7 +37,7 @@ BFT2 consensus tracks the validator's highest signed `(height, round, step)` wat
 - If persisting `priv_validator_state.json` or a committed block fails (e.g., full disk or unwritable volume), the node triggers `CRITICAL STOP` and exits `1` rather than risking an unrecorded signature.
 - **Never** run two validator processes with the same `priv_validator_key.json`.
 - **Never** delete, truncate, or reset `priv_validator_state.json` on an active validator.
-- **Safe validator migration:** send `SIGTERM` to the old node, confirm the process has fully exited, copy `priv_validator_key.json`, `node_key.json`, and `priv_validator_state.json` (preserving `0600` permissions) to the new host, run `gnoland secrets verify --data-dir <dir>`, and only then start the replacement node.
+- **Safe validator migration:** send `SIGTERM` to the old node, confirm the process has fully exited, copy `priv_validator_key.json`, `<data-dir>/secrets/node_key.json`, the **live** `<data-dir>/priv_validator_state.json` (not an unused height-0 template inside `<data-dir>/secrets/`), and `<data-dir>/consensus_lock.json` (for `consensus-val`, preserving `0600` permissions) to the new host, verify the keys, and only then start the replacement node.
 
 ### P2P Identity Pinning (`node_key.json`)
 
@@ -47,7 +47,7 @@ Peer connections use encrypted `X25519 + HKDF-SHA256 + ChaCha20-Poly1305` Secret
 
 `gnokey` manages BIP-39/BIP-32 secp256k1 account keys at `m/44'/118'/0'/0/0` (`packages/tm2/pkg/storage/keystore.ao`), persisted atomically under `<home>/keys/<name>.json`.
 
-- **At-rest encryption:** **PBKDF2-HMAC-SHA256 (2048 rounds) + SHA-256 stream encryption + Encrypt-then-MAC HMAC-SHA256** (constant-time MAC verification before decryption).
+- **At-rest encryption:** **PBKDF2-HMAC-SHA256 (`65536` rounds** by default via `"kdf_iters":65536`; `2048` legacy fallback if `kdf_iters` is omitted) + **SHA-256 stream encryption + Encrypt-then-MAC HMAC-SHA256** (constant-time MAC verification before decryption).
 - **Important password warning:** `gnokey` defaults `--password` to `"aion-default"` (`apps/gnokey/main.ao`) for dev convenience. Production operators **must always pass a strong, unique `--password`** and avoid leaving secrets in shell history.
 - **Workflow:**
 
@@ -66,9 +66,10 @@ gnokey export operator --home /secure/gnokey --password "$STRONG_PW" --out /secu
 gnokey import operator-check /secure/operator.armor --home /tmp/verify-ks --password "$STRONG_PW"
 rm -rf /tmp/verify-ks
 
-# 4. Offline signing (omit --broadcast to emit a signed tx payload for air-gapped transfer)
+# 4. Offline signing (omit --broadcast to emit a signed tx payload for air-gapped transfer;
+#    positional args: <chain_id> <account_number> <sequence> <to_g1> <amount>)
 gnokey maketx send --key operator --home /secure/gnokey --password "$STRONG_PW" \
-    --chain-id <chain_id> --account-number <n> --sequence <seq> <to_addr> 1000ugnot
+    <chain_id> <account_number> <sequence> <to_addr> 1000ugnot
 ```
 
 - **Multisig status:** On-chain `/tm.PubKeyMultisig` threshold signature verification is implemented in the node (`packages/tm2/pkg/crypto` and `AnteHandler`), but there is **no `gnokey multisig` CLI subcommand yet**.
