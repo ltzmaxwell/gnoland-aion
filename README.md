@@ -1,10 +1,12 @@
-# aion.land
+# gnoland-aion
 
-A pure, zero-GC, capability-isolated implementation of the **gno.land** blockchain stack (GnoVM + Tendermint2 BFT2 + `gnoland` / `gnoweb` / `gnokey`) with SMT-checked safety kernels, written in [Aion](https://github.com/ltzmaxwell/aion).
+**The Reth to `gno.land`'s Geth — an experimental, zero-GC, capability-isolated second client & differential testbed for [`gno.land`](https://gno.land) (GnoVM + Tendermint2 BFT2 + `gnoland` / `gnoweb` / `gnokey`), written in [Aion](https://github.com/ltzmaxwell/aion).**
 
-> **Attribution:** `aion.land` is built on and derived from [**gno.land**](https://gno.land) (`gnolang/gno`). It preserves upstream license compatibility, including the GNO Network General Public License (GNGL) Strong Attribution terms.
+> **Not a separate chain. No separate token.** `gnoland-aion` exists solely to strengthen [`gno.land`](https://gno.land) (`gnolang/gno`) — providing client diversity, catching Go host/VM/consensus discrepancies via live differential testing, and proving [Aion](https://github.com/ltzmaxwell/aion) at full L1 scale on its path toward next-generation Gno. See [`docs/ROADMAP_SECOND_CLIENT.md`](docs/ROADMAP_SECOND_CLIENT.md) for the concrete roadmap to drop `--allow-foreign-app-hash` and sync/validate on `gno.land` testnets.
+>
+> **Attribution & License:** Built on and derived from [**gno.land**](https://gno.land) (`gnolang/gno`) under the **GNO Network General Public License (GNGL v6)** with Strong Attribution — see [`LICENSE.md`](LICENSE.md).
 
-## Why `aion.land`?
+## Why `gnoland-aion`?
 
 1. **Real-World Verification of the Aion Language** — Proves [Aion](https://github.com/ltzmaxwell/aion) at full L1 systems scale: zero-GC memory safety (`0 leaks` across `41/44` tested Aion packages + GnoVM `.gno` conformance tests), strict capability isolation (`caps strict` on `37/42` production package modules), static + runtime borrow/exclusivity (`E102_MUT_ALIAS`, `E103_IMMUTABLE_MUT`, `Ref[T]` borrow tracking) + `!Send` thread-safety discipline, and **1,719 compositional SMT contract obligations** (`1,712` builtin + `7` Z3, `status=proven unknown=0`, zero Docker/Silicon dependency; covering `requires`/`ensures`/`assert`/`invariant` — `0` `nopanic` obligations in default `aionc check`, optional `--gnoprove` for `nopanic`) across 44 certified packages (`42` production packages = `1,623` obligations + `2` top-level legacy facades = `96` obligations) spanning **`510` `proven_fns` safety kernels** (`1,849` `runtime_checked_fns`, `0` `unsafe_fns`; in `packages/gnovm`: `196` proven vs. `590` runtime-checked — see [`CONFORMANCE.md`](CONFORMANCE.md); plus `189` obligations in `../aion/packages/llm`).
 2. **Concrete, Language-Enforced Gains over Go-hosted `gno.land`** — Eliminates specific recurring classes of host-language consensus, overflow, race, and GC hazards documented in upstream `gnolang/gno` by compiler/runtime construction (detailed below and in [`docs/LANGUAGE_GAINS.md`](docs/LANGUAGE_GAINS.md)).
@@ -53,7 +55,7 @@ A pure, zero-GC, capability-isolated implementation of the **gno.land** blockcha
 - **Cryptographic/wire details & guest-VM semantics** (e.g. Ed25519 small-order keys, canonical Amino, [PR `#6580`](https://github.com/gnolang/gno/pull/6580) interrealm v3) still require disciplined differential testing against upstream (`scripts/diff_testbed.sh` checks tx/sig/query/balance parity, not gas, `AppHash`, or storage-deposit events).
 - **Other remaining 1:1 gaps:** No PebbleDB LSM backend, hardware Ledger USB HID, or pairing/BLS natives (`crypto/bn254`, `crypto/cometbls`) yet.
 
-See [`docs/WHY_AION_LAND.md`](docs/WHY_AION_LAND.md) for the full architectural rationale and [`docs/LANGUAGE_GAINS.md`](docs/LANGUAGE_GAINS.md) for primary-source file/line citations into `gnolang/gno`.
+See [`docs/ROADMAP_SECOND_CLIENT.md`](docs/ROADMAP_SECOND_CLIENT.md) for the concrete milestones to close these parity gaps and join `gno.land` testnets natively, [`docs/WHY_AION_LAND.md`](docs/WHY_AION_LAND.md) for the architectural rationale, and [`docs/LANGUAGE_GAINS.md`](docs/LANGUAGE_GAINS.md) for primary-source file/line citations into `gnolang/gno`.
 
 ## Components
 

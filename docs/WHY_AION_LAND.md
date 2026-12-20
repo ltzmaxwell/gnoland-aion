@@ -1,6 +1,8 @@
-# Why `aion.land`?
+# Why `gnoland-aion`?
 
-`aion.land` is an independent, pure-[Aion](https://github.com/ltzmaxwell/aion) implementation of the complete **gno.land** stack — GnoVM, Tendermint2 BFT2, ABCI SDK, `gnoland`, `gnokey`, and `gnoweb`.
+**The Reth to `gno.land`'s Geth** — `gnoland-aion` is an experimental, pure-[Aion](https://github.com/ltzmaxwell/aion) second client and differential testbed for the complete **gno.land** stack — GnoVM, Tendermint2 BFT2, ABCI SDK, `gnoland`, `gnokey`, and `gnoweb`.
+
+> **Not a separate chain. No separate token.** `gnoland-aion` is built strictly to serve [`gno.land`](https://gno.land) (`gnolang/gno`) — never as a competing L1 or token. See [`ROADMAP_SECOND_CLIENT.md`](ROADMAP_SECOND_CLIENT.md) for the path to drop `--allow-foreign-app-hash` and join `gno.land` testnets directly.
 
 It was built for **three interlocking reasons**:
 
