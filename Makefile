@@ -11,9 +11,10 @@ build: gnovm
 
 gnovm:
 	@mkdir -p $(CERT_DIR)
-	@$(AIONC) check --emit-cert $(CERT_DIR)/avl.cert.json $(STDLIB)/avl
-	@$(AIONC) check $(if $(GNOPROVE),--gnoprove,) --dep-cert $(CERT_DIR)/avl.cert.json --emit-cert $(CERT_DIR)/gnovm.cert.json packages/gnovm
-	@$(AIONC) build --dep-cert $(CERT_DIR)/avl.cert.json --dep-cert $(CERT_DIR)/gnovm.cert.json apps/gnovm-runner/main.ao -o $(GNOVM)
+	@test -f $(CERT_DIR)/ci.key || $(AIONC) cert keygen -o $(CERT_DIR)/ci >/dev/null
+	@$(AIONC) check --sign-cert $(CERT_DIR)/ci.key --emit-cert $(CERT_DIR)/avl.cert.json $(STDLIB)/avl
+	@$(AIONC) check $(if $(GNOPROVE),--gnoprove,) --pubkey $(CERT_DIR)/ci.pub --sign-cert $(CERT_DIR)/ci.key --dep-cert $(CERT_DIR)/avl.cert.json --emit-cert $(CERT_DIR)/gnovm.cert.json packages/gnovm
+	@$(AIONC) build --pubkey $(CERT_DIR)/ci.pub --dep-cert $(CERT_DIR)/avl.cert.json --dep-cert $(CERT_DIR)/gnovm.cert.json apps/gnovm-runner/main.ao -o $(GNOVM)
 	@echo "Built $(GNOVM) (certified packages/gnovm)"
 
 gnovm-test: gnovm

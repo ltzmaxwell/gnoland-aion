@@ -74,6 +74,7 @@ echo "=== [1/4] Certify & Ed25519-sign stdlib prerequisites (avl, binary, crypto
 echo "=== [2/4] Prove, Ed25519-sign & offline-verify core blockchain packages ==="
 # 1. packages/tm2 (BFT2 quorum intersection, WAL bounds, IAVL monotonicity, Amino bounds)
 TM2_REP="$("$AIONC" check --report \
+    --pubkey "$PUB_KEY" \
     --dep-cert "$TMP_DIR/avl.cert.json" \
     --dep-cert "$TMP_DIR/binary.cert.json" \
     --dep-cert "$TMP_DIR/crypto.cert.json" \
@@ -91,6 +92,7 @@ echo "$TM2_REP" | grep -q "unknown=0"
 
 # 2. packages/gnovm (Interrealm #6495/#6580 boundaries, gas monotonicity, OOG rollback, gnoprove)
 GNOVM_REP="$("$AIONC" check --report \
+    --pubkey "$PUB_KEY" \
     --dep-cert "$TMP_DIR/avl.cert.json" \
     --emit-cert "$TMP_DIR/gnovm.cert.json" \
     --sign-cert "$SIGN_KEY" \
@@ -104,6 +106,7 @@ echo "$GNOVM_REP" | grep -q "unknown=0"
 
 # 3. packages/aionland (Bank coin conservation, sequence monotonicity, Amino MsgSend/AddPackage/Call)
 SDK_REP="$("$AIONC" check --report \
+    --pubkey "$PUB_KEY" \
     --dep-cert "$TMP_DIR/avl.cert.json" \
     --dep-cert "$TMP_DIR/binary.cert.json" \
     --dep-cert "$TMP_DIR/crypto.cert.json" \
@@ -166,7 +169,7 @@ for fn in files:
     d = json.load(open(os.path.join(out_dir, fn)))
     assert d["schema"] == "aion/cert/v1"
     assert d["attestation"]["verified"] is True
-    assert d["attestation"].get("signed_payload", "").startswith("aion-cert-v1:")
+    assert d["attestation"].get("signed_payload", "").startswith("aion-cert-sig-v2\n")
     r = d["result"]
     assert len(r["proved"]) > 0 and len(r["refused"]) == 0 and len(r["assumed"]) == 0
     total_p += len(r["proved"])
