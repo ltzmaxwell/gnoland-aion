@@ -10,6 +10,7 @@ type GnoParser struct {
     no_comp_lit i64
     is_v3       i64
     depth       i64
+    height      i64
 }
 
 func p_peek(p Ref[GnoParser], off i64) GnoTok {
@@ -105,7 +106,54 @@ func is_type_start(p Ref[GnoParser]) i64 {
     return 0
 }
 
+// Later passes recurse once per level of the tree, so both the parser's own nesting
+// (`depth`) and the tallest subtree built so far (`height`) stop at this limit.
+const MAX_TREE_HEIGHT i64 = 256
+
+func p_too_tall(mut p Ref[GnoParser]) i64 {
+    if p.height <= MAX_TREE_HEIGHT { return 0 }
+    p_err(mut p, "nesting depth exceeds limit (256)")
+    p.height = 0
+    return 1
+}
+
+// Adds a node above the subtree just built and one of height `other`.
+func p_raise(mut p Ref[GnoParser], other i64) i64 {
+    if other > p.height { p.height = other }
+    p.height = p.height + 1
+    return 0
+}
+
+// Opens one level of nesting; returns the height to hand back to `p_leave`, or -1 at the limit.
+func p_enter(mut p Ref[GnoParser]) i64 {
+    if p.depth > MAX_TREE_HEIGHT {
+        p_err(mut p, "nesting depth exceeds limit (256)")
+        p_advance(mut p)
+        return -1
+    }
+    saved := p.height
+    p.height = 0
+    p.depth = p.depth + 1
+    return saved
+}
+
+func p_leave(mut p Ref[GnoParser], saved i64) i64 {
+    p.depth = p.depth - 1
+    p_raise(mut p, 0)
+    p_too_tall(mut p)
+    if saved > p.height { p.height = saved }
+    return 0
+}
+
 func parse_type(mut p Ref[GnoParser]) Ref[GnoType] {
+    saved := p_enter(mut p)
+    if saved < 0 { return new_type_named("", "invalid") }
+    ty := parse_type_body(mut p)
+    p_leave(mut p, saved)
+    return ty
+}
+
+func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
     var is_mut i64 = 0
     var is_scoped i64 = 0
     for true {
@@ -641,6 +689,16 @@ func bin_prec(kind i64) i64 {
     }
 }
 
+// A `{...}` element whose type is left out.
+func parse_inner_lit(mut p Ref[GnoParser]) Ref[GnoExpr] {
+    line := p_cur(p).line
+    saved := p_enter(mut p)
+    if saved < 0 { return new_expr(1, line) }
+    e := parse_comp_lit_body(mut p, nil, line)
+    p_leave(mut p, saved)
+    return e
+}
+
 func parse_comp_lit_body(mut p Ref[GnoParser], ty Ref[GnoType], line i64) Ref[GnoExpr] {
     var e Ref[GnoExpr] = new_expr(13, line)
     e.ty = ty
@@ -660,14 +718,14 @@ func parse_comp_lit_body(mut p Ref[GnoParser], ty Ref[GnoType], line i64) Ref[Gn
             kname = p_advance(mut p).text
             p_advance(mut p) // ':'
             if p_cur(p).kind == 12 {
-                val = parse_comp_lit_body(mut p, nil, p_cur(p).line)
+                val = parse_inner_lit(mut p)
             } else {
                 val = parse_expr(mut p)
             }
         } else {
             var first Ref[GnoExpr] = nil
             if p_cur(p).kind == 12 {
-                first = parse_comp_lit_body(mut p, nil, p_cur(p).line)
+                first = parse_inner_lit(mut p)
             } else {
                 first = parse_expr(mut p)
             }
@@ -686,7 +744,7 @@ func parse_comp_lit_body(mut p Ref[GnoParser], ty Ref[GnoType], line i64) Ref[Gn
                 }
                 p_advance(mut p)
                 if p_cur(p).kind == 12 {
-                    val = parse_comp_lit_body(mut p, nil, p_cur(p).line)
+                    val = parse_inner_lit(mut p)
                 } else {
                     val = parse_expr(mut p)
                 }
@@ -724,6 +782,16 @@ func expr_to_type(e Ref[GnoExpr]) Ref[GnoType] {
         return new_type_named(e.x.name, e.name)
     }
     return nil
+}
+
+// At `(`: 1 for `(mut *T)(` or `(mut *pkg.T)(`.
+func p_is_mut_ptr_conv(p Ref[GnoParser]) i64 {
+    if p_peek(p, 1).kind != 1 || p_peek(p, 1).text != "mut" || p_peek(p, 2).kind != 22 || p_peek(p, 3).kind != 1 {
+        return 0
+    }
+    if p_peek(p, 4).kind == 11 && p_peek(p, 5).kind == 10 { return 1 }
+    if p_peek(p, 4).text == "." && p_peek(p, 5).kind == 1 && p_peek(p, 6).kind == 11 && p_peek(p, 7).kind == 10 { return 1 }
+    return 0
 }
 
 func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
@@ -764,6 +832,14 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
         return e
     }
     if t.kind == 10 {
+        // `(mut *T)(x)` is a conversion in any version: a product is never callable
+        if p_is_mut_ptr_conv(p) == 1 {
+            p_advance(mut p)
+            var te Ref[GnoExpr] = new_expr(16, t.line)
+            te.ty = parse_type(mut p)
+            p_expect(mut p, 11, "')'")
+            return te
+        }
         p_advance(mut p)
         saved_no := p.no_comp_lit
         p.no_comp_lit = 0
@@ -879,8 +955,12 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
 }
 
 func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
+    p.height = 0
     var base Ref[GnoExpr] = parse_primary(mut p)
-    for true {
+    p_raise(mut p, 0)
+    for p_too_tall(mut p) == 0 {
+        tall := p.height
+        p.height = 0
         t := p_cur(p)
         if t.kind == 17 {
             // '.' -> selector OR type assertion `.(T)`
@@ -906,6 +986,7 @@ func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
                 sel.name = fld.text
                 base = sel
             }
+            p_raise(mut p, tall)
             continue
         }
         if t.kind == 10 {
@@ -949,6 +1030,7 @@ func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
                 call.has_ellipsis = has_ell
                 base = call
             }
+            p_raise(mut p, tall)
             continue
         }
         if t.kind == 14 {
@@ -995,15 +1077,18 @@ func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
                 ie.y = lo
                 base = ie
             }
+            p_raise(mut p, tall)
             continue
         }
         if t.kind == 12 && (base.kind == 16 || (p.no_comp_lit == 0 && (base.kind == 1 || base.kind == 10))) {
             ty := expr_to_type(base)
             if !is_nil(ty) {
                 base = parse_comp_lit_body(mut p, ty, t.line)
+                p_raise(mut p, tall)
                 continue
             }
         }
+        p.height = tall
         break
     }
     return base
@@ -1018,7 +1103,14 @@ func parse_unary(mut p Ref[GnoParser]) Ref[GnoExpr] {
     }
     if t.kind == 20 || t.kind == 21 || t.kind == 31 || t.kind == 27 || t.kind == 22 || t.kind == 25 || t.kind == 34 {
         p_advance(mut p)
+        if p.depth > MAX_TREE_HEIGHT {
+            p_err(mut p, "nesting depth exceeds limit (256)")
+            return new_expr(1, t.line)
+        }
+        p.depth = p.depth + 1
         sub := parse_unary(mut p)
+        p.depth = p.depth - 1
+        p_raise(mut p, 0)
         var u Ref[GnoExpr] = new_expr(7, t.line)
         u.op = t.text
         u.x = sub
@@ -1029,7 +1121,8 @@ func parse_unary(mut p Ref[GnoParser]) Ref[GnoExpr] {
 
 func parse_bin_prec(mut p Ref[GnoParser], min_prec i64) Ref[GnoExpr] {
     var left Ref[GnoExpr] = parse_unary(mut p)
-    for true {
+    for p_too_tall(mut p) == 0 {
+        tall := p.height
         t := p_cur(p)
         prec := bin_prec(t.kind)
         if prec < min_prec || prec == 0 {
@@ -1037,6 +1130,7 @@ func parse_bin_prec(mut p Ref[GnoParser], min_prec i64) Ref[GnoExpr] {
         }
         p_advance(mut p)
         right := parse_bin_prec(mut p, prec + 1)
+        p_raise(mut p, tall)
         var b Ref[GnoExpr] = new_expr(8, t.line)
         b.op = t.text
         b.x = left
@@ -1047,14 +1141,16 @@ func parse_bin_prec(mut p Ref[GnoParser], min_prec i64) Ref[GnoExpr] {
 }
 
 func parse_expr(mut p Ref[GnoParser]) Ref[GnoExpr] {
-    if p.depth > 256 {
+    if p.depth > MAX_TREE_HEIGHT {
         p_err(mut p, "nesting depth exceeds limit (256)")
         p_advance(mut p)
         return new_expr(1, p_cur(p).line)
     }
+    saved := p.height
     p.depth = p.depth + 1
     res := parse_bin_prec(mut p, 1)
     p.depth = p.depth - 1
+    if saved > p.height { p.height = saved }
     return res
 }
 
@@ -1117,11 +1213,13 @@ func parse_simple_stmt(mut p Ref[GnoParser], allow_range i64) Ref[GnoStmt] {
 
 func parse_block(mut p Ref[GnoParser]) []Ref[GnoStmt] {
     var stmts []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
-    if p.depth > 256 {
+    if p.depth > MAX_TREE_HEIGHT {
         p_err(mut p, "block nesting depth exceeds limit (256)")
         p_advance(mut p)
         return stmts
     }
+    saved := p.height
+    p.height = 0
     p.depth = p.depth + 1
     open_ln := p_cur(p).line
     p_expect(mut p, 12, "'{'")
@@ -1145,8 +1243,17 @@ func parse_block(mut p Ref[GnoParser]) []Ref[GnoStmt] {
     } else {
         p_expect(mut p, 13, "'}'")
     }
-    p.depth = p.depth - 1
+    p_leave(mut p, saved)
     return stmts
+}
+
+// A statement directly inside another: `else if`, a case body, a labelled statement.
+func parse_inner_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
+    saved := p_enter(mut p)
+    if saved < 0 { return nil }
+    st := parse_stmt(mut p)
+    p_leave(mut p, saved)
+    return st
 }
 
 func parse_var_spec(mut p Ref[GnoParser], is_const i64) ([]str, Ref[GnoType], []Ref[GnoExpr]) {
@@ -1314,7 +1421,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
             return st
         }
         if p_cur(p).kind != 13 && p_cur(p).kind != 0 {
-            st.init_stmt = parse_stmt(mut p)
+            st.init_stmt = parse_inner_stmt(mut p)
         }
         return st
     }
@@ -1357,7 +1464,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         if p_is_kw(p, "else") == 1 {
             p_advance(mut p)
             if p_is_kw(p, "if") == 1 {
-                st.else_stmt = parse_stmt(mut p)
+                st.else_stmt = parse_inner_stmt(mut p)
             } else {
                 var eb Ref[GnoStmt] = new_stmt(1, p_cur(p).line)
                 eb.body = parse_block(mut p)
@@ -1508,7 +1615,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
                     break
                 }
                 before := p.pos
-                bst := parse_stmt(mut p)
+                bst := parse_inner_stmt(mut p)
                 if !is_nil(bst) {
                     push(mut cc.body, bst)
                 }
@@ -1662,7 +1769,7 @@ func parse_gno_file(src str) (Ref[GnoFile], []str) {
     toks, pkgpath, gno_ver := lex_gno(src)
     var v3_flag i64 = 0
     if gno_ver == "0.10" { v3_flag = 1 }
-    var p Ref[GnoParser] = new(GnoParser{toks: toks, pos: 0, errs: make([]str, 0), no_comp_lit: 0, is_v3: v3_flag, depth: 0})
+    var p Ref[GnoParser] = new(GnoParser{toks: toks, pos: 0, errs: make([]str, 0), no_comp_lit: 0, is_v3: v3_flag, depth: 0, height: 0})
     var file Ref[GnoFile] = new(GnoFile{
         pkg_name: "", pkg_line: 1, pkgpath: pkgpath, gno_version: gno_ver,
         imports: make([]Ref[GnoImport], 0),

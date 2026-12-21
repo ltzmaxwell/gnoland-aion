@@ -145,3 +145,108 @@ func test_secp256k1_and_ripemd160_upstream_go_golden_vectors() {
     }
     assert(!secp256k1_pubkey_verify(pub, msg, high_s_sig))
 }
+
+func test_multisig_pubkey_and_signature_wire_and_validation() {
+    pv1 := ed25519_gen_privkey_from_secret(str_to_bytes("ms-k1"))
+    pk1 := ed25519_privkey_pubkey(pv1)
+    pv2 := hex_to_bytes("ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
+    pk2, e2 := secp256k1_privkey_pubkey(pv2)
+    assert(e2 == "")
+    pv3 := ed25519_gen_privkey_from_secret(str_to_bytes("ms-k3"))
+    pk3 := ed25519_privkey_pubkey(pv3)
+
+    // Valid 2-of-3 mixed Ed25519 + secp256k1 multisig
+    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut subs, multisig_subkey_ed25519(pk1))
+    push(mut subs, multisig_subkey_secp256k1(pk2))
+    push(mut subs, multisig_subkey_ed25519(pk3))
+    mpk, err := new_multisig_pubkey(2, subs)
+    assert(err == "", err)
+
+    // Amino round-trip + address determinism + Bech32
+    abz := multisig_pubkey_amino_bytes(mpk)
+    dec, derr := decode_multisig_pubkey_amino(abz)
+    assert(derr == "" && dec.k == 2 && len(dec.pubkeys) == 3, derr)
+    assert(address_equals(multisig_pubkey_address(mpk), multisig_pubkey_address(dec)))
+    assert(len(multisig_pubkey_to_bech32(mpk)) > 10)
+
+    // Reject duplicate sub-pubkeys
+    var dup_subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut dup_subs, multisig_subkey_ed25519(pk1))
+    push(mut dup_subs, multisig_subkey_ed25519(pk1))
+    _, dup_err := new_multisig_pubkey(2, dup_subs)
+    assert(str_find(dup_err, "duplicate") >= 0, "reject duplicate subkey")
+
+    // Reject nested multisig in Amino wire
+    var nest_inner []u8 = make([]u8, 0)
+    _ = amino.encode_field_key(mut nest_inner, 1, amino.TYP3_VARINT)
+    amino.encode_uvarint(mut nest_inner, u64(1))
+    _ = amino.encode_field_key(mut nest_inner, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut nest_inner, abz)
+    nest_any := amino.marshal_any(TYPE_URL_PUBKEY_MULTISIG, nest_inner)
+    _, nest_err := decode_multisig_pubkey_amino(nest_any)
+    assert(str_find(nest_err, "nested") >= 0, "reject nested multisig")
+
+    // Reject off-curve secp256k1 sub-pubkey (x=5 has no square root mod p for y^2 = x^3 + 7)
+    var bad_secp []u8 = make([]u8, 33)
+    bad_secp[0] = u8(2)
+    bad_secp[32] = u8(5)
+    var oc_subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut oc_subs, MultisigSubKey{kind: SUBKEY_KIND_SECP256K1, data: bad_secp})
+    _, oc_err := new_multisig_pubkey(1, oc_subs)
+    assert(str_find(oc_err, "secp256k1 sub-pubkey point") >= 0, "reject off-curve secp256k1: " + oc_err)
+
+    // Pin exact upstream Go TM2 address vector for mixed 2-of-3 keys
+    ev0 := ed25519_privkey_pubkey(ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-k0")))
+    ev2 := ed25519_privkey_pubkey(ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-k2")))
+    var vsubs []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut vsubs, multisig_subkey_ed25519(ev0))
+    push(mut vsubs, multisig_subkey_secp256k1(pk2))
+    push(mut vsubs, multisig_subkey_ed25519(ev2))
+    vmpk, verr := new_multisig_pubkey(2, vsubs)
+    assert(verr == "" && address_to_bech32(multisig_pubkey_address(vmpk)) == "g1npnt98jkl5lns7g2g2thf32ljauvwzfh5zw3z8",
+        "upstream TM2 multisig address parity: " + address_to_bech32(multisig_pubkey_address(vmpk)))
+
+    // Reject small-order Ed25519 sub-pubkey
+    var sm_subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut sm_subs, MultisigSubKey{kind: SUBKEY_KIND_ED25519, data: hex_to_bytes("0000000000000000000000000000000000000000000000000000000000000000")})
+    _, sm_err := new_multisig_pubkey(1, sm_subs)
+    assert(str_find(sm_err, "small-order") >= 0, "reject small-order subkey")
+
+    // Build & round-trip Multisignature (signers 2 and 0 passed out of order -> sorted 0, 2)
+    msg := str_to_bytes("multisig sign doc")
+    s1, _ := ed25519_privkey_sign(pv1, msg)
+    s3, _ := ed25519_privkey_sign(pv3, msg)
+    var idxs []i64 = make([]i64, 0)
+    push(mut idxs, 2)
+    push(mut idxs, 0)
+    var ents []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut ents, MultisigSigEntry{data: s3})
+    push(mut ents, MultisigSigEntry{data: s1})
+    ms, merr := multisig_build_signature(3, idxs, ents)
+    assert(merr == "", merr)
+    ms_bz := encode_multisignature(ms)
+    ms_dec, mderr := decode_multisignature(ms_bz)
+    assert(mderr == "" && len(ms_dec.sigs) == 2, mderr)
+    assert(multisig_subkey_verify(mpk.pubkeys[0], msg, ms_dec.sigs[0].data))
+    assert(multisig_subkey_verify(mpk.pubkeys[2], msg, ms_dec.sigs[1].data))
+
+    // Reject non-canonical Multisignature (interleaved sig, bit_array, sig; empty bit_array)
+    var mal_ms []u8 = make([]u8, 0)
+    _ = amino.encode_field_key(mut mal_ms, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut mal_ms, s1)
+    _ = amino.encode_field_key(mut mal_ms, 1, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut mal_ms, bitarray.encode_compact_bit_array(ms.bit_array))
+    _ = amino.encode_field_key(mut mal_ms, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut mal_ms, s3)
+    _, mal_e1 := decode_multisignature(mal_ms)
+    assert(str_find(mal_e1, "non-canonical") >= 0, "reject interleaved Multisignature: " + mal_e1)
+
+    var emp_ba []u8 = make([]u8, 0)
+    _ = amino.encode_field_key(mut emp_ba, 1, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut emp_ba, make([]u8, 0))
+    _ = amino.encode_field_key(mut emp_ba, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut emp_ba, s1)
+    _, mal_e2 := decode_multisignature(emp_ba)
+    assert(mal_e2 != "", "reject empty bit_array in Multisignature")
+}

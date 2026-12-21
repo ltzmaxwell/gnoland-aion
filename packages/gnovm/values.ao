@@ -158,9 +158,16 @@ type GnoMachine struct {
     call_stack        []GnoStackFrame
     panic_stack       []GnoStackFrame
     bank_coins        Map[str, i64]
+    bank_totals       Map[str, i64]
     bc_prog           Ref[BcProgram]
+    ast_engine        i64
+    deploy_file_name  str
     max_alloc         i64
     alloc_bytes       i64
+    cell_limit        i64
+    cells_used        i64
+    free_cells        []i64
+    gc_live           i64
     chain_id          str
     chain_domain      str
     block_height      i64
@@ -172,8 +179,22 @@ type GnoMachine struct {
     bank_ops          []str
     tmp_store_val     Ref[GnoVal]
     tmp_attach_val    Ref[GnoVal]
+    rules_version     i64
+    // Transient tx undo stack & reverse reachability index (never serialized in snapshots)
+    tx_stack          []Ref[BcTxFrame]
+    tx_next_id        i64
+    tx_idx_inited     i64
+    tx_idx_realms     Map[str, Ref[BcRealmIdx]]
+    tx_cell_realms    Map[i64, Ref[BcRealmSet]]
+    tx_ref_ids        IdMap
+    tx_ref_realms     []Ref[BcRealmSet]
+    tx_in_rollback    i64
+    last_reencoded    i64
 }
 
+const MAX_BUILT_ARRAY = 1000000
+
+// Maps start unset: an empty one costs ~340 bytes and most values never use any.
 func make_val(kind i64, tname str) Ref[GnoVal] {
     return new(GnoVal{
         kind: kind,
@@ -190,11 +211,11 @@ func make_val(kind i64, tname str) Ref[GnoVal] {
         capacity: 0,
         target_cell: -1,
         field_names: make([]str, 0),
-        field_cells: make(Map[str, i64]),
-        field_tags: make(Map[str, str]),
-        field_embedded: make(Map[str, i64]),
-        map_entries: make(Map[str, i64]),
-        map_key_cells: make(Map[str, i64]),
+        field_cells: nil,
+        field_tags: nil,
+        field_embedded: nil,
+        map_entries: nil,
+        map_key_cells: nil,
         map_keys: make([]str, 0),
         pkg_name: "",
         fn_decl: nil,
@@ -221,6 +242,99 @@ func make_val(kind i64, tname str) Ref[GnoVal] {
         realm_prev: -1,
         bc_fn_id: -1,
     })
+}
+
+// Header copy of `v` (slices and maps are copy-on-write); child cells are shared with the original.
+func val_dup(v Ref[GnoVal]) Ref[GnoVal] {
+    return new(GnoVal{
+        kind: v.kind,
+        type_name: v.type_name,
+        elem_type: v.elem_type,
+        key_type: v.key_type,
+        ival: v.ival,
+        fval: v.fval,
+        sval: v.sval,
+        elems: v.elems,
+        arr_cell: v.arr_cell,
+        offset: v.offset,
+        length: v.length,
+        capacity: v.capacity,
+        target_cell: v.target_cell,
+        field_names: v.field_names,
+        field_cells: v.field_cells,
+        field_tags: v.field_tags,
+        field_embedded: v.field_embedded,
+        map_entries: v.map_entries,
+        map_key_cells: v.map_key_cells,
+        map_keys: v.map_keys,
+        pkg_name: v.pkg_name,
+        fn_decl: v.fn_decl,
+        fn_lit: v.fn_lit,
+        env_id: v.env_id,
+        bound_recv: v.bound_recv,
+        fn_id: v.fn_id,
+        is_method_val: v.is_method_val,
+        is_method_expr: v.is_method_expr,
+        bind_pkg: v.bind_pkg,
+        owner_pkg: v.owner_pkg,
+        def_pkg: v.def_pkg,
+        is_readonly: v.is_readonly,
+        is_global: v.is_global,
+        ro_tainted: v.ro_tainted,
+        ro_written_pkg: v.ro_written_pkg,
+        alloc_gen: v.alloc_gen,
+        maker_pkg: v.maker_pkg,
+        maker_ro: v.maker_ro,
+        has_unexported: v.has_unexported,
+        crossing_stamp: v.crossing_stamp,
+        object_id: v.object_id,
+        iface_slot: v.iface_slot,
+        is_const: v.is_const,
+        realm_addr: v.realm_addr,
+        realm_prev: v.realm_prev,
+        realm_cross_id: v.realm_cross_id,
+        is_pinned: v.is_pinned,
+        is_subrealm: v.is_subrealm,
+        bc_fn_id: v.bc_fn_id,
+        bc_upvals: v.bc_upvals,
+    })
+}
+
+// Appends every heap cell `v` refers to. `lazy` zero arrays (arr_cell == -2) hold none.
+func val_child_cells(m Ref[GnoMachine], v Ref[GnoVal], mut out []i64) {
+    if is_nil(v) { return }
+    var i i64 = 0
+    for i < len(v.elems) {
+        push(mut out, v.elems[i])
+        i++
+    }
+    if v.kind == 5 && v.arr_cell >= 0 { push(mut out, v.arr_cell) }
+    if v.kind == 6 {
+        fks := map_keys(v.field_cells)
+        var fi i64 = 0
+        for fi < len(fks) {
+            push(mut out, map_get(v.field_cells, fks[fi]))
+            fi++
+        }
+    }
+    if v.kind == 7 && v.target_cell >= 0 { push(mut out, v.target_cell) }
+    if v.kind == 8 {
+        mks := map_keys(v.map_entries)
+        var mi i64 = 0
+        for mi < len(mks) {
+            push(mut out, map_get(v.map_entries, mks[mi]))
+            if map_has(v.map_key_cells, mks[mi]) == 1 { push(mut out, map_get(v.map_key_cells, mks[mi])) }
+            mi++
+        }
+    }
+    if v.kind == 9 {
+        if v.bound_recv >= 0 { push(mut out, v.bound_recv) }
+        var ui i64 = 0
+        for ui < len(v.bc_upvals) {
+            push(mut out, v.bc_upvals[ui])
+            ui++
+        }
+    }
 }
 
 func val_nil() Ref[GnoVal] {
@@ -293,6 +407,18 @@ func val_realm_ex(pkgpath str, addr str, prev_cell i64, cross_id i64) Ref[GnoVal
 }
 
 func heap_alloc(mut m Ref[GnoMachine], v Ref[GnoVal]) i64 {
+    if m.cell_limit > 0 {
+        m.cells_used = m.cells_used + 1
+        _ = m_charge(mut m, 1)
+        if m.cells_used > m.cell_limit { m_alloc_abort(mut m) }
+    }
+    if len(m.free_cells) > 0 {
+        fc := m.free_cells
+        reused := fc[len(fc) - 1]
+        m.free_cells = fc[0 : len(fc) - 1]
+        _ = heap_set(mut m, reused, v)
+        return reused
+    }
     cid := len(m.heap)
     push(mut m.heap, v)
     return cid
@@ -306,12 +432,67 @@ func heap_get(m Ref[GnoMachine], cid i64) Ref[GnoVal] {
 }
 
 func heap_set(mut m Ref[GnoMachine], cid i64, v Ref[GnoVal]) i64 {
+    if len(m.tx_stack) > 0 && m.tx_in_rollback == 0 {
+        bc_tx_touch_cell(mut m, cid)
+    }
     with mut h := m.heap {
         if bc_heap_idx_ok(cid, len(h)) == 1 {
             h[cid] = v
         }
     }
     return 0
+}
+
+// Ends the transaction like "out of gas" does: a contract cannot recover() from it.
+func m_alloc_abort(mut m Ref[GnoMachine]) {
+    if m.oog == 0 {
+        m.oog = 1
+        m.panicking = 1
+        m.panic_msg = "allocation limit exceeded"
+        m.panic_val = val_str("allocation limit exceeded")
+        m.panic_cross_depth = m.frame_cross_depth
+    }
+}
+
+// A byte array over 64 KiB starts as only a length (arr_cell -2); this builds its elements.
+// Returns 1, with the transaction aborted, if it is too large to build.
+func arr_fill(mut m Ref[GnoMachine], mut v Ref[GnoVal]) i64 {
+    if is_nil(v) || v.kind != 4 || v.arr_cell != -2 { return 0 }
+    if v.length > MAX_BUILT_ARRAY {
+        m_alloc_abort(mut m)
+        return 1
+    }
+    bc_tx_touch_ref(mut m, v)
+    var et str = v.elem_type
+    if len(et) == 0 { et = "uint8" }
+    var i i64 = 0
+    for i < v.length {
+        push(mut v.elems, heap_alloc(mut m, val_int(0, et)))
+        i++
+    }
+    v.arr_cell = -1
+    return 0
+}
+
+func arr_len(v Ref[GnoVal]) i64 {
+    if v.arr_cell == -2 { return v.length }
+    return len(v.elems)
+}
+
+// The backing array of a slice, with its elements built.
+func arr_get(mut m Ref[GnoMachine], cid i64) Ref[GnoVal] {
+    var v Ref[GnoVal] = heap_get(m, cid)
+    _ = arr_fill(mut m, mut v)
+    return v
+}
+
+func arr_is_zero(m Ref[GnoMachine], v Ref[GnoVal]) bool {
+    var i i64 = 0
+    for i < len(v.elems) {
+        if heap_get(m, v.elems[i]).ival != 0 { return false }
+        i++
+    }
+    return true
 }
 
 func env_new(mut m Ref[GnoMachine], parent_id i64, pkg_path str) i64 {
@@ -565,6 +746,8 @@ func val_copy(mut m Ref[GnoMachine], v Ref[GnoVal]) Ref[GnoVal] {
         cp.ival = v.ival
         cp.sval = v.sval
         cp.is_pinned = v.is_pinned
+        cp.realm_addr = v.realm_addr
+        cp.is_subrealm = v.is_subrealm
         cp.has_unexported = v.has_unexported
         cp.owner_pkg = alloc_owner_pkg(m)
         cp.alloc_gen = m.frame_alloc_gen
@@ -895,6 +1078,7 @@ func val_format_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64], de
             return "[]"
         }
         arr := heap_get(m, v.arr_cell)
+        zero := arr.arr_cell == -2
         var s str = "["
         var i i64 = 0
         for i < v.length {
@@ -904,6 +1088,8 @@ func val_format_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64], de
             idx := v.offset + i
             if idx >= 0 && idx < len(arr.elems) {
                 s = s + val_format_rec(m, heap_get(m, arr.elems[idx]), mut seen, depth + 1)
+            } else if zero {
+                s = s + "0"
             }
             i++
         }
@@ -1156,6 +1342,23 @@ func val_format_plus_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64
     return val_format_rec(m, v, mut seen, depth)
 }
 
+// Records a key new to the map at the end of its order. delete leaves the key in
+// map_keys (range skips absent keys); drop those first so a re-set key appears once.
+func map_order_add(mut m Ref[GnoMachine], mut mv Ref[GnoVal], k str) {
+    bc_tx_touch_ref(mut m, mv)
+    if len(mv.map_keys) > len(mv.map_entries) - map_has(mv.map_entries, k) {
+        m_charge(mut m, len(mv.map_keys))
+        var ks []str = make([]str, 0)
+        var i i64 = 0
+        for i < len(mv.map_keys) {
+            if map_has(mv.map_entries, mv.map_keys[i]) == 1 && mv.map_keys[i] != k { push(mut ks, mv.map_keys[i]) }
+            i++
+        }
+        mv.map_keys = ks
+    }
+    push(mut mv.map_keys, k)
+}
+
 func val_map_key(m Ref[GnoMachine], v Ref[GnoVal], depth i64) str {
     if is_nil(v) || v.kind == 0 || depth > 16 {
         return "<nil>"
@@ -1170,7 +1373,7 @@ func val_map_key(m Ref[GnoMachine], v Ref[GnoVal], depth i64) str {
         return "ptr:" + i64_to_str(v.target_cell)
     }
     if v.kind == 4 {
-        if v.arr_cell == -2 {
+        if v.arr_cell == -2 || (v.length > 65536 && arr_is_zero(m, v)) {
             return "zbytes:" + i64_to_str(v.length)
         }
         var s str = "["
@@ -1303,8 +1506,8 @@ func val_eq(m Ref[GnoMachine], a Ref[GnoVal], b Ref[GnoVal]) i64 {
         return 0
     }
     if a.kind == 4 && b.kind == 4 {
-        if a.arr_cell == -2 && b.arr_cell == -2 {
-            if a.length == b.length { return 1 }
+        if a.arr_cell == -2 || b.arr_cell == -2 {
+            if a.length == b.length && arr_is_zero(m, a) && arr_is_zero(m, b) { return 1 }
             return 0
         }
         if len(a.elems) != len(b.elems) {

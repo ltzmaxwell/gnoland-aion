@@ -30,20 +30,21 @@ var resolutionMode string = "NONE"
 var judgeTraceRoot string = ""
 var eventLog string = "- **Market #1** seeded: `alice` bet 600 on **YES**, `bob` bet 400 on **NO** (Total Pool: 1000 AION)\n"
 
-// @requires pool >= 0
-// @requires amt >= 0
 // @ensures result >= pool
 // @ensures result == pool + amt
 func SafeAddPool(pool int, amt int) int {
+	if pool < 0 || amt < 0 || pool > 9223372036854775807-amt {
+		panic("invalid pool amount")
+	}
 	return pool + amt
 }
 
-// @requires rem >= 0
-// @requires payout >= 0
-// @requires rem >= payout
 // @ensures result >= 0
 // @ensures result == rem - payout
 func SafeSubPool(rem int, payout int) int {
+	if payout < 0 || payout > rem {
+		panic("payout exceeds pool")
+	}
 	return rem - payout
 }
 

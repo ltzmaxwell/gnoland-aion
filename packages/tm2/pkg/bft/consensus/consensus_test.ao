@@ -2,6 +2,7 @@ package consensus
 
 import "../../crypto"
 import "../../crypto/merkle"
+import "../../crypto/tmhash"
 import "../abci"
 import "../blockstore"
 import "../privval"
@@ -233,4 +234,61 @@ func test_bft_locking_safety_prevents_conflicting_prevote() {
     assert(ok && err == "", "prevote signed")
     assert(types.block_id_equals(v.block_id, bidA), "locked validator stayed loyal to block A!")
     assert(!types.block_id_equals(v.block_id, bidB), "locked validator refused conflicting block B!")
+}
+
+// Signs with the raw key: FilePV refuses to go back to an earlier round.
+func mk_test_vote(i i64, vs Ref[ValidatorSet], vote_type i64, height i64, round i64, bid BlockID, t i64) Vote {
+    pv := privval.new_file_pv_from_secret(str_to_bytes("cluster-val-" + i64_to_str(i)))
+    idx, _, _ := types.valset_get_by_address(vs, pv.address)
+    var v Vote = Vote{
+        vote_type: vote_type, height: height, round: round, block_id: bid, timestamp_sec: t, timestamp_nsec: 0,
+        validator_address: pv.address, validator_index: idx, signature: make([]u8, 0),
+    }
+    sb, _ := types.vote_sign_bytes("bft-unit", v)
+    sig, _ := crypto.ed25519_privkey_sign(pv.priv_key, sb)
+    v.signature = sig
+    return v
+}
+
+func mk_test_bid(tag str) BlockID {
+    return BlockID{
+        hash: tmhash.sum(str_to_bytes(tag)),
+        parts_header: PartSetHeader{total: 1, hash: tmhash.sum(str_to_bytes(tag + "-parts"))},
+    }
+}
+
+func test_commit_on_late_precommit_for_earlier_round() {
+    nodes := make_4_node_cluster("bft-unit")
+    vs := nodes[0].cs.state.validators
+    bid := mk_test_bid("A")
+    var hvs Ref[HeightVoteSet] = new_height_vote_set("bft-unit", 1, vs)
+    assert_no_commit(hvs, "empty")
+
+    // Round 0: two precommits for A and one nil, so the node waits and moves to round 1.
+    _, _, _ = hvs_add_vote(mut hvs, mk_test_vote(0, vs, types.PRECOMMIT_TYPE, 1, 0, bid, 1700000001))
+    _, _, _ = hvs_add_vote(mut hvs, mk_test_vote(1, vs, types.PRECOMMIT_TYPE, 1, 0, bid, 1700000001))
+    _, _, _ = hvs_add_vote(mut hvs, mk_test_vote(2, vs, types.PRECOMMIT_TYPE, 1, 0, types.zero_block_id(), 1700000001))
+    assert_no_commit(hvs, "two of four")
+    assert(!is_nil(hvs_precommits(mut hvs, 1)), "round 1 open")
+
+    // A nil majority in round 1 decides nothing.
+    var i i64 = 0
+    for i < 3 {
+        _, _, _ = hvs_add_vote(mut hvs, mk_test_vote(i, vs, types.PRECOMMIT_TYPE, 1, 1, types.zero_block_id(), 1700000002))
+        i++
+    }
+    assert_no_commit(hvs, "nil majority")
+
+    // The last round-0 precommit arrives late: +2/3 for A at round 0 commits A.
+    added, _, err := hvs_add_vote(mut hvs, mk_test_vote(3, vs, types.PRECOMMIT_TYPE, 1, 0, bid, 1700000001))
+    assert(added && err == "", "late precommit counted: " + err)
+    r, got, ok := hvs_commit_majority(hvs)
+    assert(ok && r == 0 && types.block_id_equals(got, bid), "a +2/3 precommit majority of an earlier round must commit")
+    cm, cerr := types.vote_set_make_commit(hvs_precommits(mut hvs, r))
+    assert(cerr == "" && types.verify_commit(vs, "bft-unit", bid, 1, cm) == "", "its commit verifies")
+}
+
+func assert_no_commit(hvs Ref[HeightVoteSet], what str) {
+    r, bid, ok := hvs_commit_majority(hvs)
+    assert(!ok && r == -1 && types.block_id_is_zero(bid), "no commit expected: " + what)
 }

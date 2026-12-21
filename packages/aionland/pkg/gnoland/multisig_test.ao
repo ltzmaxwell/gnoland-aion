@@ -1,0 +1,507 @@
+package gnoland
+
+import "../../../tm2/pkg/amino"
+import "../../../tm2/pkg/bft/abci"
+import "../../../tm2/pkg/bitarray"
+import "../../../tm2/pkg/crypto"
+import "../../../tm2/pkg/sdk"
+import "../../../tm2/pkg/std"
+import "../../../tm2/pkg/store"
+import "../sdk/vm"
+import "./ugnot"
+
+func ms_test_encode_upstream_tx(msgs []MsgData, fee Fee, pk_any []u8, sig_bytes []u8, memo str) []u8 {
+    var buf []u8 = make([]u8, 0)
+    var i i64 = 0
+    for i < len(msgs) {
+        any_m := amino.marshal_any(msgs[i].type_url, msgs[i].payload)
+        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.encode_byte_slice(mut buf, any_m)
+        i++
+    }
+    var fbuf []u8 = make([]u8, 0)
+    _ = amino.encode_field_key(mut fbuf, 1, amino.TYP3_VARINT)
+    amino.encode_varint(mut fbuf, fee.gas_wanted)
+    _ = amino.encode_field_key(mut fbuf, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_string(mut fbuf, std.coin_to_string(fee.gas_fee))
+    _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut buf, fbuf)
+    var sbuf []u8 = make([]u8, 0)
+    if len(pk_any) > 0 {
+        _ = amino.encode_field_key(mut sbuf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.encode_byte_slice(mut sbuf, pk_any)
+    }
+    _ = amino.encode_field_key(mut sbuf, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut sbuf, sig_bytes)
+    _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut buf, sbuf)
+    if len(memo) > 0 {
+        _ = amino.encode_field_key(mut buf, 4, amino.TYP3_BYTE_LENGTH)
+        amino.encode_string(mut buf, memo)
+    }
+    return buf
+}
+
+func ms_test_send_msg(from Address, to Address, amt i64) MsgData {
+    var cs []Coin = make([]Coin, 0)
+    push(mut cs, Coin{denom: ugnot.DENOM, amount: amt})
+    var signers []Address = make([]Address, 0)
+    push(mut signers, from)
+    return MsgData{
+        type_url: sdk.TYPE_URL_MSG_SEND,
+        signers: signers,
+        payload: sdk.encode_msg_send(MsgSend{from_address: from, to_address: to, amount: cs}),
+    }
+}
+
+func ms_test_balance(app Ref[GnoLandApp], addr Address) i64 {
+    var cms Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    acc, ok := sdk.cms_auth_get_account(cms, addr)
+    if !ok { return 0 }
+    return std.coins_amount_of(acc.coins, ugnot.DENOM)
+}
+
+func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
+    // 2-of-3 mixed Ed25519 + secp256k1 + Ed25519 multisig
+    pv0 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-k0"))
+    pk0 := crypto.ed25519_privkey_pubkey(pv0)
+    pv1 := crypto.hex_to_bytes("ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
+    pk1, e1 := crypto.secp256k1_privkey_pubkey(pv1)
+    assert(e1 == "")
+    pv2 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-k2"))
+    pk2 := crypto.ed25519_privkey_pubkey(pv2)
+
+    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut subs, crypto.multisig_subkey_ed25519(pk0))
+    push(mut subs, crypto.multisig_subkey_secp256k1(pk1))
+    push(mut subs, crypto.multisig_subkey_ed25519(pk2))
+    mpk, merr := crypto.new_multisig_pubkey(2, subs)
+    assert(merr == "", merr)
+    ms_addr := crypto.multisig_pubkey_address(mpk)
+    assert(crypto.address_to_bech32(ms_addr) == "g1npnt98jkl5lns7g2g2thf32ljauvwzfh5zw3z8", "exact upstream TM2 address")
+
+    pv_dep := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-deployer"))
+    dep_addr := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_dep))
+    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-bob"))))
+
+    var gs GnoGenesisState = default_genesis_state("ms-e2e-1")
+    push(mut gs.balances, GenesisBalance{address: ms_addr, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    push(mut gs.balances, GenesisBalance{address: dep_addr, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+
+    nd0, _, nerr := new_inmemory_node("ms-e2e-1", gs, default_app_options("local-1"))
+    assert(nerr == "", nerr)
+    var app Ref[GnoLandApp] = nd0.app
+    fee := Fee{gas_wanted: 2000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+
+    // Deploy a counter realm via dep_addr
+    pp := "gno.land/r/demo/msctr"
+    var files []MemFile = make([]MemFile, 0)
+    push(mut files, MemFile{name: "ctr.gno", body: "package msctr\nvar n int\nfunc Bump(d int) int { n += d; return n }\nfunc Get() int { return n }\n"})
+    var dep_msgs []MsgData = make([]MsgData, 0)
+    push(mut dep_msgs, vm.make_msg_add_package_data(VMMsgAddPackage{
+        creator: dep_addr, pkg: MemPackage{name: "msctr", path: pp, files: files},
+        send: make([]Coin, 0), max_deposit: vm.ugnot_coins(5000000),
+    }))
+    var cms0 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    dep_acc, _ := sdk.cms_auth_get_account(cms0, dep_addr)
+    ms_acc, _ := sdk.cms_auth_get_account(cms0, ms_addr)
+    _ = gnoland_begin_block(mut app, RequestBeginBlock{header: ABCIHeader{chain_id: "ms-e2e-1", height: 1, time_sec: 1700000001, num_txs: 2, total_txs: 0, app_hash: app.app_hash, proposer_address: crypto.zero_address()}})
+    dr0 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: build_signed_tx(pv_dep, "ms-e2e-1", dep_acc.account_number, dep_acc.sequence, dep_msgs, fee, "")})
+    assert(dr0.base.code == 0, "deploy: " + dr0.base.log)
+
+    // 1. First multisig tx (seq 0): MsgSend via upstream std.Tx wire format (Ed25519 #0 + secp256k1 #1)
+    var m1 []MsgData = make([]MsgData, 0)
+    push(mut m1, ms_test_send_msg(ms_addr, bob, 2500))
+    sdoc1 := sdk.tx_sign_doc_bytes("ms-e2e-1", ms_acc.account_number, 0, fee, m1, "ms-send-1")
+    sig0, _ := crypto.ed25519_privkey_sign(pv0, sdoc1)
+    sig1, se1 := crypto.secp256k1_privkey_sign(pv1, sdoc1)
+    assert(se1 == "", se1)
+    var idx1 []i64 = make([]i64, 0)
+    push(mut idx1, 0)
+    push(mut idx1, 1)
+    var ents1 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut ents1, MultisigSigEntry{data: sig0})
+    push(mut ents1, MultisigSigEntry{data: sig1})
+    ms1, ms1e := crypto.multisig_build_signature(3, idx1, ents1)
+    assert(ms1e == "", ms1e)
+    tx1_up := ms_test_encode_upstream_tx(m1, fee, crypto.multisig_pubkey_amino_bytes(mpk), crypto.encode_multisignature(ms1), "ms-send-1")
+    d1 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx1_up})
+    assert(d1.base.code == 0, "multisig MsgSend failed: " + d1.base.log)
+    _ = gnoland_end_block(mut app, RequestEndBlock{height: 1})
+    _ = gnoland_commit(mut app)
+    assert(ms_test_balance(app, bob) == 2500, "bob got 2500")
+
+    // Check auth/accounts/<ms_addr> query formats stored multisig pubkey cleanly (not null!)
+    qa := gnoland_query(mut app, RequestQuery{path: "auth/accounts/" + crypto.address_to_bech32(ms_addr), data: make([]u8, 0), height: 1, prove: false})
+    qas := bytes_to_str(qa.value)
+    assert(qa.base.code == 0, qa.base.log)
+    assert(str_find(qas, "/tm.PubKeyMultisig") >= 0 && str_find(qas, "PubKeyMultisigThreshold") < 0, "account query shows /tm.PubKeyMultisig: " + qas)
+    assert(str_find(qas, "/tm.PubKeySecp256k1") >= 0 && str_find(qas, "/tm.PubKeyEd25519") >= 0, "account query shows mixed subkeys: " + qas)
+
+    // 2. Second multisig tx (seq 1): MsgCall OMITTING pub_key, signed by secp256k1 #1 + Ed25519 #2
+    var cargs []str = make([]str, 0)
+    push(mut cargs, "17")
+    var m2 []MsgData = make([]MsgData, 0)
+    push(mut m2, vm.make_msg_call_data(VMMsgCall{
+        caller: ms_addr, send: make([]Coin, 0), max_deposit: make([]Coin, 0),
+        pkg_path: pp, func_name: "Bump", args: cargs,
+    }))
+    sdoc2 := sdk.tx_sign_doc_bytes("ms-e2e-1", ms_acc.account_number, 1, fee, m2, "ms-call-2")
+    sig1_2, _ := crypto.secp256k1_privkey_sign(pv1, sdoc2)
+    sig2_2, _ := crypto.ed25519_privkey_sign(pv2, sdoc2)
+    var idx2 []i64 = make([]i64, 0)
+    push(mut idx2, 2)
+    push(mut idx2, 1)
+    var ents2 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut ents2, MultisigSigEntry{data: sig2_2})
+    push(mut ents2, MultisigSigEntry{data: sig1_2})
+    tx2, t2e := build_multisig_signed_tx(mpk, idx2, ents2, false, m2, fee, "ms-call-2")
+    assert(t2e == "", t2e)
+    _ = gnoland_begin_block(mut app, RequestBeginBlock{header: ABCIHeader{chain_id: "ms-e2e-1", height: 2, time_sec: 1700000002, num_txs: 1, total_txs: 0, app_hash: app.app_hash, proposer_address: crypto.zero_address()}})
+    d2 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx2})
+    assert(d2.base.code == 0 && bytes_to_str(d2.base.data) == "17", "multisig MsgCall omitted pk: " + d2.base.log)
+    _ = gnoland_end_block(mut app, RequestEndBlock{height: 2})
+    _ = gnoland_commit(mut app)
+
+    // 3. Snapshot round-trip preserves stored multisig pub_key, and seq 2 omitting pub_key succeeds!
+    snap_bz := encode_non_vm(app)
+    assert(len(snap_bz) > 0, "snapshot non-empty")
+    nd_rest, _, rerr := new_inmemory_node("ms-e2e-1", default_genesis_state("ms-e2e-1"), default_app_options("local-1"))
+    assert(rerr == "", rerr)
+    var app2 Ref[GnoLandApp] = nd_rest.app
+    derr := decode_non_vm(snap_bz, default_app_options("local-1"), mut app2)
+    assert(derr == "", derr)
+
+    var m3 []MsgData = make([]MsgData, 0)
+    push(mut m3, ms_test_send_msg(ms_addr, bob, 500))
+    sdoc3 := sdk.tx_sign_doc_bytes("ms-e2e-1", ms_acc.account_number, 2, fee, m3, "after-snap")
+    s0_3, _ := crypto.ed25519_privkey_sign(pv0, sdoc3)
+    s2_3, _ := crypto.ed25519_privkey_sign(pv2, sdoc3)
+    var idx3 []i64 = make([]i64, 0)
+    push(mut idx3, 0)
+    push(mut idx3, 2)
+    var ents3 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut ents3, MultisigSigEntry{data: s0_3})
+    push(mut ents3, MultisigSigEntry{data: s2_3})
+    tx3, t3e := build_multisig_signed_tx(mpk, idx3, ents3, false, m3, fee, "after-snap")
+    assert(t3e == "", t3e)
+    _ = gnoland_begin_block(mut app2, RequestBeginBlock{header: ABCIHeader{chain_id: "ms-e2e-1", height: 3, time_sec: 1700000003, num_txs: 1, total_txs: 0, app_hash: app2.app_hash, proposer_address: crypto.zero_address()}})
+    d3 := gnoland_deliver_tx(mut app2, RequestDeliverTx{tx: tx3})
+    assert(d3.base.code == 0, "post-snapshot omitted-pk tx failed: " + d3.base.log)
+    _ = gnoland_end_block(mut app2, RequestEndBlock{height: 3})
+    _ = gnoland_commit(mut app2)
+    assert(ms_test_balance(app2, bob) == 3000, "bob got 3000 after snapshot")
+}
+
+func test_multisig_negative_refusals() {
+    pv0 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-neg-0"))
+    pv1 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-neg-1"))
+    pv2 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-neg-2"))
+    pk0 := crypto.ed25519_privkey_pubkey(pv0)
+    pk1 := crypto.ed25519_privkey_pubkey(pv1)
+    pk2 := crypto.ed25519_privkey_pubkey(pv2)
+
+    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut subs, crypto.multisig_subkey_ed25519(pk0))
+    push(mut subs, crypto.multisig_subkey_ed25519(pk1))
+    push(mut subs, crypto.multisig_subkey_ed25519(pk2))
+    mpk, _ := crypto.new_multisig_pubkey(2, subs)
+    ms_addr := crypto.multisig_pubkey_address(mpk)
+    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-neg-bob"))))
+
+    // Also build a 2-of-8 multisig (exceeds TX_SIG_LIMIT = 7!)
+    var subs8 []MultisigSubKey = make([]MultisigSubKey, 0)
+    var pvs8 []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var k i64 = 0
+    for k < 8 {
+        pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-neg-8-" + i64_to_str(k)))
+        push(mut pvs8, pv)
+        push(mut subs8, crypto.multisig_subkey_ed25519(crypto.ed25519_privkey_pubkey(pv)))
+        k++
+    }
+    mpk8, m8e := crypto.new_multisig_pubkey(2, subs8)
+    assert(m8e == "", m8e)
+    ms8_addr := crypto.multisig_pubkey_address(mpk8)
+
+    var gs GnoGenesisState = default_genesis_state("ms-neg-1")
+    push(mut gs.balances, GenesisBalance{address: ms_addr, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    push(mut gs.balances, GenesisBalance{address: ms8_addr, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    nd0, _, err := new_inmemory_node("ms-neg-1", gs, default_app_options("local-1"))
+    assert(err == "", err)
+    var app Ref[GnoLandApp] = nd0.app
+    fee := Fee{gas_wanted: 2000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+
+    var cms0 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    acc_ms, _ := sdk.cms_auth_get_account(cms0, ms_addr)
+    acc_ms8, _ := sdk.cms_auth_get_account(cms0, ms8_addr)
+
+    var msgs []MsgData = make([]MsgData, 0)
+    push(mut msgs, ms_test_send_msg(ms_addr, bob, 100))
+    sdoc := sdk.tx_sign_doc_bytes("ms-neg-1", acc_ms.account_number, 0, fee, msgs, "")
+    s0, _ := crypto.ed25519_privkey_sign(pv0, sdoc)
+    s1, _ := crypto.ed25519_privkey_sign(pv1, sdoc)
+    s2_bad, _ := crypto.ed25519_privkey_sign(pv2, str_to_bytes("wrong doc"))
+
+    // 1. Omitted pub_key on fresh account (has_pub_key == false) -> refused
+    var i01 []i64 = make([]i64, 0)
+    push(mut i01, 0)
+    push(mut i01, 1)
+    var e01 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e01, MultisigSigEntry{data: s0})
+    push(mut e01, MultisigSigEntry{data: s1})
+    tx_omit, _ := build_multisig_signed_tx(mpk, i01, e01, false, msgs, fee, "")
+    r_omit := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_omit})
+    assert(r_omit.base.code != 0 && str_find(r_omit.base.log, "missing signature pubkey") >= 0, r_omit.base.log)
+
+    // 2. 1-of-3 below threshold -> refused
+    var i_one []i64 = make([]i64, 0)
+    push(mut i_one, 0)
+    var e_one []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e_one, MultisigSigEntry{data: s0})
+    tx_below, _ := build_multisig_signed_tx(mpk, i_one, e_one, true, msgs, fee, "")
+    r_below := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_below})
+    assert(r_below.base.code != 0 && str_find(r_below.base.log, "not enough signatures") >= 0, r_below.base.log)
+
+    // 3. Fail-closed: 3 sigs with 2 valid + 1 invalid -> refused!
+    var i_all []i64 = make([]i64, 0)
+    push(mut i_all, 0)
+    push(mut i_all, 1)
+    push(mut i_all, 2)
+    var e_bad3 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e_bad3, MultisigSigEntry{data: s0})
+    push(mut e_bad3, MultisigSigEntry{data: s1})
+    push(mut e_bad3, MultisigSigEntry{data: s2_bad})
+    tx_bad3, _ := build_multisig_signed_tx(mpk, i_all, e_bad3, true, msgs, fee, "")
+    r_bad3 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_bad3})
+    assert(r_bad3.base.code != 0 && str_find(r_bad3.base.log, "invalid multisig sub-signature") >= 0, r_bad3.base.log)
+
+    // 4. Wrong CompactBitArray size (size 4 for 3-key multisig) -> refused
+    cba4_0, _ := bitarray.new_compact_bit_array(4)
+    var cba4 CompactBitArray = cba4_0
+    _ = bitarray.cba_set_index(mut cba4, 0, true)
+    _ = bitarray.cba_set_index(mut cba4, 1, true)
+    ms_sz := Multisignature{bit_array: cba4, sigs: e01}
+    tx_sz := ms_test_encode_upstream_tx(msgs, fee, crypto.multisig_pubkey_amino_bytes(mpk), crypto.encode_multisignature(ms_sz), "")
+    r_sz := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_sz})
+    assert(r_sz.base.code != 0 && str_find(r_sz.base.log, "bit array size mismatch") >= 0, r_sz.base.log)
+
+    // 5. Non-zero trailing padding bits in CompactBitArray -> refused
+    var bad_el []u8 = make([]u8, 0)
+    push(mut bad_el, u8(193)) // 0b11000001 for 3-bit array: trailing pad bit set
+    ms_pad := Multisignature{bit_array: CompactBitArray{extra_bits_stored: 3, elems: bad_el}, sigs: e01}
+    tx_pad := ms_test_encode_upstream_tx(msgs, fee, crypto.multisig_pubkey_amino_bytes(mpk), crypto.encode_multisignature(ms_pad), "")
+    r_pad := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_pad})
+    assert(r_pad.base.code != 0 && str_find(r_pad.base.log, "padding") >= 0, r_pad.base.log)
+
+    // 6. popcount != len(sigs) (2 bits set, only 1 sig) -> refused
+    cba3_0, _ := bitarray.new_compact_bit_array(3)
+    var cba3 CompactBitArray = cba3_0
+    _ = bitarray.cba_set_index(mut cba3, 0, true)
+    _ = bitarray.cba_set_index(mut cba3, 1, true)
+    ms_pop := Multisignature{bit_array: cba3, sigs: e_one}
+    tx_pop := ms_test_encode_upstream_tx(msgs, fee, crypto.multisig_pubkey_amino_bytes(mpk), crypto.encode_multisignature(ms_pop), "")
+    r_pop := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_pop})
+    assert(r_pop.base.code != 0 && str_find(r_pop.base.log, "count does not match") >= 0, r_pop.base.log)
+
+    // 7. Subkeys exceeding TX_SIG_LIMIT (2-of-8 multisig = 8 > 7) -> refused
+    var msgs8 []MsgData = make([]MsgData, 0)
+    push(mut msgs8, ms_test_send_msg(ms8_addr, bob, 100))
+    sdoc8 := sdk.tx_sign_doc_bytes("ms-neg-1", acc_ms8.account_number, 0, fee, msgs8, "")
+    s8_0, _ := crypto.ed25519_privkey_sign(pvs8[0], sdoc8)
+    s8_1, _ := crypto.ed25519_privkey_sign(pvs8[1], sdoc8)
+    var e8 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e8, MultisigSigEntry{data: s8_0})
+    push(mut e8, MultisigSigEntry{data: s8_1})
+    tx8, _ := build_multisig_signed_tx(mpk8, i01, e8, true, msgs8, fee, "")
+    r8 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx8})
+    assert(r8.base.code != 0 && str_find(r8.base.log, "too many signatures") >= 0, r8.base.log)
+
+    // 8. Wrong signer address (valid multisig pubkey for different address) -> refused
+    var subs_other []MultisigSubKey = make([]MultisigSubKey, 0)
+    push(mut subs_other, crypto.multisig_subkey_ed25519(pk0))
+    push(mut subs_other, crypto.multisig_subkey_ed25519(pk1))
+    mpk_other, _ := crypto.new_multisig_pubkey(2, subs_other)
+    tx_wrong, _ := build_multisig_signed_tx(mpk_other, i01, e01, true, msgs, fee, "")
+    r_wrong := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_wrong})
+    assert(r_wrong.base.code != 0 && str_find(r_wrong.base.log, "does not match signer address") >= 0, r_wrong.base.log)
+
+    // 9. Valid tx succeeds, then replay of same sequence -> refused!
+    tx_ok, _ := build_multisig_signed_tx(mpk, i01, e01, true, msgs, fee, "")
+    r_ok := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_ok})
+    assert(r_ok.base.code == 0, "valid multisig tx: " + r_ok.base.log)
+    r_rep := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_ok})
+    assert(r_rep.base.code != 0, "replayed sequence must be refused")
+
+    // 10. Swapped stored pubkey -> refused
+    _ = gnoland_commit(mut app)
+    var cms_sw2 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    acc_now, _ := sdk.cms_auth_get_account(cms_sw2, ms_addr)
+    var acc_tamper BaseAccount = acc_now
+    acc_tamper.pub_key = PubKeyEd25519{data: crypto.multisig_pubkey_amino_bytes(mpk_other)}
+    acc_tamper.has_pub_key = true
+    var ak Ref[CacheKVStore] = store.cms_get_kv_store(cms_sw2, "auth")
+    store.cache_kv_set(mut ak, sdk.auth_acct_key(ms_addr), sdk.encode_account(acc_tamper))
+    store.cms_write(mut cms_sw2)
+    _ = gnoland_begin_block(mut app, RequestBeginBlock{header: ABCIHeader{chain_id: "ms-neg-1", height: 2, time_sec: 1700000002, num_txs: 1, total_txs: 0, app_hash: app.app_hash, proposer_address: crypto.zero_address()}})
+    sdoc_s1 := sdk.tx_sign_doc_bytes("ms-neg-1", acc_now.account_number, acc_now.sequence, fee, msgs, "")
+    s0_1, _ := crypto.ed25519_privkey_sign(pv0, sdoc_s1)
+    s1_1, _ := crypto.ed25519_privkey_sign(pv1, sdoc_s1)
+    var e_s1 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e_s1, MultisigSigEntry{data: s0_1})
+    push(mut e_s1, MultisigSigEntry{data: s1_1})
+    tx_sw, _ := build_multisig_signed_tx(mpk, i01, e_s1, true, msgs, fee, "")
+    r_sw := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_sw})
+    assert(r_sw.base.code != 0 && str_find(r_sw.base.log, "does not match stored account pubkey") >= 0, r_sw.base.log)
+}
+
+func ms_make_ed_group(prefix str, n i64, k i64) (PubKeyMultisigThreshold, []PrivKeyEd25519) {
+    var pvs []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    var i i64 = 0
+    for i < n {
+        pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes(prefix + "-" + i64_to_str(i)))
+        push(mut pvs, pv)
+        push(mut subs, crypto.multisig_subkey_ed25519(crypto.ed25519_privkey_pubkey(pv)))
+        i++
+    }
+    mpk, merr := crypto.new_multisig_pubkey(k, subs)
+    assert(merr == "", merr)
+    return mpk, pvs
+}
+
+func test_multisig_gas_subkey_limit_json_signdoc_and_canonical() {
+    mpk3, pvs3 := ms_make_ed_group("ms-g3", 3, 2)
+    mpk4a, pvs4a := ms_make_ed_group("ms-g4a", 4, 2)
+    mpk4b, pvs4b := ms_make_ed_group("ms-g4b", 4, 2)
+    a3 := crypto.multisig_pubkey_address(mpk3)
+    a4a := crypto.multisig_pubkey_address(mpk4a)
+    a4b := crypto.multisig_pubkey_address(mpk4b)
+    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("ms-g-bob"))))
+
+    var gs GnoGenesisState = default_genesis_state("ms-guards-1")
+    push(mut gs.balances, GenesisBalance{address: a3, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    push(mut gs.balances, GenesisBalance{address: a4a, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    push(mut gs.balances, GenesisBalance{address: a4b, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    nd0, _, err := new_inmemory_node("ms-guards-1", gs, default_app_options("local-1"))
+    assert(err == "", err)
+    var app Ref[GnoLandApp] = nd0.app
+    fee := Fee{gas_wanted: 2000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+
+    var cms0 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    acc3, _ := sdk.cms_auth_get_account(cms0, a3)
+    acc4a, _ := sdk.cms_auth_get_account(cms0, a4a)
+    acc4b, _ := sdk.cms_auth_get_account(cms0, a4b)
+
+    // 1. Canonical JSON SignDoc (upstream Ledger/Legacy) works with multisig!
+    var m_js []MsgData = make([]MsgData, 0)
+    push(mut m_js, ms_test_send_msg(a3, bob, 111))
+    sdoc_j1, _ := gnoland_build_amino_sign_docs("ms-guards-1", acc3.account_number, 0, Tx{msgs: m_js, fee: fee, signatures: make([]Signature, 0), memo: "json-doc"})
+    assert(len(sdoc_j1) > 0, "amino json sign doc")
+    sj0, _ := crypto.ed25519_privkey_sign(pvs3[0], sdoc_j1)
+    sj1, _ := crypto.ed25519_privkey_sign(pvs3[1], sdoc_j1)
+    var i01 []i64 = make([]i64, 0)
+    push(mut i01, 0)
+    push(mut i01, 1)
+    var ej []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut ej, MultisigSigEntry{data: sj0})
+    push(mut ej, MultisigSigEntry{data: sj1})
+    tx_js, _ := build_multisig_signed_tx(mpk3, i01, ej, true, m_js, fee, "json-doc")
+    r_js := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_js})
+    assert(r_js.base.code == 0, "canonical JSON SignDoc multisig failed: " + r_js.base.log)
+
+    // 2. Per-sub-sig sigVerify gas metering: 3 sigs costs ED25519_SIG_GAS (1000) more than 2 sigs (excluding txSize delta)
+    sdoc_s1 := sdk.tx_sign_doc_bytes("ms-guards-1", acc3.account_number, 1, fee, m_js, "gas2")
+    g2_0, _ := crypto.ed25519_privkey_sign(pvs3[0], sdoc_s1)
+    g2_1, _ := crypto.ed25519_privkey_sign(pvs3[1], sdoc_s1)
+    var e_g2 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e_g2, MultisigSigEntry{data: g2_0})
+    push(mut e_g2, MultisigSigEntry{data: g2_1})
+    tx_g2, _ := build_multisig_signed_tx(mpk3, i01, e_g2, false, m_js, fee, "gas2")
+    r_g2 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_g2})
+    assert(r_g2.base.code == 0, r_g2.base.log)
+    sig_gas_2 := r_g2.gas_used - len(tx_g2) * sdk.TX_SIZE_GAS_COST
+
+    sdoc_s2 := sdk.tx_sign_doc_bytes("ms-guards-1", acc3.account_number, 2, fee, m_js, "gas3")
+    g3_0, _ := crypto.ed25519_privkey_sign(pvs3[0], sdoc_s2)
+    g3_1, _ := crypto.ed25519_privkey_sign(pvs3[1], sdoc_s2)
+    g3_2, _ := crypto.ed25519_privkey_sign(pvs3[2], sdoc_s2)
+    var i012 []i64 = make([]i64, 0)
+    push(mut i012, 0)
+    push(mut i012, 1)
+    push(mut i012, 2)
+    var e_g3 []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e_g3, MultisigSigEntry{data: g3_0})
+    push(mut e_g3, MultisigSigEntry{data: g3_1})
+    push(mut e_g3, MultisigSigEntry{data: g3_2})
+    tx_g3, _ := build_multisig_signed_tx(mpk3, i012, e_g3, false, m_js, fee, "gas3")
+    r_g3 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_g3})
+    assert(r_g3.base.code == 0, r_g3.base.log)
+    sig_gas_3 := r_g3.gas_used - len(tx_g3) * sdk.TX_SIZE_GAS_COST
+    assert(sig_gas_3 - sig_gas_2 == sdk.ED25519_SIG_GAS, "3rd sub-sig must charge ED25519_SIG_GAS: " + i64_to_str(sig_gas_3 - sig_gas_2))
+
+    // 3. Non-canonical interleaved Multisignature MUST be refused on live DeliverTx
+    sdoc_s3 := sdk.tx_sign_doc_bytes("ms-guards-1", acc3.account_number, 3, fee, m_js, "mal")
+    m0, _ := crypto.ed25519_privkey_sign(pvs3[0], sdoc_s3)
+    m1, _ := crypto.ed25519_privkey_sign(pvs3[1], sdoc_s3)
+    var e_m []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    push(mut e_m, MultisigSigEntry{data: m0})
+    push(mut e_m, MultisigSigEntry{data: m1})
+    ms_c, _ := crypto.multisig_build_signature(3, i01, e_m)
+    var mal_sig []u8 = make([]u8, 0)
+    _ = amino.encode_field_key(mut mal_sig, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut mal_sig, m0)
+    _ = amino.encode_field_key(mut mal_sig, 1, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut mal_sig, bitarray.encode_compact_bit_array(ms_c.bit_array))
+    _ = amino.encode_field_key(mut mal_sig, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut mal_sig, m1)
+    tx_mal := ms_test_encode_upstream_tx(m_js, fee, make([]u8, 0), mal_sig, "mal")
+    r_mal := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx_mal})
+    assert(r_mal.base.code != 0 && str_find(r_mal.base.log, "non-canonical") >= 0, "malleated Multisignature must fail: " + r_mal.base.log)
+
+    // 4. Cumulative multi-signer TX_SIG_LIMIT: 2-of-4 + 2-of-4 = 8 > 7 refused; 2-of-3 + 2-of-4 = 7 accepted!
+    var msgs_8 []MsgData = make([]MsgData, 0)
+    push(mut msgs_8, ms_test_send_msg(a4a, bob, 10))
+    push(mut msgs_8, ms_test_send_msg(a4b, bob, 10))
+    sd_4a := sdk.tx_sign_doc_bytes("ms-guards-1", acc4a.account_number, 0, fee, msgs_8, "cum8")
+    sd_4b := sdk.tx_sign_doc_bytes("ms-guards-1", acc4b.account_number, 0, fee, msgs_8, "cum8")
+    var e4a []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    s4a0, _ := crypto.ed25519_privkey_sign(pvs4a[0], sd_4a)
+    s4a1, _ := crypto.ed25519_privkey_sign(pvs4a[1], sd_4a)
+    push(mut e4a, MultisigSigEntry{data: s4a0})
+    push(mut e4a, MultisigSigEntry{data: s4a1})
+    ms_4a, _ := crypto.multisig_build_signature(4, i01, e4a)
+    var e4b []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    s4b0, _ := crypto.ed25519_privkey_sign(pvs4b[0], sd_4b)
+    s4b1, _ := crypto.ed25519_privkey_sign(pvs4b[1], sd_4b)
+    push(mut e4b, MultisigSigEntry{data: s4b0})
+    push(mut e4b, MultisigSigEntry{data: s4b1})
+    ms_4b, _ := crypto.multisig_build_signature(4, i01, e4b)
+    var sigs_8 []Signature = make([]Signature, 0)
+    push(mut sigs_8, Signature{pub_key: PubKeyEd25519{data: crypto.multisig_pubkey_amino_bytes(mpk4a)}, signature: crypto.encode_multisignature(ms_4a)})
+    push(mut sigs_8, Signature{pub_key: PubKeyEd25519{data: crypto.multisig_pubkey_amino_bytes(mpk4b)}, signature: crypto.encode_multisignature(ms_4b)})
+    r_cum8 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: sdk.encode_tx(Tx{msgs: msgs_8, fee: fee, signatures: sigs_8, memo: "cum8"})})
+    assert(r_cum8.base.code != 0 && str_find(r_cum8.base.log, "too many signatures") >= 0, "4+4=8 must fail TX_SIG_LIMIT: " + r_cum8.base.log)
+
+    var msgs_7 []MsgData = make([]MsgData, 0)
+    push(mut msgs_7, ms_test_send_msg(a3, bob, 10))
+    push(mut msgs_7, ms_test_send_msg(a4a, bob, 10))
+    sd_7a := sdk.tx_sign_doc_bytes("ms-guards-1", acc3.account_number, 3, fee, msgs_7, "cum7")
+    sd_7b := sdk.tx_sign_doc_bytes("ms-guards-1", acc4a.account_number, 0, fee, msgs_7, "cum7")
+    var e7a []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    s7a0, _ := crypto.ed25519_privkey_sign(pvs3[0], sd_7a)
+    s7a1, _ := crypto.ed25519_privkey_sign(pvs3[1], sd_7a)
+    push(mut e7a, MultisigSigEntry{data: s7a0})
+    push(mut e7a, MultisigSigEntry{data: s7a1})
+    ms_7a, _ := crypto.multisig_build_signature(3, i01, e7a)
+    var e7b []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    s7b0, _ := crypto.ed25519_privkey_sign(pvs4a[0], sd_7b)
+    s7b1, _ := crypto.ed25519_privkey_sign(pvs4a[1], sd_7b)
+    push(mut e7b, MultisigSigEntry{data: s7b0})
+    push(mut e7b, MultisigSigEntry{data: s7b1})
+    ms_7b, _ := crypto.multisig_build_signature(4, i01, e7b)
+    var sigs_7 []Signature = make([]Signature, 0)
+    push(mut sigs_7, Signature{pub_key: PubKeyEd25519{data: make([]u8, 0)}, signature: crypto.encode_multisignature(ms_7a)})
+    push(mut sigs_7, Signature{pub_key: PubKeyEd25519{data: crypto.multisig_pubkey_amino_bytes(mpk4a)}, signature: crypto.encode_multisignature(ms_7b)})
+    r_cum7 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: sdk.encode_tx(Tx{msgs: msgs_7, fee: fee, signatures: sigs_7, memo: "cum7"})})
+    assert(r_cum7.base.code == 0, "3+4=7 subkeys must pass TX_SIG_LIMIT: " + r_cum7.base.log)
+}

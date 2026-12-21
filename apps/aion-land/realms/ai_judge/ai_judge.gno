@@ -31,20 +31,21 @@ var finalVerdict string = "PENDING"
 var appealReason string = ""
 var auditLog string = "- **Case #1** opened under `aion-det-4L-gqa-v1` (`AION-DET-FP32-V1`)\n"
 
-// @requires a >= 0
-// @requires b >= 0
 // @ensures result >= a
 // @ensures result == a + b
 func SafeBondEscrow(a int, b int) int {
+	if a < 0 || b < 0 || a > 9223372036854775807-b {
+		panic("invalid bond amount")
+	}
 	return a + b
 }
 
-// @requires bond >= 0
-// @requires reward >= 0
-// @requires bond >= reward
 // @ensures result >= 0
 // @ensures result + reward == bond
 func SafeSlashFee(bond int, reward int) int {
+	if reward < 0 || reward > bond {
+		panic("reward exceeds bond")
+	}
 	return bond - reward
 }
 

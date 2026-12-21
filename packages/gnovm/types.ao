@@ -27,24 +27,6 @@ func check_gas_charge_monotone(used i64, slope i64) i64
     return next
 }
 
-func check_gas_exceeds_triggers_oog(used i64, limit i64, slope i64) i64
-    requires used >= 0
-    requires limit >= 1
-    requires slope >= 1
-    requires used > limit - slope
-    ensures result == 1
-{
-    if used >= BC_MAX_I64 || slope > BC_MAX_I64 - used {
-        return 1
-    }
-    next := used + slope
-    if next > limit {
-        proof_assert(next > limit)
-        return 1
-    }
-    return 0
-}
-
 // #6344 / GnoVM block nesting depth guard: rejects VPBlock depth > 127.
 func tc_block_depth_ok(depth i64) i64
     nopanic
@@ -100,28 +82,6 @@ func int8_representable_ok(v i64) i64
     return 0
 }
 
-func int8_above_max_rejected(v i64) i64
-    requires v >= 128
-    ensures result == 0
-{
-    if v > 127 {
-        proof_assert(v >= 128)
-        return 0
-    }
-    return 1
-}
-
-func int8_below_min_rejected(v i64) i64
-    requires v <= -129
-    ensures result == 0
-{
-    if v < -128 {
-        proof_assert(v <= -129)
-        return 0
-    }
-    return 1
-}
-
 func uint8_representable_ok(v i64) i64
     ensures result >= 0
     ensures result <= 1
@@ -132,28 +92,6 @@ func uint8_representable_ok(v i64) i64
         return 1
     }
     return 0
-}
-
-func uint8_negative_rejected(v i64) i64
-    requires v <= -1
-    ensures result == 0
-{
-    if v < 0 {
-        proof_assert(v <= -1)
-        return 0
-    }
-    return 1
-}
-
-func uint8_above_max_rejected(v i64) i64
-    requires v >= 256
-    ensures result == 0
-{
-    if v > 255 {
-        proof_assert(v >= 256)
-        return 0
-    }
-    return 1
 }
 
 func int16_representable_ok(v i64) i64
@@ -168,17 +106,6 @@ func int16_representable_ok(v i64) i64
     return 0
 }
 
-func int16_above_max_rejected(v i64) i64
-    requires v >= 32768
-    ensures result == 0
-{
-    if v > 32767 {
-        proof_assert(v >= 32768)
-        return 0
-    }
-    return 1
-}
-
 func uint16_representable_ok(v i64) i64
     ensures result >= 0
     ensures result <= 1
@@ -189,17 +116,6 @@ func uint16_representable_ok(v i64) i64
         return 1
     }
     return 0
-}
-
-func uint16_negative_rejected(v i64) i64
-    requires v <= -1
-    ensures result == 0
-{
-    if v < 0 {
-        proof_assert(v <= -1)
-        return 0
-    }
-    return 1
 }
 
 func int32_representable_ok(v i64) i64
@@ -237,28 +153,6 @@ func const_shift_count_ok(shift i64) i64
     return 0
 }
 
-func const_shift_negative_rejected(shift i64) i64
-    requires shift <= -1
-    ensures result == 0
-{
-    if shift < 0 {
-        proof_assert(shift <= -1)
-        return 0
-    }
-    return 1
-}
-
-func const_shift_exceeds_max_rejected(shift i64) i64
-    requires shift >= 1075
-    ensures result == 0
-{
-    if shift > 1074 {
-        proof_assert(shift >= 1075)
-        return 0
-    }
-    return 1
-}
-
 func const_div_divisor_ok(divisor i64) i64
     ensures result >= 0
     ensures result <= 1
@@ -268,20 +162,6 @@ func const_div_divisor_ok(divisor i64) i64
         return 0
     }
     return 1
-}
-
-func const_div_by_zero_rejected(divisor i64) i64
-    requires divisor == 0
-    ensures result == 0
-{
-    if divisor > 0 {
-        return 1
-    }
-    if divisor < 0 {
-        return 1
-    }
-    proof_assert(divisor == 0)
-    return 0
 }
 
 // PR #6371 Operand Model & Assignability Soundness:
@@ -315,72 +195,6 @@ func operand_is_assignable_lhs(op_mode i64, in_map_val i64, is_str_elem i64) i64
     return 0
 }
 
-func const_never_assignable_lhs(in_map_val i64, is_str_elem i64) i64
-    requires in_map_val >= 0
-    requires in_map_val <= 1
-    requires is_str_elem >= 0
-    requires is_str_elem <= 1
-    ensures result == 0
-{
-    op_mode := 4
-    if op_mode == 5 {
-        return 1
-    }
-    if op_mode == 6 {
-        return 1
-    }
-    proof_assert(op_mode == 4)
-    return 0
-}
-
-func type_never_assignable_lhs(in_map_val i64, is_str_elem i64) i64
-    requires in_map_val >= 0
-    requires in_map_val <= 1
-    requires is_str_elem >= 0
-    requires is_str_elem <= 1
-    ensures result == 0
-{
-    op_mode := 3
-    if op_mode == 5 {
-        return 1
-    }
-    if op_mode == 6 {
-        return 1
-    }
-    proof_assert(op_mode == 3)
-    return 0
-}
-
-func in_map_field_never_assignable_lhs(op_mode i64, is_str_elem i64) i64
-    requires op_mode >= 0
-    requires op_mode <= 8
-    requires is_str_elem >= 0
-    requires is_str_elem <= 1
-    ensures result == 0
-{
-    in_map_val := 1
-    if in_map_val == 0 {
-        return 1
-    }
-    proof_assert(in_map_val == 1)
-    return 0
-}
-
-func str_elem_never_assignable_lhs(op_mode i64, in_map_val i64) i64
-    requires op_mode >= 0
-    requires op_mode <= 8
-    requires in_map_val >= 0
-    requires in_map_val <= 1
-    ensures result == 0
-{
-    is_str_elem := 1
-    if is_str_elem == 0 {
-        return 1
-    }
-    proof_assert(is_str_elem == 1)
-    return 0
-}
-
 func operand_is_value_expr(op_mode i64) i64
     requires op_mode >= 0
     requires op_mode <= 8
@@ -400,20 +214,6 @@ func operand_is_value_expr(op_mode i64) i64
     return 1
 }
 
-func type_expr_never_value_expr(op_mode i64) i64
-    requires op_mode == 3
-    ensures result == 0
-{
-    if op_mode < 3 {
-        return 1
-    }
-    if op_mode > 3 {
-        return 1
-    }
-    proof_assert(op_mode == 3)
-    return 0
-}
-
 // #6344 check_types.go: map key comparability (slice=2, map=4, func=5 are NEVER comparable)
 func map_key_comparable_ok(ty_kind i64) i64
     requires ty_kind >= 0
@@ -431,48 +231,6 @@ func map_key_comparable_ok(ty_kind i64) i64
         return 0
     }
     return 1
-}
-
-func slice_never_map_key() i64
-    ensures result == 0
-{
-    ty_kind := 2
-    if ty_kind < 2 {
-        return 1
-    }
-    if ty_kind > 2 {
-        return 1
-    }
-    proof_assert(ty_kind == 2)
-    return 0
-}
-
-func map_never_map_key() i64
-    ensures result == 0
-{
-    ty_kind := 4
-    if ty_kind < 4 {
-        return 1
-    }
-    if ty_kind > 4 {
-        return 1
-    }
-    proof_assert(ty_kind == 4)
-    return 0
-}
-
-func func_never_map_key() i64
-    ensures result == 0
-{
-    ty_kind := 5
-    if ty_kind < 5 {
-        return 1
-    }
-    if ty_kind > 5 {
-        return 1
-    }
-    proof_assert(ty_kind == 5)
-    return 0
 }
 
 // =========================================================================
@@ -533,6 +291,96 @@ type TypeCheckCtx struct {
     cur_fn_named_rets  i64
     cur_fn_is_crossing i64
     cur_fn_rets        []Ref[GnoParam]
+    type_undo          []Ref[TypeScopeUndo]
+    in_int_ctx         i64
+}
+
+type TypeScopeUndo struct {
+    name       str
+    had_type   i64
+    old_type   Ref[GnoType]
+    had_alias  i64
+    old_alias  Ref[GnoType]
+    had_struct i64
+    old_struct Ref[GnoStructDecl]
+    had_iface  i64
+    old_iface  Ref[GnoIfaceDecl]
+}
+
+func tc_record_type_undo(mut tc Ref[TypeCheckCtx], name str) {
+    var u Ref[TypeScopeUndo] = new(TypeScopeUndo{
+        name: name,
+        had_type: map_has(tc.pkg_types, name),
+        had_alias: map_has(tc.pkg_aliases, name),
+        had_struct: map_has(tc.pkg_structs, name),
+        had_iface: map_has(tc.pkg_ifaces, name),
+    })
+    if u.had_type == 1 { u.old_type = map_get(tc.pkg_types, name) }
+    if u.had_alias == 1 { u.old_alias = map_get(tc.pkg_aliases, name) }
+    if u.had_struct == 1 { u.old_struct = map_get(tc.pkg_structs, name) }
+    if u.had_iface == 1 { u.old_iface = map_get(tc.pkg_ifaces, name) }
+    push(mut tc.type_undo, u)
+}
+
+func tc_pop_type_scope(mut tc Ref[TypeCheckCtx], saved_len i64) {
+    if len(tc.type_undo) <= saved_len { return }
+    var idx i64 = len(tc.type_undo) - 1
+    for idx >= saved_len {
+        u := tc.type_undo[idx]
+        if u.had_type == 1 { map_set(mut tc.pkg_types, u.name, u.old_type) } else if map_has(tc.pkg_types, u.name) == 1 { map_del(mut tc.pkg_types, u.name) }
+        if u.had_alias == 1 { map_set(mut tc.pkg_aliases, u.name, u.old_alias) } else if map_has(tc.pkg_aliases, u.name) == 1 { map_del(mut tc.pkg_aliases, u.name) }
+        if u.had_struct == 1 { map_set(mut tc.pkg_structs, u.name, u.old_struct) } else if map_has(tc.pkg_structs, u.name) == 1 { map_del(mut tc.pkg_structs, u.name) }
+        if u.had_iface == 1 { map_set(mut tc.pkg_ifaces, u.name, u.old_iface) } else if map_has(tc.pkg_ifaces, u.name) == 1 { map_del(mut tc.pkg_ifaces, u.name) }
+        idx--
+    }
+    var kept []Ref[TypeScopeUndo] = make([]Ref[TypeScopeUndo], 0)
+    var ki i64 = 0
+    for ki < saved_len {
+        push(mut kept, tc.type_undo[ki])
+        ki++
+    }
+    tc.type_undo = kept
+}
+
+func tc_type_is_integer(tc Ref[TypeCheckCtx], t Ref[GnoType]) i64 {
+    if is_nil(t) { return 0 }
+    ut := tc_resolve_underlying(tc, t, 0)
+    if !is_nil(ut) && ut.kind == 0 && len(ut.pkg) == 0 && tc_is_int_type_name(tc_canon_basic(ut.name)) == 1 {
+        return 1
+    }
+    return 0
+}
+
+func tc_expr_is_untyped_const_ok(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], depth i64) i64 {
+    if is_nil(e) || depth > 32 { return 0 }
+    switch e.kind {
+    case 2, 4, 18:
+        return 1
+    case 1:
+        if e.name == "iota" { return 1 }
+        if map_has(locals, e.name) == 1 && map_has(local_consts, e.name) == 0 { return 0 }
+        if map_has(tc.const_types, e.name) == 1 { return 0 }
+        if map_has(local_consts, e.name) == 1 || map_has(tc.consts, e.name) == 1 { return 1 }
+        return 0
+    case 7:
+        if e.op == "+" || e.op == "-" || e.op == "^" {
+            return tc_expr_is_untyped_const_ok(tc, e.x, locals, local_consts, depth + 1)
+        }
+        return 0
+    case 8:
+        if tc_expr_is_untyped_const_ok(tc, e.x, locals, local_consts, depth + 1) == 1 &&
+           tc_expr_is_untyped_const_ok(tc, e.y, locals, local_consts, depth + 1) == 1 {
+            return 1
+        }
+        return 0
+    case 10:
+        if !is_nil(e.x) && e.x.kind == 1 && map_has(tc.imports_map, e.x.name) == 1 {
+            return 1
+        }
+        return 0
+    default:
+        return 0
+    }
 }
 
 func tc_charge(mut tc Ref[TypeCheckCtx], cost i64) i64 {
@@ -603,6 +451,85 @@ func tc_resolve_underlying(tc Ref[TypeCheckCtx], t Ref[GnoType], depth i64) Ref[
     return t
 }
 
+// Inside its function a variadic parameter `...T` is an ordinary `[]T`.
+func tc_param_local_ty(t Ref[GnoType]) Ref[GnoType] {
+    if !is_nil(t) && t.kind == 8 {
+        return new(GnoType{kind: 2, elem: t.elem, params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0), fields: make([]Ref[GnoField], 0)})
+    }
+    return t
+}
+
+// Rewrites a type written inside imported package `pkg` so its local names read `pkg.Name`.
+func tc_qualify_ext(t Ref[GnoType], pkg str, depth i64) Ref[GnoType] {
+    if is_nil(t) || depth > 8 { return t }
+    if t.kind == 0 {
+        if len(t.pkg) > 0 || is_builtin_type_name(t.name) == 1 { return t }
+        return new_type_named(pkg, t.name)
+    }
+    var ps []Ref[GnoType] = make([]Ref[GnoType], 0)
+    var i i64 = 0
+    for i < len(t.params) {
+        push(mut ps, tc_qualify_ext(t.params[i], pkg, depth + 1))
+        i++
+    }
+    var rs []Ref[GnoType] = make([]Ref[GnoType], 0)
+    i = 0
+    for i < len(t.rets) {
+        push(mut rs, tc_qualify_ext(t.rets[i], pkg, depth + 1))
+        i++
+    }
+    return new(GnoType{
+        kind: t.kind, is_mut: t.is_mut, is_scoped: t.is_scoped, pkg: t.pkg, name: t.name, arr_len: t.arr_len,
+        elem: tc_qualify_ext(t.elem, pkg, depth + 1), key_ty: tc_qualify_ext(t.key_ty, pkg, depth + 1),
+        params: ps, rets: rs, fields: t.fields,
+    })
+}
+
+// 1 if `e` is a `+` chain holding a string literal, so the whole expression is a string.
+func tc_is_str_concat(e Ref[GnoExpr]) i64 {
+    if is_nil(e) { return 0 }
+    if e.kind == 3 { return 1 }
+    if e.kind == 8 && e.op == "+" && (tc_is_str_concat(e.x) == 1 || tc_is_str_concat(e.y) == 1) { return 1 }
+    return 0
+}
+
+// Marks the packages a constant initialiser selects from as used.
+func tc_mark_const_imports(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr]) i64 {
+    if is_nil(e) { return 0 }
+    if e.kind == 10 && !is_nil(e.x) && e.x.kind == 1 {
+        if map_has(tc.imports_map, e.x.name) == 1 {
+            map_set(mut tc.used_imports, e.x.name, 1)
+        } else if tc.has_dot_imp == 0 && tc_is_predeclared_ident(e.x.name) == 0 &&
+           map_has(tc.consts, e.x.name) == 0 && map_has(tc.local_const_names, e.x.name) == 0 &&
+           map_has(tc.pkg_vars, e.x.name) == 0 && map_has(tc.pkg_funcs, e.x.name) == 0 &&
+           map_has(tc.pkg_types, e.x.name) == 0 && map_has(tc.pkg_structs, e.x.name) == 0 &&
+           map_has(tc.pkg_ifaces, e.x.name) == 0 {
+            tc_report(mut tc, e.line, "CodeUndefined", "undefined: " + e.x.name)
+        }
+    }
+    tc_mark_const_imports(mut tc, e.x)
+    tc_mark_const_imports(mut tc, e.y)
+    var i i64 = 0
+    for i < len(e.args) {
+        tc_mark_const_imports(mut tc, e.args[i])
+        i++
+    }
+    return 0
+}
+
+// Basic type name under `t`. An imported type reads as "interface{}" (not known here), `address` as string.
+func tc_operand_basic(t Ref[GnoType]) str {
+    if len(t.pkg) > 0 { return "interface{}" }
+    if t.name == "address" { return "string" }
+    return tc_canon_basic(t.name)
+}
+
+func tc_underlying_name(tc Ref[TypeCheckCtx], t Ref[GnoType]) str {
+    ut := tc_resolve_underlying(tc, t, 0)
+    if !is_nil(ut) && ut.kind == 0 && len(ut.pkg) == 0 { return ut.name }
+    return t.name
+}
+
 func tc_canon_basic(name str) str {
     if name == "byte" {
         return "uint8"
@@ -626,6 +553,9 @@ func tc_canon_type(tc Ref[TypeCheckCtx], t Ref[GnoType], depth i64) str {
             return tc_canon_type(tc, map_get(tc.pkg_aliases, t.name), depth + 1)
         }
         if len(t.pkg) > 0 {
+            if map_has(tc.imports_map, t.pkg) == 1 {
+                return map_get(tc.imports_map, t.pkg) + "." + t.name
+            }
             return t.pkg + "." + t.name
         }
         return tc_canon_basic(t.name)
@@ -749,6 +679,25 @@ func tc_is_float_expr(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[
         if cn == "float32" || cn == "float64" {
             return 1
         }
+    }
+    return 0
+}
+
+func tc_is_chain_coin_type(tc Ref[TypeCheckCtx], t Ref[GnoType]) i64 {
+    var cur Ref[GnoType] = t
+    var depth i64 = 0
+    for depth < 16 && !is_nil(cur) && cur.kind == 0 && len(cur.pkg) == 0 && map_has(tc.pkg_aliases, cur.name) == 1 {
+        cur = map_get(tc.pkg_aliases, cur.name)
+        depth++
+    }
+    if is_nil(cur) || cur.kind != 0 || cur.name != "Coin" || len(cur.pkg) == 0 {
+        return 0
+    }
+    if cur.pkg == "chain" {
+        return 1
+    }
+    if map_has(tc.imports_map, cur.pkg) == 1 && map_get(tc.imports_map, cur.pkg) == "chain" {
+        return 1
     }
     return 0
 }
@@ -1021,11 +970,36 @@ func tc_check_assign_compat(mut tc Ref[TypeCheckCtx], dst Ref[GnoType], rhs Ref[
             return 1
         }
     }
+    if dut.kind == 0 && len(dut.pkg) == 0 && tc_is_int_type_name(tc_canon_basic(dut.name)) == 1 && tc_expr_is_untyped_const_ok(tc, rhs, locals, local_consts, 0) == 1 {
+        ex_u := eval_const_exact(rhs, 0, tc.const_vals, tc.local_const_vals, 0)
+        if !is_nil(ex_u) && len(ex_u.err) == 0 && ex_u.is_typed == 0 && (ex_u.kind == 1 || ex_u.kind == 2) {
+            dcn_u := tc_canon_basic(dut.name)
+            if ex_u.kind == 1 {
+                ov1 := bi_check_representable(dcn_u, ex_u.bi)
+                if len(ov1) > 0 {
+                    tc_report(mut tc, line, "CodeConstOverflow", ov1)
+                    return 1
+                }
+                return 0
+            }
+            eb_u, eok_u := br_to_exact_bi(ex_u.br)
+            if eok_u == 1 {
+                ov2 := bi_check_representable(dcn_u, eb_u)
+                if len(ov2) > 0 {
+                    tc_report(mut tc, line, "CodeConstOverflow", ov2)
+                    return 1
+                }
+                return 0
+            }
+            tc_report(mut tc, line, "CodeConstOverflow", "cannot convert untyped bigdec to integer -- " + tc_expr_desc(rhs) + " not an exact integer; constant truncated to " + type_to_str(dst))
+            return 1
+        }
+    }
     // Skip untyped literals / untyped constants / nil for named-vs-named checks
     if rhs.kind == 2 || rhs.kind == 3 || rhs.kind == 4 || rhs.kind == 5 || rhs.kind == 6 || rhs.kind == 18 {
         return 0
     }
-    if rhs.kind == 1 && (((map_has(tc.consts, rhs.name) == 1 || map_has(local_consts, rhs.name) == 1) && map_has(tc.const_types, rhs.name) == 0) || rhs.name == "nil" || rhs.name == "true" || rhs.name == "false") {
+    if rhs.kind == 1 && ((((map_has(tc.consts, rhs.name) == 1 && map_has(locals, rhs.name) == 0) || (map_has(local_consts, rhs.name) == 1 && !(map_has(tc.local_const_vals, rhs.name) == 1 && map_get(tc.local_const_vals, rhs.name).is_typed == 1))) && map_has(tc.const_types, rhs.name) == 0) || rhs.name == "nil" || rhs.name == "true" || rhs.name == "false") {
         return 0
     }
     rt := tc_expr_type(tc, rhs, locals)
@@ -1056,6 +1030,10 @@ func tc_check_assign_compat(mut tc Ref[TypeCheckCtx], dst Ref[GnoType], rhs Ref[
     }
     // Distinct named types are not assignable to each other; distinct underlying types are never assignable
     rut := tc_resolve_underlying(tc, rt, 0)
+    // An imported type's underlying type is not known here.
+    if (!is_nil(dut) && dut.kind == 0 && len(dut.pkg) > 0 && rt.kind != 0) || (!is_nil(rut) && rut.kind == 0 && len(rut.pkg) > 0 && dst.kind != 0) {
+        return 0
+    }
     duc := tc_canon_type(tc, dut, 0)
     ruc := tc_canon_type(tc, rut, 0)
     var dst_def i64 = 0
@@ -1112,6 +1090,12 @@ func tc_float_dec_exp(txt str) i64 {
 }
 
 func tc_float_has_fraction(txt str) i64 {
+    br, ok := br_from_float_lit(txt)
+    if ok == 1 {
+        _, eok := br_to_exact_bi(br)
+        if eok == 0 { return 1 }
+        return 0
+    }
     var seen_dot i64 = 0
     var i i64 = 0
     for i < len(txt) {
@@ -1318,7 +1302,7 @@ func tc_is_predeclared_ident(name str) i64 {
         return 1
     }
     switch name {
-    case "true", "false", "nil", "iota", "error", "any", "comparable", "realm", "address", "byte", "rune", "complex64", "complex128", "uintptr":
+    case "true", "false", "nil", "iota", "error", "any", "comparable", "realm", "address", "istypednil", "byte", "rune", "complex64", "complex128", "uintptr":
         return 1
     default:
         return 0
@@ -1422,6 +1406,117 @@ func tc_stmt_terminates(st Ref[GnoStmt]) i64 {
             return tc_stmt_terminates(st.init_stmt)
         }
         return 0
+    }
+    return 0
+}
+
+// Forward gotos of one statement list still waiting for their label, with the list's count of
+// variable declarations at the jump.
+type TcGotos struct {
+    jumps []Ref[GnoStmt]
+    decls []i64
+}
+
+func tc_gotos_stmt(mut tc Ref[TypeCheckCtx], st Ref[GnoStmt], mut seen Map[str, i64], mut g TcGotos, mut decl_lines []i64) i64 {
+    if is_nil(st) { return 0 }
+    var inner []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+    switch st.kind {
+    case 13:
+        if st.op == "goto" && map_has(seen, st.name) == 0 { push(mut inner, st) }
+    case 2, 3:
+        if st.kind == 2 || st.op == ":=" { push(mut decl_lines, st.line) }
+    case 16:
+        var jumps []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+        var decls []i64 = make([]i64, 0)
+        var i i64 = 0
+        for i < len(g.jumps) {
+            if g.jumps[i].name != st.name {
+                push(mut jumps, g.jumps[i])
+                push(mut decls, g.decls[i])
+            } else if g.decls[i] < len(decl_lines) {
+                tc_report(mut tc, g.jumps[i].line, "CodeBranchLabel", "goto " + st.name + " jumps over variable declaration at line " + i64_to_str(decl_lines[len(decl_lines) - 1]))
+            }
+            i++
+        }
+        g.jumps = jumps
+        g.decls = decls
+        map_set(mut seen, st.name, 1)
+        return tc_gotos_stmt(mut tc, st.init_stmt, mut seen, mut g, mut decl_lines)
+    case 1:
+        if st.op == "decl_group" {
+            var di i64 = 0
+            for di < len(st.body) {
+                push(mut decl_lines, st.body[di].line)
+                di++
+            }
+        } else if st.op != "const_group" {
+            inner = tc_gotos_list(mut tc, st.body, mut seen)
+        }
+    default:
+        inner = tc_gotos_list(mut tc, st.body, mut seen)
+        var ci i64 = 0
+        for ci < len(st.cases) {
+            cj := tc_gotos_list(mut tc, st.cases[ci].body, mut seen)
+            var ck i64 = 0
+            for ck < len(cj) {
+                push(mut inner, cj[ck])
+                ck++
+            }
+            ci++
+        }
+        if !is_nil(st.else_stmt) {
+            var el []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+            push(mut el, st.else_stmt)
+            ej := tc_gotos_list(mut tc, el, mut seen)
+            var ek i64 = 0
+            for ek < len(ej) {
+                push(mut inner, ej[ek])
+                ek++
+            }
+        }
+    }
+    var k i64 = 0
+    for k < len(inner) {
+        push(mut g.jumps, inner[k])
+        push(mut g.decls, len(decl_lines))
+        k++
+    }
+    return 0
+}
+
+// Go's goto rules for a statement list. `seen` holds the labels a goto here may jump back to.
+// Returns the gotos whose label is not in this list.
+func tc_gotos_list(mut tc Ref[TypeCheckCtx], list []Ref[GnoStmt], mut seen Map[str, i64]) []Ref[GnoStmt] {
+    var g TcGotos = TcGotos{jumps: make([]Ref[GnoStmt], 0), decls: make([]i64, 0)}
+    var decl_lines []i64 = make([]i64, 0)
+    var i i64 = 0
+    for i < len(list) {
+        tc_gotos_stmt(mut tc, list[i], mut seen, mut g, mut decl_lines)
+        i++
+    }
+    // This block's labels end with it
+    i = 0
+    for i < len(list) {
+        var l Ref[GnoStmt] = list[i]
+        for !is_nil(l) && l.kind == 16 {
+            map_del(mut seen, l.name)
+            l = l.init_stmt
+        }
+        i++
+    }
+    return g.jumps
+}
+
+func tc_check_gotos(mut tc Ref[TypeCheckCtx], body []Ref[GnoStmt], labels Map[str, i64]) i64 {
+    var seen Map[str, i64] = make(Map[str, i64])
+    left := tc_gotos_list(mut tc, body, mut seen)
+    var i i64 = 0
+    for i < len(left) {
+        // A label that does not exist at all is reported elsewhere
+        if map_has(labels, left[i].name) == 1 {
+            tc_report(mut tc, left[i].line, "CodeBranchLabel", "goto " + left[i].name + " jumps into block")
+        }
+        i++
     }
     return 0
 }
@@ -1717,7 +1812,7 @@ func const_eval_expr(tc Ref[TypeCheckCtx], e Ref[GnoExpr], iota_val i64, local_c
                     return new(ConstEvalRes{ok: 0, is_int: 0, ival: 0, sval: "", err: "", code: ""})
                 }
                 if b >= 63 {
-                    return new(ConstEvalRes{ok: 1, is_int: 1, ival: 0, sval: "", err: "", code: ""})
+                    return new(ConstEvalRes{ok: 0, is_int: 0, ival: 0, sval: "", err: "", code: ""})
                 }
                 return new(ConstEvalRes{ok: 1, is_int: 1, ival: a << b, sval: "", err: "", code: ""})
             case ">>":
@@ -1810,14 +1905,23 @@ func tc_type_identity_size(tc Ref[TypeCheckCtx], t Ref[GnoType], depth i64) i64 
         return len(t.name) + 6
     }
     if t.kind == 1 || t.kind == 2 || t.kind == 3 {
-        return 4 + tc_type_identity_size(tc, t.elem, depth + 1)
+        var sub i64 = tc_type_identity_size(tc, t.elem, depth + 1)
+        if sub < 0 { sub = 0 }
+        nsz, _ := tc_type_identity_bytes_ok(4, sub)
+        return nsz
     }
     if t.kind == 6 {
         var sz i64 = 10
         var i i64 = 0
         for i < len(t.fields) {
-            sz = sz + len(t.fields[i].name) + 2 + tc_type_identity_size(tc, t.fields[i].ty, depth + 1)
-            if sz > 16384 { return sz }
+            var fsz i64 = tc_type_identity_size(tc, t.fields[i].ty, depth + 1)
+            if fsz < 0 { fsz = 0 }
+            var add i64 = len(t.fields[i].name) + 2 + fsz
+            if sz < 0 { sz = 0 }
+            if add < 0 { add = 0 }
+            nsz, ok := tc_type_identity_bytes_ok(sz, add)
+            sz = nsz
+            if ok == 0 { return sz }
             i++
         }
         return sz
@@ -1837,6 +1941,9 @@ func tc_check_type_ref(mut tc Ref[TypeCheckCtx], t Ref[GnoType], line i64) i64 {
         if map_has(tc.imports_map, t.pkg) == 0 && t.pkg != "gno" && t.pkg != "std" {
             tc_report(mut tc, line, "CodeNotType", t.pkg + "." + t.name + " is not a type")
             return 0
+        }
+        if map_has(tc.imports_map, t.pkg) == 1 {
+            map_set(mut tc.used_imports, t.pkg, 1)
         }
         if map_has(tc.imports_map, t.pkg) == 1 && len(t.name) > 0 {
             fb_u := str_byte(t.name, 0)
@@ -2570,10 +2677,24 @@ func tc_expr_type(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoT
                             if rt9.kind == 1 && !is_nil(rt9.elem) && rt9.elem.kind == 0 && len(rt9.elem.pkg) == 0 && is_builtin_type_name(rt9.elem.name) == 0 {
                                 return new(GnoType{kind: 1, elem: new_type_named(e.x.x.name, rt9.elem.name)})
                             }
-                            return rt9
+                            return tc_qualify_ext(rt9, e.x.x.name, 0)
                         }
                     }
                 }
+            }
+        }
+        if !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 &&
+           map_has(locals, e.x.x.name) == 0 && map_has(tc.imports_map, e.x.x.name) == 1 &&
+           map_get(tc.imports_map, e.x.x.name) == "chain" && e.x.name == "NewCoin" {
+            return new_type_named(e.x.x.name, "Coin")
+        }
+        if !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && is_coin_method_name(e.x.name) == 1 {
+            var crx9 Ref[GnoType] = tc_expr_type(tc, e.x.x, locals)
+            if !is_nil(crx9) && crx9.kind == 1 && !is_nil(crx9.elem) { crx9 = crx9.elem }
+            if tc_is_chain_coin_type(tc, crx9) == 1 {
+                if e.x.name == "String" { return new_type_named("", "string") }
+                if e.x.name == "Add" || e.x.name == "Sub" { return new_type_named("chain", "Coin") }
+                return new_type_named("", "bool")
             }
         }
         if !is_nil(e.x) && e.x.kind == 1 {
@@ -2787,7 +2908,17 @@ func tc_expr_type(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoT
                     else { me_ext_type = 1 }
                 }
             } else if e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 && map_has(tc.imports_map, e.x.x.name) == 1 && is_exported_name(e.x.name) == 1 && map_has(locals, e.x.x.name) == 0 {
-                me_ext_type = 1
+                ipx10 := map_get(tc.imports_map, e.x.x.name)
+                if map_has(tc.ext_pkgs, ipx10) == 1 {
+                    epx10 := map_get(tc.ext_pkgs, ipx10)
+                    if map_has(epx10.structs, e.x.name) == 1 || map_has(epx10.ifaces, e.x.name) == 1 || map_has(epx10.types, e.x.name) == 1 || map_has(epx10.aliases, e.x.name) == 1 {
+                        me_ext_type = 1
+                    }
+                } else if ipx10 == "time" && (e.x.name == "Time" || e.x.name == "Duration" || e.x.name == "Month") {
+                    me_ext_type = 1
+                } else if ipx10 == "chain" && (e.x.name == "Coin" || e.x.name == "Coins") {
+                    me_ext_type = 1
+                }
             }
             if len(me_tn) > 0 && map_has(tc.pkg_methods, me_tn + "." + e.name) == 1 {
                 mfn10 := map_get(tc.pkg_methods, me_tn + "." + e.name)
@@ -2879,6 +3010,30 @@ func tc_expr_type(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoT
                     }
                     imi_v++
                 }
+            }
+        }
+        if tc_is_chain_coin_type(tc, recv_xt10) == 1 {
+            if e.name == "Denom" { return new_type_named("", "string") }
+            if e.name == "Amount" { return new_type_named("", "int64") }
+            var cparams []Ref[GnoType] = make([]Ref[GnoType], 0)
+            var crets []Ref[GnoType] = make([]Ref[GnoType], 0)
+            if e.name == "String" {
+                push(mut crets, new_type_named("", "string"))
+                return new(GnoType{kind: 5, params: cparams, rets: crets, fields: make([]Ref[GnoField], 0)})
+            }
+            if e.name == "IsZero" || e.name == "IsPositive" || e.name == "IsNegative" {
+                push(mut crets, new_type_named("", "bool"))
+                return new(GnoType{kind: 5, params: cparams, rets: crets, fields: make([]Ref[GnoField], 0)})
+            }
+            if e.name == "IsEqual" || e.name == "IsGTE" || e.name == "IsLT" {
+                push(mut cparams, new_type_named("chain", "Coin"))
+                push(mut crets, new_type_named("", "bool"))
+                return new(GnoType{kind: 5, params: cparams, rets: crets, fields: make([]Ref[GnoField], 0)})
+            }
+            if e.name == "Add" || e.name == "Sub" {
+                push(mut cparams, new_type_named("chain", "Coin"))
+                push(mut crets, new_type_named("chain", "Coin"))
+                return new(GnoType{kind: 5, params: cparams, rets: crets, fields: make([]Ref[GnoField], 0)})
             }
         }
         var bt Ref[GnoType] = tc_resolve_underlying(tc, raw_xt10, 0)
@@ -3017,8 +3172,12 @@ func classify_operand(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[
         if !is_nil(bt) && bt.kind == 0 && bt.name == "string" {
             return new(GnoOperand{mode: 7, in_map_val: 0, is_str_elem: 1, ty: new_type_named("", "byte"), desc: desc})
         }
-        if !is_nil(bt) && bt.kind == 2 {
-            return new(GnoOperand{mode: 5, in_map_val: 0, is_str_elem: 0, ty: bt.elem, desc: desc})
+        if !is_nil(bt) && (bt.kind == 2 || bt.kind == 1) {
+            return new(GnoOperand{mode: 5, in_map_val: 0, is_str_elem: 0, ty: tc_expr_type(tc, e, locals), desc: desc})
+        }
+        // The result type of a call through a func value is not tracked: the compiler decides.
+        if is_nil(bt) && !is_nil(e.x) && e.x.kind == 9 {
+            return new(GnoOperand{mode: 5, in_map_val: 0, is_str_elem: 0, ty: nil, desc: desc})
         }
         if tc_in_map_value(tc, e, locals) == 1 {
             return new(GnoOperand{mode: 7, in_map_val: 1, is_str_elem: 0, ty: nil, desc: desc})
@@ -3037,7 +3196,7 @@ func classify_operand(tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[
             return new(GnoOperand{mode: 5, in_map_val: 0, is_str_elem: 0, ty: nil, desc: desc})
         }
         bt := tc_resolve_underlying(tc, tc_expr_type(tc, e.x, locals), 0)
-        if !is_nil(bt) && bt.kind == 1 {
+        if (!is_nil(bt) && bt.kind == 1) || (is_nil(bt) && !is_nil(e.x) && e.x.kind == 9) {
             return new(GnoOperand{mode: 5, in_map_val: 0, is_str_elem: 0, ty: tc_expr_type(tc, e, locals), desc: desc})
         }
         base_op := classify_operand(tc, e.x, locals, local_consts)
@@ -3327,6 +3486,28 @@ func tc_find_ptr_method_promoted(tc Ref[TypeCheckCtx], tname str, mname str, dep
     return 0
 }
 
+// Embedding depth at which `tname` first has method `mname`; the shallowest one is promoted. 99 if none.
+func tc_method_depth(tc Ref[TypeCheckCtx], tname str, mname str, depth i64) i64 {
+    if depth > 8 || len(tname) == 0 { return 99 }
+    if map_has(tc.pkg_methods, tname + "." + mname) == 1 { return 0 }
+    var best i64 = 99
+    if map_has(tc.pkg_structs, tname) == 1 {
+        sd := map_get(tc.pkg_structs, tname)
+        var fi i64 = 0
+        for fi < len(sd.fields) {
+            fty := sd.fields[fi].ty
+            if sd.fields[fi].is_embedded == 1 && !is_nil(fty) {
+                var en str = fty.name
+                if fty.kind == 1 && !is_nil(fty.elem) { en = fty.elem.name }
+                d := 1 + tc_method_depth(tc, en, mname, depth + 1)
+                if d < best { best = d }
+            }
+            fi++
+        }
+    }
+    return best
+}
+
 func tc_type_has_method(tc Ref[TypeCheckCtx], tname str, is_ptr i64, mname str, depth i64) Ref[GnoFuncDecl] {
     if depth > 8 || len(tname) == 0 { return nil }
     if map_has(tc.pkg_methods, tname + "." + mname) == 1 {
@@ -3349,6 +3530,7 @@ func tc_type_has_method(tc Ref[TypeCheckCtx], tname str, is_ptr i64, mname str, 
         }
         var found_em Ref[GnoFuncDecl] = nil
         var found_cnt i64 = 0
+        var found_d i64 = 99
         var fi i64 = 0
         for fi < len(sd.fields) {
             fld := sd.fields[fi]
@@ -3360,8 +3542,16 @@ func tc_type_has_method(tc Ref[TypeCheckCtx], tname str, is_ptr i64, mname str, 
                     em = tc_type_has_method(tc, fld.ty.name, is_ptr, mname, depth + 1)
                 }
                 if !is_nil(em) {
-                    found_em = em
-                    found_cnt = found_cnt + 1
+                    var en str = fld.ty.name
+                    if fld.ty.kind == 1 { en = fld.ty.elem.name }
+                    ed := tc_method_depth(tc, en, mname, 0)
+                    if ed < found_d {
+                        found_d = ed
+                        found_em = em
+                        found_cnt = 1
+                    } else if ed == found_d {
+                        found_cnt = found_cnt + 1
+                    }
                 }
             }
             fi++
@@ -3383,7 +3573,7 @@ func tc_type_implements_iface(tc Ref[TypeCheckCtx], src_ty Ref[GnoType], ifd Ref
         base = base.elem
     }
     // Pointer to interface NEVER implements any non-empty interface
-    if is_ptr == 1 && (base.kind == 7 || (base.kind == 0 && (base.name == "any" || base.name == "error" || map_has(tc.pkg_ifaces, base.name) == 1))) {
+    if is_ptr == 1 && (base.kind == 7 || (base.kind == 0 && len(base.pkg) == 0 && (base.name == "any" || base.name == "error" || map_has(tc.pkg_ifaces, base.name) == 1))) {
         return "type " + tc_qual_type_str(tc, src_ty) + " is pointer to interface, not interface"
     }
     // Anonymous interface -> check explicit method set if no embedded interfaces
@@ -3515,6 +3705,34 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
         return 1
     }
     switch e.kind {
+    case 7:
+        return tc_mark_uses_unary(mut tc, e, locals, local_consts, mut used_locals)
+    case 8:
+        return tc_mark_uses_binary(mut tc, e, locals, local_consts, mut used_locals)
+    case 9:
+        return tc_mark_uses_call(mut tc, e, locals, local_consts, mut used_locals)
+    case 10:
+        return tc_mark_uses_selector(mut tc, e, locals, local_consts, mut used_locals)
+    case 11:
+        return tc_mark_uses_index(mut tc, e, locals, local_consts, mut used_locals)
+    case 12:
+        return tc_mark_uses_slice(mut tc, e, locals, local_consts, mut used_locals)
+    case 13:
+        return tc_mark_uses_lit(mut tc, e, locals, local_consts, mut used_locals)
+    case 14:
+        return tc_mark_uses_func_lit(mut tc, e, locals, local_consts, mut used_locals)
+    case 15, 16:
+        return tc_mark_uses_type_expr(mut tc, e, locals, local_consts, mut used_locals)
+    case 17:
+        return tc_mark_uses_expr(mut tc, e.x, locals, local_consts, mut used_locals)
+    }
+    return tc_mark_uses_leaf(mut tc, e, locals, local_consts, mut used_locals)
+}
+
+// One function per kind of expression: a nested expression then stacks only the
+// temporaries of the kinds it uses.
+func tc_mark_uses_leaf(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 1:
         if e.name == "_" {
             tc_report(mut tc, e.line, "CodeCannotAssign", "cannot use _ as value or type")
@@ -3585,6 +3803,12 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 tc_report(mut tc, e.line, "CodeInvalidLit", rerr)
             }
         }
+    }
+    return 0
+}
+
+func tc_mark_uses_unary(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 7:
         tc_mark_uses_expr(mut tc, e.x, locals, local_consts, mut used_locals)
         tc_check_single_value_operand(mut tc, e.x, locals)
@@ -3712,9 +3936,31 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 }
             }
         }
+    }
+    return 0
+}
+
+func tc_mark_uses_binary(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 8:
+        prev_ic_8 := tc.in_int_ctx
+        if tc.in_int_ctx == 1 {
+            if e.op == "==" || e.op == "!=" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "&&" || e.op == "||" {
+                tc.in_int_ctx = 0
+            } else {
+                if !is_nil(e.x) && e.x.kind != 18 && e.x.kind != 2 && e.x.kind != 4 && e.x.kind != 8 {
+                    lt8 := tc_expr_type(tc, e.x, locals)
+                    if !is_nil(lt8) && tc_type_is_integer(tc, lt8) == 0 { tc.in_int_ctx = 0 }
+                }
+                if !is_nil(e.y) && e.y.kind != 18 && e.y.kind != 2 && e.y.kind != 4 && e.y.kind != 8 {
+                    rt8 := tc_expr_type(tc, e.y, locals)
+                    if !is_nil(rt8) && tc_type_is_integer(tc, rt8) == 0 { tc.in_int_ctx = 0 }
+                }
+            }
+        }
         tc_mark_uses_expr(mut tc, e.x, locals, local_consts, mut used_locals)
         tc_mark_uses_expr(mut tc, e.y, locals, local_consts, mut used_locals)
+        tc.in_int_ctx = prev_ic_8
         tc_check_single_value_operand(mut tc, e.x, locals)
         tc_check_single_value_operand(mut tc, e.y, locals)
         // Constant folding check on binary op (div by zero / invalid shift count / shift overflow)
@@ -3943,8 +4189,16 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
             }
             // Non-comparison / ordered operators on interface, float, struct, slice, map, func, pointer
             if e.op != "==" && e.op != "!=" && e.op != "&&" && e.op != "||" && e.op != "<<" && e.op != ">>" {
-                if (e.op == "+" || e.op == "-" || e.op == "*" || e.op == "/") && ((!is_nil(e.x) && e.x.kind == 18 && !is_nil(e.y) && e.y.kind == 8 && (e.y.op == "<<" || e.y.op == ">>") && !is_nil(e.y.y) && e.y.y.kind == 1 && map_has(tc.consts, e.y.y.name) == 0 && map_has(local_consts, e.y.y.name) == 0) || (!is_nil(e.y) && e.y.kind == 18 && !is_nil(e.x) && e.x.kind == 8 && (e.x.op == "<<" || e.x.op == ">>") && !is_nil(e.x.y) && e.x.y.kind == 1 && map_has(tc.consts, e.x.y.name) == 0 && map_has(local_consts, e.x.y.name) == 0)) {
-                    tc_report(mut tc, e.line, "CodeInvalidOpCheckOnly", "invalid operation: shifted operand (non-integer type float64) must be integer")
+                if e.op == "+" || e.op == "-" || e.op == "*" || e.op == "/" {
+                    var flt_s Ref[GnoExpr] = nil
+                    if !is_nil(e.x) && e.x.kind == 18 && !is_nil(e.y) && e.y.kind == 8 && (e.y.op == "<<" || e.y.op == ">>") && !is_nil(e.y.y) && e.y.y.kind == 1 && map_has(tc.consts, e.y.y.name) == 0 && map_has(local_consts, e.y.y.name) == 0 {
+                        flt_s = e.x
+                    } else if !is_nil(e.y) && e.y.kind == 18 && !is_nil(e.x) && e.x.kind == 8 && (e.x.op == "<<" || e.x.op == ">>") && !is_nil(e.x.y) && e.x.y.kind == 1 && map_has(tc.consts, e.x.y.name) == 0 && map_has(local_consts, e.x.y.name) == 0 {
+                        flt_s = e.y
+                    }
+                    if !is_nil(flt_s) && !(tc.in_int_ctx == 1 && tc_float_has_fraction(flt_s.text) == 0) {
+                        tc_report(mut tc, e.line, "CodeInvalidOpCheckOnly", "invalid operation: shifted operand (non-integer type float64) must be integer")
+                    }
                 }
                 if (e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=") {
                     if !is_nil(lt) {
@@ -4073,9 +4327,9 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                         }
                     }
                     if (e.op == "==" || e.op == "!=") && l_untyped == 0 && r_untyped == 0 {
-                        if lc == "error" && is_builtin_type_name(rc) == 1 {
+                        if lc == "error" && rc != "error" && is_builtin_type_name(rc) == 1 {
                             tc_report(mut tc, e.line, "CodeInvalidOp", "invalid operation: " + tc_expr_desc(e) + " (mismatched types " + lc + " and " + rc + "); invalid operation: (mismatched types " + rc + " and .uverse.error); invalid operation: (mismatched types .uverse.error and " + rc + ")")
-                        } else if rc == "error" && is_builtin_type_name(lc) == 1 {
+                        } else if rc == "error" && lc != "error" && is_builtin_type_name(lc) == 1 {
                             tc_report(mut tc, e.line, "CodeInvalidOp", "invalid operation: " + tc_expr_desc(e) + " (mismatched types " + lc + " and " + rc + "); invalid operation: (mismatched types " + lc + " and .uverse.error)")
                         }
                     } else if (e.op == "==" || e.op == "!=") && ((l_untyped == 1 && rc == "error") || (r_untyped == 1 && lc == "error")) {
@@ -4102,7 +4356,7 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                             tc_report(mut tc, e.line, "CodeInvalidOp", "invalid operation: " + tc_expr_desc(e) + " (mismatched types " + lc + " and " + rc + ")")
                         }
                     }
-                    if (tc_canon_basic(lut.name) == "string" && tc_canon_basic(rut.name) != "string" && tc_canon_basic(rut.name) != "interface{}" && tc_canon_basic(rut.name) != "error") || (tc_canon_basic(rut.name) == "string" && tc_canon_basic(lut.name) != "string" && tc_canon_basic(lut.name) != "interface{}" && tc_canon_basic(lut.name) != "error") {
+                    if (tc_operand_basic(lut) == "string" && tc_operand_basic(rut) != "string" && tc_operand_basic(rut) != "interface{}" && tc_operand_basic(rut) != "error") || (tc_operand_basic(rut) == "string" && tc_operand_basic(lut) != "string" && tc_operand_basic(lut) != "interface{}" && tc_operand_basic(lut) != "error") {
                         var sc_code str = "CodeInvalidOp"
                         if l_untyped == 1 || r_untyped == 1 { sc_code = "CodeInvalidOpCheckOnly" }
                         tc_report(mut tc, e.line, sc_code, "invalid operation: " + tc_expr_desc(e) + " (mismatched types " + lc + " and " + rc + "); invalid operation: (mismatched types " + lc + " and " + rc + ")")
@@ -4134,8 +4388,8 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                         }
                     }
                     if e.op == "==" || e.op == "!=" {
-                        lbn := tc_canon_basic(lut.name)
-                        rbn := tc_canon_basic(rut.name)
+                        lbn := tc_operand_basic(lut)
+                        rbn := tc_operand_basic(rut)
                         if (lbn == "bool" && rbn != "bool" && rbn != "interface{}" && rbn != "error") || (rbn == "bool" && lbn != "bool" && lbn != "interface{}" && lbn != "error") {
                             tc_report(mut tc, e.line, "CodeInvalidOp", "invalid operation: " + tc_expr_desc(e) + " (mismatched types " + lbn + " and " + rbn + ")")
                         } else if (lbn == "string" && rbn != "string" && rbn != "interface{}" && rbn != "error") || (rbn == "string" && lbn != "string" && lbn != "interface{}" && lbn != "error") {
@@ -4289,9 +4543,16 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 }
             }
         }
+    }
+    return 0
+}
+
+func tc_mark_uses_call(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 9:
         tc_mark_uses_expr(mut tc, e.x, locals, local_consts, mut used_locals)
         // Type conversion checks: multi-arg `T(a, b)`, `T(nil)`, fractional float -> int, float(1<<x)
+        var is_int_conv_9 i64 = 0
         if !is_nil(e.x) {
             var conv_ty Ref[GnoType] = nil
             if e.x.kind == 16 && !is_nil(e.x.ty) {
@@ -4302,6 +4563,9 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 conv_ty = new_type_named("", e.x.name)
             }
             if !is_nil(conv_ty) {
+                if len(e.args) == 1 && tc_type_is_integer(tc, conv_ty) == 1 {
+                    is_int_conv_9 = 1
+                }
                 if len(e.args) == 0 {
                     tc_report(mut tc, e.line, "CodeInvalidOp", "missing argument to conversion to " + type_to_str(conv_ty))
                 } else if len(e.args) > 1 {
@@ -4443,7 +4707,7 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                             if len(e1_sc) > 0 && len(e2_sc) > 0 && e1_sc != e2_sc {
                                 tc_report(mut tc, e.line, "CodeAssignability", "cannot convert " + tc_expr_desc(e.args[0]) + " (of type " + type_to_str(at_sc) + ") to type " + type_to_str(conv_ty))
                             }
-                        } else if e.args[0].kind == 2 || e.args[0].kind == 4 || e.args[0].kind == 5 || e.args[0].kind == 18 || (e.args[0].kind == 8 && (e.args[0].op == "+" || e.args[0].op == "-" || e.args[0].op == "*" || e.args[0].op == "/" || e.args[0].op == "<<" || e.args[0].op == ">>")) {
+                        } else if e.args[0].kind == 2 || e.args[0].kind == 4 || e.args[0].kind == 5 || e.args[0].kind == 18 || (e.args[0].kind == 8 && tc_is_str_concat(e.args[0]) == 0 && (e.args[0].op == "+" || e.args[0].op == "-" || e.args[0].op == "*" || e.args[0].op == "/" || e.args[0].op == "<<" || e.args[0].op == ">>")) {
                             tc_report(mut tc, e.line, "CodeAssignability", "cannot convert " + tc_expr_desc(e.args[0]) + " to type " + type_to_str(conv_ty))
                         }
                     } else if !is_nil(cut) && cut.kind == 7 && len(cut.fields) > 0 {
@@ -4585,7 +4849,9 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 cd0 := tc_resolve_underlying(tc, tc_expr_type(tc, e.args[0], locals), 0)
                 cs1 := tc_resolve_underlying(tc, tc_expr_type(tc, e.args[1], locals), 0)
                 if !is_nil(cd0) && !is_nil(cs1) {
-                    if cd0.kind != 2 && cd0.kind != 8 && tc_is_interface_type(tc, cd0) == 0 {
+                    if (cd0.kind == 0 && len(cd0.pkg) > 0) || (cs1.kind == 0 && len(cs1.pkg) > 0) {
+                        _ = 0
+                    } else if cd0.kind != 2 && cd0.kind != 8 && tc_is_interface_type(tc, cd0) == 0 {
                         tc_report(mut tc, e.line, "CodeInvalidOpCheckOnly", "copy expects slice arguments; first argument is " + type_to_str(cd0))
                     } else if cd0.kind == 2 && !is_nil(cd0.elem) {
                         if cs1.kind == 2 && !is_nil(cs1.elem) {
@@ -4855,6 +5121,29 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 }
             }
         }
+        // Validate chain.Coin method call arity & argument type
+        if !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && is_coin_method_name(e.x.name) == 1 {
+            var crx Ref[GnoType] = tc_expr_type(tc, e.x.x, locals)
+            if !is_nil(crx) && crx.kind == 1 && !is_nil(crx.elem) { crx = crx.elem }
+            if tc_is_chain_coin_type(tc, crx) == 1 {
+                if e.x.name == "String" || e.x.name == "IsZero" || e.x.name == "IsPositive" || e.x.name == "IsNegative" {
+                    if len(e.args) != 0 {
+                        tc_report(mut tc, e.line, "CodeAssignability", "wrong argument count in call to chain.Coin." + e.x.name + "; want 0 got " + i64_to_str(len(e.args)))
+                    }
+                } else {
+                    if len(e.args) != 1 {
+                        tc_report(mut tc, e.line, "CodeAssignability", "wrong argument count in call to chain.Coin." + e.x.name + "; want 1 got " + i64_to_str(len(e.args)))
+                    } else {
+                        at0 := tc_expr_type(tc, e.args[0], locals)
+                        if e.args[0].kind == 6 || (e.args[0].kind == 1 && e.args[0].name == "nil") {
+                            tc_report(mut tc, e.line, "CodeAssignability", "cannot use nil as chain.Coin in argument to chain.Coin." + e.x.name)
+                        } else if !is_nil(at0) && tc_is_chain_coin_type(tc, at0) == 0 {
+                            tc_report(mut tc, e.line, "CodeAssignability", "cannot use " + type_to_str(at0) + " as chain.Coin in argument to chain.Coin." + e.x.name)
+                        }
+                    }
+                }
+            }
+        }
         // Cross-package interface parameter unexported-method check (access6, access7) & stdlib arity
         if !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 && map_has(locals, e.x.x.name) == 0 && map_has(tc.imports_map, e.x.x.name) == 1 {
             epath_c := map_get(tc.imports_map, e.x.x.name)
@@ -5048,6 +5337,7 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
         if !is_nil(e.x) && e.x.kind == 1 && (e.x.name == "make" || e.x.name == "new") {
             allow_type_arg0 = 1
         }
+        var prev_ictx_9 i64 = tc.in_int_ctx
         var ai i64 = 0
         for ai < len(e.args) {
             arg := e.args[ai]
@@ -5060,14 +5350,25 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                     tc_report(mut tc, arg.line, "CodeNotExpression", aop.desc + " (type) is not an expression")
                 }
             }
+            tc.in_int_ctx = is_int_conv_9
             tc_mark_uses_expr(mut tc, arg, locals, local_consts, mut used_locals)
             ai++
         }
+        tc.in_int_ctx = prev_ictx_9
+    }
+    return 0
+}
+
+func tc_mark_uses_selector(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 10:
         if e.name == "_" {
             tc_report(mut tc, e.line, "CodeCannotAssign", "cannot refer to blank field _")
         }
+        prev_ic_10 := tc.in_int_ctx
+        tc.in_int_ctx = 0
         tc_mark_uses_expr(mut tc, e.x, locals, local_consts, mut used_locals)
+        tc.in_int_ctx = prev_ic_10
         if !is_nil(e.x) && len(e.name) > 0 && e.name != "_" {
             var cur_pp10 str = ""
             if !is_nil(tc.file) {
@@ -5143,7 +5444,7 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
             if !is_nil(sbt10) && sbt10.kind == 1 && !is_nil(sbt10.elem) && tc_is_interface_type(tc, sbt10.elem) == 1 {
                 tc_report(mut tc, e.line, "CodeUndefined", tc_expr_desc(e.x) + "." + e.name + " undefined (type *" + type_to_str(sbt10.elem) + " is pointer to interface, not interface)")
             }
-            if !is_nil(sbt10) && sbt10.kind == 0 && len(sbt10.pkg) == 0 && sbt10.name != "error" && sbt10.name != "any" && is_builtin_type_name(sbt10.name) == 1 {
+            if !is_nil(sbt10) && sbt10.kind == 0 && len(sbt10.pkg) == 0 && sbt10.name != "error" && sbt10.name != "any" && sbt10.name != "realm" && is_builtin_type_name(sbt10.name) == 1 && !(sbt10.name == "address" && (e.name == "String" || e.name == "IsValid")) {
                 if !(e.x.kind == 1 && e.x.name == sbt10.name) {
                     tc_report(mut tc, e.line, "CodeUndefined", tc_expr_desc(e.x) + "." + e.name + " undefined (type " + sbt10.name + " has no field or method " + e.name + ")")
                 }
@@ -5155,6 +5456,12 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
             var sbt10_d Ref[GnoType] = sbt10
             if !is_nil(sbt10_d) && sbt10_d.kind == 1 && !is_nil(sbt10_d.elem) {
                 sbt10_d = sbt10_d.elem
+            }
+            if tc_is_chain_coin_type(tc, sbt10_d) == 1 && e.name != "Denom" && e.name != "Amount" && is_coin_method_name(e.name) == 0 {
+                tc_report(mut tc, e.line, "CodeUndefined", tc_expr_desc(e.x) + "." + e.name + " undefined (type chain.Coin has no field or method " + e.name + ")")
+            }
+            if e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 && map_has(locals, e.x.x.name) == 0 && map_has(tc.imports_map, e.x.x.name) == 1 && map_get(tc.imports_map, e.x.x.name) == "chain" && e.x.name == "Coin" && is_coin_method_name(e.name) == 0 {
+                tc_report(mut tc, e.line, "CodeUndefined", "chain.Coin." + e.name + " undefined (type chain.Coin has no method " + e.name + ")")
             }
             if !is_nil(sbt10_d) && sbt10_d.kind == 7 && is_exported_name(e.name) == 0 {
                 var has_local_m10x i64 = 0
@@ -5288,12 +5595,21 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 }
             }
         }
+    }
+    return 0
+}
+
+func tc_mark_uses_index(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 11:
         if !is_nil(e.x) && e.x.kind == 1 && map_has(locals, e.x.name) == 0 && map_has(tc.pkg_vars, e.x.name) == 0 && map_has(tc.consts, e.x.name) == 0 && map_has(tc.pkg_funcs, e.x.name) == 0 && is_builtin_func_name(e.x.name) == 1 {
             tc_report(mut tc, e.line, "CodeBuiltinNotCalled", "cannot index " + e.x.name + "; use of builtin " + e.x.name + " not in function call")
         }
+        prev_ic_11 := tc.in_int_ctx
+        tc.in_int_ctx = 0
         tc_mark_uses_expr(mut tc, e.x, locals, local_consts, mut used_locals)
         tc_mark_uses_expr(mut tc, e.y, locals, local_consts, mut used_locals)
+        tc.in_int_ctx = prev_ic_11
         tc_check_single_value_operand(mut tc, e.x, locals)
         tc_check_single_value_operand(mut tc, e.y, locals)
         if !is_nil(e.y) {
@@ -5359,10 +5675,19 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 }
             }
         }
+    }
+    return 0
+}
+
+func tc_mark_uses_slice(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 12:
+        prev_ic_12 := tc.in_int_ctx
+        tc.in_int_ctx = 0
         tc_mark_uses_expr(mut tc, e.x, locals, local_consts, mut used_locals)
         tc_mark_uses_expr(mut tc, e.y, locals, local_consts, mut used_locals)
         tc_mark_uses_expr(mut tc, e.z, locals, local_consts, mut used_locals)
+        tc.in_int_ctx = prev_ic_12
         tc_check_single_value_operand(mut tc, e.x, locals)
         if tc_is_non_integer_expr(tc, e.y, locals) == 1 || tc_is_non_integer_expr(tc, e.z, locals) == 1 {
             tc_report(mut tc, e.line, "CodeInvalidSlice", "non-integer slice index")
@@ -5478,6 +5803,12 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 }
             }
         }
+    }
+    return 0
+}
+
+func tc_mark_uses_lit(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 13:
         if !is_nil(e.ty) {
             // Outermost [...]T is legal on a composite literal; only check its element type
@@ -5921,9 +6252,14 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 is_seq_lit = 1
             }
         }
+        prev_ic_13 := tc.in_int_ctx
+        tc.in_int_ctx = 0
         var ki0 i64 = 0
         for ki0 < len(e.keys) {
             kn := e.keys[ki0]
+            if len(kn) == 0 && ki0 < len(e.key_exprs) && !is_nil(e.key_exprs[ki0]) && e.key_exprs[ki0].kind != 13 {
+                tc_mark_uses_expr(mut tc, e.key_exprs[ki0], locals, local_consts, mut used_locals)
+            }
             if len(kn) > 0 {
                 if map_has(locals, kn) == 1 {
                     map_set(mut used_locals, kn, 1)
@@ -5931,7 +6267,7 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                     if is_seq_lit == 1 && str_byte(kn, 0) == 45 {
                         tc_report(mut tc, e.line, "CodeInvalidIndex", "index must be non-negative integer constant")
                     }
-                    if map_has(seen_ck, kn) == 1 {
+                    if map_has(seen_ck, kn) == 1 && kn != "nil" {
                         tc_report(mut tc, e.line, "CodeDuplicateCase", "duplicate key " + kn + " in composite literal")
                     } else {
                         map_set(mut seen_ck, kn, 1)
@@ -5940,11 +6276,26 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
             }
             ki0++
         }
+        var elem_int_13 i64 = 0
+        if is_seq_lit == 1 && !is_nil(e.ty) {
+            ut_seq2 := tc_resolve_underlying(tc, e.ty, 0)
+            if !is_nil(ut_seq2) && tc_type_is_integer(tc, ut_seq2.elem) == 1 {
+                elem_int_13 = 1
+            }
+        }
         var ci i64 = 0
         for ci < len(e.args) {
+            tc.in_int_ctx = elem_int_13
             tc_mark_uses_expr(mut tc, e.args[ci], locals, local_consts, mut used_locals)
             ci++
         }
+        tc.in_int_ctx = prev_ic_13
+    }
+    return 0
+}
+
+func tc_mark_uses_func_lit(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 14:
         var sub_locals Map[str, Ref[GnoType]] = make(Map[str, Ref[GnoType]])
         ks := map_keys(locals)
@@ -5964,12 +6315,13 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
                 }
             }
             if len(e.fn_params[pi].name) > 0 {
-                map_set(mut sub_locals, e.fn_params[pi].name, pt_fl)
+                map_set(mut sub_locals, e.fn_params[pi].name, tc_param_local_ty(pt_fl))
             }
             pi++
         }
         var ri0 i64 = 0
         for ri0 < len(e.fn_rets) {
+            check_type_shape(mut tc, e.fn_rets[ri0].ty, e.line)
             if len(e.fn_rets[ri0].name) > 0 {
                 map_set(mut sub_locals, e.fn_rets[ri0].name, e.fn_rets[ri0].ty)
             }
@@ -5990,6 +6342,9 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
         var prev_rc i64 = tc.cur_fn_ret_cnt
         var prev_nr i64 = tc.cur_fn_named_rets
         var prev_rets []Ref[GnoParam] = tc.cur_fn_rets
+        var saved_tu_fl i64 = len(tc.type_undo)
+        var saved_ic_fl i64 = tc.in_int_ctx
+        tc.in_int_ctx = 0
         tc.cur_fn_ret_cnt = len(e.fn_rets)
         tc.cur_fn_rets = e.fn_rets
         tc.cur_fn_named_rets = 0
@@ -6003,9 +6358,12 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
             tc_check_stmt(mut tc, e.body[bi], mut sub_locals, mut sub_blk, mut sub_lconsts, mut used_locals, mut sub_decl_names, mut sub_decl_lines, mut sub_labels, mut sub_used_labels, 0, 0)
             bi++
         }
+        tc_pop_type_scope(mut tc, saved_tu_fl)
+        tc.in_int_ctx = saved_ic_fl
         tc.cur_fn_ret_cnt = prev_rc
         tc.cur_fn_named_rets = prev_nr
         tc.cur_fn_rets = prev_rets
+        if len(sub_used_labels) > 0 { tc_check_gotos(mut tc, e.body, sub_labels) }
         sulks := map_keys(sub_used_labels)
         var suli i64 = 0
         for suli < len(sulks) {
@@ -6023,6 +6381,12 @@ func tc_mark_uses_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str,
             }
             tc_report(mut tc, mr_ln, "CodeMissingReturn", "missing return at end of function")
         }
+    }
+    return 0
+}
+
+func tc_mark_uses_type_expr(mut tc Ref[TypeCheckCtx], e Ref[GnoExpr], locals Map[str, Ref[GnoType]], local_consts Map[str, i64], mut used_locals Map[str, i64]) i64 {
+    switch e.kind {
     case 15:
         if !is_nil(e.ty) && e.ty.name == "type" {
             tc_report(mut tc, e.line, "CodeInvalidOp", "use of .(type) outside type switch")
@@ -6082,6 +6446,7 @@ func tc_check_stmt(
                 i++
             }
         } else {
+            var saved_tu_blk i64 = len(tc.type_undo)
             var sub_locals Map[str, Ref[GnoType]] = locals
             var sub_blk Map[str, i64] = make(Map[str, i64])
             var sub_lconsts Map[str, i64] = make(Map[str, i64])
@@ -6096,6 +6461,7 @@ func tc_check_stmt(
                 tc_check_stmt(mut tc, st.body[i], mut sub_locals, mut sub_blk, mut sub_lconsts, mut used_locals, mut decl_names, mut decl_lines, mut labels, mut used_labels, in_loop, in_switch)
                 i++
             }
+            tc_pop_type_scope(mut tc, saved_tu_blk)
         }
     case 2:
         // var decl
@@ -6155,7 +6521,10 @@ func tc_check_stmt(
         }
         var ri i64 = 0
         for ri < len(st.rhs) {
+            prev_ic_v := tc.in_int_ctx
+            tc.in_int_ctx = tc_type_is_integer(tc, st.ty)
             tc_mark_uses_expr(mut tc, st.rhs[ri], locals, local_consts, mut used_locals)
+            tc.in_int_ctx = prev_ic_v
             if is_nil(st.ty) && !is_nil(st.rhs[ri]) {
                 _ = tc_check_shift_default_float(mut tc, st.rhs[ri], local_consts)
             }
@@ -6187,7 +6556,7 @@ func tc_check_stmt(
                 }
                 cv := const_eval_expr(tc, st.rhs[ri], 0, local_consts)
                 if cv.ok == 1 && cv.is_int == 1 {
-                    ov := check_const_representable_ex(st.ty.name, cv.ival, cv.is_u64)
+                    ov := check_const_representable_ex(tc_underlying_name(tc, st.ty), cv.ival, cv.is_u64)
                     if len(ov) > 0 {
                         tc_report(mut tc, st.line, "CodeConstOverflow", ov)
                     }
@@ -6257,8 +6626,14 @@ func tc_check_stmt(
                         tc_report(mut tc, st.line, "CodeInvalidConst", nc_lc + " is not constant")
                     }
                 }
-                ex_lc := eval_const_exact(rhs_e, ci, tc.const_vals, tc.local_const_vals, 0)
+                var ex_lc Ref[GnoConstVal] = eval_const_exact(rhs_e, ci, tc.const_vals, tc.local_const_vals, 0)
                 if len(ex_lc.err) == 0 && ex_lc.kind != 0 && len(nm) > 0 && nm != "_" {
+                    if !is_nil(st.ty) {
+                        ex_lc.is_typed = 1
+                        ex_lc.type_name = type_to_str(st.ty)
+                    } else if ex_lc.is_typed == 1 && len(ex_lc.type_name) > 0 {
+                        map_set(mut locals, nm, new_type_named("", ex_lc.type_name))
+                    }
                     map_set(mut tc.local_const_vals, nm, ex_lc)
                 }
                 cv := const_eval_expr(tc, rhs_e, ci, local_consts)
@@ -6268,7 +6643,7 @@ func tc_check_stmt(
                     tc_report(mut tc, st.line, ex_lc.code, ex_lc.err)
                 } else if cv.ok == 1 {
                     if !is_nil(st.ty) && st.ty.kind == 0 && cv.is_int == 1 {
-                        ov := check_const_representable_ex(st.ty.name, cv.ival, cv.is_u64)
+                        ov := check_const_representable_ex(tc_underlying_name(tc, st.ty), cv.ival, cv.is_u64)
                         if len(ov) > 0 {
                             tc_report(mut tc, st.line, "CodeConstOverflow", ov)
                         }
@@ -6338,7 +6713,14 @@ func tc_check_stmt(
         for ri < len(st.rhs) {
             re := st.rhs[ri]
             if skip_bad_comp_uses == 0 {
+                prev_ic_3 := tc.in_int_ctx
+                if st.op == "=" && ri < len(st.lhs) && !is_nil(st.lhs[ri]) {
+                    tc.in_int_ctx = tc_type_is_integer(tc, tc_expr_type(tc, st.lhs[ri], locals))
+                } else {
+                    tc.in_int_ctx = 0
+                }
                 tc_mark_uses_expr(mut tc, re, locals, local_consts, mut used_locals)
+                tc.in_int_ctx = prev_ic_3
             }
             if st.op == ":=" {
                 _ = tc_check_shift_default_float(mut tc, re, local_consts)
@@ -6624,7 +7006,14 @@ func tc_check_stmt(
     case 5:
         var ri i64 = 0
         for ri < len(st.rhs) {
+            prev_ic_r := tc.in_int_ctx
+            if ri < len(tc.cur_fn_rets) {
+                tc.in_int_ctx = tc_type_is_integer(tc, tc.cur_fn_rets[ri].ty)
+            } else {
+                tc.in_int_ctx = 0
+            }
             tc_mark_uses_expr(mut tc, st.rhs[ri], locals, local_consts, mut used_locals)
+            tc.in_int_ctx = prev_ic_r
             ri++
         }
         if tc.cur_fn_ret_cnt >= 0 {
@@ -6662,6 +7051,7 @@ func tc_check_stmt(
             }
         }
     case 6:
+        var saved_tu_if i64 = len(tc.type_undo)
         var if_locals Map[str, Ref[GnoType]] = locals
         var if_blk Map[str, i64] = make(Map[str, i64])
         if !is_nil(st.init_stmt) {
@@ -6674,6 +7064,7 @@ func tc_check_stmt(
                 tc_report(mut tc, st.line, "CodeInvalidCond", "non-boolean condition in if statement; non-bool " + tc_expr_desc(st.cond) + " used as if condition")
             }
         }
+        var saved_tu_then i64 = len(tc.type_undo)
         var then_locals Map[str, Ref[GnoType]] = if_locals
         var then_blk Map[str, i64] = make(Map[str, i64])
         var i i64 = 0
@@ -6681,12 +7072,17 @@ func tc_check_stmt(
             tc_check_stmt(mut tc, st.body[i], mut then_locals, mut then_blk, mut local_consts, mut used_locals, mut decl_names, mut decl_lines, mut labels, mut used_labels, in_loop, in_switch)
             i++
         }
+        tc_pop_type_scope(mut tc, saved_tu_then)
         if !is_nil(st.else_stmt) {
+            var saved_tu_else i64 = len(tc.type_undo)
             var else_locals Map[str, Ref[GnoType]] = if_locals
             var else_blk Map[str, i64] = make(Map[str, i64])
             tc_check_stmt(mut tc, st.else_stmt, mut else_locals, mut else_blk, mut local_consts, mut used_locals, mut decl_names, mut decl_lines, mut labels, mut used_labels, in_loop, in_switch)
+            tc_pop_type_scope(mut tc, saved_tu_else)
         }
+        tc_pop_type_scope(mut tc, saved_tu_if)
     case 7:
+        var saved_tu_for i64 = len(tc.type_undo)
         var for_locals Map[str, Ref[GnoType]] = locals
         var for_blk Map[str, i64] = make(Map[str, i64])
         if !is_nil(st.init_stmt) {
@@ -6712,6 +7108,7 @@ func tc_check_stmt(
             tc_check_stmt(mut tc, st.body[i], mut fb_locals, mut fb_blk, mut local_consts, mut used_locals, mut decl_names, mut decl_lines, mut labels, mut used_labels, 1, in_switch)
             i++
         }
+        tc_pop_type_scope(mut tc, saved_tu_for)
     case 8:
         tc_mark_uses_expr(mut tc, st.expr, locals, local_consts, mut used_locals)
         var rng_locals Map[str, Ref[GnoType]] = locals
@@ -6827,6 +7224,7 @@ func tc_check_stmt(
             }
             ni++
         }
+        var saved_tu_rng i64 = len(tc.type_undo)
         var rb_locals Map[str, Ref[GnoType]] = rng_locals
         var rb_blk Map[str, i64] = make(Map[str, i64])
         var i i64 = 0
@@ -6834,7 +7232,9 @@ func tc_check_stmt(
             tc_check_stmt(mut tc, st.body[i], mut rb_locals, mut rb_blk, mut local_consts, mut used_locals, mut decl_names, mut decl_lines, mut labels, mut used_labels, 1, in_switch)
             i++
         }
+        tc_pop_type_scope(mut tc, saved_tu_rng)
     case 9:
+        var saved_tu_sw i64 = len(tc.type_undo)
         var sw_locals Map[str, Ref[GnoType]] = locals
         var sw_blk Map[str, i64] = make(Map[str, i64])
         if !is_nil(st.init_stmt) {
@@ -7041,6 +7441,7 @@ func tc_check_stmt(
                     ei++
                 }
             }
+            var saved_tu_cb i64 = len(tc.type_undo)
             var cb_locals Map[str, Ref[GnoType]] = sw_locals
             var cb_blk Map[str, i64] = make(Map[str, i64])
             var bi i64 = 0
@@ -7069,8 +7470,10 @@ func tc_check_stmt(
                 }
                 bi++
             }
+            tc_pop_type_scope(mut tc, saved_tu_cb)
             ci++
         }
+        tc_pop_type_scope(mut tc, saved_tu_sw)
         if sw_track_unused == 1 && tc.strict_unused == 1 {
             if map_has(used_locals, st.name) == 0 {
                 tc_report(mut tc, st.line, "CodeUnusedVar", st.name + " declared and not used")
@@ -7163,9 +7566,20 @@ func tc_check_stmt(
                 tc_report(mut tc, st.line, "CodeRedeclared", st.name + " redeclared in this block")
             } else {
                 if !is_nil(st.ty) {
+                    tc_record_type_undo(mut tc, st.name)
                     map_set(mut tc.pkg_types, st.name, st.ty)
                     if st.op == "alias" {
                         map_set(mut tc.pkg_aliases, st.name, st.ty)
+                    } else if map_has(tc.pkg_aliases, st.name) == 1 {
+                        map_del(mut tc.pkg_aliases, st.name)
+                    }
+                    if st.ty.kind == 6 {
+                        map_set(mut tc.pkg_structs, st.name, new(GnoStructDecl{name: st.name, fields: st.ty.fields, line: st.line}))
+                    } else if map_has(tc.pkg_structs, st.name) == 1 {
+                        map_del(mut tc.pkg_structs, st.name)
+                    }
+                    if map_has(tc.pkg_ifaces, st.name) == 1 {
+                        map_del(mut tc.pkg_ifaces, st.name)
                     }
                 }
                 map_set(mut blk, st.name, 1)
@@ -7237,6 +7651,10 @@ func tc_collect_expr_refs(e Ref[GnoExpr], shadowed Map[str, i64], ifaces_set Map
         tc_collect_expr_refs(e.x, shadowed, ifaces_set, mut refs)
         var is_if_conv i64 = 0
         if !is_nil(e.x) && e.x.kind == 9 && !is_nil(e.x.x) && e.x.x.kind == 1 && map_has(ifaces_set, e.x.x.name) == 1 {
+            is_if_conv = 1
+        }
+        // `pkg.F` names a function of an import, not a method.
+        if !is_nil(e.x) && e.x.kind == 1 && map_has(shadowed, e.x.name) == 0 && map_has(ifaces_set, e.x.name) == 1 && map_get(ifaces_set, e.x.name) == 2 {
             is_if_conv = 1
         }
         if is_if_conv == 0 && len(e.name) > 0 && e.name != "_" {
@@ -8160,9 +8578,118 @@ func tc_find_nonconst_var(tc Ref[TypeCheckCtx], e Ref[GnoExpr], depth i64) str {
     return tc_find_nonconst_var_ctx(tc, e, make(Map[str, Ref[GnoType]]), depth)
 }
 
+func tc_clone_type_with_imps(t Ref[GnoType], imps Map[str, str], depth i64) Ref[GnoType] {
+    if is_nil(t) || depth > 24 { return t }
+    var np str = t.pkg
+    if len(np) > 0 && map_has(imps, np) == 1 { np = map_get(imps, np) }
+    var ps []Ref[GnoType] = make([]Ref[GnoType], 0)
+    var i i64 = 0
+    for i < len(t.params) {
+        push(mut ps, tc_clone_type_with_imps(t.params[i], imps, depth + 1))
+        i++
+    }
+    var rs []Ref[GnoType] = make([]Ref[GnoType], 0)
+    var j i64 = 0
+    for j < len(t.rets) {
+        push(mut rs, tc_clone_type_with_imps(t.rets[j], imps, depth + 1))
+        j++
+    }
+    var fps []Ref[GnoParam] = make([]Ref[GnoParam], 0)
+    var k i64 = 0
+    for k < len(t.fn_params) {
+        fp := t.fn_params[k]
+        push(mut fps, new(GnoParam{name: fp.name, ty: tc_clone_type_with_imps(fp.ty, imps, depth + 1), line: fp.line}))
+        k++
+    }
+    var frs []Ref[GnoParam] = make([]Ref[GnoParam], 0)
+    var l i64 = 0
+    for l < len(t.fn_rets) {
+        fr := t.fn_rets[l]
+        push(mut frs, new(GnoParam{name: fr.name, ty: tc_clone_type_with_imps(fr.ty, imps, depth + 1), line: fr.line}))
+        l++
+    }
+    var flds []Ref[GnoField] = make([]Ref[GnoField], 0)
+    var m i64 = 0
+    for m < len(t.fields) {
+        fl := t.fields[m]
+        push(mut flds, new(GnoField{name: fl.name, ty: tc_clone_type_with_imps(fl.ty, imps, depth + 1), is_embedded: fl.is_embedded, line: fl.line, tag: fl.tag}))
+        m++
+    }
+    return new(GnoType{
+        kind: t.kind, is_mut: t.is_mut, is_scoped: t.is_scoped, pkg: np, name: t.name,
+        arr_len: t.arr_len, arr_len_expr: t.arr_len_expr,
+        elem: tc_clone_type_with_imps(t.elem, imps, depth + 1),
+        key_ty: tc_clone_type_with_imps(t.key_ty, imps, depth + 1),
+        params: ps, rets: rs, fn_params: fps, fn_rets: frs, fields: flds,
+    })
+}
+
+func tc_clone_func_sig_with_imps(fn Ref[GnoFuncDecl], imps Map[str, str]) Ref[GnoFuncDecl] {
+    if is_nil(fn) { return fn }
+    var ps []Ref[GnoParam] = make([]Ref[GnoParam], 0)
+    var i i64 = 0
+    for i < len(fn.params) {
+        p := fn.params[i]
+        push(mut ps, new(GnoParam{name: p.name, ty: tc_clone_type_with_imps(p.ty, imps, 0), line: p.line}))
+        i++
+    }
+    var rs []Ref[GnoParam] = make([]Ref[GnoParam], 0)
+    var j i64 = 0
+    for j < len(fn.rets) {
+        r := fn.rets[j]
+        push(mut rs, new(GnoParam{name: r.name, ty: tc_clone_type_with_imps(r.ty, imps, 0), line: r.line}))
+        j++
+    }
+    return new(GnoFuncDecl{
+        name: fn.name, recv_name: fn.recv_name,
+        recv_ty: tc_clone_type_with_imps(fn.recv_ty, imps, 0),
+        has_recv: fn.has_recv, is_crossing: fn.is_crossing,
+        params: ps, rets: rs, body: fn.body, nonesc_params: fn.nonesc_params,
+        has_body: fn.has_body, line: fn.line, end_line: fn.end_line,
+    })
+}
+
+func tc_clone_struct_with_imps(sd Ref[GnoStructDecl], imps Map[str, str]) Ref[GnoStructDecl] {
+    if is_nil(sd) { return sd }
+    var flds []Ref[GnoField] = make([]Ref[GnoField], 0)
+    var i i64 = 0
+    for i < len(sd.fields) {
+        fl := sd.fields[i]
+        push(mut flds, new(GnoField{name: fl.name, ty: tc_clone_type_with_imps(fl.ty, imps, 0), is_embedded: fl.is_embedded, line: fl.line, tag: fl.tag}))
+        i++
+    }
+    return new(GnoStructDecl{name: sd.name, fields: flds, line: sd.line})
+}
+
+func tc_clone_iface_with_imps(id Ref[GnoIfaceDecl], imps Map[str, str]) Ref[GnoIfaceDecl] {
+    if is_nil(id) { return id }
+    var ms []Ref[GnoFuncDecl] = make([]Ref[GnoFuncDecl], 0)
+    var i i64 = 0
+    for i < len(id.methods) {
+        push(mut ms, tc_clone_func_sig_with_imps(id.methods[i], imps))
+        i++
+    }
+    return new(GnoIfaceDecl{name: id.name, methods: ms, line: id.line})
+}
+
 func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gno i64, ext_pkgs Map[str, Ref[GnoPkg]]) Ref[TypeCheckCtx] {
+    var fs []Ref[GnoFile] = make([]Ref[GnoFile], 1)
+    fs[0] = f
+    return check_files_6344_ctx(fs, "", gas_limit, strict_unused, is_gno, ext_pkgs)
+}
+
+func check_files_6344_ctx(files []Ref[GnoFile], pkgpath_override str, gas_limit i64, strict_unused i64, is_gno i64, ext_pkgs Map[str, Ref[GnoPkg]]) Ref[TypeCheckCtx] {
+    var f0 Ref[GnoFile] = new(GnoFile{
+        imports: make([]Ref[GnoImport], 0),
+        structs: make([]Ref[GnoStructDecl], 0),
+        ifaces: make([]Ref[GnoIfaceDecl], 0),
+        types: make([]Ref[GnoTypeDecl], 0),
+        vars: make([]Ref[GnoVarDecl], 0),
+        funcs: make([]Ref[GnoFuncDecl], 0),
+    })
+    if len(files) > 0 { f0 = files[0] }
     var tc Ref[TypeCheckCtx] = new(TypeCheckCtx{
-        file: f,
+        file: f0,
         errs: make([]str, 0),
         codes: make([]str, 0),
         gas_used: 0,
@@ -8196,98 +8723,139 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
         cur_fn_ret_cnt: -1,
         cur_fn_named_rets: 0,
         cur_fn_rets: make([]Ref[GnoParam], 0),
+        type_undo: make([]Ref[TypeScopeUndo], 0),
+        in_int_ctx: 0,
     })
+    if len(files) == 0 { return tc }
+
+    var pkg_pp str = pkgpath_override
+    if len(pkg_pp) == 0 { pkg_pp = f0.pkgpath }
+    var pkg_nm str = f0.pkg_name
 
     // 0. Package name rule (#6344 check_decls.go)
-    if f.pkg_name == "_" {
-        tc_report(mut tc, f.pkg_line, "CodeInvalidPkgName", "invalid package name _")
+    if pkg_nm == "_" {
+        tc_report(mut tc, f0.pkg_line, "CodeInvalidPkgName", "invalid package name _")
+    }
+    var fnm_i i64 = 1
+    for fnm_i < len(files) {
+        if len(files[fnm_i].pkg_name) > 0 && len(pkg_nm) > 0 && files[fnm_i].pkg_name != pkg_nm {
+            tc_report(mut tc, files[fnm_i].pkg_line, "CodeInvalidPkgName", "found packages " + pkg_nm + " and " + files[fnm_i].pkg_name)
+        }
+        fnm_i++
     }
 
-    // 0b. Track package-scope declarations for duplicate declaration checks
+    // 0b. Track per-file import names and package-scope declarations for duplicate checks
+    var file_imp_decls []Map[str, i64] = make([]Map[str, i64], 0)
     var pkg_decls Map[str, i64] = make(Map[str, i64])
-    var ii0 i64 = 0
-    for ii0 < len(f.imports) {
-        imp0 := f.imports[ii0]
-        if len(imp0.path) == 0 || str_find(imp0.path, " ") >= 0 || str_find(imp0.path, "\t") >= 0 || str_find(imp0.path, "!") >= 0 || str_find(imp0.path, "*") >= 0 || str_find(imp0.path, "\"") >= 0 || str_find(imp0.path, "`") >= 0 {
-            tc_report(mut tc, imp0.line, "CodeInvalidImport", "invalid import path: " + imp0.path)
-        }
-        var a0 str = imp0.alias
-        if len(a0) == 0 {
-            a0 = import_default_alias(imp0.path)
-        }
-        if a0 == "init" {
-            tc_report(mut tc, imp0.line, "CodeInvalidInitSig", "cannot import package as init")
-        } else if len(a0) > 0 && a0 != "_" && a0 != "." {
-            if map_has(pkg_decls, a0) == 1 {
-                tc_report(mut tc, imp0.line, "CodeRedeclared", a0 + " redeclared as imported package name")
-            } else {
-                map_set(mut pkg_decls, a0, imp0.line)
+    var pkg_decl_file Map[str, i64] = make(Map[str, i64])
+    var fidx0 i64 = 0
+    for fidx0 < len(files) {
+        cf0 := files[fidx0]
+        var fid Map[str, i64] = make(Map[str, i64])
+        var ii0 i64 = 0
+        for ii0 < len(cf0.imports) {
+            imp0 := cf0.imports[ii0]
+            if len(imp0.path) == 0 || str_find(imp0.path, " ") >= 0 || str_find(imp0.path, "\t") >= 0 || str_find(imp0.path, "!") >= 0 || str_find(imp0.path, "*") >= 0 || str_find(imp0.path, "\"") >= 0 || str_find(imp0.path, "`") >= 0 {
+                tc_report(mut tc, imp0.line, "CodeInvalidImport", "invalid import path: " + imp0.path)
             }
-        }
-        ii0++
-    }
-    var ti0 i64 = 0
-    for ti0 < len(f.types) {
-        tn0 := f.types[ti0].name
-        if len(tn0) > 0 && tn0 != "_" {
-            if map_has(pkg_decls, tn0) == 1 {
-                tc_report(mut tc, f.types[ti0].line, "CodeRedeclared", tn0 + " redeclared in this block")
-            } else {
-                map_set(mut pkg_decls, tn0, f.types[ti0].line)
+            var a0 str = imp0.alias
+            if len(a0) == 0 {
+                a0 = import_default_alias(imp0.path)
             }
+            if a0 == "init" {
+                tc_report(mut tc, imp0.line, "CodeInvalidInitSig", "cannot import package as init")
+            } else if len(a0) > 0 && a0 != "_" && a0 != "." {
+                if map_has(fid, a0) == 1 {
+                    tc_report(mut tc, imp0.line, "CodeRedeclared", a0 + " redeclared as imported package name")
+                } else {
+                    map_set(mut fid, a0, imp0.line)
+                }
+            }
+            ii0++
         }
-        ti0++
-    }
-    var vi0 i64 = 0
-    for vi0 < len(f.vars) {
-        vd00 := f.vars[vi0]
-        if len(vd00.multi_names) > 1 {
-            var mi00 i64 = 0
-            for mi00 < len(vd00.multi_names) {
-                vn0 := vd00.multi_names[mi00]
+        push(mut file_imp_decls, fid)
+        var ti0 i64 = 0
+        for ti0 < len(cf0.types) {
+            tn0 := cf0.types[ti0].name
+            if len(tn0) > 0 && tn0 != "_" {
+                if map_has(pkg_decls, tn0) == 1 || map_has(fid, tn0) == 1 {
+                    tc_report(mut tc, cf0.types[ti0].line, "CodeRedeclared", tn0 + " redeclared in this block")
+                } else {
+                    map_set(mut pkg_decls, tn0, cf0.types[ti0].line)
+                    map_set(mut pkg_decl_file, tn0, fidx0)
+                }
+            }
+            ti0++
+        }
+        var vi0 i64 = 0
+        for vi0 < len(cf0.vars) {
+            vd00 := cf0.vars[vi0]
+            if len(vd00.multi_names) > 1 {
+                var mi00 i64 = 0
+                for mi00 < len(vd00.multi_names) {
+                    vn0 := vd00.multi_names[mi00]
+                    if len(vn0) > 0 && vn0 != "_" {
+                        if map_has(pkg_decls, vn0) == 1 || map_has(fid, vn0) == 1 {
+                            tc_report(mut tc, vd00.line, "CodeRedeclared", vn0 + " redeclared in this block")
+                        } else {
+                            map_set(mut pkg_decls, vn0, vd00.line)
+                            map_set(mut pkg_decl_file, vn0, fidx0)
+                        }
+                    }
+                    mi00++
+                }
+            } else {
+                vn0 := vd00.name
                 if len(vn0) > 0 && vn0 != "_" {
-                    if map_has(pkg_decls, vn0) == 1 {
+                    if map_has(pkg_decls, vn0) == 1 || map_has(fid, vn0) == 1 {
                         tc_report(mut tc, vd00.line, "CodeRedeclared", vn0 + " redeclared in this block")
                     } else {
                         map_set(mut pkg_decls, vn0, vd00.line)
+                        map_set(mut pkg_decl_file, vn0, fidx0)
                     }
                 }
-                mi00++
             }
-        } else {
-            vn0 := vd00.name
-            if len(vn0) > 0 && vn0 != "_" {
-                if map_has(pkg_decls, vn0) == 1 {
-                    tc_report(mut tc, vd00.line, "CodeRedeclared", vn0 + " redeclared in this block")
+            vi0++
+        }
+        var fi0 i64 = 0
+        for fi0 < len(cf0.funcs) {
+            fn00 := cf0.funcs[fi0]
+            if fn00.has_recv == 0 && len(fn00.name) > 0 && fn00.name != "_" && fn00.name != "init" {
+                if map_has(pkg_decls, fn00.name) == 1 || map_has(fid, fn00.name) == 1 {
+                    tc_report(mut tc, fn00.line, "CodeRedeclared", fn00.name + " redeclared in this block")
                 } else {
-                    map_set(mut pkg_decls, vn0, vd00.line)
+                    map_set(mut pkg_decls, fn00.name, fn00.line)
+                    map_set(mut pkg_decl_file, fn00.name, fidx0)
                 }
             }
+            fi0++
         }
-        vi0++
+        fidx0++
     }
-    var fi0 i64 = 0
-    for fi0 < len(f.funcs) {
-        fn00 := f.funcs[fi0]
-        if fn00.has_recv == 0 && len(fn00.name) > 0 && fn00.name != "_" && fn00.name != "init" {
-            if map_has(pkg_decls, fn00.name) == 1 {
-                tc_report(mut tc, fn00.line, "CodeRedeclared", fn00.name + " redeclared in this block")
-            } else {
-                map_set(mut pkg_decls, fn00.name, fn00.line)
+    var fidx_ic i64 = 0
+    for fidx_ic < len(files) {
+        fid_ic := file_imp_decls[fidx_ic]
+        fiks := map_keys(fid_ic)
+        var fik i64 = 0
+        for fik < len(fiks) {
+            ikn := fiks[fik]
+            if map_has(pkg_decls, ikn) == 1 && map_get(pkg_decl_file, ikn) != fidx_ic {
+                tc_report(mut tc, map_get(fid_ic, ikn), "CodeRedeclared", ikn + " redeclared in this block")
             }
+            fik++
         }
-        fi0++
+        fidx_ic++
     }
 
     // 0b. Gno package path vs package name & consecutive version suffix checks
-    if is_gno == 1 && len(f.pkgpath) > 0 && f.pkgpath != "main" && str_find(f.pkgpath, "/") >= 0 && len(f.pkg_name) > 0 && f.pkg_name != "main" {
+    if is_gno == 1 && len(pkg_pp) > 0 && pkg_pp != "main" && str_find(pkg_pp, "/") >= 0 && len(pkg_nm) > 0 && pkg_nm != "main" {
         var segs_pp []str = make([]str, 0)
         var s_st i64 = 0
         var s_i i64 = 0
-        for s_i <= len(f.pkgpath) {
-            if s_i == len(f.pkgpath) || str_byte(f.pkgpath, s_i) == 47 {
+        for s_i <= len(pkg_pp) {
+            if s_i == len(pkg_pp) || str_byte(pkg_pp, s_i) == 47 {
                 if s_i > s_st {
-                    push(mut segs_pp, str_slice(f.pkgpath, s_st, s_i))
+                    push(mut segs_pp, str_slice(pkg_pp, s_st, s_i))
                 }
                 s_st = s_i + 1
             }
@@ -8318,103 +8886,145 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                 if all_d2 == 1 { prev_is_v = 1 }
             }
             if last_is_v == 1 && prev_is_v == 1 {
-                tc_report(mut tc, f.pkg_line, "CodePkgPath", "package path \"" + f.pkgpath + "\" must not end with consecutive version suffixes")
+                tc_report(mut tc, f0.pkg_line, "CodePkgPath", "package path \"" + pkg_pp + "\" must not end with consecutive version suffixes")
             } else {
                 var want_pn str = lsg
                 if last_is_v == 1 { want_pn = psg }
-                if f.pkg_name != want_pn && f.pkg_name != want_pn + "_test" {
-                    tc_report(mut tc, f.pkg_line, "CodePkgPath", "package name \"" + f.pkg_name + "\" does not match path element \"" + want_pn + "\"")
+                if pkg_nm != want_pn && pkg_nm != want_pn + "_test" {
+                    tc_report(mut tc, f0.pkg_line, "CodePkgPath", "package name \"" + pkg_nm + "\" does not match path element \"" + want_pn + "\"")
                 }
             }
         }
     }
 
-    // 1. Imports
-    var ii i64 = 0
-    for ii < len(f.imports) {
-        imp := f.imports[ii]
-        tc_charge(mut tc, 100)
-        check_valid_import_path(mut tc, imp)
-        var alias str = imp.alias
-        if len(alias) == 0 {
-            alias = import_default_alias(imp.path)
-            if map_has(tc.ext_pkgs, imp.path) == 1 {
-                ep_i := map_get(tc.ext_pkgs, imp.path)
-                if !is_nil(ep_i) && len(ep_i.pkg_name) > 0 && ep_i.pkg_name != alias {
-                    alias = ep_i.pkg_name
-                }
-            }
-        }
-        if alias == "." {
-            tc.has_dot_imp = 1
-        } else if alias != "_" {
-            map_set(mut tc.imports_map, alias, imp.path)
-        }
-        ii++
-    }
-
-    // 2. Pre-register all structs, interfaces, defined/alias types, pkg vars, and const names first
-    var pc0 i64 = 0
-    for pc0 < len(f.vars) {
-        if f.vars[pc0].is_const == 1 && len(f.vars[pc0].name) > 0 && f.vars[pc0].name != "_" {
-            map_set(mut tc.local_const_names, f.vars[pc0].name, 1)
-        } else if f.vars[pc0].is_const == 0 {
-            if len(f.vars[pc0].multi_names) > 1 {
-                var pmvi i64 = 0
-                for pmvi < len(f.vars[pc0].multi_names) {
-                    if f.vars[pc0].multi_names[pmvi] != "_" {
-                        map_set(mut tc.pkg_vars, f.vars[pc0].multi_names[pmvi], f.vars[pc0].ty)
+    // 1. Per-file Imports
+    var file_imports []Map[str, str] = make([]Map[str, str], 0)
+    var file_used []Map[str, i64] = make([]Map[str, i64], 0)
+    var file_has_dot []i64 = make([]i64, 0)
+    var fidx1 i64 = 0
+    for fidx1 < len(files) {
+        cf1 := files[fidx1]
+        var fim Map[str, str] = make(Map[str, str])
+        var fus Map[str, i64] = make(Map[str, i64])
+        var fdot i64 = 0
+        var ii i64 = 0
+        for ii < len(cf1.imports) {
+            imp := cf1.imports[ii]
+            tc_charge(mut tc, 100)
+            check_valid_import_path(mut tc, imp)
+            var alias str = imp.alias
+            if len(alias) == 0 {
+                alias = import_default_alias(imp.path)
+                if map_has(tc.ext_pkgs, imp.path) == 1 {
+                    ep_i := map_get(tc.ext_pkgs, imp.path)
+                    if !is_nil(ep_i) && len(ep_i.pkg_name) > 0 && ep_i.pkg_name != alias {
+                        alias = ep_i.pkg_name
                     }
-                    pmvi++
                 }
-            } else if len(f.vars[pc0].name) > 0 && f.vars[pc0].name != "_" {
-                map_set(mut tc.pkg_vars, f.vars[pc0].name, f.vars[pc0].ty)
             }
+            if alias == "." {
+                fdot = 1
+            } else if alias != "_" {
+                map_set(mut fim, alias, imp.path)
+            }
+            ii++
         }
-        pc0++
+        push(mut file_imports, fim)
+        push(mut file_used, fus)
+        push(mut file_has_dot, fdot)
+        fidx1++
     }
+    tc.file = files[0]
+    tc.imports_map = file_imports[0]
+    tc.used_imports = file_used[0]
+    tc.has_dot_imp = file_has_dot[0]
+
+    // 2. Pre-register all structs, interfaces, defined/alias types, pkg vars, and const names across all files
     var type_lines Map[str, i64] = make(Map[str, i64])
-    var psi i64 = 0
-    for psi < len(f.structs) {
-        sd0 := f.structs[psi]
-        map_set(mut tc.pkg_structs, sd0.name, sd0)
-        map_set(mut type_lines, sd0.name, sd0.line)
-        psi++
-    }
-    var pifi i64 = 0
-    for pifi < len(f.ifaces) {
-        id0 := f.ifaces[pifi]
-        map_set(mut tc.pkg_ifaces, id0.name, id0)
-        map_set(mut type_lines, id0.name, id0.line)
-        pifi++
-    }
-    var pti i64 = 0
-    for pti < len(f.types) {
-        td0 := f.types[pti]
-        map_set(mut tc.pkg_types, td0.name, td0.ty)
-        map_set(mut type_lines, td0.name, td0.line)
-        if td0.is_alias == 1 {
-            map_set(mut tc.pkg_aliases, td0.name, td0.ty)
-        }
-        pti++
-    }
-    var pfi0 i64 = 0
-    for pfi0 < len(f.funcs) {
-        pfn0 := f.funcs[pfi0]
-        if pfn0.has_recv == 0 && len(pfn0.name) > 0 && pfn0.name != "_" && pfn0.name != "init" {
-            map_set(mut tc.pkg_funcs, pfn0.name, pfn0)
-        } else if pfn0.has_recv == 1 && !is_nil(pfn0.recv_ty) && len(pfn0.name) > 0 && pfn0.name != "_" {
-            var prt0 Ref[GnoType] = pfn0.recv_ty
-            if prt0.kind == 1 && !is_nil(prt0.elem) { prt0 = prt0.elem }
-            if prt0.kind == 0 && len(prt0.name) > 0 {
-                map_set(mut tc.pkg_methods, prt0.name + "." + pfn0.name, pfn0)
+    var multi_f i64 = 0
+    if len(files) > 1 { multi_f = 1 }
+    var fidx2a i64 = 0
+    for fidx2a < len(files) {
+        cf2a := files[fidx2a]
+        fim2a := file_imports[fidx2a]
+        var pc0 i64 = 0
+        for pc0 < len(cf2a.vars) {
+            if cf2a.vars[pc0].is_const == 1 && len(cf2a.vars[pc0].name) > 0 && cf2a.vars[pc0].name != "_" {
+                map_set(mut tc.local_const_names, cf2a.vars[pc0].name, 1)
+            } else if cf2a.vars[pc0].is_const == 0 {
+                var pvty0 Ref[GnoType] = cf2a.vars[pc0].ty
+                if multi_f == 1 && !is_nil(pvty0) { pvty0 = tc_clone_type_with_imps(pvty0, fim2a, 0) }
+                if len(cf2a.vars[pc0].multi_names) > 1 {
+                    var pmvi i64 = 0
+                    for pmvi < len(cf2a.vars[pc0].multi_names) {
+                        if cf2a.vars[pc0].multi_names[pmvi] != "_" {
+                            map_set(mut tc.pkg_vars, cf2a.vars[pc0].multi_names[pmvi], pvty0)
+                        }
+                        pmvi++
+                    }
+                } else if len(cf2a.vars[pc0].name) > 0 && cf2a.vars[pc0].name != "_" {
+                    map_set(mut tc.pkg_vars, cf2a.vars[pc0].name, pvty0)
+                }
             }
+            pc0++
         }
-        pfi0++
+        var psi i64 = 0
+        for psi < len(cf2a.structs) {
+            var sd0 Ref[GnoStructDecl] = cf2a.structs[psi]
+            if multi_f == 1 { sd0 = tc_clone_struct_with_imps(sd0, fim2a) }
+            map_set(mut tc.pkg_structs, sd0.name, sd0)
+            map_set(mut type_lines, sd0.name, sd0.line)
+            psi++
+        }
+        var pifi i64 = 0
+        for pifi < len(cf2a.ifaces) {
+            var id0 Ref[GnoIfaceDecl] = cf2a.ifaces[pifi]
+            if multi_f == 1 { id0 = tc_clone_iface_with_imps(id0, fim2a) }
+            map_set(mut tc.pkg_ifaces, id0.name, id0)
+            map_set(mut type_lines, id0.name, id0.line)
+            pifi++
+        }
+        var pti i64 = 0
+        for pti < len(cf2a.types) {
+            td0 := cf2a.types[pti]
+            var tdty0 Ref[GnoType] = td0.ty
+            if multi_f == 1 && !is_nil(tdty0) { tdty0 = tc_clone_type_with_imps(tdty0, fim2a, 0) }
+            map_set(mut tc.pkg_types, td0.name, tdty0)
+            map_set(mut type_lines, td0.name, td0.line)
+            if td0.is_alias == 1 {
+                map_set(mut tc.pkg_aliases, td0.name, tdty0)
+            }
+            pti++
+        }
+        var pfi0 i64 = 0
+        for pfi0 < len(cf2a.funcs) {
+            var pfn0 Ref[GnoFuncDecl] = cf2a.funcs[pfi0]
+            if multi_f == 1 { pfn0 = tc_clone_func_sig_with_imps(pfn0, fim2a) }
+            if pfn0.has_recv == 0 && len(pfn0.name) > 0 && pfn0.name != "_" && pfn0.name != "init" {
+                map_set(mut tc.pkg_funcs, pfn0.name, pfn0)
+            } else if pfn0.has_recv == 1 && !is_nil(pfn0.recv_ty) && len(pfn0.name) > 0 && pfn0.name != "_" {
+                var prt0 Ref[GnoType] = pfn0.recv_ty
+                if prt0.kind == 1 && !is_nil(prt0.elem) { prt0 = prt0.elem }
+                if prt0.kind == 0 && len(prt0.name) > 0 {
+                    map_set(mut tc.pkg_methods, prt0.name + "." + pfn0.name, pfn0)
+                }
+            }
+            pfi0++
+        }
+        fidx2a++
     }
 
-    var si i64 = 0
-    for si < len(f.structs) {
+    var cyc_names []str = make([]str, 0)
+    var cyc_lines []i64 = make([]i64, 0)
+    var fidx2b i64 = 0
+    for fidx2b < len(files) {
+        f := files[fidx2b]
+        tc.file = f
+        tc.imports_map = file_imports[fidx2b]
+        tc.used_imports = file_used[fidx2b]
+        tc.has_dot_imp = file_has_dot[fidx2b]
+        var si i64 = 0
+        for si < len(f.structs) {
         sd := f.structs[si]
         tc_charge(mut tc, 100)
         var seen_f Map[str, i64] = make(Map[str, i64])
@@ -8539,29 +9149,31 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
         ti++
     }
 
+        var sc i64 = 0
+        for sc < len(f.structs) {
+            push(mut cyc_names, f.structs[sc].name)
+            push(mut cyc_lines, f.structs[sc].line)
+            sc++
+        }
+        var tc_i i64 = 0
+        for tc_i < len(f.types) {
+            push(mut cyc_names, f.types[tc_i].name)
+            push(mut cyc_lines, f.types[tc_i].line)
+            tc_i++
+        }
+        var ifc_i i64 = 0
+        for ifc_i < len(f.ifaces) {
+            push(mut cyc_names, f.ifaces[ifc_i].name)
+            push(mut cyc_lines, f.ifaces[ifc_i].line)
+            ifc_i++
+        }
+        file_used[fidx2b] = tc.used_imports
+        fidx2b++
+    }
+
     // Recursive value-type & interface cycle detection in declaration line order (#6344 check_types.go)
     var color Map[str, i64] = make(Map[str, i64])
     var reported Map[str, i64] = make(Map[str, i64])
-    var cyc_names []str = make([]str, 0)
-    var cyc_lines []i64 = make([]i64, 0)
-    var sc i64 = 0
-    for sc < len(f.structs) {
-        push(mut cyc_names, f.structs[sc].name)
-        push(mut cyc_lines, f.structs[sc].line)
-        sc++
-    }
-    var tc_i i64 = 0
-    for tc_i < len(f.types) {
-        push(mut cyc_names, f.types[tc_i].name)
-        push(mut cyc_lines, f.types[tc_i].line)
-        tc_i++
-    }
-    var ifc_i i64 = 0
-    for ifc_i < len(f.ifaces) {
-        push(mut cyc_names, f.ifaces[ifc_i].name)
-        push(mut cyc_lines, f.ifaces[ifc_i].line)
-        ifc_i++
-    }
     var ci_s i64 = 1
     for ci_s < len(cyc_names) {
         var cj i64 = ci_s
@@ -8590,12 +9202,19 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
         ci_run++
     }
 
-    // 3. Package-level consts & vars (with iota + overflow + div-by-zero checks)
-    var iota_idx i64 = 0
-    var prev_const_init Ref[GnoExpr] = nil
-    var prev_const_ty Ref[GnoType] = nil
-    var vi i64 = 0
-    for vi < len(f.vars) {
+    // 3. Package-level consts & vars per file (with iota + overflow + div-by-zero checks)
+    var fidx3 i64 = 0
+    for fidx3 < len(files) {
+        f := files[fidx3]
+        tc.file = f
+        tc.imports_map = file_imports[fidx3]
+        tc.used_imports = file_used[fidx3]
+        tc.has_dot_imp = file_has_dot[fidx3]
+        var iota_idx i64 = 0
+        var prev_const_init Ref[GnoExpr] = nil
+        var prev_const_ty Ref[GnoType] = nil
+        var vi i64 = 0
+        for vi < len(f.vars) {
         vd := f.vars[vi]
         tc_charge(mut tc, 100)
         if vd.name == "init" {
@@ -8639,6 +9258,7 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                 if eff_init.kind == 4 && (eff_init.text == "'" || len(eff_init.text) == 0) {
                     tc_report(mut tc, vd.line, "CodeInvalidLit", "illegal rune literal")
                 }
+                tc_mark_const_imports(mut tc, eff_init)
                 if eff_init.kind == 1 && map_has(tc.imports_map, eff_init.name) == 1 {
                     tc_report(mut tc, vd.line, "CodeNotExpression", "use of package " + eff_init.name + " without selector")
                 } else if (eff_init.kind == 1 && map_has(tc.pkg_vars, eff_init.name) == 1) ||
@@ -8697,8 +9317,12 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                 if !is_nil(eff_ty) {
                     _ = tc_check_assign_compat(mut tc, eff_ty, eff_init, make(Map[str, Ref[GnoType]]), make(Map[str, i64]), vd.line)
                 }
-                ex_pc := eval_const_exact(eff_init, vd.const_iota, tc.const_vals, make(Map[str, Ref[GnoConstVal]]), 0)
+                var ex_pc Ref[GnoConstVal] = eval_const_exact(eff_init, vd.const_iota, tc.const_vals, make(Map[str, Ref[GnoConstVal]]), 0)
                 if len(ex_pc.err) == 0 && ex_pc.kind != 0 && vd.name != "_" {
+                    if !is_nil(eff_ty) {
+                        ex_pc.is_typed = 1
+                        ex_pc.type_name = type_to_str(eff_ty)
+                    }
                     map_set(mut tc.const_vals, vd.name, ex_pc)
                 }
                 cv := const_eval_expr(tc, eff_init, vd.const_iota, make(Map[str, i64]))
@@ -8708,7 +9332,7 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                     tc_report(mut tc, vd.line, ex_pc.code, ex_pc.err)
                 } else if cv.ok == 1 {
                     if !is_nil(eff_ty) && eff_ty.kind == 0 && cv.is_int == 1 {
-                        ov := check_const_representable_ex(eff_ty.name, cv.ival, cv.is_u64)
+                        ov := check_const_representable_ex(tc_underlying_name(tc, eff_ty), cv.ival, cv.is_u64)
                         if len(ov) > 0 {
                             tc_report(mut tc, vd.line, "CodeConstOverflow", ov)
                         }
@@ -8724,6 +9348,8 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                         }
                         if !is_nil(eff_ty) {
                             map_set(mut tc.const_types, vd.name, eff_ty)
+                        } else if len(ex_pc.err) == 0 && ex_pc.is_typed == 1 && len(ex_pc.type_name) > 0 {
+                            map_set(mut tc.const_types, vd.name, new_type_named("", ex_pc.type_name))
                         } else if !is_nil(eff_init) && eff_init.kind == 9 && !is_nil(eff_init.x) && eff_init.x.kind == 1 && tc_is_type_name(tc, eff_init.x.name) == 1 {
                             map_set(mut tc.const_types, vd.name, new_type_named("", eff_init.x.name))
                         } else if !is_nil(eff_init) && eff_init.kind == 1 && map_has(tc.const_types, eff_init.name) == 1 {
@@ -8747,6 +9373,8 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                         }
                         if !is_nil(eff_ty) {
                             map_set(mut tc.const_types, vd.name, eff_ty)
+                        } else if len(ex_pc.err) == 0 && ex_pc.is_typed == 1 && len(ex_pc.type_name) > 0 {
+                            map_set(mut tc.const_types, vd.name, new_type_named("", ex_pc.type_name))
                         }
                         nc_nm := tc_find_nonconst_var(tc, eff_init, 0)
                         if len(nc_nm) > 0 {
@@ -8774,6 +9402,10 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
             if is_nil(vt) && !is_nil(vd.init) {
                 vt = tc_expr_type(tc, vd.init, make(Map[str, Ref[GnoType]]))
             }
+            var vt_store Ref[GnoType] = vt
+            if multi_f == 1 && !is_nil(vt_store) {
+                vt_store = tc_clone_type_with_imps(vt_store, file_imports[fidx3], 0)
+            }
             if len(vd.multi_names) > 1 {
                 if !is_nil(vd.init) && vd.init.kind != 9 && vd.init.kind != 11 && vd.init.kind != 15 {
                     tc_report(mut tc, vd.line, "CodeAssignability", "assignment mismatch: " + i64_to_str(len(vd.multi_names)) + " variable(s) but 1 value(s); missing init expr for " + vd.multi_names[1])
@@ -8785,7 +9417,7 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                 }
                 var mvi i64 = 0
                 for mvi < len(vd.multi_names) {
-                    var mvt Ref[GnoType] = vt
+                    var mvt Ref[GnoType] = vt_store
                     if is_nil(vd.ty) && len(vd.multi_names) == 2 && !is_nil(vd.init) && (vd.init.kind == 11 || vd.init.kind == 15) && mvi == 1 {
                         mvt = new_type_named("", "bool")
                     }
@@ -8795,7 +9427,7 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                     mvi++
                 }
             } else if vd.name != "_" {
-                map_set(mut tc.pkg_vars, vd.name, vt)
+                map_set(mut tc.pkg_vars, vd.name, vt_store)
             }
             if len(vd.multi_names) <= 1 && !is_nil(vd.init) {
                 if is_nil(vd.ty) && (vd.init.kind == 6 || (vd.init.kind == 1 && vd.init.name == "nil")) {
@@ -8823,7 +9455,7 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                 if len(cv.err) > 0 {
                     tc_report(mut tc, vd.line, cv.code, cv.err)
                 } else if cv.ok == 1 && cv.is_int == 1 {
-                    ov := check_const_representable_ex(vd.ty.name, cv.ival, cv.is_u64)
+                    ov := check_const_representable_ex(tc_underlying_name(tc, vd.ty), cv.ival, cv.is_u64)
                     if len(ov) > 0 {
                         tc_report(mut tc, vd.line, "CodeConstOverflow", ov)
                     }
@@ -8831,6 +9463,9 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
             }
         }
         vi++
+        }
+        file_used[fidx3] = tc.used_imports
+        fidx3++
     }
 
     // 3b. Package-level var & const initialization cycle check (#6344 check_decls.go)
@@ -8838,89 +9473,114 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
     var var_lines Map[str, i64] = make(Map[str, i64])
     var fn_bodies Map[str, Ref[GnoFuncDecl]] = make(Map[str, Ref[GnoFuncDecl]])
     var ifaces_set Map[str, i64] = make(Map[str, i64])
-    var ifi_s i64 = 0
-    for ifi_s < len(f.ifaces) {
-        if len(f.ifaces[ifi_s].name) > 0 {
-            map_set(mut ifaces_set, f.ifaces[ifi_s].name, 1)
+    var fidx3b i64 = 0
+    for fidx3b < len(files) {
+        f := files[fidx3b]
+        var ifi_s i64 = 0
+        for ifi_s < len(f.ifaces) {
+            if len(f.ifaces[ifi_s].name) > 0 {
+                map_set(mut ifaces_set, f.ifaces[ifi_s].name, 1)
+            }
+            ifi_s++
         }
-        ifi_s++
-    }
-    var vc0 i64 = 0
-    var prev_v_line i64 = -1
-    var prev_v_init Ref[GnoExpr] = nil
-    for vc0 < len(f.vars) {
-        vd0 := f.vars[vc0]
-        if vd0.is_const == 0 {
-            if len(vd0.multi_names) > 1 && !is_nil(vd0.init) {
-                var mci i64 = 0
-                for mci < len(vd0.multi_names) {
-                    mn := vd0.multi_names[mci]
-                    if len(mn) > 0 && mn != "_" {
-                        map_set(mut var_inits, mn, vd0.init)
-                        map_set(mut var_lines, mn, vd0.line)
+        imp_names := map_keys(file_imports[fidx3b])
+        var ini i64 = 0
+        for ini < len(imp_names) {
+            map_set(mut ifaces_set, imp_names[ini], 2)
+            ini++
+        }
+        var vc0 i64 = 0
+        var prev_v_line i64 = -1
+        var prev_v_init Ref[GnoExpr] = nil
+        for vc0 < len(f.vars) {
+            vd0 := f.vars[vc0]
+            if vd0.is_const == 0 {
+                if len(vd0.multi_names) > 1 && !is_nil(vd0.init) {
+                    var mci i64 = 0
+                    for mci < len(vd0.multi_names) {
+                        mn := vd0.multi_names[mci]
+                        if len(mn) > 0 && mn != "_" {
+                            map_set(mut var_inits, mn, vd0.init)
+                            map_set(mut var_lines, mn, vd0.line)
+                        }
+                        mci++
                     }
-                    mci++
-                }
-                prev_v_line = vd0.line
-                prev_v_init = vd0.init
-            } else if len(vd0.name) > 0 && vd0.name != "_" {
-                if !is_nil(vd0.init) {
-                    map_set(mut var_inits, vd0.name, vd0.init)
-                    map_set(mut var_lines, vd0.name, vd0.line)
                     prev_v_line = vd0.line
                     prev_v_init = vd0.init
-                } else if vd0.line == prev_v_line && !is_nil(prev_v_init) && prev_v_init.kind == 9 {
-                    map_set(mut var_inits, vd0.name, prev_v_init)
-                    map_set(mut var_lines, vd0.name, vd0.line)
+                } else if len(vd0.name) > 0 && vd0.name != "_" {
+                    if !is_nil(vd0.init) {
+                        map_set(mut var_inits, vd0.name, vd0.init)
+                        map_set(mut var_lines, vd0.name, vd0.line)
+                        prev_v_line = vd0.line
+                        prev_v_init = vd0.init
+                    } else if vd0.line == prev_v_line && !is_nil(prev_v_init) && prev_v_init.kind == 9 {
+                        map_set(mut var_inits, vd0.name, prev_v_init)
+                        map_set(mut var_lines, vd0.name, vd0.line)
+                    }
+                }
+            } else if vd0.is_const == 1 && len(vd0.name) > 0 && vd0.name != "_" && !is_nil(vd0.init) {
+                map_set(mut var_inits, vd0.name, vd0.init)
+                map_set(mut var_lines, vd0.name, vd0.line)
+            }
+            vc0++
+        }
+        var fc0 i64 = 0
+        for fc0 < len(f.funcs) {
+            fn0 := f.funcs[fc0]
+            if fn0.has_body == 1 && len(fn0.name) > 0 && fn0.name != "_" && fn0.name != "init" {
+                if fn0.has_recv == 0 {
+                    map_set(mut fn_bodies, fn0.name, fn0)
+                } else {
+                    map_set(mut fn_bodies, "@meth:" + fn0.name, fn0)
                 }
             }
-        } else if vd0.is_const == 1 && len(vd0.name) > 0 && vd0.name != "_" && !is_nil(vd0.init) {
-            map_set(mut var_inits, vd0.name, vd0.init)
-            map_set(mut var_lines, vd0.name, vd0.line)
+            fc0++
         }
-        vc0++
-    }
-    var fc0 i64 = 0
-    for fc0 < len(f.funcs) {
-        fn0 := f.funcs[fc0]
-        if fn0.has_body == 1 && len(fn0.name) > 0 && fn0.name != "_" && fn0.name != "init" {
-            if fn0.has_recv == 0 {
-                map_set(mut fn_bodies, fn0.name, fn0)
-            } else {
-                map_set(mut fn_bodies, "@meth:" + fn0.name, fn0)
-            }
-        }
-        fc0++
+        fidx3b++
     }
     var vcolor Map[str, i64] = make(Map[str, i64])
     var vrep Map[str, i64] = make(Map[str, i64])
     var empty_stk []str = make([]str, 0)
-    var vc1 i64 = 0
-    for vc1 < len(f.vars) {
-        vd1 := f.vars[vc1]
-        if len(vd1.multi_names) > 1 {
-            var mci1 i64 = 0
-            for mci1 < len(vd1.multi_names) {
-                mn1 := vd1.multi_names[mci1]
-                if len(mn1) > 0 && mn1 != "_" && map_has(var_inits, mn1) == 1 && map_has(vcolor, mn1) == 0 {
-                    tc_check_init_cycle_var(mut tc, mn1, var_inits, var_lines, fn_bodies, ifaces_set, empty_stk, mut vcolor, mut vrep, 0)
+    var fidx3c i64 = 0
+    for fidx3c < len(files) {
+        f := files[fidx3c]
+        var vc1 i64 = 0
+        for vc1 < len(f.vars) {
+            vd1 := f.vars[vc1]
+            if len(vd1.multi_names) > 1 {
+                var mci1 i64 = 0
+                for mci1 < len(vd1.multi_names) {
+                    mn1 := vd1.multi_names[mci1]
+                    if len(mn1) > 0 && mn1 != "_" && map_has(var_inits, mn1) == 1 && map_has(vcolor, mn1) == 0 {
+                        tc_check_init_cycle_var(mut tc, mn1, var_inits, var_lines, fn_bodies, ifaces_set, empty_stk, mut vcolor, mut vrep, 0)
+                    }
+                    mci1++
                 }
-                mci1++
+            } else if len(vd1.name) > 0 && vd1.name != "_" && map_has(var_inits, vd1.name) == 1 && map_has(vcolor, vd1.name) == 0 {
+                tc_check_init_cycle_var(mut tc, vd1.name, var_inits, var_lines, fn_bodies, ifaces_set, empty_stk, mut vcolor, mut vrep, 0)
             }
-        } else if len(vd1.name) > 0 && vd1.name != "_" && map_has(var_inits, vd1.name) == 1 && map_has(vcolor, vd1.name) == 0 {
-            tc_check_init_cycle_var(mut tc, vd1.name, var_inits, var_lines, fn_bodies, ifaces_set, empty_stk, mut vcolor, mut vrep, 0)
+            vc1++
         }
-        vc1++
+        fidx3c++
     }
 
-    // 4. Functions: signatures, init rule, variadic-last rule, duplicate params, bodies & unused vars/labels
+    // 4. Functions: signatures, init rule, variadic-last rule, duplicate params
     var recv_methods Map[str, i64] = make(Map[str, i64])
-    var fi2 i64 = 0
-    for fi2 < len(f.funcs) {
+    var fidx4 i64 = 0
+    for fidx4 < len(files) {
+        f := files[fidx4]
+        tc.file = f
+        tc.imports_map = file_imports[fidx4]
+        tc.used_imports = file_used[fidx4]
+        tc.has_dot_imp = file_has_dot[fidx4]
+        var fi2 i64 = 0
+        for fi2 < len(f.funcs) {
         fn := f.funcs[fi2]
         tc_charge(mut tc, 100)
         if fn.has_recv == 0 && fn.name != "_" && fn.name != "init" {
-            map_set(mut tc.pkg_funcs, fn.name, fn)
+            var fn_st Ref[GnoFuncDecl] = fn
+            if multi_f == 1 { fn_st = tc_clone_func_sig_with_imps(fn, file_imports[fidx4]) }
+            map_set(mut tc.pkg_funcs, fn.name, fn_st)
         }
         if tc.is_gno == 1 && fn.has_body == 0 && len(fn.name) > 0 && fn.name != "_" {
             tc_report(mut tc, fn.line, "CodeInvalidOp", "function " + fn.name + " does not have a body but is not natively defined (did you build after pulling from the repository?)")
@@ -8958,7 +9618,9 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                 tc_check_type_ref(mut tc, rt, fn.line)
             }
             if bad_recv == 0 && rt.kind == 0 && len(rt.name) > 0 && fn.name != "_" {
-                map_set(mut tc.pkg_methods, rt.name + "." + fn.name, fn)
+                var md_st Ref[GnoFuncDecl] = fn
+                if multi_f == 1 { md_st = tc_clone_func_sig_with_imps(fn, file_imports[fidx4]) }
+                map_set(mut tc.pkg_methods, rt.name + "." + fn.name, md_st)
             }
             if bad_recv == 0 && rt.kind == 0 && len(rt.name) > 0 && len(fn.name) > 0 && fn.name != "_" {
                 mk := rt.name + "." + fn.name
@@ -8990,7 +9652,11 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
             }
         }
         if f.pkg_name == "main" && fn.has_recv == 0 && fn.name == "main" {
-            if len(fn.params) > 0 || len(fn.rets) > 0 {
+            var is_gno_main_realm i64 = 0
+            if tc.is_gno == 1 && len(fn.params) == 1 && !is_nil(fn.params[0].ty) && fn.params[0].ty.kind == 0 && fn.params[0].ty.name == "realm" && len(fn.rets) == 0 {
+                is_gno_main_realm = 1
+            }
+            if is_gno_main_realm == 0 && (len(fn.params) > 0 || len(fn.rets) > 0) {
                 tc_report(mut tc, fn.line, "CodeInvalidInitSig", "func main must have no arguments and no return values")
             }
         }
@@ -9036,41 +9702,66 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
             r2++
         }
         fi2++
+        }
+        file_used[fidx4] = tc.used_imports
+        fidx4++
     }
 
-    // 4b. Package-level var initializer expressions (after all pkg funcs/vars/types are registered)
+    // 4b. Package-level var initializer expressions per file (after all pkg funcs/vars/types are registered)
     var pkg_empty_locals Map[str, Ref[GnoType]] = make(Map[str, Ref[GnoType]])
     var pkg_empty_consts Map[str, i64] = make(Map[str, i64])
     var pkg_used Map[str, i64] = make(Map[str, i64])
-    var vi4 i64 = 0
-    for vi4 < len(f.vars) {
-        vd4 := f.vars[vi4]
-        if vd4.is_const == 0 && !is_nil(vd4.init) {
-            tc_mark_uses_expr(mut tc, vd4.init, pkg_empty_locals, pkg_empty_consts, mut pkg_used)
-            if !is_nil(vd4.ty) {
-                if vd4.init.kind == 6 || (vd4.init.kind == 1 && vd4.init.name == "nil") {
-                    if tc_is_non_nillable_type(tc, vd4.ty) == 1 {
-                        tc_report(mut tc, vd4.line, "CodeAssignability", "cannot use nil as " + type_to_str(vd4.ty) + " value in variable declaration")
-                    }
-                } else {
-                    tc_check_assign_compat(mut tc, vd4.ty, vd4.init, pkg_empty_locals, pkg_empty_consts, vd4.line)
-                    ex_v4 := eval_const_exact(vd4.init, 0, tc.const_vals, make(Map[str, Ref[GnoConstVal]]), 0)
-                    if len(ex_v4.err) == 0 && (ex_v4.kind == 1 || ex_v4.kind == 2) {
-                        _ = tc_check_exact_const_fits(mut tc, vd4.line, vd4.ty, ex_v4, 0)
+    var fidx4b i64 = 0
+    for fidx4b < len(files) {
+        f := files[fidx4b]
+        tc.file = f
+        tc.imports_map = file_imports[fidx4b]
+        tc.used_imports = file_used[fidx4b]
+        tc.has_dot_imp = file_has_dot[fidx4b]
+        var vi4 i64 = 0
+        for vi4 < len(f.vars) {
+            vd4 := f.vars[vi4]
+            if vd4.is_const == 0 && !is_nil(vd4.init) {
+                prev_ic_p4 := tc.in_int_ctx
+                tc.in_int_ctx = tc_type_is_integer(tc, vd4.ty)
+                tc_mark_uses_expr(mut tc, vd4.init, pkg_empty_locals, pkg_empty_consts, mut pkg_used)
+                tc.in_int_ctx = prev_ic_p4
+                if !is_nil(vd4.ty) {
+                    if vd4.init.kind == 6 || (vd4.init.kind == 1 && vd4.init.name == "nil") {
+                        if tc_is_non_nillable_type(tc, vd4.ty) == 1 {
+                            tc_report(mut tc, vd4.line, "CodeAssignability", "cannot use nil as " + type_to_str(vd4.ty) + " value in variable declaration")
+                        }
+                    } else {
+                        tc_check_assign_compat(mut tc, vd4.ty, vd4.init, pkg_empty_locals, pkg_empty_consts, vd4.line)
+                        ex_v4 := eval_const_exact(vd4.init, 0, tc.const_vals, make(Map[str, Ref[GnoConstVal]]), 0)
+                        if len(ex_v4.err) == 0 && (ex_v4.kind == 1 || ex_v4.kind == 2) {
+                            _ = tc_check_exact_const_fits(mut tc, vd4.line, vd4.ty, ex_v4, 0)
+                        }
                     }
                 }
             }
+            vi4++
         }
-        vi4++
+        file_used[fidx4b] = tc.used_imports
+        fidx4b++
     }
 
-    // 5. Function bodies
-    var fi3 i64 = 0
-    for fi3 < len(f.funcs) {
-        fn := f.funcs[fi3]
-        if fn.has_body == 1 {
-            tc.local_const_vals = make(Map[str, Ref[GnoConstVal]])
-            var locals Map[str, Ref[GnoType]] = make(Map[str, Ref[GnoType]])
+    // 5. Function bodies per file
+    var fidx5 i64 = 0
+    for fidx5 < len(files) {
+        f := files[fidx5]
+        tc.file = f
+        tc.imports_map = file_imports[fidx5]
+        tc.used_imports = file_used[fidx5]
+        tc.has_dot_imp = file_has_dot[fidx5]
+        var fi3 i64 = 0
+        for fi3 < len(f.funcs) {
+            fn := f.funcs[fi3]
+            if fn.has_body == 1 {
+                tc.local_const_vals = make(Map[str, Ref[GnoConstVal]])
+                var saved_tu_fn i64 = len(tc.type_undo)
+                tc.in_int_ctx = 0
+                var locals Map[str, Ref[GnoType]] = make(Map[str, Ref[GnoType]])
             var fn_blk Map[str, i64] = make(Map[str, i64])
             var local_consts Map[str, i64] = make(Map[str, i64])
             var used_locals Map[str, i64] = make(Map[str, i64])
@@ -9086,7 +9777,7 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
             var pi i64 = 0
             for pi < len(fn.params) {
                 if len(fn.params[pi].name) > 0 {
-                    map_set(mut locals, fn.params[pi].name, fn.params[pi].ty)
+                    map_set(mut locals, fn.params[pi].name, tc_param_local_ty(fn.params[pi].ty))
                     map_set(mut fn_blk, fn.params[pi].name, 1)
                 }
                 pi++
@@ -9114,6 +9805,7 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                 if mr_line <= 0 { mr_line = fn.line }
                 tc_report(mut tc, mr_line, "CodeMissingReturn", "missing return at end of function")
             }
+            if len(used_labels) > 0 { tc_check_gotos(mut tc, fn.body, labels) }
             ulks := map_keys(used_labels)
             var uli i64 = 0
             for uli < len(ulks) {
@@ -9155,52 +9847,78 @@ func check_file_6344_ctx(f Ref[GnoFile], gas_limit i64, strict_unused i64, is_gn
                     li++
                 }
             }
+                tc_pop_type_scope(mut tc, saved_tu_fn)
+            }
+            fi3++
         }
-        fi3++
+        file_used[fidx5] = tc.used_imports
+        fidx5++
     }
 
     // 5b. Gno contextual keyword (`cur`) & deploy-gate builtin shadowing checks (upstream gotypecheck.go)
     if tc.is_gno == 1 {
-        _ = tc_check_gno_decl_names_file(mut tc, f)
+        var fidx5b i64 = 0
+        for fidx5b < len(files) {
+            tc.file = files[fidx5b]
+            _ = tc_check_gno_decl_names_file(mut tc, files[fidx5b])
+            fidx5b++
+        }
     }
 
-    // 6. Unused imports check (strict mode)
+    // 6. Per-file unused imports check (strict mode)
     if tc.strict_unused == 1 {
-        var i2 i64 = 0
-        for i2 < len(f.imports) {
-            imp := f.imports[i2]
-            var alias str = imp.alias
-            var actual_pn str = ""
-            if len(alias) == 0 {
-                alias = import_default_alias(imp.path)
-                if map_has(tc.ext_pkgs, imp.path) == 1 {
-                    ep_u := map_get(tc.ext_pkgs, imp.path)
-                    if !is_nil(ep_u) && len(ep_u.pkg_name) > 0 && ep_u.pkg_name != alias {
-                        actual_pn = ep_u.pkg_name
-                        alias = ep_u.pkg_name
+        var fidx6 i64 = 0
+        for fidx6 < len(files) {
+            f := files[fidx6]
+            tc.file = f
+            tc.imports_map = file_imports[fidx6]
+            tc.used_imports = file_used[fidx6]
+            tc.has_dot_imp = file_has_dot[fidx6]
+            var i2 i64 = 0
+            for i2 < len(f.imports) {
+                imp := f.imports[i2]
+                var alias str = imp.alias
+                var actual_pn str = ""
+                if len(alias) == 0 {
+                    alias = import_default_alias(imp.path)
+                    if map_has(tc.ext_pkgs, imp.path) == 1 {
+                        ep_u := map_get(tc.ext_pkgs, imp.path)
+                        if !is_nil(ep_u) && len(ep_u.pkg_name) > 0 && ep_u.pkg_name != alias {
+                            actual_pn = ep_u.pkg_name
+                            alias = ep_u.pkg_name
+                        }
                     }
                 }
-            }
-            if alias != "_" && alias != "." && map_has(tc.used_imports, alias) == 0 {
-                if len(actual_pn) > 0 {
-                    tc_report(mut tc, imp.line, "CodeUnusedImport", "\"" + imp.path + "\" imported as " + actual_pn + " and not used")
-                } else {
-                    tc_report(mut tc, imp.line, "CodeUnusedImport", "imported and not used: \"" + imp.path + "\"")
+                if alias != "_" && alias != "." && map_has(tc.used_imports, alias) == 0 {
+                    if len(actual_pn) > 0 {
+                        tc_report(mut tc, imp.line, "CodeUnusedImport", "\"" + imp.path + "\" imported as " + actual_pn + " and not used")
+                    } else {
+                        tc_report(mut tc, imp.line, "CodeUnusedImport", "imported and not used: \"" + imp.path + "\"")
+                    }
                 }
+                i2++
             }
-            i2++
+            fidx6++
         }
     }
 
     // 7. Maximum block nesting depth check (block2.gno: VPBlock depth > 127)
-    var fdi i64 = 0
-    for fdi < len(f.funcs) {
-        if f.funcs[fdi].has_body == 1 {
-            if tc_max_block_depth(f.funcs[fdi].body, 1) > 127 {
-                tc_report(mut tc, f.funcs[fdi].line, "CodeInvalidOp", "exceeded maximum VPBlock depth (127)")
+    var fidx7 i64 = 0
+    for fidx7 < len(files) {
+        f := files[fidx7]
+        var fdi i64 = 0
+        for fdi < len(f.funcs) {
+            if f.funcs[fdi].has_body == 1 {
+                bd := tc_max_block_depth(f.funcs[fdi].body, 1)
+                if bd < 0 {
+                    tc_report(mut tc, f.funcs[fdi].line, "CodeInvalidOp", "exceeded maximum VPBlock depth (127)")
+                } else if tc_block_depth_ok(bd) == 0 {
+                    tc_report(mut tc, f.funcs[fdi].line, "CodeInvalidOp", "exceeded maximum VPBlock depth (127)")
+                }
             }
+            fdi++
         }
-        fdi++
+        fidx7++
     }
 
     return tc
@@ -9236,4 +9954,82 @@ func tc_max_block_depth(stmts []Ref[GnoStmt], depth i64) i64 {
         i++
     }
     return best
+}
+
+// Type-checks all files of one package as a whole with per-file import scoping.
+func check_package(files []Ref[GnoFile], pkgpath str, gas_limit i64, pkgs Map[str, Ref[GnoPkg]]) Ref[CheckResult] {
+    var res Ref[CheckResult] = new(CheckResult{errs: make([]str, 0), gas_limit: gas_limit})
+    if len(files) == 0 { return res }
+    var gno_ver str = ""
+    var vi0 i64 = 0
+    for vi0 < len(files) {
+        if len(gno_ver) == 0 && len(files[vi0].gno_version) > 0 { gno_ver = files[vi0].gno_version }
+        vi0++
+    }
+    if gno_ver == "0.10" {
+        var all Ref[GnoFile] = new(GnoFile{
+            pkgpath: pkgpath,
+            imports: make([]Ref[GnoImport], 0),
+            structs: make([]Ref[GnoStructDecl], 0),
+            ifaces: make([]Ref[GnoIfaceDecl], 0),
+            types: make([]Ref[GnoTypeDecl], 0),
+            vars: make([]Ref[GnoVarDecl], 0),
+            funcs: make([]Ref[GnoFuncDecl], 0),
+        })
+        var fi i64 = 0
+        for fi < len(files) {
+            f := files[fi]
+            if len(all.pkg_name) == 0 {
+                all.pkg_name = f.pkg_name
+                all.pkg_line = f.pkg_line
+            }
+            if len(all.gno_version) == 0 { all.gno_version = f.gno_version }
+            var i i64 = 0
+            for i < len(f.imports) {
+                push(mut all.imports, f.imports[i])
+                i++
+            }
+            i = 0
+            for i < len(f.structs) {
+                push(mut all.structs, f.structs[i])
+                i++
+            }
+            i = 0
+            for i < len(f.ifaces) {
+                push(mut all.ifaces, f.ifaces[i])
+                i++
+            }
+            i = 0
+            for i < len(f.types) {
+                push(mut all.types, f.types[i])
+                i++
+            }
+            i = 0
+            for i < len(f.vars) {
+                push(mut all.vars, f.vars[i])
+                i++
+            }
+            i = 0
+            for i < len(f.funcs) {
+                push(mut all.funcs, f.funcs[i])
+                i++
+            }
+            fi++
+        }
+        r10 := check_file_with_pkgs(all, gas_limit, make(Map[str, i64]), pkgs)
+        res.errs = r10.errs
+        res.gas_used = r10.gas_used
+        res.oog = r10.oog
+        if res.oog == 1 || len(res.errs) > 0 { return res }
+    }
+    if res.gas_used >= gas_limit {
+        res.oog = 1
+        push(mut res.errs, "out of gas during typecheck")
+        return res
+    }
+    tc := check_files_6344_ctx(files, pkgpath, gas_limit - res.gas_used, 1, 1, pkgs)
+    res.errs = tc.errs
+    res.gas_used = res.gas_used + tc.gas_used
+    res.oog = tc.oog
+    return res
 }

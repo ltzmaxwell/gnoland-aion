@@ -79,9 +79,10 @@ echo "========================================================================="
 # Phase 1: Foundation, Wire & Crypto (9 packages)
 # -------------------------------------------------------------------------
 verify_pkg packages/tm2/pkg/overflow "$CERTS/tm2_overflow.cert.json" yes
-verify_pkg packages/tm2/pkg/bitarray "$CERTS/tm2_bitarray.cert.json" yes
-verify_pkg packages/tm2/pkg/bech32   "$CERTS/tm2_bech32.cert.json"   yes
 verify_pkg packages/tm2/pkg/amino    "$CERTS/tm2_amino.cert.json"    yes
+verify_pkg packages/tm2/pkg/bitarray "$CERTS/tm2_bitarray.cert.json" yes \
+    --dep-cert "$CERTS/tm2_amino.cert.json"
+verify_pkg packages/tm2/pkg/bech32   "$CERTS/tm2_bech32.cert.json"   yes
 verify_pkg packages/tm2/pkg/crypto/tmhash "$CERTS/tm2_tmhash.cert.json" yes
 
 verify_pkg packages/tm2/pkg/crypto/merkle "$CERTS/tm2_merkle.cert.json" yes \
@@ -92,16 +93,19 @@ verify_pkg packages/tm2/pkg/crypto "$CERTS/tm2_crypto.cert.json" yes \
     --gno-fns "address_len_valid,ed25519_pubkey_len_valid,ed25519_sig_len_valid,secp256k1_pubkey_len_valid,multisig_threshold_valid,multisig_quorum_met,secp256k1_privkey_len_valid,secp256k1_sig_len_valid,ripemd160_len_valid" \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json"
 
 verify_pkg packages/tm2/pkg/crypto/hd "$CERTS/tm2_hd.cert.json" yes \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_crypto.cert.json"
 
 verify_pkg packages/tm2/pkg/std "$CERTS/tm2_std.cert.json" yes \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_crypto.cert.json" \
@@ -113,6 +117,7 @@ verify_pkg packages/tm2/pkg/std "$CERTS/tm2_std.cert.json" yes \
 verify_pkg packages/tm2/pkg/db "$CERTS/tm2_db.cert.json" yes \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_crypto.cert.json"
@@ -120,6 +125,7 @@ verify_pkg packages/tm2/pkg/db "$CERTS/tm2_db.cert.json" yes \
 verify_pkg packages/tm2/pkg/iavl "$CERTS/tm2_iavl.cert.json" yes \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_crypto.cert.json" \
@@ -132,6 +138,7 @@ verify_pkg packages/tm2/pkg/bptree "$CERTS/tm2_bptree.cert.json" yes \
 verify_pkg packages/tm2/pkg/store "$CERTS/tm2_store.cert.json" yes \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_merkle.cert.json" \
@@ -145,6 +152,7 @@ verify_pkg packages/tm2/pkg/store "$CERTS/tm2_store.cert.json" yes \
 # -------------------------------------------------------------------------
 verify_pkg packages/tm2/pkg/bft/abci "$CERTS/tm2_abci.cert.json" yes \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_crypto.cert.json"
@@ -227,6 +235,7 @@ verify_pkg packages/tm2/pkg/sdk "$CERTS/tm2_sdk.cert.json" yes \
     --dep-cert "$CERTS/gnovm.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
@@ -244,6 +253,7 @@ verify_pkg packages/tm2/pkg/sdk "$CERTS/tm2_sdk.cert.json" yes \
 # -------------------------------------------------------------------------
 verify_pkg packages/tm2/pkg/p2p "$CERTS/tm2_p2p.cert.json" yes \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
+    --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \

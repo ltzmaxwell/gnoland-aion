@@ -51,3 +51,55 @@ func test_blockstore_continuity_and_loads() {
     _, okp := bs_load_block_part(bs, 1, 0)
     assert(okp, "load part 0 of block 1")
 }
+
+func test_blockstore_prune_below_bounds_and_tip_retention() {
+    var bs Ref[BlockStore] = new_block_store()
+    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("bs-prune-val"))
+    pk := crypto.ed25519_privkey_pubkey(pv)
+    v := types.new_validator(pk, 10)
+    var vals []Validator = make([]Validator, 0)
+    push(mut vals, v)
+    vs, _ := types.new_validator_set(vals)
+
+    var h i64 = 1
+    for h <= 300 {
+        hdr := Header{
+            version: "0.1", chain_id: "bs-prune", height: h, time_sec: 100 + h,
+            num_txs: 0, total_txs: 0, app_version: "1",
+            last_block_id: types.zero_block_id(), last_commit_hash: make([]u8, 0),
+            data_hash: make([]u8, 0), validators_hash: types.valset_hash(vs),
+            next_validators_hash: types.valset_hash(vs), consensus_hash: make([]u8, 0),
+            app_hash: make([]u8, 0), last_results_hash: make([]u8, 0),
+            proposer_address: v.address,
+        }
+        blk := types.make_block(hdr, make([]Bytes, 0), types.empty_commit())
+        ps := types.new_part_set_from_data(types.block_hash(blk), 65536)
+        assert(bs_save_block(mut bs, blk, ps, types.empty_commit()) == "")
+        h++
+    }
+    bs_prune_below(mut bs, 251)
+    assert(bs_base(bs) == 251 && bs_height(bs) == 300 && len(bs.items) == 50, "pruned to 50 recent blocks")
+    _, ok_old := bs_load_block(bs, 250)
+    assert(!ok_old, "height 250 pruned")
+    b251, ok_251 := bs_load_block(bs, 251)
+    assert(ok_251 && b251.header.height == 251, "height 251 retained")
+    b300, ok_300 := bs_load_block(bs, 300)
+    assert(ok_300 && b300.header.height == 300, "tip 300 retained")
+
+    // Pruning past height must clamp to tip and preserve continuity for height 301.
+    bs_prune_below(mut bs, 999)
+    assert(bs_base(bs) == 300 && bs_height(bs) == 300 && len(bs.items) == 1, "clamped to tip")
+    hdr301 := Header{
+        version: "0.1", chain_id: "bs-prune", height: 301, time_sec: 401,
+        num_txs: 0, total_txs: 0, app_version: "1",
+        last_block_id: types.zero_block_id(), last_commit_hash: make([]u8, 0),
+        data_hash: make([]u8, 0), validators_hash: types.valset_hash(vs),
+        next_validators_hash: types.valset_hash(vs), consensus_hash: make([]u8, 0),
+        app_hash: make([]u8, 0), last_results_hash: make([]u8, 0),
+        proposer_address: v.address,
+    }
+    b301 := types.make_block(hdr301, make([]Bytes, 0), types.empty_commit())
+    ps301 := types.new_part_set_from_data(types.block_hash(b301), 65536)
+    assert(bs_save_block(mut bs, b301, ps301, types.empty_commit()) == "")
+    assert(bs_base(bs) == 300 && bs_height(bs) == 301 && len(bs.items) == 2)
+}

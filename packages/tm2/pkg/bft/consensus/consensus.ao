@@ -18,6 +18,7 @@ import "../wal"
 // - `bft_lock_safety_can_prevote`: core Tendermint locking & POL safety lemma:
 //     if locked (locked_round >= 0) and proposal differs from locked block, MUST NOT prevote
 //     unless justified by a strictly higher Proof-of-Lock round (pol_round > locked_round)
+// - `hvs_commit_majority`: a reported commit always names a real round
 // - `bft_lock_round_monotonic`: lock round only increases or stays equal on lock acquisition
 // - `bft_valid_round_monotonic`: valid round never regresses within a height
 
@@ -247,6 +248,41 @@ func hvs_find_round(hvs Ref[HeightVoteSet], round i64) i64 {
         i++
     }
     return -1
+}
+
+// Index of the first tracked round whose precommits hold a +2/3 majority for a block, or -1.
+func hvs_commit_index(hvs Ref[HeightVoteSet]) i64 {
+    if is_nil(hvs) {
+        return -1
+    }
+    var i i64 = 0
+    for i < len(hvs.rounds) {
+        bid, ok := types.vote_set_two_thirds_majority(hvs.rounds[i].precommits)
+        if ok && !types.block_id_is_zero(bid) {
+            return i
+        }
+        i++
+    }
+    return -1
+}
+
+// Decides the height's commit as (round, block_id, true), or (-1, zero, false). Every round
+// counts: late precommits can complete an earlier round after the node has moved on.
+func hvs_commit_majority(hvs Ref[HeightVoteSet]) (i64, BlockID, bool)
+    ensures r2 ==> r0 >= 0
+    ensures !r2 ==> r0 == -1
+{
+    none := types.zero_block_id()
+    idx := hvs_commit_index(hvs)
+    if idx < 0 {
+        return -1, none, false
+    }
+    r := hvs.rounds[idx].round
+    if r < 0 {
+        return -1, none, false
+    }
+    bid, _ := types.vote_set_two_thirds_majority(hvs.rounds[idx].precommits)
+    return r, bid, true
 }
 
 func hvs_add_vote(mut hvs Ref[HeightVoteSet], v Vote) (bool, bool, str) {

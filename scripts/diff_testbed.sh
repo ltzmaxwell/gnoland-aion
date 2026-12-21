@@ -2,18 +2,20 @@
 set -euo pipefail
 
 # =============================================================================
-# Dual-Node Differential Testbed & Bidirectional CLI Interop Suite
+# Two-Node Comparison Testbed & Bidirectional CLI Interop Suite
 #   Node A: Real Upstream Go `gnoland` (gnolang/gno)
 #   Node B: Pure-Aion `./bin/gnoland` (aion.land)
 #
-# Proves:
+# Checks:
 #   1. Bidirectional Interop:
 #        - Pure-Aion `./bin/gnokey` -> Real Upstream Go `gnoland` (secp256k1 Amino std.Tx + JSON-RPC 2.0)
 #        - Real Upstream Go `gnokey` -> Pure-Aion `./bin/gnoland`
-#   2. Dual-Node Differential Parity:
-#        - Identical signed binary `std.Tx` payloads replayed to BOTH nodes
-#        - Exact semantic parity on check_tx/deliver_tx status, return data,
-#          ABCI events, bank balances, account sequences, qeval, and Render()
+#   2. Identical signed binary `std.Tx` payloads replayed to BOTH nodes give the same
+#        - success status, return data and realm events
+#        - balances after a plain transfer (amount and fee)
+#        - account sequences, qeval and Render()
+# Prints but does not compare (they differ by design, see the list at the end):
+#   gas used, storage deposits and the balances they change, app and block hashes.
 # =============================================================================
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,10 +27,10 @@ UPSTREAM_GENESIS_DIR="${UPSTREAM_GENESIS_DIR:-$ROOT_DIR/../aion/.upstream_gno/gn
 GNOROOT_DIR="${GNOROOT_DIR:-$ROOT_DIR/../aion/.upstream_gno}"
 
 CHAIN_ID="dev"
-UP_RPC_PORT=36657
-UP_P2P_PORT=36656
-AION_RPC_PORT=36757
-AION_P2P_PORT=36756
+UP_RPC_PORT="${UP_RPC_PORT:-36657}"
+UP_P2P_PORT="${UP_P2P_PORT:-36656}"
+AION_RPC_PORT="${AION_RPC_PORT:-36757}"
+AION_P2P_PORT="${AION_P2P_PORT:-36756}"
 
 TEST1_MNEMONIC="source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
 TEST1_ADDR="g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
@@ -85,7 +87,33 @@ assert_eq() {
         echo "  Pure-Aion   : $got_aion" >&2
         exit 1
     fi
-    echo "  PARITY OK [$label]: $got_aion"
+    echo "  SAME [$label]: $got_aion"
+}
+
+query_balance() {
+    "$AION_GNOKEY" query balance "$2" --remote "127.0.0.1:$1" --jsonrpc
+}
+
+# Prints both balances and their difference; only for values that are known to differ.
+show_balances() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import re, sys
+label, up, aion = sys.argv[1:4]
+n = [int(re.search(r"(\d+)ugnot", v).group(1)) for v in (up, aion)]
+print(f"  NOT COMPARED [{label}]: Go={n[0]} Aion={n[1]} difference={n[1] - n[0]:+d} ugnot")
+PY
+}
+
+# Checks that one node charged exactly the amount and the fee, and paid exactly the amount.
+assert_transfer() {
+    python3 - "$@" <<'PY'
+import re, sys
+side, from0, from1, to0, to1, amount, fee = sys.argv[1:8]
+f0, f1, t0, t1 = (int(re.search(r"(\d+)ugnot", v).group(1)) for v in (from0, from1, to0, to1))
+if f0 - f1 != int(amount) + int(fee) or t1 - t0 != int(amount):
+    sys.exit(f"MISMATCH [{side} transfer]: sender paid {f0 - f1}, receiver got {t1 - t0}, want {amount} + fee {fee}")
+print(f"  TRANSFER OK [{side}]: sender paid {amount} + fee {fee}, receiver got {amount}")
+PY
 }
 
 compare_tx_results() {
@@ -120,6 +148,17 @@ def norm_data(obj):
         return ""
     return base64.b64decode(d).decode("utf-8", errors="replace")
 
+def gas(obj):
+    dt = (obj.get("result") or {}).get("deliver_tx") or {}
+    return f"used={dt.get('GasUsed', '?')} wanted={dt.get('GasWanted', '?')}"
+
+STORAGE_EVENTS = ("StorageDeposit", "StorageUnlock")
+
+def storage_events(obj):
+    dt = ((obj.get("result") or {}).get("deliver_tx") or {}).get("ResponseBase") or {}
+    return [e.get("type") or e.get("@type") or "?" for e in (dt.get("Events") or [])
+            if isinstance(e, dict) and (not e.get("type") or e["type"] in STORAGE_EVENTS)]
+
 def norm_events(obj):
     dt = ((obj.get("result") or {}).get("deliver_tx") or {}).get("ResponseBase") or {}
     evs = dt.get("Events") or []
@@ -128,7 +167,7 @@ def norm_events(obj):
         if not isinstance(e, dict):
             continue
         etype = e.get("type", "")
-        if not etype or etype == "StorageDeposit" or etype == "StorageUnlock":
+        if not etype or etype in STORAGE_EVENTS:
             continue
         attrs = []
         for a in (e.get("attrs") or []):
@@ -157,7 +196,14 @@ if du != da and not allow_deploy_tag:
 if eu != ea:
     print(f"MISMATCH [{label}] deliver_tx Events:\n  Go  : {eu!r}\n  Aion: {ea!r}", file=sys.stderr)
     sys.exit(1)
-print(f"  TX PARITY OK [{label}]: Error=null data={du!r} events={eu}")
+data_note = f"data={du!r} " if du == da else ""
+print(f"  TX SAME [{label}]: Error=null {data_note}realm events={eu}")
+print(f"  NOT COMPARED [{label}] gas: Go {gas(up)} | Aion {gas(aion)}")
+su, sa = storage_events(up), storage_events(aion)
+if su or sa:
+    print(f"  NOT COMPARED [{label}] other events: Go {su} | Aion {sa}")
+if du != da:
+    print(f"  NOT COMPARED [{label}] deploy data: Go {du!r} | Aion {da!r}")
 PY
 }
 
@@ -178,7 +224,7 @@ print(s)'
 }
 
 echo "========================================================================="
-echo " Dual-Node Differential Testbed (Real Upstream Go vs Pure-Aion aion.land)"
+echo " Two-Node Comparison Testbed (Real Upstream Go vs Pure-Aion aion.land)"
 echo "========================================================================="
 
 # -------------------------------------------------------------------------
@@ -309,7 +355,7 @@ assert_eq "initial test1 sequence" "$(echo "$UP_ACC0" | extract_seq)" "$(echo "$
 # 3. Phase 2: Identical Signed Binary std.Tx Replay (Go vs Aion)
 # -------------------------------------------------------------------------
 echo ""
-echo "--- [Phase 2] Identical Signed Binary std.Tx Differential Replay ---"
+echo "--- [Phase 2] Identical Signed Binary std.Tx on Both Nodes ---"
 
 # Tx 0: bank.MsgSend (signed ONCE by pure-Aion gnokey, broadcast to BOTH nodes!)
 TX0_OUT="$("$AION_GNOKEY" maketx send --key test1 --home "$AIONKEY_HOME" --password "$AIONKEY_PASS" \
@@ -320,12 +366,14 @@ UP_R0="$(jsonrpc_broadcast "$UP_RPC_PORT" "$TX0_B64")"
 AION_R0="$(jsonrpc_broadcast "$AION_RPC_PORT" "$TX0_B64")"
 compare_tx_results "Tx0 bank.MsgSend (aionkey -> Go & Aion)" "$UP_R0" "$AION_R0"
 
-assert_eq "post-Tx0 test1 balance" \
-    "$("$AION_GNOKEY" query balance "$TEST1_ADDR" --remote "127.0.0.1:${UP_RPC_PORT}" --jsonrpc)" \
-    "$("$AION_GNOKEY" query balance "$TEST1_ADDR" --remote "127.0.0.1:${AION_RPC_PORT}" --jsonrpc)"
-assert_eq "post-Tx0 test2 balance" \
-    "$("$AION_GNOKEY" query balance "$TEST2_ADDR" --remote "127.0.0.1:${UP_RPC_PORT}" --jsonrpc)" \
-    "$("$AION_GNOKEY" query balance "$TEST2_ADDR" --remote "127.0.0.1:${AION_RPC_PORT}" --jsonrpc)"
+UP_BAL1="$(query_balance "$UP_RPC_PORT" "$TEST1_ADDR")"
+AION_BAL1="$(query_balance "$AION_RPC_PORT" "$TEST1_ADDR")"
+UP_BAL2_1="$(query_balance "$UP_RPC_PORT" "$TEST2_ADDR")"
+AION_BAL2_1="$(query_balance "$AION_RPC_PORT" "$TEST2_ADDR")"
+assert_transfer "Go" "$UP_BAL0" "$UP_BAL1" "$UP_BAL2_0" "$UP_BAL2_1" 500000 1000000
+assert_transfer "Aion" "$AION_BAL0" "$AION_BAL1" "$AION_BAL2_0" "$AION_BAL2_1" 500000 1000000
+assert_eq "post-Tx0 test1 balance" "$UP_BAL1" "$AION_BAL1"
+assert_eq "post-Tx0 test2 balance" "$UP_BAL2_1" "$AION_BAL2_1"
 assert_eq "post-Tx0 test1 sequence" \
     "$("$AION_GNOKEY" query account "$TEST1_ADDR" --remote "127.0.0.1:${UP_RPC_PORT}" --jsonrpc | extract_seq)" \
     "$("$AION_GNOKEY" query account "$TEST1_ADDR" --remote "127.0.0.1:${AION_RPC_PORT}" --jsonrpc | extract_seq)"
@@ -379,6 +427,9 @@ assert_eq "post-Tx1 Render()" \
     "$("$AION_GNOKEY" query render "gno.land/r/diff/vault" "" --remote "127.0.0.1:${UP_RPC_PORT}" --jsonrpc)" \
     "$("$AION_GNOKEY" query render "gno.land/r/diff/vault" "" --remote "127.0.0.1:${AION_RPC_PORT}" --jsonrpc)"
 
+show_balances "post-Tx1 test1 balance (storage deposit)" \
+    "$(query_balance "$UP_RPC_PORT" "$TEST1_ADDR")" "$(query_balance "$AION_RPC_PORT" "$TEST1_ADDR")"
+
 # Tx 2: vm.MsgCall (signed ONCE by pure-Aion gnokey, broadcast to BOTH nodes!)
 TX2_OUT="$("$AION_GNOKEY" maketx call --key test1 --home "$AIONKEY_HOME" --password "$AIONKEY_PASS" \
     --gas-wanted 2000000 --gas-fee 1000000ugnot --memo "diff-call-2" \
@@ -418,13 +469,15 @@ if [[ -x "$UPSTREAM_GNOKEY" ]]; then
         -pkgpath "gno.land/r/diff/vault" -func "Action" -args "live_from_gokey" \
         -gas-wanted 2000000 -gas-fee 1000000ugnot -chainid "$CHAIN_ID" \
         -broadcast -remote "http://127.0.0.1:${UP_RPC_PORT}" \
-        -home "$GOKEY_HOME" -insecure-password-stdin test1 >/dev/null
+        -home "$GOKEY_HOME" -insecure-password-stdin test1 >"$TMP_DIR/gokey_go.out"
     printf '\n' | "$UPSTREAM_GNOKEY" maketx call \
         -pkgpath "gno.land/r/diff/vault" -func "Action" -args "live_from_gokey" \
         -gas-wanted 2000000 -gas-fee 1000000ugnot -chainid "$CHAIN_ID" \
         -broadcast -remote "http://127.0.0.1:${AION_RPC_PORT}" \
-        -home "$GOKEY_HOME" -insecure-password-stdin test1 >/dev/null
+        -home "$GOKEY_HOME" -insecure-password-stdin test1 >"$TMP_DIR/gokey_aion.out"
     echo "  REVERSE INTEROP OK [Tx4 Real Go gnokey --broadcast -> Go & Aion]"
+    gokey_gas() { sed -n 's/^GAS USED: *//p' "$1"; }
+    echo "  NOT COMPARED [Tx4] gas: Go used=$(gokey_gas "$TMP_DIR/gokey_go.out") | Aion used=$(gokey_gas "$TMP_DIR/gokey_aion.out")"
 fi
 
 assert_eq "final qeval Count()" \
@@ -437,7 +490,22 @@ assert_eq "final test1 sequence" \
     "$("$AION_GNOKEY" query account "$TEST1_ADDR" --remote "127.0.0.1:${UP_RPC_PORT}" --jsonrpc | extract_seq)" \
     "$("$AION_GNOKEY" query account "$TEST1_ADDR" --remote "127.0.0.1:${AION_RPC_PORT}" --jsonrpc | extract_seq)"
 
+assert_eq "final test2 balance" \
+    "$(query_balance "$UP_RPC_PORT" "$TEST2_ADDR")" "$(query_balance "$AION_RPC_PORT" "$TEST2_ADDR")"
+show_balances "final test1 balance (storage deposits)" \
+    "$(query_balance "$UP_RPC_PORT" "$TEST1_ADDR")" "$(query_balance "$AION_RPC_PORT" "$TEST1_ADDR")"
+
+echo ""
+echo "Known differences, printed above but not checked:"
+echo "  - Gas used: the two nodes meter gas differently on purpose."
+echo "  - Storage deposits: their events, and the sender's balance after a deploy or call."
+echo "  - Go's /bank.TransferEvent: Aion does not emit it."
+echo "  - MsgAddPackage result data: Aion returns \"deployed:<path>\", Go returns nothing."
+echo "Not looked at here: failing transactions, app hashes, block hashes."
 echo ""
 echo "========================================================================="
-echo " DIFF_TESTBED_PASS — Bidirectional Interop & Dual-Node Parity Verified!"
+echo " DIFF_TESTBED_PASS: 5 successful txs (send, addpkg, 3 calls) sent to Go and Aion gave the same"
+echo " sequence, qeval and Render(). Compared tx by tx: realm events (send, addpkg, 2 calls) and result"
+echo " data (send, 2 calls). The plain transfer moved the same amount and fee on both nodes."
+echo " Not checked: gas, storage deposits, app hashes, failing txs."
 echo "========================================================================="

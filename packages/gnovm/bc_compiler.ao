@@ -27,8 +27,9 @@ type BcScope struct {
 }
 
 type BcCompileEnv struct {
-    prog  Ref[BcProgram]
-    comps []Ref[BcFnCompiler]
+    prog          Ref[BcProgram]
+    comps         []Ref[BcFnCompiler]
+    rules_version i64
 }
 
 type BcFnCompiler struct {
@@ -471,8 +472,10 @@ func bcc_emit_folded_cval(mut env Ref[BcCompileEnv], ci i64, ex Ref[GnoConstVal]
         } else if ex.is_typed == 1 && ex.type_name == "float64" {
             fb = 2
         }
-        fv, ov := br_to_ieee_float(ex.br, is32)
+        fv0, ov := br_to_ieee_float(ex.br, is32)
+        var fv f64 = fv0
         if ov == 1 { return 0 }
+        if fv == 0.0 { fv = 0.0 } // a constant has no negative zero
         bcc_emit(mut env, ci, BcInstr{op: BC_CONST_FLOAT, fval: fv, b: fb, sval: raw_text, line: line})
         return 1
     }
@@ -828,6 +831,7 @@ func bcc_compile_closure(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 
         ret_slots: make([]i64, 0),
         ret_types: make([]Ref[GnoType], 0),
         upvals: make([]BcUpvalSpec, 0),
+        compile_rules: env.rules_version,
     })
     push(mut p.funcs, bfn)
 
@@ -1120,6 +1124,10 @@ func bcc_compile_comp_lit(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64
         if !is_nil(ut_ty) {
             eff_kind = ut_ty.kind
         }
+        // Elements of a `chain.Coins` literal may omit their type.
+        if chain_coin_type(c.pkg, ut_ty) == "Coins" {
+            ut_ty = new(GnoType{kind: 2, elem: new_type_named(ut_ty.pkg, "Coin")})
+        }
     }
     // Map literal: push key, val pairs (propagating omitted nested composite literal key/value types!)
     if eff_kind == 4 {
@@ -1260,6 +1268,12 @@ func bcc_compile_expr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
         if e.op == "&" {
             if !is_nil(e.x) && (e.x.kind == 1 || e.x.kind == 10 || e.x.kind == 11 || (e.x.kind == 7 && e.x.op == "*")) {
                 bcc_compile_lvalue_addr(mut env, ci, e.x)
+                if e.x.kind == 7 {
+                    // `&*p` still faults on a nil `p`
+                    bcc_emit_op(mut env, ci, BC_DUP, 0, 0, e.line)
+                    bcc_emit_op(mut env, ci, BC_DEREF, 0, 0, e.line)
+                    bcc_emit_op(mut env, ci, BC_POP, 0, 0, e.line)
+                }
             } else {
                 bcc_compile_expr(mut env, ci, e.x)
                 bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_LOCAL, a: -2, line: e.line}) // allocate copy cell & return ptr
@@ -1315,9 +1329,14 @@ func bcc_compile_expr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
             }
         }
         bcc_compile_expr(mut env, ci, e.x)
-        bcc_compile_expr(mut env, ci, e.y)
-        c.shift_ctx_ty = saved_sc2
-        bcc_emit_op(mut env, ci, bcc_binop_code(e.op), 0, 0, e.line)
+        if env.rules_version >= 2 && e.op == "+" && !is_nil(e.y) && e.y.kind == 2 && e.y.ival >= 0 {
+            c.shift_ctx_ty = saved_sc2
+            bcc_emit_op(mut env, ci, BC_ADD_CONST, e.y.ival, 0, e.line)
+        } else {
+            bcc_compile_expr(mut env, ci, e.y)
+            c.shift_ctx_ty = saved_sc2
+            bcc_emit_op(mut env, ci, bcc_binop_code(e.op), 0, 0, e.line)
+        }
     case 9:
         var saved_sc9 str = c.shift_ctx_ty
         if !is_nil(e.x) && e.x.kind == 1 && len(e.args) == 1 && tc_is_int_type_name(e.x.name) == 1 && bcc_lookup_local(env, ci, e.x.name) < 0 {
@@ -1535,8 +1554,10 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
                         is32t = 1
                         fbt = 1
                     }
-                    fvt, ovt := br_to_ieee_float(cval_as_rat(ex_tf), is32t)
+                    fvt0, ovt := br_to_ieee_float(cval_as_rat(ex_tf), is32t)
+                    var fvt f64 = fvt0
                     if ovt == 0 {
+                        if fvt == 0.0 { fvt = 0.0 }
                         bcc_emit(mut env, ci, BcInstr{op: BC_CONST_FLOAT, fval: fvt, b: fbt, line: st.line})
                         emitted_typed_const = 1
                     }
@@ -1650,9 +1671,9 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
                 if n > 1 {
                     var p Ref[BcProgram] = env.prog
                     with mut code := p.code {
-                        if len(code) > 0 && code[len(code) - 1].op == BC_INDEX_ADDR {
+                        if len(code) > 0 && (code[len(code) - 1].op == BC_INDEX_ADDR || code[len(code) - 1].op == BC_FIELD_ADDR) {
                             with mut ins := code[len(code) - 1] {
-                                ins.b = 1
+                                ins.b = 1 // a bad address faults only when its turn to be stored comes
                             }
                         }
                     }
@@ -2127,6 +2148,7 @@ func bcc_compile_func_decl(mut env Ref[BcCompileEnv], pkg Ref[GnoPkg], fn Ref[Gn
         ret_types: make([]Ref[GnoType], 0),
         upvals: make([]BcUpvalSpec, 0),
         fn_decl: fn,
+        compile_rules: env.rules_version,
     })
     push(mut prog.funcs, bfn)
     map_set(mut prog.func_by_key, key, fn_id)
@@ -2200,52 +2222,143 @@ func bcc_compile_func_decl(mut env Ref[BcCompileEnv], pkg Ref[GnoPkg], fn Ref[Gn
     return fn_id
 }
 
-// Compile ALL functions & methods across ALL loaded packages in `m.pkgs` into one unified `BcProgram`.
-func compile_machine_to_bc(m Ref[GnoMachine], root_pkg str, file_name str) Ref[BcProgram] {
-    var prog Ref[BcProgram] = new(BcProgram{
-        code: make([]BcInstr, 0),
-        funcs: make([]Ref[BcFunc], 0),
-        func_by_key: make(Map[str, i64]),
-        main_fn_id: -1,
-        err: "",
-    })
+// Synthetic function that evaluates one package-level `var` initializer and returns its value(s).
+func bcc_var_init_decl(vd Ref[GnoVarDecl], idx i64) Ref[GnoFuncDecl] {
+    var rhs []Ref[GnoExpr] = make([]Ref[GnoExpr], 0)
+    push(mut rhs, vd.init)
+    var body []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+    if len(vd.multi_names) > 1 || !is_nil(vd.ty) {
+        var names []str = make([]str, 0)
+        var outs []Ref[GnoExpr] = make([]Ref[GnoExpr], 0)
+        var n i64 = len(vd.multi_names)
+        if n < 1 { n = 1 }
+        var i i64 = 0
+        for i < n {
+            nm := "var#" + i64_to_str(i)
+            push(mut names, nm)
+            push(mut outs, new(GnoExpr{kind: 1, name: nm, line: vd.line}))
+            i++
+        }
+        push(mut body, new(GnoStmt{kind: 2, line: vd.line, names: names, ty: vd.ty, rhs: rhs}))
+        rhs = outs
+    }
+    push(mut body, new(GnoStmt{kind: 5, line: vd.line, rhs: rhs}))
+    return new(GnoFuncDecl{name: "init.var" + i64_to_str(idx), body: body, has_body: 1, line: vd.line})
+}
+
+// Appends one package (funcs, methods, init() funcs, var initializers) to the machine's program and verifies it.
+// Code is append-only: function ids stay valid for closures kept in realm state. Returns "" or the refusal.
+func bc_add_package(mut m Ref[GnoMachine], mut pkg Ref[GnoPkg], init_fns []Ref[GnoFuncDecl], vds []Ref[GnoVarDecl], file_name str) str {
+    return bc_add_package_files(mut m, mut pkg, init_fns, vds, file_name, make([]Map[str, str], 0), make(Map[str, i64]), make(Map[str, i64]), make([]i64, 0), make([]i64, 0))
+}
+
+func bc_add_package_files(
+    mut m Ref[GnoMachine],
+    mut pkg Ref[GnoPkg],
+    init_fns []Ref[GnoFuncDecl],
+    vds []Ref[GnoVarDecl],
+    file_name str,
+    file_imps []Map[str, str],
+    fn_file Map[str, i64],
+    meth_file Map[str, i64],
+    init_files []i64,
+    vd_files []i64
+) str {
+    if is_nil(m.bc_prog) {
+        m.bc_prog = new(BcProgram{
+            code: make([]BcInstr, 0),
+            funcs: make([]Ref[BcFunc], 0),
+            func_by_key: make(Map[str, i64]),
+            err: "",
+        })
+    }
+    var prog Ref[BcProgram] = m.bc_prog
+    code0 := len(prog.code)
+    fn0 := len(prog.funcs)
+    prog.err = ""
+    bc_drop_package_keys(mut prog, pkg.pkgpath)
+    var rv i64 = m.rules_version
+    if rv < 1 { rv = 1 }
     var env Ref[BcCompileEnv] = new(BcCompileEnv{
         prog: prog,
         comps: make([]Ref[BcFnCompiler], 0),
+        rules_version: rv,
     })
-    pks := map_keys(m.pkgs)
-    var pi i64 = 0
-    for pi < len(pks) {
-        ppath := pks[pi]
-        pkg := map_get(m.pkgs, ppath)
-        var fname str = file_name
-        if ppath != root_pkg {
-            fname = pkg.pkg_name + ".gno"
+    saved_imps := pkg.imports
+    fks := map_keys(pkg.funcs)
+    var fi i64 = 0
+    for fi < len(fks) {
+        if map_has(fn_file, fks[fi]) == 1 {
+            fidx := map_get(fn_file, fks[fi])
+            if fidx >= 0 && fidx < len(file_imps) { pkg.imports = file_imps[fidx] }
         }
-        fks := map_keys(pkg.funcs)
-        var fi i64 = 0
-        for fi < len(fks) {
-            fnm := fks[fi]
-            fn := map_get(pkg.funcs, fnm)
-            key := ppath + "::" + fnm
-            fid := bcc_compile_func_decl(mut env, pkg, fn, key, fname)
-            if ppath == root_pkg && fnm == "main" {
-                prog.main_fn_id = fid
-            }
-            fi++
-        }
-        mks := map_keys(pkg.methods)
-        var mi i64 = 0
-        for mi < len(mks) {
-            mk := mks[mi]
-            mfn := map_get(pkg.methods, mk)
-            key := ppath + "::M::" + mk
-            _ = bcc_compile_func_decl(mut env, pkg, mfn, key, fname)
-            mi++
-        }
-        pi++
+        _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.funcs, fks[fi]), pkg.pkgpath + "::" + fks[fi], file_name)
+        pkg.imports = saved_imps
+        fi++
     }
-    return prog
+    mks := map_keys(pkg.methods)
+    var mi i64 = 0
+    for mi < len(mks) {
+        if map_has(meth_file, mks[mi]) == 1 {
+            midx := map_get(meth_file, mks[mi])
+            if midx >= 0 && midx < len(file_imps) { pkg.imports = file_imps[midx] }
+        }
+        _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.methods, mks[mi]), pkg.pkgpath + "::M::" + mks[mi], file_name)
+        pkg.imports = saved_imps
+        mi++
+    }
+    var ii i64 = 0
+    for ii < len(init_fns) {
+        if ii < len(init_files) && init_files[ii] >= 0 && init_files[ii] < len(file_imps) {
+            pkg.imports = file_imps[init_files[ii]]
+        }
+        _ = bcc_compile_func_decl(mut env, pkg, init_fns[ii], pkg.pkgpath + "::init." + i64_to_str(ii), file_name)
+        pkg.imports = saved_imps
+        ii++
+    }
+    var vi i64 = 0
+    for vi < len(vds) {
+        if vi < len(vd_files) && vd_files[vi] >= 0 && vd_files[vi] < len(file_imps) {
+            pkg.imports = file_imps[vd_files[vi]]
+        }
+        _ = bcc_compile_func_decl(mut env, pkg, bcc_var_init_decl(vds[vi], vi), pkg.pkgpath + "::init.var" + i64_to_str(vi), file_name)
+        pkg.imports = saved_imps
+        vi++
+    }
+    pkg.imports = saved_imps
+    if len(prog.err) > 0 {
+        return prog.err
+    }
+    return bc_verify_from(prog, code0, fn0)
+}
+
+// Forgets a package's name -> function entries; its code stays so that ids never change meaning.
+func bc_drop_package_keys(mut prog Ref[BcProgram], ppath str) {
+    prefix := ppath + "::"
+    ks := map_keys(prog.func_by_key)
+    var i i64 = 0
+    for i < len(ks) {
+        if len(ks[i]) > len(prefix) && str_slice(ks[i], 0, len(prefix)) == prefix {
+            map_del(mut prog.func_by_key, ks[i])
+        }
+        i++
+    }
+}
+
+// Calls a compiled entry of `ppath` (an init() func or a var initializer) on the bytecode engine.
+func bc_call_init(mut m Ref[GnoMachine], ppath str, key str, args []Ref[GnoVal]) Ref[GnoVal] {
+    prog := m.bc_prog
+    if is_nil(prog) || map_has(prog.func_by_key, ppath + "::" + key) == 0 {
+        m_panic(mut m, val_str("bytecode vm: unresolved function " + ppath + "." + key))
+        return val_nil()
+    }
+    fid := map_get(prog.func_by_key, ppath + "::" + key)
+    var fv Ref[GnoVal] = make_val(9, "func")
+    fv.pkg_name = ppath
+    fv.fn_decl = prog.funcs[fid].fn_decl
+    fv.bc_fn_id = fid
+    var stats Ref[BcRunStats] = new(BcRunStats{cpu_gas: m.gas_used, max_alloc: 0})
+    return bc_exec_call_reentrant(mut m, prog, fv, args, 0, 1, 0, 0, mut stats)
 }
 
 func bc_disasm(prog Ref[BcProgram]) str {
@@ -2259,7 +2372,7 @@ func bc_disasm(prog Ref[BcProgram]) str {
         for ip < bf.end_ip && ip < len(prog.code) {
             ins := prog.code[ip]
             out = out + "  " + i64_to_str(ip) + ": " + bc_op_name(ins.op)
-            if ins.a != 0 || ins.op == BC_CONST_INT || ins.op == BC_LOAD_LOCAL || ins.op == BC_STORE_LOCAL || ins.op == BC_JMP || ins.op == BC_JMP_FALSE || ins.op == BC_JMP_TRUE {
+            if ins.a != 0 || ins.op == BC_CONST_INT || ins.op == BC_ADD_CONST || ins.op == BC_LOAD_LOCAL || ins.op == BC_STORE_LOCAL || ins.op == BC_JMP || ins.op == BC_JMP_FALSE || ins.op == BC_JMP_TRUE {
                 out = out + " a=" + i64_to_str(ins.a)
             }
             if ins.b != 0 {

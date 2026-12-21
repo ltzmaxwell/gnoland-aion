@@ -14,13 +14,17 @@ import "../store"
 // - `bank_mint_conserves`: proves balance & total-supply increase identically without overflow
 // - `bank_burn_conserves`: proves balance & total-supply decrease identically without underflow
 // - `ante_memo_len_valid`: enforces max memo bytes DoS cap
+// - `ante_sig_count_valid`: enforces max signatures per tx
 // - `ante_tx_size_gas_safe`: overflow-safe tx-size gas cost `len * cost_per_byte`
 
 const SDK_MAX_I64      i64 = 9223372036854775807
-const MAX_MEMO_CHARS   i64 = 256
+// Go's auth params defaults (memo in bytes): other values split tx results from Go.
+const MAX_MEMO_CHARS   i64 = 65536
+const TX_SIG_LIMIT     i64 = 7
 const MAX_TX_WIRE_SIZE i64 = 1048576 // 1 MiB
 const TX_SIZE_GAS_COST i64 = 10
-const ED25519_SIG_GAS  i64 = 1000
+const ED25519_SIG_GAS   i64 = 1000
+const SECP256K1_SIG_GAS i64 = 1000
 
 const TYPE_URL_MSG_SEND   str = "/bank.MsgSend"
 const TYPE_URL_MSG_PARAM  str = "/params.MsgSetParam"
@@ -39,6 +43,7 @@ type Context struct {
     gas_meter      Ref[GasMeter]
     is_check_tx    bool
     events         []Event
+    rules_version  i64 // read from the params store (PARAM_KEY_RULES_VERSION)
 }
 
 // =========================================================================
@@ -109,6 +114,21 @@ func ante_memo_len_valid(memo_len i64, max_chars i64) bool
         return false
     }
     if memo_len > max_chars {
+        return false
+    }
+    return true
+}
+
+// Go's TxSigLimit: at most `limit` signatures per tx.
+func ante_sig_count_valid(sig_count i64, limit i64) bool
+    nopanic
+    ensures result ==> (sig_count >= 0 && sig_count <= limit)
+    ensures (sig_count > limit) ==> !result
+{
+    if sig_count < 0 {
+        return false
+    }
+    if sig_count > limit {
         return false
     }
     return true
@@ -187,7 +207,15 @@ func decode_account(buf []u8) (BaseAccount, str) {
             pkb, n, e := amino.decode_byte_slice_at(buf, off)
             if e != "" { return empty, e }
             acc.pub_key = PubKeyEd25519{data: pkb}
-            acc.has_pub_key = len(pkb) == 32 || len(pkb) == 33
+            if len(pkb) == 32 || len(pkb) == 33 {
+                acc.has_pub_key = true
+            } else if len(pkb) > 33 {
+                _, merr := crypto.decode_multisig_pubkey_amino(pkb)
+                if merr != "" { return empty, "invalid stored multisig pubkey: " + merr }
+                acc.has_pub_key = true
+            } else {
+                acc.has_pub_key = false
+            }
             off = off + n
         } else if fnum == 4 && typ == amino.TYP3_VARINT {
             v, n, e := amino.decode_varint_at(buf, off)
@@ -314,8 +342,10 @@ func encode_tx(tx Tx) []u8 {
     i = 0
     for i < len(tx.signatures) {
         var sbuf []u8 = make([]u8, 0)
-        _ = amino.encode_field_key(mut sbuf, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut sbuf, tx.signatures[i].pub_key.data)
+        if len(tx.signatures[i].pub_key.data) > 0 {
+            _ = amino.encode_field_key(mut sbuf, 1, amino.TYP3_BYTE_LENGTH)
+            amino.encode_byte_slice(mut sbuf, tx.signatures[i].pub_key.data)
+        }
         _ = amino.encode_field_key(mut sbuf, 2, amino.TYP3_BYTE_LENGTH)
         amino.encode_byte_slice(mut sbuf, tx.signatures[i].signature)
         _ = amino.encode_field_key(mut buf, 4, amino.TYP3_BYTE_LENGTH)
@@ -445,6 +475,18 @@ func params_get(ctx Ref[Context], key str) (str, bool) {
     return cms_params_get(ctx.cms, key)
 }
 
+const PARAM_KEY_RULES_VERSION str = "upgrade/rules_version"
+
+// The chain's rules_version from the params store; absent (genesis) means 1.
+func cms_rules_version(cms Ref[CacheMultiStore]) i64 {
+    s, ok := cms_params_get(cms, PARAM_KEY_RULES_VERSION)
+    if !ok || len(s) == 0 || len(s) > 18 { return 1 }
+    v := str_to_i64(s)
+    if i64_to_str(v) != s { return 1 }
+    if v < 1 { return 1 }
+    return v
+}
+
 func auth_acct_key(addr Address) []u8 {
     return str_to_bytes("a/" + crypto.address_to_bech32(addr))
 }
@@ -475,6 +517,37 @@ func cms_auth_get_account(cms Ref[CacheMultiStore], addr Address) (BaseAccount, 
 
 func auth_get_account(ctx Ref[Context], addr Address) (BaseAccount, bool) {
     return cms_auth_get_account(ctx.cms, addr)
+}
+
+func cms_auth_all_accounts(cms Ref[CacheMultiStore]) []BaseAccount {
+    var out []BaseAccount = make([]BaseAccount, 0)
+    if is_nil(cms) { return out }
+    ak := store.cms_get_kv_store(cms, "auth")
+    _, vs := store.cache_kv_prefix_entries(ak, "a/")
+    var i i64 = 0
+    for i < len(vs) {
+        acc, err := decode_account(str_to_bytes(vs[i]))
+        if err == "" {
+            push(mut out, acc)
+        }
+        i++
+    }
+    return out
+}
+
+func cms_bank_total_supply(cms Ref[CacheMultiStore], denom str) i64 {
+    accs := cms_auth_all_accounts(cms)
+    var tot i64 = 0
+    var i i64 = 0
+    for i < len(accs) {
+        a := std.coins_amount_of(accs[i].coins, denom)
+        if a > 0 {
+            if tot > SDK_MAX_I64 - a { return SDK_MAX_I64 }
+            tot = tot + a
+        }
+        i++
+    }
+    return tot
 }
 
 func auth_set_account(mut ctx Ref[Context], acc BaseAccount) {
@@ -518,6 +591,22 @@ func bank_add_coins(mut ctx Ref[Context], addr Address, amt []Coin) str {
             account_number: auth_next_account_number(mut ctx),
             sequence: 0,
         }
+    }
+    var ci i64 = 0
+    for ci < len(amt) {
+        c := amt[ci]
+        amt_i := c.amount
+        if amt_i > 0 {
+            cb := std.coins_amount_of(acc.coins, c.denom)
+            if cb < 0 { return "negative account balance" }
+            var sup i64 = cms_bank_total_supply(ctx.cms, c.denom)
+            if sup < cb { sup = cb }
+            if cb >= 0 && sup >= cb && amt_i >= 0 {
+                _, _, ok_m := bank_mint_conserves(cb, sup, amt_i)
+                if !ok_m { return "total supply overflow for denom " + c.denom }
+            }
+        }
+        ci++
     }
     next_cs, err := std.coins_add(acc.coins, amt)
     if err != "" {

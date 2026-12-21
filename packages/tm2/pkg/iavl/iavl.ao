@@ -906,6 +906,39 @@ func tree_hash_versioned(t Ref[Tree], ver i64) ([]u8, bool) {
     return copy_u8(t.version_hashes[ver].data), true
 }
 
+// Clears historical roots/hashes below `min_ver` while keeping `len(versions)` and `versions[0] == nil`.
+func tree_prune_below(mut t Ref[Tree], min_ver i64) {
+    if is_nil(t) || min_ver <= 1 {
+        return
+    }
+    var limit i64 = min_ver
+    if limit > t.version {
+        limit = t.version
+    }
+    if limit > len(t.versions) {
+        limit = len(t.versions)
+    }
+    var vers []VersionRoot = t.versions
+    var hashes []HashBytes = t.version_hashes
+    var changed bool = false
+    var v i64 = 1
+    for v < limit {
+        if !is_nil(vers[v].root) {
+            vers[v] = VersionRoot{root: nil}
+            changed = true
+        }
+        if v < len(hashes) && len(hashes[v].data) > 0 {
+            hashes[v] = HashBytes{data: make([]u8, 0)}
+            changed = true
+        }
+        v++
+    }
+    if changed {
+        t.versions = vers
+        t.version_hashes = hashes
+    }
+}
+
 func tree_get_with_proof(t Ref[Tree], key []u8, ver i64) ([]u8, ExistenceProof, bool) {
     empty_ep := ExistenceProof{
         leaf: ProofLeafNode{key: make([]u8, 0), value_hash: make([]u8, 0), version: 0},

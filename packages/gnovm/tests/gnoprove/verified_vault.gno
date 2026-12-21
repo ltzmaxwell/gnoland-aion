@@ -1,21 +1,21 @@
 // PKGPATH: gno.land/r/demo/verified_vault
 package verified_vault
 
-// @requires bal >= 0
-// @requires amt >= 0
-// @requires bal >= amt
 // @ensures result >= 0
 // @ensures result == bal - amt
 func SafeWithdraw(bal int, amt int) int {
+	if amt < 0 || amt > bal {
+		panic("amount exceeds balance")
+	}
 	return bal - amt
 }
 
-// @requires x >= 0
-// @requires lo >= 0
-// @requires hi >= lo
 // @ensures result >= lo
 // @ensures result <= hi
 func Clamp(x int, lo int, hi int) int {
+	if lo > hi {
+		panic("empty range")
+	}
 	if x < lo {
 		return lo
 	}

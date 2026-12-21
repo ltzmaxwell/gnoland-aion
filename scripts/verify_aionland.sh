@@ -72,12 +72,21 @@ echo "========================================================================="
 echo " Aion.land (1:1 gno.land) Pure-Aion Full Verification Gate (Phases 1-5)"
 echo "========================================================================="
 
+echo "--- Verifying packages/gnovm cert freshness & transitive proof reachability ---"
+if [ ! -f "$CERTS/gnovm.cert.json" ] || [ ! -f "$CERTS/avl.cert.json" ]; then
+    echo "FAIL: $CERTS/gnovm.cert.json missing — run 'make gnovm' first" >&2
+    exit 1
+fi
+"$AIONC" verify-cert --dep-cert "$CERTS/avl.cert.json" packages/gnovm "$CERTS/gnovm.cert.json"
+python3 scripts/proof_use.py --self-test --strict "$CERTS/gnovm.cert.json"
+
 TM2_SDK_DEPS=(
     --dep-cert "$CERTS/avl.cert.json"
     --dep-cert "$CERTS/binary.cert.json"
     --dep-cert "$CERTS/crypto.cert.json"
     --dep-cert "$CERTS/gnovm.cert.json"
     --dep-cert "$CERTS/tm2_overflow.cert.json"
+    --dep-cert "$CERTS/tm2_bitarray.cert.json"
     --dep-cert "$CERTS/tm2_bech32.cert.json"
     --dep-cert "$CERTS/tm2_amino.cert.json"
     --dep-cert "$CERTS/tm2_tmhash.cert.json"
@@ -95,7 +104,6 @@ TM2_SDK_DEPS=(
 
 TM2_FULL_DEPS=(
     "${TM2_SDK_DEPS[@]}"
-    --dep-cert "$CERTS/tm2_bitarray.cert.json"
     --dep-cert "$CERTS/tm2_p2p.cert.json"
     --dep-cert "$CERTS/tm2_bft_types.cert.json"
     --dep-cert "$CERTS/tm2_privval.cert.json"
@@ -245,10 +253,67 @@ echo "--- Building & Smoke-Testing CLI Binaries (gnoland, gnokey, gnoweb) ---"
 gnoland_out="$(./bin/gnoland start --chain-id aionland-smoke --smoke)"
 echo "  gnoland: $gnoland_out"
 [[ "$gnoland_out" == *"gnoland_smoke_ok"* ]] || { echo "FAIL: gnoland smoke"; exit 1; }
+AION_GNOLAND=./bin/gnoland bash scripts/consensus_disk_error_test.sh
 
 gnokey_out="$(./bin/gnokey addr alice test-seed && ./bin/gnokey cla sign test-seed "Aion CLA v1")"
 echo "  gnokey:  $gnokey_out"
 [[ "$gnokey_out" == *"verified=1"* ]] || { echo "FAIL: gnokey smoke"; exit 1; }
+
+(
+    sec_tmp="$(mktemp -d "${TMPDIR:-/tmp}/aion_secrets_smoke.XXXXXX")"
+    trap 'rm -rf "$sec_tmp"' EXIT
+    s1="$(./bin/gnoland secrets init --data-dir "$sec_tmp/v1")"
+    s2="$(./bin/gnoland secrets init --data-dir "$sec_tmp/v2")"
+    a1="$(echo "$s1" | sed -n 's/.*validator_address=\([^ ]*\).*/\1/p')"
+    a2="$(echo "$s2" | sed -n 's/.*validator_address=\([^ ]*\).*/\1/p')"
+    n1="$(echo "$s1" | sed -n 's/.*node_id=\([^ ]*\).*/\1/p')"
+    n2="$(echo "$s2" | sed -n 's/.*node_id=\([^ ]*\).*/\1/p')"
+    [[ -n "$a1" && -n "$a2" && "$a1" != "$a2" && "$n1" != "$n2" ]] || { echo "FAIL: secrets init CSPRNG collision"; exit 1; }
+    ! ./bin/gnoland secrets init --data-dir "$sec_tmp/v1" >/dev/null 2>&1 || { echo "FAIL: secrets init overwrote without --force"; exit 1; }
+    ! ./bin/gnoland secrets init --data-dir --force >/dev/null 2>&1 || { echo "FAIL: secrets init accepted --force as --data-dir"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/active_val"
+    printf '{"height":"5","round":"0","step":3}\n' > "$sec_tmp/active_val/priv_validator_state.json"
+    ! ./bin/gnoland secrets init --force --data-dir "$sec_tmp/active_val" >/dev/null 2>&1 || { echo "FAIL: secrets init --force overwrote height>0 priv_validator_state.json"; exit 1; }
+    mkdir -p "$sec_tmp/cons_home/secrets"
+    cp -R "$sec_tmp/v1/." "$sec_tmp/cons_home/secrets/"
+    printf '{"height":"7","round":"0","step":3}\n' > "$sec_tmp/cons_home/priv_validator_state.json"
+    ! ./bin/gnoland secrets init --force --data-dir "$sec_tmp/cons_home/secrets" >/dev/null 2>&1 || { echo "FAIL: secrets init --force overwrote active parent consensus-val home"; exit 1; }
+    ! (cd "$sec_tmp/cons_home" && "$OLDPWD/bin/gnoland" secrets init --force --data-dir secrets >/dev/null 2>&1) || { echo "FAIL: secrets init --force bypassed via relative secrets"; exit 1; }
+    ! (cd "$sec_tmp/cons_home" && "$OLDPWD/bin/gnoland" secrets init --force --data-dir secrets/. >/dev/null 2>&1) || { echo "FAIL: secrets init --force bypassed via secrets/."; exit 1; }
+    g1="$(./bin/gnoland secrets get --data-dir "$sec_tmp/v1")"
+    [[ "$g1" == *"validator_address=$a1"* && "$g1" == *"node_id=$n1"* ]] || { echo "FAIL: secrets get mismatch: $g1"; exit 1; }
+    v1="$(./bin/gnoland secrets verify --data-dir "$sec_tmp/v1")"
+    [[ "$v1" == *"secrets_ok address=$a1"* && "$v1" == *"files=3"* ]] || { echo "FAIL: secrets verify failed: $v1"; exit 1; }
+    ! ./bin/gnoland secrets verify >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted missing args"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_dup_key"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("\"priv_key\":", "\"priv_key\":{},\"priv_key\":", 1); open(p,"w").write(s)' "$sec_tmp/bad_dup_key/priv_validator_key.json"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_dup_key" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted duplicate priv_key"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_uesc_key"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().strip()[:-1] + ",\"\\u0070riv_key\":{\"value\":\"evil\"}}\n"; open(p,"w").write(s)' "$sec_tmp/bad_uesc_key/priv_validator_key.json"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_uesc_key" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted unicode-escaped duplicate priv_key"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_bracket"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("{", "{\"x\":[},", 1); open(p,"w").write(s)' "$sec_tmp/bad_bracket/priv_validator_key.json"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_bracket" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted mismatched brackets"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_nested_key"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("{", "{\"wrapper\":{\"priv_key\":{\"value\":\"dead\"}},", 1); open(p,"w").write(s)' "$sec_tmp/bad_nested_key/priv_validator_key.json"
+    ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_nested_key" >/dev/null 2>&1 || { echo "FAIL: secrets verify failed on nested unrelated priv_key"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/bad_addr"
+    python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace(sys.argv[2], "g100000000000000000000000000000000000000"); open(p,"w").write(s)' "$sec_tmp/bad_addr/priv_validator_key.json" "$a1"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/bad_addr" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted tampered address"; exit 1; }
+    cp -R "$sec_tmp/v1" "$sec_tmp/missing_state"
+    rm -f "$sec_tmp/missing_state/priv_validator_state.json"
+    ! ./bin/gnoland secrets verify --data-dir "$sec_tmp/missing_state" >/dev/null 2>&1 || { echo "FAIL: secrets verify accepted missing priv_validator_state.json"; exit 1; }
+    mnem="$(./bin/gnokey generate)"
+    ka="$(./bin/gnokey add op1 --home "$sec_tmp/ks1" --mnemonic "$mnem" --password "OpTestPass!2026")"
+    kaddr="$(echo "$ka" | sed -n 's/.*address=\([^ ]*\).*/\1/p')"
+    [[ -n "$kaddr" ]] || { echo "FAIL: gnokey add failed: $ka"; exit 1; }
+    ! ./bin/gnokey export op1 --home "$sec_tmp/ks1" --password "WrongPass" --out "$sec_tmp/bad.armor" >/dev/null 2>&1 || { echo "FAIL: gnokey export accepted wrong password"; exit 1; }
+    ./bin/gnokey export op1 --home "$sec_tmp/ks1" --password "OpTestPass!2026" --out "$sec_tmp/op1.armor" >/dev/null
+    ! ./bin/gnokey import op2 "$sec_tmp/op1.armor" --home "$sec_tmp/ks2" --password "WrongPass" >/dev/null 2>&1 || { echo "FAIL: gnokey import accepted wrong password"; exit 1; }
+    ki="$(./bin/gnokey import op2 "$sec_tmp/op1.armor" --home "$sec_tmp/ks2" --password "OpTestPass!2026")"
+    [[ "$ki" == *"address=$kaddr"* ]] || { echo "FAIL: gnokey import address mismatch: $ki"; exit 1; }
+    echo "  secrets+keystore: OK (CSPRNG, overwrite guard, verify fail-closed, gnokey add/export/import)"
+)
 
 gnoweb_out="$(./bin/gnoweb --chain-id aionland-smoke --smoke)"
 echo "  gnoweb:  $gnoweb_out"

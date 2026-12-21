@@ -114,6 +114,7 @@ const (
     BC_PACK_MULTI
     BC_LVALUE_STORE
     BC_SWITCH_TYPE_MATCH
+    BC_ADD_CONST
 
     BC_OP_COUNT
 )
@@ -134,7 +135,7 @@ func bc_op_cost(op i64) i64
         return 1
     case BC_CONST_INT, BC_CONST_FLOAT, BC_CONST_STR, BC_CONST_BOOL, BC_CONST_NIL, BC_ZERO_VAL:
         return 2
-    case BC_LOAD_LOCAL, BC_STORE_LOCAL, BC_LOAD_UPVAL, BC_STORE_UPVAL, BC_INC_LOCAL, BC_DEC_LOCAL:
+    case BC_LOAD_LOCAL, BC_STORE_LOCAL, BC_LOAD_UPVAL, BC_STORE_UPVAL, BC_INC_LOCAL, BC_DEC_LOCAL, BC_ADD_CONST:
         return 3
     case BC_LOAD_GLOBAL, BC_STORE_GLOBAL, BC_ADDR_LOCAL, BC_ADDR_UPVAL, BC_ADDR_GLOBAL, BC_DEREF, BC_STORE_DEREF, BC_LVALUE_STORE:
         return 5
@@ -332,6 +333,7 @@ func bc_op_name(op i64) str {
     case BC_PACK_MULTI: return "PACK_MULTI"
     case BC_LVALUE_STORE: return "LVALUE_STORE"
     case BC_SWITCH_TYPE_MATCH: return "SWITCH_TYPE_MATCH"
+    case BC_ADD_CONST: return "ADD_CONST"
     default: return "UNKNOWN"
     }
 }
@@ -383,13 +385,13 @@ type BcFunc struct {
     ret_types     []Ref[GnoType]
     upvals        []BcUpvalSpec
     fn_decl       Ref[GnoFuncDecl]
+    compile_rules i64
 }
 
 type BcProgram struct {
     code        []BcInstr
     funcs       []Ref[BcFunc]
     func_by_key Map[str, i64]
-    main_fn_id  i64
     err         str
 }
 
@@ -410,6 +412,7 @@ type BcRangeState struct {
     idx      i64
     byte_pos i64
     limit    i64
+    keys     []str // map key order at range start; inserts may compact map_keys
 }
 
 type BcFrame struct {
@@ -448,4 +451,5 @@ type BcRunStats struct {
     realm_diff          str
     committed           i64
     rolled_back         i64
+    reencoded_vars      i64
 }
