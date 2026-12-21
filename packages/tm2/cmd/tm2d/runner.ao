@@ -34,7 +34,7 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                     _ = tcp_write(cfd, netnode.ws_format_handshake_response(ws_key))
                     ws_out_ch := make(Chan[str], 64)
                     ws_fd := cfd
-                    _ = thread_spawn(func() i64 {
+                    t_ws_tx := thread_spawn(func() i64 {
                         for true {
                             msg, ok := chan_recv(ws_out_ch)
                             if !ok { break }
@@ -88,6 +88,7 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                             si++
                         }
                         chan_close(ws_out_ch)
+                        _ = thread_join(t_ws_tx)
                         _ = tcp_close(ws_fd)
                         return 0
                     })
@@ -314,7 +315,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                         send_nonce: ev.sc.send_nonce,
                     }
                     _ = tcp_set_timeout(fd, 15000)
-                    _ = thread_spawn(func() i64 {
+                    t_tx := thread_spawn(func() i64 {
                         var sc_tx Ref[SecretConnection] = new(sc_tx_val)
                         for true {
                             out_m, ok_s := chan_recv(send_ch)
@@ -343,6 +344,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                             }
                         }
                         chan_close(send_ch)
+                        _ = thread_join(t_tx)
                         _ = tcp_close(fd)
                         _ = chan_try_send(disc_ch, pid)
                         return 0
@@ -407,14 +409,13 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
     var i i64 = 0
     for i < len(d.peers) {
         chan_close(d.peers[i].send_ch)
-        _ = tcp_close(d.peers[i].fd)
         i++
     }
-    _ = tcp_close(rpc_lfd)
-    _ = tcp_close(p2p_lfd)
     _ = thread_join(t_rpc)
     _ = thread_join(t_p2p)
     _ = thread_join(t_dial)
+    _ = tcp_close(rpc_lfd)
+    _ = tcp_close(p2p_lfd)
 
     var dbs Ref[DiskBlockStore] = d.dbs
     storage.disk_bs_close(mut dbs)

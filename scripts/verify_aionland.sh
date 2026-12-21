@@ -9,6 +9,11 @@ AIONC="${AIONC:-$AION_ROOT/bin/aionc}"
 STDLIB="${STDLIB:-$AION_ROOT/src/stdlib}"
 CERTS="./bin/.certs"
 mkdir -p "$CERTS"
+if [ ! -f "$CERTS/ci.key" ]; then
+    "$AIONC" cert keygen -o "$CERTS/ci" >/dev/null
+fi
+SIGN_FLAGS=(--sign-cert "$CERTS/ci.key")
+PUB_FLAGS=(--pubkey "$CERTS/ci.pub")
 
 # Helper: checks a package with --report + --emit-cert, asserts status=proven & unknown=0,
 # verifies clean Tier-2 gnoprove lowering via emit-gno, and runs aionc test asserting 0 leaks.
@@ -17,14 +22,19 @@ verify_pkg() {
     local cert_out="$2"
     local run_tests="$3"
     shift 3
+    local gno_fns=""
+    if [ "$#" -ge 2 ] && [ "$1" = "--gno-fns" ]; then
+        gno_fns="$2"
+        shift 2
+    fi
     local dep_flags=("$@")
 
     echo "--- Verifying $pkg_dir ---"
     local check_out
     if [ "${#dep_flags[@]}" -gt 0 ]; then
-        check_out="$("$AIONC" check --report "${dep_flags[@]}" --emit-cert "$cert_out" "$pkg_dir")"
+        check_out="$("$AIONC" check --report "${PUB_FLAGS[@]}" "${SIGN_FLAGS[@]}" "${dep_flags[@]}" --emit-cert "$cert_out" "$pkg_dir")"
     else
-        check_out="$("$AIONC" check --report --emit-cert "$cert_out" "$pkg_dir")"
+        check_out="$("$AIONC" check --report "${SIGN_FLAGS[@]}" --emit-cert "$cert_out" "$pkg_dir")"
     fi
     echo "  check: $check_out"
     if [[ "$check_out" != *"status=proven"* ]] || [[ "$check_out" != *"unknown=0"* ]]; then
@@ -32,17 +42,21 @@ verify_pkg() {
         exit 1
     fi
 
+    local gno_flags=()
+    if [ -n "$gno_fns" ]; then
+        gno_flags+=(--gnoprove-fn "$gno_fns")
+    fi
     if [ "${#dep_flags[@]}" -gt 0 ]; then
-        "$AIONC" emit-gno "${dep_flags[@]}" "$pkg_dir" >/dev/null
+        "$AIONC" emit-gno "${PUB_FLAGS[@]}" ${gno_flags[@]+"${gno_flags[@]}"} "${dep_flags[@]}" "$pkg_dir" >/dev/null
     else
-        "$AIONC" emit-gno "$pkg_dir" >/dev/null
+        "$AIONC" emit-gno ${gno_flags[@]+"${gno_flags[@]}"} "$pkg_dir" >/dev/null
     fi
     echo "  emit-gno: OK"
 
     if [ "$run_tests" = "yes" ]; then
         local test_out
         if [ "${#dep_flags[@]}" -gt 0 ]; then
-            test_out="$("$AIONC" test "${dep_flags[@]}" "$pkg_dir")"
+            test_out="$("$AIONC" test "${PUB_FLAGS[@]}" "${dep_flags[@]}" "$pkg_dir")"
         else
             test_out="$("$AIONC" test "$pkg_dir")"
         fi
@@ -118,6 +132,7 @@ verify_pkg packages/aionland/pkg/gnoland "$CERTS/al_gnoland.cert.json" yes \
 # Phase 3: GnoClient & KeysCLI (2 packages)
 # -------------------------------------------------------------------------
 verify_pkg packages/aionland/pkg/gnoclient "$CERTS/al_gnoclient.cert.json" yes \
+    --gno-fns "client_gas_wanted_valid,client_fee_amount_valid,client_seq_next_safe,client_rpc_port_valid" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \
@@ -204,11 +219,11 @@ ALL_AL_DEPS=(
 )
 
 echo "--- Verifying packages/llm (Verifiable AI Judge Engine) ---"
-"$AIONC" check --strict-caps --emit-cert "$CERTS/nn.cert.json" "$AION_ROOT/packages/nn" >/dev/null
-"$AIONC" check --strict-caps --emit-cert "$CERTS/errors.cert.json" "$STDLIB/errors" >/dev/null
-"$AIONC" check --strict-caps --emit-cert "$CERTS/utf8.cert.json" "$STDLIB/utf8" >/dev/null
-"$AIONC" check --strict-caps --dep-cert "$CERTS/errors.cert.json" --dep-cert "$CERTS/utf8.cert.json" --emit-cert "$CERTS/json.cert.json" "$STDLIB/encoding/json" >/dev/null
-llm_check_out="$("$AIONC" check --strict-caps --report --dep-cert "$CERTS/nn.cert.json" --dep-cert "$CERTS/errors.cert.json" --dep-cert "$CERTS/utf8.cert.json" --dep-cert "$CERTS/json.cert.json" --emit-cert "$CERTS/llm.cert.json" "$AION_ROOT/packages/llm")"
+"$AIONC" check --strict-caps "${SIGN_FLAGS[@]}" --emit-cert "$CERTS/nn.cert.json" "$AION_ROOT/packages/nn" >/dev/null
+"$AIONC" check --strict-caps "${SIGN_FLAGS[@]}" --emit-cert "$CERTS/errors.cert.json" "$STDLIB/errors" >/dev/null
+"$AIONC" check --strict-caps "${SIGN_FLAGS[@]}" --emit-cert "$CERTS/utf8.cert.json" "$STDLIB/utf8" >/dev/null
+"$AIONC" check --strict-caps "${PUB_FLAGS[@]}" "${SIGN_FLAGS[@]}" --dep-cert "$CERTS/errors.cert.json" --dep-cert "$CERTS/utf8.cert.json" --emit-cert "$CERTS/json.cert.json" "$STDLIB/encoding/json" >/dev/null
+llm_check_out="$("$AIONC" check --strict-caps --report "${PUB_FLAGS[@]}" "${SIGN_FLAGS[@]}" --dep-cert "$CERTS/nn.cert.json" --dep-cert "$CERTS/errors.cert.json" --dep-cert "$CERTS/utf8.cert.json" --dep-cert "$CERTS/json.cert.json" --emit-cert "$CERTS/llm.cert.json" "$AION_ROOT/packages/llm")"
 echo "  check: $llm_check_out"
 if [[ "$llm_check_out" != *"status=proven"* ]] || [[ "$llm_check_out" != *"unknown=0"* ]]; then
     echo "FAIL: packages/llm did not achieve status=proven unknown=0!" >&2
@@ -216,7 +231,7 @@ if [[ "$llm_check_out" != *"status=proven"* ]] || [[ "$llm_check_out" != *"unkno
 fi
 
 echo "--- Building & Smoke-Testing CLI Binaries (gnoland, gnokey, gnoweb) ---"
-"$AIONC" build "${ALL_AL_DEPS[@]}" \
+"$AIONC" build "${PUB_FLAGS[@]}" "${ALL_AL_DEPS[@]}" \
     --dep-cert "$CERTS/nn.cert.json" \
     --dep-cert "$CERTS/errors.cert.json" \
     --dep-cert "$CERTS/utf8.cert.json" \
@@ -224,8 +239,8 @@ echo "--- Building & Smoke-Testing CLI Binaries (gnoland, gnokey, gnoweb) ---"
     --dep-cert "$CERTS/llm.cert.json" \
     --c-src apps/gnoland/net_sigpipe.c \
     -o ./bin/gnoland apps/gnoland/main.ao
-"$AIONC" build "${ALL_AL_DEPS[@]}" --c-src apps/gnoland/net_sigpipe.c -o ./bin/gnokey  apps/gnokey/main.ao
-"$AIONC" build "${ALL_AL_DEPS[@]}" --c-src apps/gnoland/net_sigpipe.c -o ./bin/gnoweb  apps/gnoweb/main.ao
+"$AIONC" build "${PUB_FLAGS[@]}" "${ALL_AL_DEPS[@]}" --c-src apps/gnoland/net_sigpipe.c -o ./bin/gnokey  apps/gnokey/main.ao
+"$AIONC" build "${PUB_FLAGS[@]}" "${ALL_AL_DEPS[@]}" --c-src apps/gnoland/net_sigpipe.c -o ./bin/gnoweb  apps/gnoweb/main.ao
 
 gnoland_out="$(./bin/gnoland start --chain-id aionland-smoke --smoke)"
 echo "  gnoland: $gnoland_out"
@@ -243,7 +258,7 @@ echo "  gnoweb:  $gnoweb_out"
 # Existing packages/aionland Legacy Facade (zero regressions)
 # -------------------------------------------------------------------------
 echo "--- Verifying packages/aionland (existing facade) ---"
-facade_out="$("$AIONC" check --report \
+facade_out="$("$AIONC" check --report "${PUB_FLAGS[@]}" "${SIGN_FLAGS[@]}" \
     --dep-cert "$CERTS/avl.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/crypto.cert.json" \

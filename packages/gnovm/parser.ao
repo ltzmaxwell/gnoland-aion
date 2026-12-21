@@ -3,7 +3,7 @@ package gnovm
 // Full recursive-descent Go/Gno parser in pure zero-GC Aion.
 // Supports Gno 0.9 and Gno 0.10 (mut, scoped, cur realm, cross(cur), v.(mut *T)).
 
-type Parser struct {
+type GnoParser struct {
     toks        []GnoTok
     pos         i64
     errs        []str
@@ -12,7 +12,7 @@ type Parser struct {
     depth       i64
 }
 
-func p_peek(p Ref[Parser], off i64) GnoTok {
+func p_peek(p Ref[GnoParser], off i64) GnoTok {
     idx := p.pos + off
     n := len(p.toks)
     if idx >= 0 && idx < n {
@@ -21,11 +21,11 @@ func p_peek(p Ref[Parser], off i64) GnoTok {
     return GnoTok{kind: 0, text: "", ival: 0, line: 0, col: 0}
 }
 
-func p_cur(p Ref[Parser]) GnoTok {
+func p_cur(p Ref[GnoParser]) GnoTok {
     return p_peek(p, 0)
 }
 
-func p_advance(mut p Ref[Parser]) GnoTok {
+func p_advance(mut p Ref[GnoParser]) GnoTok {
     t := p_cur(p)
     if p.pos < len(p.toks) {
         p.pos = p.pos + 1
@@ -33,13 +33,13 @@ func p_advance(mut p Ref[Parser]) GnoTok {
     return t
 }
 
-func p_err(mut p Ref[Parser], msg str) i64 {
+func p_err(mut p Ref[GnoParser], msg str) i64 {
     t := p_cur(p)
     push(mut p.errs, "line " + i64_to_str(t.line) + ": " + msg)
     return 0
 }
 
-func p_is_kw(p Ref[Parser], kw str) i64 {
+func p_is_kw(p Ref[GnoParser], kw str) i64 {
     t := p_cur(p)
     if t.kind == 1 && t.text == kw {
         return 1
@@ -47,7 +47,7 @@ func p_is_kw(p Ref[Parser], kw str) i64 {
     return 0
 }
 
-func p_eat_semi(mut p Ref[Parser]) i64 {
+func p_eat_semi(mut p Ref[GnoParser]) i64 {
     if p_cur(p).kind == 6 {
         p_advance(mut p)
         return 1
@@ -55,14 +55,14 @@ func p_eat_semi(mut p Ref[Parser]) i64 {
     return 0
 }
 
-func p_skip_semis(mut p Ref[Parser]) i64 {
+func p_skip_semis(mut p Ref[GnoParser]) i64 {
     for p_cur(p).kind == 6 {
         p_advance(mut p)
     }
     return 0
 }
 
-func p_expect(mut p Ref[Parser], kind i64, label str) GnoTok {
+func p_expect(mut p Ref[GnoParser], kind i64, label str) GnoTok {
     t := p_cur(p)
     if t.kind == kind {
         return p_advance(mut p)
@@ -71,7 +71,7 @@ func p_expect(mut p Ref[Parser], kind i64, label str) GnoTok {
     return t
 }
 
-func p_expect_kw(mut p Ref[Parser], kw str) i64 {
+func p_expect_kw(mut p Ref[GnoParser], kw str) i64 {
     if p_is_kw(p, kw) == 1 {
         p_advance(mut p)
         return 1
@@ -87,7 +87,7 @@ func is_assign_op(kind i64) i64 {
     return 0
 }
 
-func is_type_start(p Ref[Parser]) i64 {
+func is_type_start(p Ref[GnoParser]) i64 {
     t := p_cur(p)
     if t.kind == 22 || t.kind == 14 || t.kind == 19 {
         return 1
@@ -105,7 +105,7 @@ func is_type_start(p Ref[Parser]) i64 {
     return 0
 }
 
-func parse_type(mut p Ref[Parser]) Ref[GnoType] {
+func parse_type(mut p Ref[GnoParser]) Ref[GnoType] {
     var is_mut i64 = 0
     var is_scoped i64 = 0
     for true {
@@ -424,7 +424,7 @@ func parse_type(mut p Ref[Parser]) Ref[GnoType] {
     return ty
 }
 
-func parse_struct_fields(mut p Ref[Parser]) []Ref[GnoField] {
+func parse_struct_fields(mut p Ref[GnoParser]) []Ref[GnoField] {
     var fields []Ref[GnoField] = make([]Ref[GnoField], 0)
     p_expect(mut p, 12, "'{'")
     for p_cur(p).kind != 0 && p_cur(p).kind != 13 {
@@ -492,7 +492,7 @@ func parse_struct_fields(mut p Ref[Parser]) []Ref[GnoField] {
 
 // Parse a parameter/result list enclosed in `(...)`, supporting both named (`a, b int`)
 // and unnamed (`int, *Box`) parameters as well as `mut`/`scoped` qualifiers.
-func parse_param_list(mut p Ref[Parser]) []Ref[GnoParam] {
+func parse_param_list(mut p Ref[GnoParser]) []Ref[GnoParam] {
     return parse_param_list_ex(mut p, 0)
 }
 
@@ -521,7 +521,7 @@ func p_is_qual_start(t0 GnoTok, t1 GnoTok, in_fn_decl i64) i64 {
     return 0
 }
 
-func parse_param_list_ex(mut p Ref[Parser], in_fn_decl i64) []Ref[GnoParam] {
+func parse_param_list_ex(mut p Ref[GnoParser], in_fn_decl i64) []Ref[GnoParam] {
     var out []Ref[GnoParam] = make([]Ref[GnoParam], 0)
     p_expect(mut p, 10, "'('")
     for p_cur(p).kind != 0 && p_cur(p).kind != 11 {
@@ -607,7 +607,7 @@ func parse_param_list_ex(mut p Ref[Parser], in_fn_decl i64) []Ref[GnoParam] {
     return out
 }
 
-func parse_return_types(mut p Ref[Parser]) []Ref[GnoParam] {
+func parse_return_types(mut p Ref[GnoParser]) []Ref[GnoParam] {
     var out []Ref[GnoParam] = make([]Ref[GnoParam], 0)
     t := p_cur(p)
     if t.kind == 10 {
@@ -641,7 +641,7 @@ func bin_prec(kind i64) i64 {
     }
 }
 
-func parse_comp_lit_body(mut p Ref[Parser], ty Ref[GnoType], line i64) Ref[GnoExpr] {
+func parse_comp_lit_body(mut p Ref[GnoParser], ty Ref[GnoType], line i64) Ref[GnoExpr] {
     var e Ref[GnoExpr] = new_expr(13, line)
     e.ty = ty
     p_expect(mut p, 12, "'{'")
@@ -726,7 +726,7 @@ func expr_to_type(e Ref[GnoExpr]) Ref[GnoType] {
     return nil
 }
 
-func parse_primary(mut p Ref[Parser]) Ref[GnoExpr] {
+func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
     t := p_cur(p)
     if t.kind == 2 {
         p_advance(mut p)
@@ -878,7 +878,7 @@ func parse_primary(mut p Ref[Parser]) Ref[GnoExpr] {
     return new_expr(2, t.line)
 }
 
-func parse_postfix(mut p Ref[Parser]) Ref[GnoExpr] {
+func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
     var base Ref[GnoExpr] = parse_primary(mut p)
     for true {
         t := p_cur(p)
@@ -1009,7 +1009,7 @@ func parse_postfix(mut p Ref[Parser]) Ref[GnoExpr] {
     return base
 }
 
-func parse_unary(mut p Ref[Parser]) Ref[GnoExpr] {
+func parse_unary(mut p Ref[GnoParser]) Ref[GnoExpr] {
     t := p_cur(p)
     if t.kind == 35 {
         p_err(mut p, "tilde operator is not permitted (cannot use ~ outside of interface or type constraint)")
@@ -1027,7 +1027,7 @@ func parse_unary(mut p Ref[Parser]) Ref[GnoExpr] {
     return parse_postfix(mut p)
 }
 
-func parse_bin_prec(mut p Ref[Parser], min_prec i64) Ref[GnoExpr] {
+func parse_bin_prec(mut p Ref[GnoParser], min_prec i64) Ref[GnoExpr] {
     var left Ref[GnoExpr] = parse_unary(mut p)
     for true {
         t := p_cur(p)
@@ -1046,7 +1046,7 @@ func parse_bin_prec(mut p Ref[Parser], min_prec i64) Ref[GnoExpr] {
     return left
 }
 
-func parse_expr(mut p Ref[Parser]) Ref[GnoExpr] {
+func parse_expr(mut p Ref[GnoParser]) Ref[GnoExpr] {
     if p.depth > 256 {
         p_err(mut p, "nesting depth exceeds limit (256)")
         p_advance(mut p)
@@ -1058,7 +1058,7 @@ func parse_expr(mut p Ref[Parser]) Ref[GnoExpr] {
     return res
 }
 
-func parse_expr_list(mut p Ref[Parser]) []Ref[GnoExpr] {
+func parse_expr_list(mut p Ref[GnoParser]) []Ref[GnoExpr] {
     var out []Ref[GnoExpr] = make([]Ref[GnoExpr], 0)
     push(mut out, parse_expr(mut p))
     for p_cur(p).kind == 16 {
@@ -1068,7 +1068,7 @@ func parse_expr_list(mut p Ref[Parser]) []Ref[GnoExpr] {
     return out
 }
 
-func parse_simple_stmt(mut p Ref[Parser], allow_range i64) Ref[GnoStmt] {
+func parse_simple_stmt(mut p Ref[GnoParser], allow_range i64) Ref[GnoStmt] {
     sline := p_cur(p).line
     lhs := parse_expr_list(mut p)
     t := p_cur(p)
@@ -1115,7 +1115,7 @@ func parse_simple_stmt(mut p Ref[Parser], allow_range i64) Ref[GnoStmt] {
     return st
 }
 
-func parse_block(mut p Ref[Parser]) []Ref[GnoStmt] {
+func parse_block(mut p Ref[GnoParser]) []Ref[GnoStmt] {
     var stmts []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
     if p.depth > 256 {
         p_err(mut p, "block nesting depth exceeds limit (256)")
@@ -1149,7 +1149,7 @@ func parse_block(mut p Ref[Parser]) []Ref[GnoStmt] {
     return stmts
 }
 
-func parse_var_spec(mut p Ref[Parser], is_const i64) ([]str, Ref[GnoType], []Ref[GnoExpr]) {
+func parse_var_spec(mut p Ref[GnoParser], is_const i64) ([]str, Ref[GnoType], []Ref[GnoExpr]) {
     var names []str = make([]str, 0)
     push(mut names, p_expect(mut p, 1, "variable name").text)
     for p_cur(p).kind == 16 {
@@ -1169,7 +1169,7 @@ func parse_var_spec(mut p Ref[Parser], is_const i64) ([]str, Ref[GnoType], []Ref
     return names, ty, rhs
 }
 
-func parse_stmt(mut p Ref[Parser]) Ref[GnoStmt] {
+func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
     t := p_cur(p)
     sline := t.line
 
@@ -1526,7 +1526,7 @@ func parse_stmt(mut p Ref[Parser]) Ref[GnoStmt] {
     return parse_simple_stmt(mut p, 0)
 }
 
-func parse_import_spec(mut p Ref[Parser], mut file Ref[GnoFile]) i64 {
+func parse_import_spec(mut p Ref[GnoParser], mut file Ref[GnoFile]) i64 {
     iline := p_cur(p).line
     var alias str = ""
     if p_cur(p).kind == 1 || p_cur(p).kind == 17 {
@@ -1537,7 +1537,7 @@ func parse_import_spec(mut p Ref[Parser], mut file Ref[GnoFile]) i64 {
     return 0
 }
 
-func parse_type_spec(mut p Ref[Parser], mut file Ref[GnoFile]) i64 {
+func parse_type_spec(mut p Ref[GnoParser], mut file Ref[GnoFile]) i64 {
     tline := p_cur(p).line
     tname := p_expect(mut p, 1, "type name").text
     var is_alias i64 = 0
@@ -1586,7 +1586,7 @@ func parse_type_spec(mut p Ref[Parser], mut file Ref[GnoFile]) i64 {
     return 0
 }
 
-func parse_top_var_spec(mut p Ref[Parser], mut file Ref[GnoFile], is_const i64, c_iota i64, prev_c_rhs i64) i64 {
+func parse_top_var_spec(mut p Ref[GnoParser], mut file Ref[GnoFile], is_const i64, c_iota i64, prev_c_rhs i64) i64 {
     vline := p_cur(p).line
     names, ty, rhs := parse_var_spec(mut p, is_const)
     if is_const == 0 && len(rhs) > 1 && len(names) != len(rhs) {
@@ -1614,7 +1614,7 @@ func parse_top_var_spec(mut p Ref[Parser], mut file Ref[GnoFile], is_const i64, 
     return prev_c_rhs
 }
 
-func parse_func_decl(mut p Ref[Parser], mut file Ref[GnoFile]) i64 {
+func parse_func_decl(mut p Ref[GnoParser], mut file Ref[GnoFile]) i64 {
     fline := p_cur(p).line
     p_expect_kw(mut p, "func")
     var recv_name str = ""
@@ -1662,7 +1662,7 @@ func parse_gno_file(src str) (Ref[GnoFile], []str) {
     toks, pkgpath, gno_ver := lex_gno(src)
     var v3_flag i64 = 0
     if gno_ver == "0.10" { v3_flag = 1 }
-    var p Ref[Parser] = new(Parser{toks: toks, pos: 0, errs: make([]str, 0), no_comp_lit: 0, is_v3: v3_flag, depth: 0})
+    var p Ref[GnoParser] = new(GnoParser{toks: toks, pos: 0, errs: make([]str, 0), no_comp_lit: 0, is_v3: v3_flag, depth: 0})
     var file Ref[GnoFile] = new(GnoFile{
         pkg_name: "", pkg_line: 1, pkgpath: pkgpath, gno_version: gno_ver,
         imports: make([]Ref[GnoImport], 0),

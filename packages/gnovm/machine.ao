@@ -670,7 +670,7 @@ func zero_val_for_name(mut m Ref[GnoMachine], pkg Ref[GnoPkg], tname str) Ref[Gn
     return zero_val_for_type(mut m, pkg, new_type_named("", tname))
 }
 
-func make_slice_val(mut m Ref[GnoMachine], pkg Ref[GnoPkg], elem_ty Ref[GnoType], tname str, slen i64, scap i64) Ref[GnoVal] {
+func gno_make_slice_val(mut m Ref[GnoMachine], pkg Ref[GnoPkg], elem_ty Ref[GnoType], tname str, slen i64, scap i64) Ref[GnoVal] {
     if slen < 0 {
         m_panic(mut m, val_str("makeslice: len out of range"))
         return val_nil()
@@ -980,9 +980,9 @@ func fmt_format_str(mut m Ref[GnoMachine], format str, args []Ref[GnoVal]) str {
                 var fv_p f64 = 0.0
                 if av.kind == 11 { fv_p = av.fval }
                 else if av.kind == 1 { fv_p = f64(av.ival) }
-                if f64_is_nan(fv_p) == 1 {
+                if f64_is_nan(fv_p) {
                     piece = "NaN"
-                } else if f64_is_inf(fv_p) == 1 {
+                } else if f64_is_inf(fv_p) {
                     if fv_p < 0.0 { piece = "-Inf" } else { piece = "+Inf" }
                 } else {
                     var neg_f str = ""
@@ -1313,7 +1313,7 @@ func eval_type_conv(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], arg
                 fv = val_int_to_f64(arg)
             }
             if ty.name == "float32" {
-                if arg.is_const > 0 && f64_is_inf(fv) == 0 && f64_is_nan(fv) == 0 && f64_is_inf(f64(f32(fv))) == 1 {
+                if arg.is_const > 0 && !f64_is_inf(fv) && !f64_is_nan(fv) && f64_is_inf(f64(f32(fv))) {
                     if arg.is_const == 2 {
                         m_panic(mut m, val_str("cannot convert constant of type " + gno_kind_name_str(arg.type_name) + " to Float32Kind"))
                     } else {
@@ -1472,15 +1472,6 @@ func eval_type_conv(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], arg
         }
     }
     return arg
-}
-
-func is_builtin_type_name(name str) i64 {
-    switch name {
-    case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte", "rune", "float32", "float64", "string", "bool", "any", "error", "address":
-        return 1
-    default:
-        return 0
-    }
 }
 
 func ptr_array_len_from_type(tname str) i64 {
@@ -3026,7 +3017,7 @@ func eval_call_fnval_ex(
                     push(mut var_args, call_args[ai])
                     ai++
                 }
-                sv0 := make_slice_val(mut m, pkg, pr.ty.elem, "[]" + canonical_type_str(m, pkg, pr.ty.elem), 0, len(var_args))
+                sv0 := gno_make_slice_val(mut m, pkg, pr.ty.elem, "[]" + canonical_type_str(m, pkg, pr.ty.elem), 0, len(var_args))
                 pv = eval_slice_append(mut m, sv0, var_args)
             }
         } else if pi < len(call_args) {
@@ -4466,13 +4457,14 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
         if fn_name == "IsNaN" && len(args) >= 1 {
             var x f64 = args[0].fval
             if args[0].kind == 1 { x = f64(args[0].ival) }
-            return val_bool(f64_is_nan(x)), 1
+            if f64_is_nan(x) { return val_bool(1), 1 }
+            return val_bool(0), 1
         }
         if fn_name == "IsInf" && len(args) >= 2 {
             var x f64 = args[0].fval
             if args[0].kind == 1 { x = f64(args[0].ival) }
             var sign i64 = args[1].ival
-            if f64_is_inf(x) == 1 {
+            if f64_is_inf(x) {
                 if sign == 0 || (sign > 0 && x > 0.0) || (sign < 0 && x < 0.0) {
                     return val_bool(1), 1
                 }
@@ -4561,7 +4553,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
         if fn_name == "Abs" && len(args) >= 1 {
             var x f64 = args[0].fval
             if args[0].kind == 1 { x = f64(args[0].ival) }
-            if f64_is_nan(x) == 1 { return val_float(x, "float64"), 1 }
+            if f64_is_nan(x) { return val_float(x, "float64"), 1 }
             if x < 0.0 || f64_to_bits(x) < 0 {
                 return val_float(0.0 - x, "float64"), 1
             }
@@ -4584,7 +4576,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
         if fn_name == "Floor" && len(args) >= 1 {
             var x f64 = args[0].fval
             if args[0].kind == 1 { x = f64(args[0].ival) }
-            if f64_is_nan(x) == 1 || f64_is_inf(x) == 1 || x == 0.0 || x >= 4503599627370496.0 || x <= -4503599627370496.0 {
+            if f64_is_nan(x) || f64_is_inf(x) || x == 0.0 || x >= 4503599627370496.0 || x <= -4503599627370496.0 {
                 return val_float(x, "float64"), 1
             }
             var ti i64 = i64(x)
@@ -4597,7 +4589,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
         if fn_name == "Ceil" && len(args) >= 1 {
             var x f64 = args[0].fval
             if args[0].kind == 1 { x = f64(args[0].ival) }
-            if f64_is_nan(x) == 1 || f64_is_inf(x) == 1 || x == 0.0 || x >= 4503599627370496.0 || x <= -4503599627370496.0 {
+            if f64_is_nan(x) || f64_is_inf(x) || x == 0.0 || x >= 4503599627370496.0 || x <= -4503599627370496.0 {
                 return val_float(x, "float64"), 1
             }
             var ti i64 = i64(x)
@@ -4610,7 +4602,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
         if fn_name == "Trunc" && len(args) >= 1 {
             var x f64 = args[0].fval
             if args[0].kind == 1 { x = f64(args[0].ival) }
-            if f64_is_nan(x) == 1 || f64_is_inf(x) == 1 || x == 0.0 || x >= 4503599627370496.0 || x <= -4503599627370496.0 {
+            if f64_is_nan(x) || f64_is_inf(x) || x == 0.0 || x >= 4503599627370496.0 || x <= -4503599627370496.0 {
                 return val_float(x, "float64"), 1
             }
             return val_float(f64(i64(x)), "float64"), 1
@@ -4620,7 +4612,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             if args[0].kind == 1 { x = f64(args[0].ival) }
             var y f64 = args[1].fval
             if args[1].kind == 1 { y = f64(args[1].ival) }
-            if f64_is_nan(x) == 1 || f64_is_nan(y) == 1 { return val_float(f64_nan(), "float64"), 1 }
+            if f64_is_nan(x) || f64_is_nan(y) { return val_float(f64_nan(), "float64"), 1 }
             if x < y { return val_float(x, "float64"), 1 }
             return val_float(y, "float64"), 1
         }
@@ -4629,7 +4621,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             if args[0].kind == 1 { x = f64(args[0].ival) }
             var y f64 = args[1].fval
             if args[1].kind == 1 { y = f64(args[1].ival) }
-            if f64_is_nan(x) == 1 || f64_is_nan(y) == 1 { return val_float(f64_nan(), "float64"), 1 }
+            if f64_is_nan(x) || f64_is_nan(y) { return val_float(f64_nan(), "float64"), 1 }
             if x > y { return val_float(x, "float64"), 1 }
             return val_float(y, "float64"), 1
         }
@@ -4670,10 +4662,10 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             if args[0].kind == 1 { x = f64(args[0].ival) }
             var y f64 = args[1].fval
             if args[1].kind == 1 { y = f64(args[1].ival) }
-            if y == 0.0 || f64_is_nan(x) == 1 || f64_is_nan(y) == 1 || f64_is_inf(x) == 1 {
+            if y == 0.0 || f64_is_nan(x) || f64_is_nan(y) || f64_is_inf(x) {
                 return val_float(f64_nan(), "float64"), 1
             }
-            if f64_is_inf(y) == 1 {
+            if f64_is_inf(y) {
                 return val_float(x, "float64"), 1
             }
             var q f64 = f64(i64(x / y))
@@ -5278,7 +5270,7 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
                 kv = eval_expr(mut m, new(GnoExpr{kind: 1, name: e.keys[i], line: e.line}), env_id)
             }
             var k str = val_map_key(m, kv, 0)
-            if kv.kind == 11 && f64_is_nan(kv.fval) == 1 {
+            if kv.kind == 11 && f64_is_nan(kv.fval) {
                 k = "__nan_key_" + i64_to_str(len(mv.map_keys))
             }
             if map_has(seen_keys, k) == 1 && mv.key_type == "string" {
@@ -7845,7 +7837,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                     m_panic(mut m, val_str("runtime error: makeslice: cap out of range"))
                     return val_nil()
                 }
-                var msv Ref[GnoVal] = make_slice_val(mut m, pkg, eff_ty.elem, mt_disp, slen, scap)
+                var msv Ref[GnoVal] = gno_make_slice_val(mut m, pkg, eff_ty.elem, mt_disp, slen, scap)
                 if len(mdef_pkg) > 0 { msv.def_pkg = mdef_pkg }
                 return msv
             }
