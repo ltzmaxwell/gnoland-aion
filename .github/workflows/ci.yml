@@ -13,11 +13,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Compiler commit this tree is tested with; bump it on purpose, with a green run.
+  AION_PIN: fdb8f49ea36c126d78633d2e6200e34df6f7ca0a
+
 jobs:
   core-verify:
     name: Pure-Aion Full Verification (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.AION_REPO || 'ltzmaxwell/aion' }}
-          ref: ${{ vars.AION_REF || 'v0.1.0-dev' }}
+          ref: ${{ vars.AION_REF || env.AION_PIN }}
           path: aion
 
       - name: Set up Go
@@ -64,8 +68,26 @@ jobs:
             exit 1
           fi
           grep -q "status:      failed" /tmp/buggy_prove.out
+          python3 scripts/gnoprove_test.py ./bin/gnovm
+          python3 scripts/gnoprove_fuzz.py ./bin/gnovm 1000 1
           python3 scripts/gnovm_test.py interrealm
           python3 scripts/gnovm_test.py core_
+          python3 scripts/gnovm_test.py map_delete
+          printf '#!/bin/sh\nexec %s/bin/gnovm --engine=ast "$@"\n' "$PWD" > /tmp/gnovm-ast && chmod +x /tmp/gnovm-ast
+          python3 scripts/gnovm_test.py --runner /tmp/gnovm-ast map_delete
+          python3 - <<'PY'
+          # eval/ledger.py --verify has no filter: grade the map_delete entries (Output and // Gas:) with its grader.
+          import hashlib, json, os, sys
+          sys.path.insert(0, "eval"); import ledger as L
+          ents = [e for e in json.load(open(L.MANIFEST_PATH))["entries"] if e["file"].startswith("map_delete")]
+          assert len(ents) >= 6, len(ents)
+          for e in ents:
+              full = os.path.join(L.UPSTREAM_FILES, e["file"]); raw = open(full, "rb").read()
+              assert e["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest(), e["file"]
+              ok, why = L.run_and_grade_gnovm("./bin/gnovm", full, L.parse_filetest(raw.decode()))
+              assert ok, (e["file"], why)
+          print("MAP_DELETE_LEDGER_OK", len(ents))
+          PY
           python3 - <<'PY'
           import subprocess
           out = subprocess.check_output(["./bin/gnovm", "packages/gnovm/tests/files/milestone_d_natives.gno"]).decode()
@@ -106,6 +128,53 @@ jobs:
       - name: "[3/5] Aion.land 1:1 Verification Gate (14 packages + packages/llm + CLIs)"
         working-directory: aion.land
         run: bash scripts/verify_aionland.sh
+
+      - name: "[3a/5] Snapshot Restart Gate (4 validators + full node, SIGTERM only)"
+        working-directory: aion.land
+        run: |
+          set -o pipefail
+          bash scripts/verify_snapshot_restart.sh 2>&1 | tee /tmp/aionland-snapshot-restart.log
+          grep -q SNAPSHOT_RESTART_PASS /tmp/aionland-snapshot-restart.log
+
+      - name: "[3a2/5] Upgrade Schedule Gate (01e6352 snapshot migration, halt heights, rules range)"
+        working-directory: aion.land
+        run: |
+          git cat-file -e 01e6352^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 01e63528e19610aff2a97a827f443bde9ea674d1
+          bash scripts/verify_upgrade_schedule.sh | tee /tmp/aionland-upgrade-schedule.log
+          grep -q UPGRADE_SCHEDULE_PASS /tmp/aionland-upgrade-schedule.log
+
+      - name: "[3a3/5] Full Node Sync Gate (fast-sync past tx blocks, F2 from a halt snapshot)"
+        working-directory: aion.land
+        run: |
+          bash scripts/verify_fullnode_sync.sh | tee /tmp/aionland-fullnode-sync.log
+          grep -q FULLNODE_SYNC_PASS /tmp/aionland-fullnode-sync.log
+
+      - name: "[3a4/5] Upgrade Height Gate (rules-gated compiler, format 3->4 migration, genesis twin, fast-sync across U)"
+        working-directory: aion.land
+        run: |
+          git cat-file -e 88f2926^{commit} 2>/dev/null || git fetch --no-tags --depth=1 origin 88f292687009c4a854f6e82aa8a1c532d7978a0b
+          bash scripts/verify_upgrade_height.sh | tee /tmp/aionland-upgrade-height.log
+          grep -q UPGRADE_HEIGHT_PASS /tmp/aionland-upgrade-height.log
+
+      - name: "[3a5/5] Fast Soak & CI Fault Suite Gate (90s soak + kill -9 crash + hostile P2P/RPC)"
+        working-directory: aion.land
+        run: |
+          SOAK_DURATION_SEC=90 SOAK_TELEMETRY_LOG=/tmp/aionland-soak-telemetry.log bash scripts/verify_soak.sh | tee /tmp/aionland-soak.log
+          grep -q SOAK_PASS /tmp/aionland-soak.log
+          bash scripts/ci_fault_suite.sh | tee /tmp/aionland-fault.log
+          grep -q CI_FAULT_SUITE_PASS /tmp/aionland-fault.log
+
+      - name: "[3a6/5] Peer Snapshot Join Gate (D12 range checks + --snapshot-sync + base_height restart)"
+        working-directory: aion.land
+        run: |
+          bash scripts/verify_peer_snapshot_join.sh | tee /tmp/aionland-peer-snap-join.log
+          grep -q PEER_SNAPSHOT_JOIN_PASS /tmp/aionland-peer-snap-join.log
+
+      - name: "[3a7/5] Prometheus Metrics Gate (18 series, Prometheus 0.0.4, live RPC & snapshot counters)"
+        working-directory: aion.land
+        run: |
+          bash scripts/verify_metrics.sh | tee /tmp/aionland-metrics.log
+          grep -q METRICS_VERIFY_PASS /tmp/aionland-metrics.log
 
       - name: "[3b/5] Export Ed25519-Signed GnoSight Proof Certificates (aion/cert/v1)"
         working-directory: aion.land
@@ -152,7 +221,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.AION_REPO || 'ltzmaxwell/aion' }}
-          ref: ${{ vars.AION_REF || 'v0.1.0-dev' }}
+          ref: ${{ vars.AION_REF || env.AION_PIN }}
           path: aion
 
       - name: Checkout upstream gnolang/gno

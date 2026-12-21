@@ -30,10 +30,10 @@ UPSTREAM_GENESIS_DIR="${UPSTREAM_GENESIS_DIR:-$ROOT_DIR/../aion/.upstream_gno/gn
 GNOROOT_DIR="${GNOROOT_DIR:-$ROOT_DIR/../aion/.upstream_gno}"
 
 CHAIN_ID="dev"
-GO0_RPC=39157; GO0_P2P=39156
-GO1_RPC=39167; GO1_P2P=39166
-AO2_RPC=39177; AO2_P2P=39176
-AO3_RPC=39187; AO3_P2P=39186
+GO0_RPC="${GO0_RPC:-39157}"; GO0_P2P="${GO0_P2P:-39156}"
+GO1_RPC="${GO1_RPC:-39167}"; GO1_P2P="${GO1_P2P:-39166}"
+AO2_RPC="${AO2_RPC:-39177}"; AO2_P2P="${AO2_P2P:-39176}"
+AO3_RPC="${AO3_RPC:-39187}"; AO3_P2P="${AO3_P2P:-39186}"
 
 TEST1_MNEMONIC="source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
 TEST1_ADDR="g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
@@ -439,4 +439,6 @@ PY
 
 echo "========================================================================="
 echo "MIXED_4NODE_CONSENSUS_PASS"
+echo "Note: the Aion nodes ran with --allow-foreign-app-hash, so this does NOT check that"
+echo "Go and Aion agree on application state (AppHash, LastResultsHash)."
 echo "========================================================================="

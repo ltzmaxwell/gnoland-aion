@@ -9,6 +9,16 @@ CLUSTER_DIR="$(mktemp -d /tmp/tm2_live_cluster.XXXXXX)"
 PIDS=()
 
 cleanup() {
+    local rc=$?
+    # On failure, show which nodes were still running and the end of each log.
+    if [ "$rc" -ne 0 ]; then
+        for pid in "${PIDS[@]:-}"; do
+            [ -n "$pid" ] && { kill -0 "$pid" 2>/dev/null && echo "pid $pid: running" || echo "pid $pid: gone"; } >&2
+        done
+        for f in "$CLUSTER_DIR"/*.log; do
+            [ -f "$f" ] && { echo "--- last lines of $(basename "$f")"; tail -n 30 "$f"; } >&2
+        done
+    fi
     for pid in "${PIDS[@]:-}"; do
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             kill -TERM "$pid" 2>/dev/null || true

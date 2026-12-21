@@ -518,7 +518,7 @@ func bc_store_into_cell(mut m Ref[GnoMachine], pkg Ref[GnoPkg], lc i64, cont_cid
             iv.elem_type = "iface"
             vv = iv
         }
-        vv.iface_slot = 1
+        bc_val_set_iface_slot(mut m, mut vv)
     } else {
         if old.kind != 0 && vv.kind != 0 && gno_is_iface_tn(pkg, old.type_name) == 0 {
             if old.kind != vv.kind {
@@ -980,7 +980,7 @@ func bc_prepare_frame(
                         iv.elem_type = "iface"
                         pv = iv
                     }
-                    pv.iface_slot = 1
+                    bc_val_set_iface_slot(mut m, mut pv)
                 } else if !is_nil(pty) {
                     tcn := gno_resolve_alias_tn(pkg, canonical_type_str(m, pkg, pty))
                     if pv.kind == 1 && tc_is_int_type_name(tcn) == 1 {
@@ -1101,6 +1101,7 @@ func bc_call_native_or_special(
        (len(fv.type_name) > 14 && str_slice(fv.type_name, 0, 14) == "banker_method:") ||
        (len(fv.type_name) > 12 && str_slice(fv.type_name, 0, 12) == "addr_method:") ||
        (len(fv.type_name) > 13 && str_slice(fv.type_name, 0, 13) == "coins_method:") ||
+       (len(fv.type_name) > 12 && str_slice(fv.type_name, 0, 12) == "coin_method:") ||
        (len(fv.type_name) > 12 && str_slice(fv.type_name, 0, 12) == "time_method:") ||
        (len(fv.type_name) > 14 && str_slice(fv.type_name, 0, 14) == "stdlib_method:") ||
        (len(fv.type_name) > 14 && str_slice(fv.type_name, 0, 14) == "regexp_method:") ||
@@ -1469,7 +1470,7 @@ func bc_exec_loop(
                     } else if ins.b == 3 {
                         // Re-assignment `x = val` (in-place fast-path for pure local int!)
                         var old_lv Ref[GnoVal] = heap_get(m, cid)
-                        if old_lv.kind == 1 && old_lv.type_name == "int" && old_lv.is_global == 0 && len(old_lv.owner_pkg) == 0 && old_lv.iface_slot == 0 && m.frame_ro_mode == 0 && !is_nil(raw_v) && raw_v.kind == 1 && raw_v.type_name == "int" {
+                        if bc_cell_is_fresh(m, cid) == 1 && old_lv.kind == 1 && old_lv.type_name == "int" && old_lv.is_global == 0 && len(old_lv.owner_pkg) == 0 && old_lv.iface_slot == 0 && m.frame_ro_mode == 0 && !is_nil(raw_v) && raw_v.kind == 1 && raw_v.type_name == "int" {
                             old_lv.ival = raw_v.ival
                         } else {
                             m.tmp_store_val = raw_v
@@ -1514,8 +1515,14 @@ func bc_exec_loop(
                             } else if vv.kind == 5 || vv.kind == 8 || vv.kind == 4 || vv.kind == 6 || vv.kind == 7 || vv.kind == 9 || vv.kind == 3 || vv.kind == 2 {
                                 tcn := gno_resolve_alias_tn(pkg, canonical_type_str(m, pkg, ins.ty))
                                 if len(tcn) > 0 && tcn != "any" && tcn != "nil" {
-                                    vv.type_name = tcn
-                                    if !is_nil(pkg) && gno_is_builtin_type_name(tcn) == 0 { vv.def_pkg = pkg.pkgpath }
+                                    var ndp str = vv.def_pkg
+                                    if tcn == "chain.Coin" {
+                                        ndp = "chain"
+                                    } else if !is_nil(pkg) && gno_is_builtin_type_name(tcn) == 0 {
+                                        ndp = pkg.pkgpath
+                                    }
+                                    if vv.kind == 7 || vv.kind == 9 { vv = val_dup(vv) }
+                                    bc_val_set_type(mut m, mut vv, tcn, ndp)
                                 }
                             }
                         } else if is_if == 1 && !is_nil(vv) {
@@ -1530,7 +1537,7 @@ func bc_exec_loop(
                                 iv.elem_type = "iface"
                                 vv = iv
                             }
-                            vv.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut vv)
                         }
                         if ins.b == 1 || ins.b == 2 {
                             vv.is_const = ins.b
@@ -1786,7 +1793,7 @@ func bc_exec_loop(
                 stack = stack[0 : len(stack) - 2]
                 if pv.kind == 7 && pv.target_cell >= 0 {
                     var fast_cur Ref[GnoVal] = heap_get(m, pv.target_cell)
-                    if fast_cur.kind == 1 && fast_cur.type_name == "int" && fast_cur.is_global == 0 && len(fast_cur.owner_pkg) == 0 && pv.arr_cell < 0 && m.frame_ro_mode == 0 && !is_nil(rhs_v) && rhs_v.kind == 1 && rhs_v.type_name == "int" && (ins.sval == "+=" || ins.sval == "-=" || ins.sval == "*=") {
+                    if bc_cell_is_fresh(m, pv.target_cell) == 1 && fast_cur.kind == 1 && fast_cur.type_name == "int" && fast_cur.is_global == 0 && len(fast_cur.owner_pkg) == 0 && pv.arr_cell < 0 && m.frame_ro_mode == 0 && !is_nil(rhs_v) && rhs_v.kind == 1 && rhs_v.type_name == "int" && (ins.sval == "+=" || ins.sval == "-=" || ins.sval == "*=") {
                         if ins.sval == "+=" { fast_cur.ival = wrap_add(fast_cur.ival, rhs_v.ival) }
                         else if ins.sval == "-=" { fast_cur.ival = wrap_sub(fast_cur.ival, rhs_v.ival) }
                         else { fast_cur.ival = wrap_mul(fast_cur.ival, rhs_v.ival) }
@@ -1886,6 +1893,25 @@ func bc_exec_loop(
                     }
                 }
             }
+        case BC_ADD_CONST:
+            if len(stack) >= 1 {
+                lv := stack[len(stack) - 1]
+                stack = stack[0 : len(stack) - 1]
+                if lv.kind == 1 && lv.type_name == "int" {
+                    var fast_r Ref[GnoVal] = val_int(wrap_add(lv.ival, ins.a), "int")
+                    if lv.is_const == 1 || lv.is_const == 3 {
+                        fast_r.is_const = lv.is_const
+                    }
+                    push(mut stack, fast_r)
+                } else {
+                    var rv Ref[GnoVal] = val_int(ins.a, "int")
+                    rv.is_const = 1
+                    res := bc_eval_binop(mut m, pkg, BC_ADD, lv, rv)
+                    if m.panicking == 0 && m.oog == 0 {
+                        push(mut stack, res)
+                    }
+                }
+            }
         case BC_NEG:
             if len(stack) >= 1 {
                 sv := stack[len(stack) - 1]
@@ -1921,7 +1947,7 @@ func bc_exec_loop(
             if ins.a >= 0 && ins.a < len(fr.locals) {
                 cid := fr.locals[ins.a]
                 var cur Ref[GnoVal] = heap_get(m, cid)
-                if cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
+                if bc_cell_is_fresh(m, cid) == 1 && cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
                     cur.ival = wrap_add(cur.ival, 1)
                 } else if cur.kind == 11 {
                     heap_set(mut m, cid, val_float(cur.fval + 1.0, cur.type_name))
@@ -1935,7 +1961,7 @@ func bc_exec_loop(
             if ins.a >= 0 && ins.a < len(fr.locals) {
                 cid := fr.locals[ins.a]
                 var cur Ref[GnoVal] = heap_get(m, cid)
-                if cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
+                if bc_cell_is_fresh(m, cid) == 1 && cur.kind == 1 && cur.type_name == "int" && cur.is_global == 0 && len(cur.owner_pkg) == 0 && m.frame_ro_mode == 0 {
                     cur.ival = wrap_sub(cur.ival, 1)
                 } else if cur.kind == 11 {
                     heap_set(mut m, cid, val_float(cur.fval - 1.0, cur.type_name))
@@ -2303,7 +2329,7 @@ func bc_exec_loop(
                         push(mut unp, args[ui])
                         ui++
                     }
-                    arr := heap_get(m, last_a.arr_cell)
+                    arr := arr_get(mut m, last_a.arr_cell)
                     var si i64 = 0
                     for si < last_a.length {
                         idx := last_a.offset + si
@@ -2345,7 +2371,7 @@ func bc_exec_loop(
                         push(mut unp, args[ui])
                         ui++
                     }
-                    arr := heap_get(m, last_a.arr_cell)
+                    arr := arr_get(mut m, last_a.arr_cell)
                     var si i64 = 0
                     for si < last_a.length {
                         idx := last_a.offset + si
@@ -2533,7 +2559,7 @@ func bc_exec_loop(
                     if ins.b == 1 && len(args) == 2 {
                         a1 := args[1]
                         if a1.kind == 5 && a1.arr_cell >= 0 {
-                            arr := heap_get(m, a1.arr_cell)
+                            arr := arr_get(mut m, a1.arr_cell)
                             var k i64 = 0
                             for k < a1.length {
                                 idx := a1.offset + k
@@ -2586,7 +2612,7 @@ func bc_exec_loop(
                 if len(args) >= 2 && args[0].kind == 5 && args[0].arr_cell >= 0 {
                     dst := args[0]
                     src := args[1]
-                    darr0 := heap_get(m, dst.arr_cell)
+                    darr0 := arr_get(mut m, dst.arr_cell)
                     if src.kind == 5 && src.arr_cell >= 0 {
                         var n i64 = dst.length
                         if src.length < n { n = src.length }
@@ -2596,8 +2622,8 @@ func bc_exec_loop(
                                (darr0.is_global == 1 && len(darr0.owner_pkg) > 0 && darr0.owner_pkg != m.cur_pkg) {
                                 m_panic(mut m, val_str("cannot copy to readonly tainted slice"))
                             } else if check_write_guard(mut m, dst.arr_cell, -1, "copy") == 0 {
-                                darr := heap_get(m, dst.arr_cell)
-                                sarr := heap_get(m, src.arr_cell)
+                                darr := arr_get(mut m, dst.arr_cell)
+                                sarr := arr_get(mut m, src.arr_cell)
                                 var tmp []Ref[GnoVal] = make([]Ref[GnoVal], 0)
                                 var k i64 = 0
                                 for k < n {
@@ -2621,7 +2647,7 @@ func bc_exec_loop(
                                (darr0.is_global == 1 && len(darr0.owner_pkg) > 0 && darr0.owner_pkg != m.cur_pkg) {
                                 m_panic(mut m, val_str("cannot copy to readonly tainted slice"))
                             } else if check_write_guard(mut m, dst.arr_cell, -1, "copy") == 0 {
-                                darr := heap_get(m, dst.arr_cell)
+                                darr := arr_get(mut m, dst.arr_cell)
                                 var j i64 = 0
                                 for j < n {
                                     heap_set(mut m, darr.elems[dst.offset + j], val_int(str_byte(src.sval, j), "uint8"))
@@ -2645,6 +2671,7 @@ func bc_exec_loop(
                     }
                     dk := val_map_key(m, args[1], 0)
                     if map_has(dm.map_entries, dk) == 1 {
+                        bc_tx_touch_ref(mut m, dm)
                         map_del(mut dm.map_entries, dk)
                         if map_has(dm.map_key_cells, dk) == 1 {
                             map_del(mut dm.map_key_cells, dk)
@@ -2661,6 +2688,7 @@ func bc_exec_loop(
                             continue
                         }
                         if m_charge(mut m, len(dm.map_keys) * 2) == 1 { continue }
+                        bc_tx_touch_ref(mut m, dm)
                         dm.map_entries = make(Map[str, i64])
                         dm.map_key_cells = make(Map[str, i64])
                         dm.map_keys = make([]str, 0)
@@ -2669,7 +2697,7 @@ func bc_exec_loop(
                             continue
                         }
                         if m_charge(mut m, a0.length * 2) == 1 { continue }
-                        darr := heap_get(m, a0.arr_cell)
+                        darr := arr_get(mut m, a0.arr_cell)
                         var j i64 = 0
                         for j < a0.length {
                             heap_set(mut m, darr.elems[a0.offset + j], zero_val_for_name(mut m, pkg, a0.elem_type))
@@ -2947,8 +2975,10 @@ func bc_exec_loop(
                     rtcn := gno_resolve_alias_tn(pkg, canonical_type_str(m, pkg, rty0))
                     if len(rtcn) > 0 && rtcn != "any" && rtcn != "nil" && (rval.kind == 1 || rval.kind == 2 || rval.kind == 3 || rval.kind == 4 || rval.kind == 5 || rval.kind == 6 || rval.kind == 8 || rval.kind == 9 || rval.kind == 11) {
                         rval = val_copy(mut m, rval)
-                        rval.type_name = rtcn
-                        if !is_nil(pkg) && gno_is_builtin_type_name(rtcn) == 0 { rval.def_pkg = pkg.pkgpath }
+                        var rdp str = rval.def_pkg
+                        if !is_nil(pkg) && gno_is_builtin_type_name(rtcn) == 0 { rdp = pkg.pkgpath }
+                        if rval.kind == 9 { rval = val_dup(rval) }
+                        bc_val_set_type(mut m, mut rval, rtcn, rdp)
                     }
                 }
             }
@@ -3121,7 +3151,7 @@ func bc_exec_loop(
             } else {
                 if bc_charge_alloc(mut m, mut stats, 64) == 1 { continue }
             }
-            if alen > 100000000 {
+            if alen > MAX_BUILT_ARRAY {
                 m_panic(mut m, val_str("type [" + i64_to_str(alen) + "]" + et + " larger than address space"))
                 continue
             }
@@ -3183,8 +3213,10 @@ func bc_exec_loop(
                         m.next_fn_id = m.next_fn_id + 1
                     }
                     if len(mv.elem_type) > 0 && gno_is_iface_tn(pkg, mv.elem_type) == 0 && (vv.kind == 1 || vv.kind == 2 || vv.kind == 3 || vv.kind == 4 || vv.kind == 5 || vv.kind == 6 || vv.kind == 8 || vv.kind == 9 || vv.kind == 11) {
-                        vv.type_name = gno_resolve_alias_tn(pkg, mv.elem_type)
-                        if !is_nil(pkg) && gno_is_builtin_type_name(vv.type_name) == 0 { vv.def_pkg = pkg.pkgpath }
+                        mtn := gno_resolve_alias_tn(pkg, mv.elem_type)
+                        var mdp str = vv.def_pkg
+                        if !is_nil(pkg) && gno_is_builtin_type_name(mtn) == 0 { mdp = pkg.pkgpath }
+                        bc_val_set_type(mut m, mut vv, mtn, mdp)
                     }
                     if map_has(mv.map_entries, ks) == 0 { push(mut mv.map_keys, ks) }
                     map_set(mut mv.map_entries, ks, heap_alloc(mut m, vv))
@@ -3225,14 +3257,15 @@ func bc_exec_loop(
                             heap_set(mut m, ecid, val_ptr(-1, oldf.type_name))
                         } else {
                             if oldf.iface_slot == 1 {
-                                av.iface_slot = 1
+                                bc_val_set_iface_slot(mut m, mut av)
                                 if av.kind == 7 { av.elem_type = "iface" }
                             } else if oldf.kind == 11 && av.kind == 1 {
                                 av = val_float(val_int_to_f64(av), oldf.type_name)
                             } else if av.kind == oldf.kind && (oldf.kind == 1 || oldf.kind == 2 || oldf.kind == 3 || oldf.kind == 4 || oldf.kind == 5 || oldf.kind == 6 || oldf.kind == 8 || oldf.kind == 9 || oldf.kind == 11) && len(oldf.type_name) > 0 {
                                 if av.kind == 1 { av.ival = apply_int_clamp(av.ival, oldf.type_name) }
-                                av.type_name = oldf.type_name
-                                if len(oldf.def_pkg) > 0 { av.def_pkg = oldf.def_pkg }
+                                var adp str = av.def_pkg
+                                if len(oldf.def_pkg) > 0 { adp = oldf.def_pkg }
+                                bc_val_set_type(mut m, mut av, oldf.type_name, adp)
                             }
                             heap_set(mut m, ecid, av)
                         }
@@ -3254,7 +3287,7 @@ func bc_exec_loop(
                 for fi < n {
                     var av Ref[GnoVal] = val_copy(mut m, vals_in[fi])
                     if sv.elem_type == "interface {}" || sv.elem_type == "any" {
-                        av.iface_slot = 1
+                        bc_val_set_iface_slot(mut m, mut av)
                     }
                     push(mut arr.elems, heap_alloc(mut m, av))
                     fi++
@@ -3284,14 +3317,15 @@ func bc_exec_loop(
                         // keep typed nil slice/map zero value
                     } else {
                         if oldf.iface_slot == 1 {
-                            av.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut av)
                             if av.kind == 7 { av.elem_type = "iface" }
                         } else if oldf.kind == 11 && av.kind == 1 {
                             av = val_float(val_int_to_f64(av), oldf.type_name)
                         } else if av.kind == oldf.kind && (oldf.kind == 1 || oldf.kind == 2 || oldf.kind == 3 || oldf.kind == 4 || oldf.kind == 5 || oldf.kind == 6 || oldf.kind == 8 || oldf.kind == 9 || oldf.kind == 11) && len(oldf.type_name) > 0 {
                             if av.kind == 1 { av.ival = apply_int_clamp(av.ival, oldf.type_name) }
-                            av.type_name = oldf.type_name
-                            if len(oldf.def_pkg) > 0 { av.def_pkg = oldf.def_pkg }
+                            var fdp str = av.def_pkg
+                            if len(oldf.def_pkg) > 0 { fdp = oldf.def_pkg }
+                            bc_val_set_type(mut m, mut av, oldf.type_name, fdp)
                         }
                         heap_set(mut m, fcid, av)
                     }
@@ -3323,7 +3357,7 @@ func bc_exec_loop(
                     } else if iv.ival >= bv.length {
                         m_panic(mut m, val_str("runtime error: index out of range [" + i64_to_str(iv.ival) + "] with length " + i64_to_str(bv.length)))
                     } else {
-                        arr := heap_get(m, bv.arr_cell)
+                        arr := arr_get(mut m, bv.arr_cell)
                         push(mut stack, heap_get(m, arr.elems[bv.offset + iv.ival]))
                     }
                 } else if bv.kind == 4 {
@@ -3373,6 +3407,8 @@ func bc_exec_loop(
                             push(mut stack, zero_val_for_name(mut m, mpkg, bv.elem_type))
                         }
                     }
+                } else if bv.kind == 7 {
+                    m_panic(mut m, val_str("runtime error: nil pointer dereference"))
                 } else {
                     push(mut stack, val_nil())
                 }
@@ -3418,6 +3454,10 @@ func bc_exec_loop(
                     bv = heap_get(m, bv.target_cell)
                 }
                 if bv.kind == 5 {
+                    if bv.arr_cell == -2 && iv.ival >= 0 && iv.ival < bv.length {
+                        m_alloc_abort(mut m)
+                        continue
+                    }
                     if bv.arr_cell < 0 || iv.ival < 0 || iv.ival >= bv.length {
                         if ins.b == 1 {
                             var ep Ref[GnoVal] = val_ptr(-2, "")
@@ -3427,12 +3467,12 @@ func bc_exec_loop(
                             m_panic(mut m, val_str("runtime error: index out of range"))
                         }
                     } else {
-                        arr := heap_get(m, bv.arr_cell)
+                        arr := arr_get(mut m, bv.arr_cell)
                         ecid := arr.elems[bv.offset + iv.ival]
                         var ptn str = "*" + bv.elem_type
                         var ev0 Ref[GnoVal] = heap_get(m, ecid)
                         if ev0.iface_slot == 1 || bv.elem_type == "interface {}" || bv.elem_type == "any" {
-                            ev0.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut ev0)
                             ptn = "*interface {}"
                         }
                         var ep Ref[GnoVal] = val_ptr(ecid, ptn)
@@ -3440,6 +3480,7 @@ func bc_exec_loop(
                         push(mut stack, ep)
                     }
                 } else if bv.kind == 4 {
+                    if arr_fill(mut m, mut bv) == 1 { continue }
                     if iv.ival < 0 || iv.ival >= len(bv.elems) {
                         m_panic(mut m, val_str("runtime error: index out of range"))
                     } else {
@@ -3447,7 +3488,7 @@ func bc_exec_loop(
                         var ptn str = "*" + bv.elem_type
                         var ev0 Ref[GnoVal] = heap_get(m, ecid)
                         if ev0.iface_slot == 1 || bv.elem_type == "interface {}" || bv.elem_type == "any" {
-                            ev0.iface_slot = 1
+                            bc_val_set_iface_slot(mut m, mut ev0)
                             ptn = "*interface {}"
                         }
                         push(mut stack, val_ptr(ecid, ptn))
@@ -3510,12 +3551,21 @@ func bc_exec_loop(
                                     zv.owner_pkg = mref.owner_pkg
                                 }
                                 ecid = heap_alloc(mut m, zv)
+                                bc_tx_touch_ref(mut m, mref)
                                 map_set(mut mref.map_entries, ks, ecid)
                                 map_set(mut mref.map_key_cells, ks, heap_alloc(mut m, val_copy(mut m, iv)))
-                                push(mut mref.map_keys, ks)
+                                map_order_add(mut m, mut mref, ks)
                             }
                             push(mut stack, val_ptr(ecid, "*" + mref.elem_type))
                         }
+                    }
+                } else if bv.kind == 7 {
+                    if ins.b == 1 {
+                        var ep Ref[GnoVal] = val_ptr(-2, "")
+                        ep.sval = "runtime error: nil pointer dereference"
+                        push(mut stack, ep)
+                    } else {
+                        m_panic(mut m, val_str("runtime error: nil pointer dereference"))
                     }
                 } else {
                     push(mut stack, val_nil())
@@ -3602,6 +3652,7 @@ func bc_exec_loop(
                     } else {
                         arr_cid = heap_alloc(mut m, bv)
                     }
+                    if arr_fill(mut m, mut arr_v) == 1 { continue }
                     var lo i64 = 0
                     if has_lo == 1 { lo = lo_v.ival }
                     var hi i64 = len(arr_v.elems)
@@ -3682,10 +3733,22 @@ func bc_exec_loop(
                     push(mut stack, sfv)
                     continue
                 }
+                if sb_chk.kind == 3 && (sb_chk.type_name == "address" || sb_chk.type_name == "std.Address" || sb_chk.type_name == "chain.Address" || (ins.sval == "IsValid" && sb_chk.type_name == "string")) {
+                    var afv Ref[GnoVal] = make_val(9, "addr_method:" + ins.sval)
+                    afv.bound_recv = bc
+                    push(mut stack, afv)
+                    continue
+                }
                 if sb_chk.kind == 5 && (sb_chk.type_name == "chain.Coins" || sb_chk.type_name == "[]chain.Coin") {
                     var cfv Ref[GnoVal] = make_val(9, "coins_method:" + ins.sval)
                     cfv.bound_recv = bc
                     push(mut stack, cfv)
+                    continue
+                }
+                if is_chain_coin_val(m, bv) == 1 && is_coin_method_name(ins.sval) == 1 {
+                    var cfv2 Ref[GnoVal] = make_val(9, "coin_method:" + ins.sval)
+                    cfv2.bound_recv = bc
+                    push(mut stack, cfv2)
                     continue
                 }
                 if sb_chk.type_name == "strings.Replacer" {
@@ -3892,6 +3955,12 @@ func bc_exec_loop(
                 }
                 if sv.kind == 7 {
                     if sv.target_cell < 0 {
+                        if ins.b == 1 {
+                            var ep_f Ref[GnoVal] = val_ptr(-2, "")
+                            ep_f.sval = "runtime error: nil pointer dereference"
+                            push(mut stack, ep_f)
+                            continue
+                        }
                         m_panic(mut m, val_str("runtime error: nil pointer dereference"))
                         continue
                     }
@@ -4199,6 +4268,7 @@ func bc_exec_loop(
                 if rx.kind == 4 {
                     rkind = 1
                     rlim = len(rx.elems)
+                    if rx.arr_cell == -2 { rlim = rx.length }
                 } else if rx.kind == 5 {
                     rkind = 1
                     rlim = rx.length
@@ -4218,7 +4288,9 @@ func bc_exec_loop(
                         rlim = str_to_i64(str_slice(rx.type_name, 2, rb))
                     }
                 }
-                push(mut fr.ranges, new(BcRangeState{kind: rkind, target: rx, idx: 0, byte_pos: 0, limit: rlim}))
+                var rkeys []str = make([]str, 0)
+                if rkind == 3 { rkeys = rx.map_keys }
+                push(mut fr.ranges, new(BcRangeState{kind: rkind, target: rx, idx: 0, byte_pos: 0, limit: rlim, keys: rkeys}))
             }
         case BC_RANGE_NEXT:
             if len(fr.ranges) == 0 {
@@ -4233,10 +4305,12 @@ func bc_exec_loop(
                     kv := val_int(rs.idx, "int")
                     var ev Ref[GnoVal] = val_nil()
                     if ins.b != 0 {
-                        if rs.target.kind == 4 {
+                        if rs.target.arr_cell == -2 {
+                            ev = val_int(0, rs.target.elem_type)
+                        } else if rs.target.kind == 4 {
                             ev = val_copy(mut m, heap_get(m, rs.target.elems[rs.idx]))
                         } else if rs.target.kind == 5 && rs.target.arr_cell >= 0 {
-                            arr := heap_get(m, rs.target.arr_cell)
+                            arr := arr_get(mut m, rs.target.arr_cell)
                             ev = val_copy(mut m, heap_get(m, arr.elems[rs.target.offset + rs.idx]))
                         }
                     }
@@ -4286,7 +4360,7 @@ func bc_exec_loop(
             } else if rs.kind == 3 {
                 var found i64 = 0
                 for rs.idx < rs.limit {
-                    k := rs.target.map_keys[rs.idx]
+                    k := rs.keys[rs.idx]
                     rs.idx = rs.idx + 1
                     if map_has(rs.target.map_entries, k) == 1 {
                         var kv Ref[GnoVal] = val_str(k)
@@ -4385,7 +4459,9 @@ func run_file_bc(mut m Ref[GnoMachine], src str, max_alloc i64) (str, Ref[BcRunS
             return serr, stats
         }
     }
+    m.deploy_file_name = m.cur_file_name
     err := deploy_package(mut m, src)
+    m.deploy_file_name = ""
     if len(err) > 0 {
         return err, stats
     }
@@ -4396,37 +4472,18 @@ func run_file_bc(mut m Ref[GnoMachine], src str, max_alloc i64) (str, Ref[BcRunS
     pkg := m_get_pkg(m, ppath)
     if is_nil(pkg) { return "missing package", stats }
     if map_has(pkg.funcs, "main") == 0 { return "missing main function", stats }
-
-    prog := compile_machine_to_bc(m, ppath, m.cur_file_name)
-    stats.compiled_ops = len(prog.code)
-    stats.compiled_fns = len(prog.funcs)
-    if len(prog.err) > 0 {
-        return prog.err, stats
-    }
-    if prog.main_fn_id < 0 {
-        return "missing compiled main function", stats
-    }
-    verr := bc_verify_program(prog)
-    if len(verr) > 0 {
-        return verr, stats
-    }
-    return bc_exec_tx(mut m, prog, ppath, "main", make([]Ref[GnoVal], 0), max_alloc)
+    m.origin_addr = "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm"
+    _, rerr, trace := bc_exec_tx(mut m, nil, ppath, "main", make([]Ref[GnoVal], 0), mut stats)
+    return rerr + trace, stats
 }
 
 func disasm_file_bc(mut m Ref[GnoMachine], src str) str {
+    m.deploy_file_name = m.cur_file_name
     err := deploy_package(mut m, src)
     if len(err) > 0 {
         return "ERROR: " + err + "\n"
     }
-    file, _ := parse_gno_file(src)
-    var ppath str = file.pkgpath
-    if len(ppath) == 0 { ppath = file.pkg_name }
-    if len(ppath) == 0 { ppath = "main" }
-    prog := compile_machine_to_bc(m, ppath, m.cur_file_name)
-    if len(prog.err) > 0 {
-        return "COMPILE ERROR: " + prog.err + "\n"
-    }
-    return bc_disasm(prog)
+    return bc_disasm(m.bc_prog)
 }
 
 func bc_norm_type_str(s str) str {

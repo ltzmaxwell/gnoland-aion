@@ -334,12 +334,15 @@ func encode_mconn_msg(pm PacketMsg) []u8 {
 // Decodes one length-prefixed Amino Any MConnection packet at `off`, returning (kind, pm, bytes_consumed, err).
 func decode_mconn_packet_at(buf []u8, off i64) (i64, PacketMsg, i64, str) {
     empty := PacketMsg{channel_id: 0, eof: false, bytes: make([]u8, 0)}
+    if off < 0 || off >= len(buf) {
+        return 0, empty, 0, "mconn packet offset out of bounds"
+    }
     plen_u, n_len, err := amino.decode_uvarint_at(buf, off)
     if err != "" {
         return 0, empty, 0, err
     }
     plen := i64(plen_u)
-    if plen < 0 || plen > 4194304 || plen > len(buf) - off - n_len {
+    if plen <= 0 || plen > 4194304 || plen > len(buf) - off - n_len {
         return 0, empty, 0, "truncated or oversized MConnection packet"
     }
     var body []u8 = make([]u8, plen)
@@ -475,6 +478,9 @@ func mconn_recv_frame(mut mc Ref[MConnection], frame []u8) (u8, []u8, bool, str)
     pm, derr := decode_packet_msg(plain)
     if derr != "" {
         return 0, make([]u8, 0), false, derr
+    }
+    if !pm.eof && len(pm.bytes) == 0 {
+        return 0, make([]u8, 0), false, "invalid empty non-eof MConnection chunk"
     }
     idx := mconn_find_channel(mc.channels, pm.channel_id)
     if idx < 0 {

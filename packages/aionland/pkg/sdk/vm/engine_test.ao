@@ -1,0 +1,182 @@
+package vm
+
+import "../../../../tm2/pkg/bft/abci"
+import "../../../../tm2/pkg/crypto"
+import "../../../../tm2/pkg/sdk"
+import "../../../../tm2/pkg/store"
+
+// Keeper-path tests: every program goes through MsgAddPackage / MsgCall / MsgRun, not the filetest runner.
+type TestChain struct {
+    rms   Ref[RootMultiStore]
+    vmk   Ref[VMKeeper]
+    alice Address
+}
+
+func tc_new(seed str) Ref[TestChain] {
+    var rms Ref[RootMultiStore] = store.new_root_multi_store()
+    _ = store.rms_mount_store(mut rms, "main")
+    _ = store.rms_mount_store(mut rms, "auth")
+    _ = store.rms_mount_store(mut rms, "bank")
+    _ = store.rms_mount_store(mut rms, "params")
+    _ = store.rms_mount_store(mut rms, "vm")
+    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes(seed))
+    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv))
+    var ctx Ref[Context] = make_test_ctx(mut rms, 1, 5000000)
+    assert(sdk.bank_add_coins(mut ctx, alice, ugnot_coins(100000000)) == "")
+    store.cms_write(mut ctx.cms)
+    return new(TestChain{rms: rms, vmk: new_vm_keeper(default_vm_params()), alice: alice})
+}
+
+// Processes one message as its own tx: its store writes are kept only on success.
+func tc_msg(mut tc Ref[TestChain], md MsgData, gas i64) (str, str) {
+    var ctx Ref[Context] = make_test_ctx(mut tc.rms, 2, gas)
+    out, err := vm_process_msg(mut tc.vmk, mut ctx, md)
+    if err == "" { store.cms_write(mut ctx.cms) }
+    return out, err
+}
+
+func tc_pkg(name str, path str, body str) MemPackage {
+    var files []MemFile = make([]MemFile, 0)
+    push(mut files, MemFile{name: name + ".gno", body: body})
+    return MemPackage{name: name, path: path, files: files}
+}
+
+func tc_deploy(mut tc Ref[TestChain], name str, path str, body str) str {
+    _, err := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
+        creator: tc.alice, pkg: tc_pkg(name, path, body), send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    }), 5000000)
+    return err
+}
+
+func tc_call_args(mut tc Ref[TestChain], path str, fn_name str, args []str, send []Coin, gas i64) (str, str) {
+    return tc_msg(mut tc, make_msg_call_data(VMMsgCall{
+        caller: tc.alice, send: send, max_deposit: make([]Coin, 0), pkg_path: path, func_name: fn_name, args: args,
+    }), gas)
+}
+
+func tc_call(mut tc Ref[TestChain], path str, fn_name str) (str, str) {
+    return tc_call_args(mut tc, path, fn_name, make([]str, 0), make([]Coin, 0), 5000000)
+}
+
+func tc_run(mut tc Ref[TestChain], body str) (str, str) {
+    return tc_msg(mut tc, make_msg_run_data(VMMsgRun{
+        caller: tc.alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg: tc_pkg("main", "", body),
+    }), 5000000)
+}
+
+func tc_qeval(mut tc Ref[TestChain], path str, expr str) str {
+    q := vm_query(mut tc.vmk, RequestQuery{path: "vm/qeval", data: str_to_bytes(path + "." + expr), height: 2, prove: false})
+    if q.base.code != 0 { return "query failed" }
+    return bytes_to_str(q.value)
+}
+
+func test_call_refuses_stale_cur_capture() {
+    var tc Ref[TestChain] = tc_new("engine-backstop")
+    assert(tc_deploy(mut tc, "backstop", "gno.land/r/demo/backstop",
+        "package backstop\nvar hits int\nfunc target(cur realm) { hits++ }\nfunc exec(cur realm, cb func()) { cb() }\n" +
+        "func Good(cur realm) { target(cur) }\n" +
+        "func Bad(cur realm) {\n\tcb := func() { target(cur) }\n\texec(cross(cur), cb)\n}\nfunc Hits() int { return hits }\n") == "")
+    _, good := tc_call(mut tc, "gno.land/r/demo/backstop", "Good")
+    assert(good == "")
+    _, bad := tc_call(mut tc, "gno.land/r/demo/backstop", "Bad")
+    assert(str_find(bad, "was entered without cross()") > 0, bad)
+    assert(tc_qeval(mut tc, "gno.land/r/demo/backstop", "Hits()") == "1")
+}
+
+func test_call_refuses_persisted_realm_value_and_rolls_back() {
+    var tc Ref[TestChain] = tc_new("engine-persist")
+    assert(tc_deploy(mut tc, "stash", "gno.land/r/demo/stash",
+        "package stash\nvar fn func() string\nvar n int\n" +
+        "func Stash(cur realm) {\n\tn = 7\n\tc := cur\n\tfn = func() string { return c.PkgPath() }\n}\n" +
+        "func State() string {\n\tif fn == nil && n == 0 { return \"clean\" }\n\treturn \"dirty\"\n}\n") == "")
+    _, err := tc_call(mut tc, "gno.land/r/demo/stash", "Stash")
+    assert(str_find(err, "cannot persist realm value") >= 0, err)
+    assert(tc_qeval(mut tc, "gno.land/r/demo/stash", "State()") == "clean")
+}
+
+func test_run_closure_cannot_outlive_its_script() {
+    var tc Ref[TestChain] = tc_new("engine-run-closure")
+    assert(tc_deploy(mut tc, "hooks", "gno.land/r/demo/hooks",
+        "package hooks\nvar hook func() int\nfunc Set(cur realm, f func() int) { hook = f }\nfunc Has() bool { return hook != nil }\n") == "")
+    _, err := tc_run(mut tc, "package main\nimport \"gno.land/r/demo/hooks\"\nfunc main(cur realm) { hooks.Set(cross(cur), func() int { return 1 }) }\n")
+    assert(str_find(err, "cannot persist function or method from the private realm") >= 0, err)
+    assert(tc_qeval(mut tc, "gno.land/r/demo/hooks", "Has()") == "false")
+}
+
+func test_init_globals_and_closures_persist_across_txs() {
+    var tc Ref[TestChain] = tc_new("engine-init")
+    assert(tc_deploy(mut tc, "counter", "gno.land/r/demo/counter",
+        "package counter\ntype node struct {\n\tv int\n\tnext *node\n}\n" +
+        "var b = a * 10\nvar a = first()\nvar x, y = pair()\nvar add = func(n int) int { return total + n }\nvar total int\nvar head *node\nvar step func() int\n" +
+        "func first() int { return 4 }\nfunc pair() (int, string) { return 3, \"s\" }\n" +
+        "func init() { total = b + x }\n" +
+        "func init() {\n\tk := 100\n\tstep = func() int { return k + total }\n}\n" +
+        "func Add(cur realm, n int) int { total = add(n); return total }\nfunc Step(cur realm) int { return step() }\n" +
+        "func Push(cur realm, n int) {\n\tfor i := 0; i < n; i++ { head = &node{i, head} }\n}\n" +
+        "func Bump(cur realm, boom bool) int {\n\tc := 0\n\tfor p := head; p != nil; p = p.next { p.v++; c += p.v }\n\tif boom { panic(\"boom\") }\n\treturn c\n}\n" +
+        "func Spin(cur realm) {\n\tfor p := head; p != nil; p = p.next { p.v++ }\n\ttotal = 0\n\tfor { total++ }\n}\n" +
+        "func Sum() int {\n\tc := 0\n\tfor p := head; p != nil; p = p.next { c += p.v }\n\treturn c\n}\nfunc Total() int { return total }\n") == "")
+    pp := "gno.land/r/demo/counter"
+    assert(tc_qeval(mut tc, pp, "Total()") == "43")
+    var five []str = make([]str, 0)
+    push(mut five, "5")
+    out1, e1 := tc_call_args(mut tc, pp, "Add", five, make([]Coin, 0), 5000000)
+    assert(e1 == "" && out1 == "48", e1)
+    s1, e2 := tc_call(mut tc, pp, "Step")
+    assert(e2 == "" && s1 == "148", e2)
+
+    // A later deploy and a MsgRun add and drop code; stored closures must keep pointing at their own
+    assert(tc_deploy(mut tc, "other", "gno.land/r/demo/other", "package other\nvar f = func() int { return 9 }\nfunc F() int { return f() }\n") == "")
+    _, er := tc_run(mut tc, "package main\nfunc main() { f := func() int { return 1 }\n\tprintln(f()) }\n")
+    assert(er == "", er)
+    s2, e3 := tc_call(mut tc, pp, "Step")
+    assert(e3 == "" && s2 == "148", e3)
+    assert(tc_qeval(mut tc, "gno.land/r/demo/other", "F()") == "9")
+
+    // A panic and an out-of-gas restore every node of a list much longer than any recursion limit
+    var n400 []str = make([]str, 0)
+    push(mut n400, "400")
+    _, ep := tc_call_args(mut tc, pp, "Push", n400, make([]Coin, 0), 5000000)
+    assert(ep == "", ep)
+    assert(tc_qeval(mut tc, pp, "Sum()") == "79800")
+    var yes []str = make([]str, 0)
+    push(mut yes, "true")
+    _, eb := tc_call_args(mut tc, pp, "Bump", yes, make([]Coin, 0), 5000000)
+    assert(str_find(eb, "boom") >= 0, eb)
+    assert(tc_qeval(mut tc, pp, "Sum()") == "79800")
+    _, eg := tc_call_args(mut tc, pp, "Spin", make([]str, 0), make([]Coin, 0), 400000)
+    assert(str_find(eg, "out of gas") >= 0, eg)
+    assert(tc_qeval(mut tc, pp, "Sum()") == "79800")
+    assert(tc_qeval(mut tc, pp, "Total()") == "48")
+    var no []str = make([]str, 0)
+    push(mut no, "false")
+    ob, eb2 := tc_call_args(mut tc, pp, "Bump", no, make([]Coin, 0), 5000000)
+    assert(eb2 == "" && ob == "80200", eb2)
+    assert(tc_qeval(mut tc, pp, "Sum()") == "80200")
+}
+
+func test_address_methods_in_calls() {
+    var tc Ref[TestChain] = tc_new("engine-address")
+    assert(tc_deploy(mut tc, "addr", "gno.land/r/demo/addr",
+        "package addr\nvar owner address = \"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\"\n" +
+        "func Check(cur realm, a address) string {\n\tif a.IsValid() && owner.IsValid() { return a.String() }\n\treturn \"invalid\"\n}\n") == "")
+    var args []str = make([]str, 0)
+    push(mut args, crypto.address_to_bech32(tc.alice))
+    out, err := tc_call_args(mut tc, "gno.land/r/demo/addr", "Check", args, make([]Coin, 0), 5000000)
+    assert(err == "" && out == args[0], out + err)
+    args[0] = "g1nope"
+    out2, err2 := tc_call_args(mut tc, "gno.land/r/demo/addr", "Check", args, make([]Coin, 0), 5000000)
+    assert(err2 == "" && out2 == "invalid", out2 + err2)
+}
+
+func test_failed_deploy_leaves_no_trace() {
+    var tc Ref[TestChain] = tc_new("engine-deploy")
+    assert(tc_deploy(mut tc, "base", "gno.land/r/demo/base", "package base\nvar n int\nfunc Inc(cur realm) int { n++; return n }\nfunc N() int { return n }\n") == "")
+    bad := "package bad\nimport \"gno.land/r/demo/base\"\nvar f = func() int { return 1 }\nfunc init(cur realm) {\n\tbase.Inc(cross(cur))\n\tpanic(\"no\")\n}\nfunc F() int { return f() }\n"
+    err := tc_deploy(mut tc, "bad", "gno.land/r/demo/bad", bad)
+    assert(str_find(err, "no") >= 0, err)
+    assert(tc_qeval(mut tc, "gno.land/r/demo/base", "N()") == "0")
+    assert(tc_qeval(mut tc, "gno.land/r/demo/bad", "F()") == "query failed")
+    assert(tc_deploy(mut tc, "bad", "gno.land/r/demo/bad", "package bad\nvar f = func() int { return 2 }\nfunc F() int { return f() }\n") == "")
+    assert(tc_qeval(mut tc, "gno.land/r/demo/bad", "F()") == "2")
+}

@@ -1,0 +1,82 @@
+name: Soak & Fault Verification
+
+on:
+  schedule:
+    # Weekly multi-hour soak & fault run (Sunday 03:00 UTC)
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      duration_sec:
+        description: "Soak duration in seconds (default: 10800 = 3 hours)"
+        required: false
+        default: "10800"
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Compiler commit this tree is tested with; keep in sync with ci.yml.
+  AION_PIN: fdb8f49ea36c126d78633d2e6200e34df6f7ca0a
+
+jobs:
+  soak-and-faults:
+    name: Multi-Hour Soak & Fault Suite (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout aion.land
+        uses: actions/checkout@v4
+        with:
+          path: aion.land
+
+      - name: Checkout aion compiler
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.AION_REPO || 'ltzmaxwell/aion' }}
+          ref: ${{ vars.AION_REF || env.AION_PIN }}
+          path: aion
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Install Z3 SMT solver
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Build aionc & Aion.land binaries (with net_sigpipe.c)
+        run: |
+          make -C aion aionc
+          cd aion.land
+          make gnovm
+          bash scripts/verify_tm2.sh
+          bash scripts/verify_aionland.sh
+
+      - name: Run Multi-Hour Soak Test (verify_soak.sh)
+        working-directory: aion.land
+        env:
+          INPUT_DURATION_SEC: ${{ inputs.duration_sec }}
+          SOAK_TELEMETRY_LOG: /tmp/aionland-soak-telemetry.log
+        run: |
+          DUR="${INPUT_DURATION_SEC:-10800}"
+          SOAK_DURATION_SEC="$DUR" bash scripts/verify_soak.sh | tee /tmp/aionland-soak.log
+          grep -q SOAK_PASS /tmp/aionland-soak.log
+
+      - name: Run CI-Only Fault Suite (kill -9 crash recovery + hostile-peer P2P/RPC)
+        working-directory: aion.land
+        run: |
+          bash scripts/ci_fault_suite.sh | tee /tmp/aionland-fault.log
+          grep -q CI_FAULT_SUITE_PASS /tmp/aionland-fault.log
+
+      - name: Upload Soak Telemetry & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aionland-soak-telemetry
+          path: |
+            /tmp/aionland-soak-telemetry.log
+            /tmp/aionland-soak.log
+            /tmp/aionland-fault.log
+          if-no-files-found: ignore

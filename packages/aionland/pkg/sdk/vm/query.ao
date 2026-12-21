@@ -3,6 +3,7 @@ package vm
 import "../../../../gnovm"
 import "../../../../tm2/pkg/bft/abci"
 import "../../../../tm2/pkg/crypto"
+import "../../../../tm2/pkg/store"
 
 // 1:1 pure-Aion implementation of all 14 ABCI VM query routes from
 // gnolang/gno/gno.land/pkg/sdk/vm/handler.go:
@@ -24,6 +25,7 @@ const QUERY_PKG_JSON      str = "qpkg_json"
 const QUERY_TYPE_JSON     str = "qtype_json"
 const QUERY_PKGMETA_JSON  str = "qpkgmeta_json"
 const QUERY_INERT_PATHS   str = "qinertpaths"
+const QUERY_BC            str = "qbc"
 
 // Extracts the endpoint segment from "vm/<endpoint>[?query]".
 func vm_query_endpoint(path str) (str, bool) {
@@ -220,6 +222,10 @@ func vm_infer_amino_type(v str) str {
 }
 
 func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, str) {
+    return vm_readonly_eval_expr_with_cms(mut vmk, nil, pkg_path, expr)
+}
+
+func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], pkg_path str, expr str) (str, str) {
     if !vm_has_meta(vmk, pkg_path) {
         return "", "package not found: " + pkg_path
     }
@@ -236,6 +242,7 @@ func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, 
             if cid >= 0 && cid < len(mm.heap) {
                 gnovm.m_clear_bank_coins(mut mm)
                 gnovm.set_exec_context(mut mm, "", vmk.params.chain_domain, 0, 0, "", "")
+                vm_seed_all_balances(mut mm, cms)
                 mm.gas_used = 0
                 mm.gas_limit = vmk.params.query_max_gas
                 snap_a0 := gnovm.store_snapshot(mm.store)
@@ -245,6 +252,7 @@ func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, 
                 var rs0 Ref[BcRunStats] = empty_bc_stats()
                 _ = gnovm.bc_tx_rollback(mut mm, snap_b0, mut rs0)
                 _ = gnovm.store_rollback(mut mm.store, snap_a0)
+                gnovm.m_clear_bank_coins(mut mm)
                 mm.bank_ops = make([]str, 0)
                 mm.emitted_events = make([]str, 0)
                 return out_v, ""
@@ -254,7 +262,7 @@ func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, 
     // 2. Direct simple function call (fast path)
     fn_name, args, ok_expr := parse_simple_call_expr(expr)
     if ok_expr && str_find(expr, ").") < 0 && str_find(expr, "+") < 0 && str_find(expr, "-") < 0 {
-        return vm_readonly_call(mut vmk, pkg_path, fn_name, args)
+        return vm_readonly_call_with_cms(mut vmk, cms, pkg_path, fn_name, args)
     }
     // 3. General expression evaluation (chained calls, arithmetic, field access) via ephemeral rollback package
     // Reject IIFE / closure literals and block statements in qeval expressions.
@@ -283,6 +291,7 @@ func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, 
     }
     gnovm.m_clear_bank_coins(mut m)
     gnovm.set_exec_context(mut m, "", vmk.params.chain_domain, 0, 0, "", "")
+    vm_seed_all_balances(mut m, cms)
     m.gas_used = 0
     m.gas_limit = vmk.params.query_max_gas
     snap_avl := gnovm.store_snapshot(m.store)
@@ -299,13 +308,14 @@ func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, 
         if rem_qgas <= 0 {
             err = "out of gas in qeval"
         } else {
-            out, err = gnovm.call_pkg_tx(mut m, "_qeval_ephemeral", "_Eval", make([]str, 0), rem_qgas)
+            out, err = gnovm.call_pkg_tx_in(mut m, snap_bc, "_qeval_ephemeral", "_Eval", make([]str, 0), rem_qgas)
         }
     }
     gnovm.m_evict_pkg(mut m, "_qeval_ephemeral")
     var rstats Ref[BcRunStats] = empty_bc_stats()
     _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
     _ = gnovm.store_rollback(mut m.store, snap_avl)
+    gnovm.m_clear_bank_coins(mut m)
     m.bank_ops = make([]str, 0)
     m.emitted_events = make([]str, 0)
     m.max_alloc = prev_max_alloc
@@ -314,6 +324,10 @@ func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, 
 
 // Executes a read-only call inside GnoMachine with guaranteed state rollback!
 func vm_readonly_call(mut vmk Ref[VMKeeper], pkg_path str, fn_name str, args []str) (str, str) {
+    return vm_readonly_call_with_cms(mut vmk, nil, pkg_path, fn_name, args)
+}
+
+func vm_readonly_call_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], pkg_path str, fn_name str, args []str) (str, str) {
     if !vm_has_meta(vmk, pkg_path) {
         return "", "package not found: " + pkg_path
     }
@@ -324,12 +338,14 @@ func vm_readonly_call(mut vmk Ref[VMKeeper], pkg_path str, fn_name str, args []s
     var m Ref[GnoMachine] = vmk.machine
     gnovm.m_clear_bank_coins(mut m)
     gnovm.set_exec_context(mut m, "", vmk.params.chain_domain, 0, 0, "", "")
+    vm_seed_all_balances(mut m, cms)
     snap_avl := gnovm.store_snapshot(m.store)
     snap_bc := gnovm.bc_tx_begin(mut m)
-    out, err := gnovm.call_pkg_tx(mut m, pkg_path, fn_name, args, vmk.params.query_max_gas)
+    out, err := gnovm.call_pkg_tx_in(mut m, snap_bc, pkg_path, fn_name, args, vmk.params.query_max_gas)
     var rstats Ref[BcRunStats] = empty_bc_stats()
     _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
     _ = gnovm.store_rollback(mut m.store, snap_avl)
+    gnovm.m_clear_bank_coins(mut m)
     m.bank_ops = make([]str, 0)
     m.emitted_events = make([]str, 0)
     return out, err
@@ -449,6 +465,10 @@ func vm_parse_query_limit(req_path str) i64 {
 
 // Dispatches all 14 ABCI VM query endpoints.
 func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
+    return vm_query_with_cms(mut vmk, nil, req)
+}
+
+func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req RequestQuery) ResponseQuery {
     if is_nil(vmk) {
         return ResponseQuery{base: abci.response_err(1, "nil VMKeeper"), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
     }
@@ -463,7 +483,7 @@ func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
         pkg_path, rarg := split_pkg_and_arg(data_str, ":")
         var args []str = make([]str, 0)
         push(mut args, rarg)
-        out, err := vm_readonly_call(mut vmk, pkg_path, "Render", args)
+        out, err := vm_readonly_call_with_cms(mut vmk, cms, pkg_path, "Render", args)
         if err != "" {
             return ResponseQuery{base: abci.response_err(3, err), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
         }
@@ -483,7 +503,7 @@ func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
         if expr == "" {
             return ResponseQuery{base: abci.response_err(4, "empty qeval expression"), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
         }
-        out, err := vm_readonly_eval_expr(mut vmk, pkg_path, expr)
+        out, err := vm_readonly_eval_expr_with_cms(mut vmk, cms, pkg_path, expr)
         if err != "" {
             return ResponseQuery{base: abci.response_err(5, err), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
         }
@@ -637,6 +657,7 @@ func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
                 var mm Ref[GnoMachine] = vmk.machine
                 gnovm.m_clear_bank_coins(mut mm)
                 gnovm.set_exec_context(mut mm, "", vmk.params.chain_domain, 0, 0, "", "")
+                vm_seed_all_balances(mut mm, cms)
                 mm.gas_used = 0
                 mm.gas_limit = vmk.params.query_max_gas
                 snap_ap := gnovm.store_snapshot(mm.store)
@@ -667,6 +688,7 @@ func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
                 var rsp Ref[BcRunStats] = empty_bc_stats()
                 _ = gnovm.bc_tx_rollback(mut mm, snap_bp, mut rsp)
                 _ = gnovm.store_rollback(mut mm.store, snap_ap)
+                gnovm.m_clear_bank_coins(mut mm)
                 mm.bank_ops = make([]str, 0)
                 mm.emitted_events = make([]str, 0)
             }
@@ -715,6 +737,47 @@ func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
         }
         js := "{\"@type\":\"/gno.DeclaredType\",\"type_id\":\"" + vm_json_escape(data_str) + "\",\"pkg_path\":\"" + vm_json_escape(pp) + "\",\"name\":\"" + vm_json_escape(tname) + "\",\"fields\":" + fields_js + "}"
         return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: req.data, value: str_to_bytes(js), height: req.height, proof_ok: false})
+    }
+
+    // 14. qbc: "<pkgPath>" (read-only compiled bytecode metadata per BcFunc)
+    if ep == QUERY_BC {
+        if !vm_has_meta(vmk, data_str) {
+            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        }
+        prog := vmk.machine.bc_prog
+        var out str = "["
+        var cnt i64 = 0
+        if !is_nil(prog) {
+            var fi i64 = 0
+            for fi < len(prog.funcs) {
+                bf := prog.funcs[fi]
+                if !is_nil(bf) && bf.pkg_path == data_str {
+                    if cnt > 0 { out = out + "," }
+                    var ops str = "["
+                    var ip i64 = bf.entry_ip
+                    var oc i64 = 0
+                    for ip < bf.end_ip && ip < len(prog.code) {
+                        if oc > 0 { ops = ops + "," }
+                        ops = ops + "\"" + vm_json_escape(gnovm.bc_op_name(prog.code[ip].op)) + "\""
+                        oc++
+                        ip++
+                    }
+                    ops = ops + "]"
+                    blen := bf.end_ip - bf.entry_ip
+                    out = out + "{\"id\":" + i64_to_str(bf.id) +
+                        ",\"name\":\"" + vm_json_escape(bf.name) + "\"" +
+                        ",\"entry_ip\":" + i64_to_str(bf.entry_ip) +
+                        ",\"end_ip\":" + i64_to_str(bf.end_ip) +
+                        ",\"len\":" + i64_to_str(blen) +
+                        ",\"compile_rules\":" + i64_to_str(bf.compile_rules) +
+                        ",\"ops\":" + ops + "}"
+                    cnt++
+                }
+                fi++
+            }
+        }
+        out = out + "]"
+        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(out)), key: req.data, value: str_to_bytes(out), height: req.height, proof_ok: false})
     }
 
     return ResponseQuery{base: abci.response_err(2, "unsupported vm query endpoint: " + ep), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}

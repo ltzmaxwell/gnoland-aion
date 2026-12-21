@@ -75,3 +75,37 @@ func test_genesis_validate_and_state_transition() {
     blk2_bad_time := state_make_block(st1, 2, make([]Bytes, 0), c1, prop2.address, 1700000005)
     assert(validate_block(st1, blk2_bad_time) != "", "non-monotonic timestamp rejected")
 }
+
+// Expected hashes come from Go's types.ABCIResults.Hash() on the same results.
+func test_results_hash_matches_go_vectors_and_ignores_gas() {
+    ok_data := ResponseDeliverTx{base: abci.response_ok(str_to_bytes("(1 int)\n\n")), gas_wanted: 1000, gas_used: 500}
+    ok_empty := ResponseDeliverTx{base: abci.response_ok(make([]u8, 0)), gas_wanted: 1000, gas_used: 500}
+    ok_text := ResponseDeliverTx{base: abci.response_ok(str_to_bytes("ok")), gas_wanted: 1000, gas_used: 500}
+
+    var rs []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+    assert(crypto.bytes_to_hex(deliver_results_hash(rs)) == "", "no txs")
+    push(mut rs, ok_data)
+    assert(crypto.bytes_to_hex(deliver_results_hash(rs)) == "4f49fa627273b4ec7b9f12150ec7b469660494bd7f6901c6e8ddd4c1aef20d9d", "one success")
+    push(mut rs, ok_empty)
+    push(mut rs, ok_text)
+    h3 := crypto.bytes_to_hex(deliver_results_hash(rs))
+    assert(h3 == "4571e4a1b7e28d3b203f3398999ef6bcb91a6b7c7c7ae4197a7cee80d8979039", "three successes")
+
+    // The same results with other gas numbers hash the same.
+    rs[1] = ResponseDeliverTx{base: ok_empty.base, gas_wanted: 7, gas_used: 6}
+    assert(crypto.bytes_to_hex(deliver_results_hash(rs)) == h3, "gas is not hashed")
+
+    // Failures: only the code counts, never the log text.
+    var f1 []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+    push(mut f1, ResponseDeliverTx{base: abci.response_err(5, "used 1234 gas"), gas_wanted: 9, gas_used: 9})
+    assert(crypto.bytes_to_hex(deliver_results_hash(f1)) == "75707a1ad1e96eda81371d81cd7157d643dcce8da592b2f6fd8a6f5813675f6e", "failure with code 5")
+
+    var attrs []EventAttribute = make([]EventAttribute, 0)
+    push(mut attrs, EventAttribute{key: "k", value: "v"})
+    push(mut attrs, EventAttribute{key: "a", value: "b"})
+    var eb ResponseBase = abci.response_ok(str_to_bytes("ok"))
+    push(mut eb.events, Event{kind: "T", attrs: attrs})
+    var e1 []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+    push(mut e1, ResponseDeliverTx{base: eb, gas_wanted: 9, gas_used: 9})
+    assert(crypto.bytes_to_hex(deliver_results_hash(e1)) == "d5517705450fab63b7e47277b61253fed27a2f154e700437bc416bf752730c61", "event without pkg_path")
+}

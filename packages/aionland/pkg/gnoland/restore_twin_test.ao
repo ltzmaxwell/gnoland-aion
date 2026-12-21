@@ -1,0 +1,326 @@
+package gnoland
+
+import "../../../tm2/pkg/bft/blockstore"
+import "../../../tm2/pkg/iavl"
+import "../../../tm2/pkg/store"
+import "../sdk/vm"
+
+// A node restored from disk skips empty blocks; it must end up exactly like a twin that ran them.
+
+// One block with a single alice -> bob send (alice's sequence `seq`).
+func twin_send_block(mut app Ref[GnoLandApp], h i64, seq i64) str {
+    var txs []Bytes = make([]Bytes, 0)
+    push(mut txs, snap_test_send("alice", 0, seq, "bob", 100 + h))
+    _, hx := snap_test_block(mut app, h, txs)
+    return hx
+}
+
+func twin_same_snapshot(a Ref[GnoLandApp], b Ref[GnoLandApp], what str) {
+    ea := encode_non_vm(a)
+    eb := encode_non_vm(b)
+    assert(bytes_to_hex(a.app_hash) == bytes_to_hex(b.app_hash), what + ": app hash")
+    assert(bytes_to_str(ea) == bytes_to_str(eb), what + ": snapshot bytes differ, lens " + i64_to_str(len(ea)) + "/" + i64_to_str(len(eb)))
+}
+
+// Restored: block 1, skip empty block 2, block 3 with a tx. Twin runs block 2 empty.
+func twin_gap_middle() (Ref[GnoLandApp], Ref[GnoLandApp]) {
+    var d Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
+    _, _ = snap_test_block(mut d, 1, snap_test_txs(1, 100))
+    base_ver := d.base.rms.last_commit_id.version - 1
+    var rd Ref[RootMultiStore] = d.base.rms
+    fast_forward_rms_version(mut rd, base_ver + 3 - 1, d.app_hash)
+    _ = twin_send_block(mut d, 3, 1)
+    var n Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
+    _, _ = snap_test_block(mut n, 1, snap_test_txs(1, 100))
+    _, _ = snap_test_block(mut n, 2, make([]Bytes, 0))
+    _ = twin_send_block(mut n, 3, 1)
+    return d, n
+}
+
+func test_restore_twin_gap_middle() {
+    d0, n0 := twin_gap_middle()
+    var d Ref[GnoLandApp] = d0
+    var n Ref[GnoLandApp] = n0
+    twin_same_snapshot(d, n, "gap in the middle")
+    assert(twin_send_block(mut d, 4, 2) == twin_send_block(mut n, 4, 2), "block 4 hash")
+    assert(twin_send_block(mut d, 5, 3) == twin_send_block(mut n, 5, 3), "block 5 hash")
+    twin_same_snapshot(d, n, "gap in the middle, two blocks later")
+}
+
+func test_restore_twin_gap_tip() {
+    var d Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
+    snap_test_history(mut d, 1, 2, 100)
+    base_ver := d.base.rms.last_commit_id.version - 2
+    restore_app_at_tip(mut d, base_ver + 4, 4, 1700000000 + 4 * 5, true)
+    var n Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
+    snap_test_history(mut n, 1, 2, 100)
+    _, _ = snap_test_block(mut n, 3, make([]Bytes, 0))
+    _, _ = snap_test_block(mut n, 4, make([]Bytes, 0))
+    twin_same_snapshot(d, n, "gap at the tip")
+    _, hd := snap_test_block(mut d, 5, snap_test_txs(3, 100))
+    _, hn := snap_test_block(mut n, 5, snap_test_txs(3, 100))
+    assert(hd == hn, "block 5 hash after the tip gap")
+}
+
+func twin_proof_str(ep ExistenceProof) str {
+    var s str = bytes_to_hex(ep.leaf.key) + "/" + bytes_to_hex(ep.leaf.value_hash) + "/" + i64_to_str(ep.leaf.version)
+    var i i64 = 0
+    for i < len(ep.path) {
+        p := ep.path[i]
+        s = s + "|" + i64_to_str(p.height) + "," + i64_to_str(p.size) + "," + i64_to_str(p.version) + "," + bytes_to_hex(p.left) + "," + bytes_to_hex(p.right)
+        i++
+    }
+    return s
+}
+
+func twin_absence_str(ap AbsenceProof, err str) str {
+    return err + ";" + bool_to_str(ap.has_left) + ":" + i64_to_str(ap.left_idx) + ":" + twin_proof_str(ap.left_proof) + ";" + bool_to_str(ap.has_right) + ":" + i64_to_str(ap.right_idx) + ":" + twin_proof_str(ap.right_proof)
+}
+
+func bool_to_str(b bool) str {
+    if b { return "1" }
+    return "0"
+}
+
+func test_restore_twin_old_heights() {
+    d, n := twin_gap_middle()
+    assert(len(d.base.rms.stores) == len(n.base.rms.stores), "store count")
+    var si i64 = 0
+    for si < len(d.base.rms.stores) {
+        name := d.base.rms.stores[si].name
+        td := d.base.rms.stores[si].tree
+        tn := n.base.rms.stores[si].tree
+        assert(td.version == tn.version && len(td.versions) == len(tn.versions), "versions of " + name)
+        ks0, _ := iavl.tree_range(td, make([]u8, 0), make([]u8, 0), false)
+        var ks []HashBytes = ks0
+        push(mut ks, HashBytes{data: str_to_bytes("~twin-missing")})
+        var v i64 = 0
+        for v <= td.version {
+            at := name + " v" + i64_to_str(v)
+            hd, okd := iavl.tree_hash_versioned(td, v)
+            hn, okn := iavl.tree_hash_versioned(tn, v)
+            assert(okd == okn && bytes_to_hex(hd) == bytes_to_hex(hn), "root hash of " + at)
+            var k i64 = 0
+            for k < len(ks) {
+                key := ks[k].data
+                vd, fd := iavl.tree_get_versioned(td, key, v)
+                vn, fn := iavl.tree_get_versioned(tn, key, v)
+                assert(fd == fn && bytes_to_hex(vd) == bytes_to_hex(vn), "versioned read of " + at)
+                _, pd, pfd := iavl.tree_get_with_proof(td, key, v)
+                _, pn, pfn := iavl.tree_get_with_proof(tn, key, v)
+                assert(pfd == pfn && twin_proof_str(pd) == twin_proof_str(pn), "existence proof of " + at)
+                ad, aed := iavl.tree_prove_absence(td, key, v)
+                an, aen := iavl.tree_prove_absence(tn, key, v)
+                assert(twin_absence_str(ad, aed) == twin_absence_str(an, aen), "absence proof of " + at)
+                qvd, qpd, qhd, qod := store.rms_query_with_proof(d.base.rms, name, key, v)
+                qvn, qpn, qhn, qon := store.rms_query_with_proof(n.base.rms, name, key, v)
+                assert(qod == qon && bytes_to_hex(qvd) == bytes_to_hex(qvn) && bytes_to_hex(qhd) == bytes_to_hex(qhn) && twin_proof_str(qpd) == twin_proof_str(qpn), "store query of " + at)
+                k++
+            }
+            v++
+        }
+        si++
+    }
+}
+
+// Node A runs blocks 1 (tx), 2 (empty), 3 (tx), 4 and 5 (empty); node B restores from A's block store.
+func twin_node() Ref[GnoLandNode] {
+    return twin_node_halt(0, 0)
+}
+
+func twin_node_halt(halt i64, upgrade_halt i64) Ref[GnoLandNode] {
+    var gs GnoGenesisState = default_genesis_state("snap-1")
+    push(mut gs.balances, GenesisBalance{address: snap_test_addr("alice"), amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    push(mut gs.balances, GenesisBalance{address: snap_test_addr("bob"), amount: vm.ugnot_coins(20000000), lock_until_height: 0})
+    nd0, _, err := new_inmemory_node("snap-1", gs, snap_test_opts("twin", halt))
+    assert(err == "", "node: " + err)
+    var nd Ref[GnoLandNode] = nd0
+    if upgrade_halt > 0 {
+        var app Ref[GnoLandApp] = nd.app
+        gnoland_set_upgrade_halt_height(mut app, upgrade_halt)
+    }
+    return nd
+}
+
+func twin_produce(mut nd Ref[GnoLandNode], h i64, tx Bytes, with_tx bool) {
+    if with_tx {
+        _, serr := gnoland_node_submit_tx(mut nd, tx.data)
+        assert(serr == "", "submit at " + i64_to_str(h) + ": " + serr)
+    }
+    blk, _, perr := gnoland_node_produce_block(mut nd, 1700000000 + h * 5)
+    assert(perr == "", "produce " + i64_to_str(h) + ": " + perr)
+    assert(blk.header.height == h && (len(blk.txs) == 1) == with_tx, "block " + i64_to_str(h) + " shape")
+}
+
+func test_restore_twin_real_path() {
+    var a Ref[GnoLandNode] = twin_node()
+    twin_produce(mut a, 1, snap_test_send("alice", 0, 0, "bob", 101), true)
+    twin_produce(mut a, 2, Bytes{data: make([]u8, 0)}, false)
+    twin_produce(mut a, 3, snap_test_send("alice", 0, 1, "bob", 103), true)
+    twin_produce(mut a, 4, Bytes{data: make([]u8, 0)}, false)
+    twin_produce(mut a, 5, Bytes{data: make([]u8, 0)}, false)
+    var b Ref[GnoLandNode] = twin_node()
+    tip, replayed, rerr := gnoland_bft_restore_from_disk_store(mut b, a.block_store, make([]str, 0))
+    assert(rerr == "" && tip == 5 && replayed == 2, "restore from disk: " + rerr)
+    assert(b.app.base.rms.last_commit_id.version == a.app.base.rms.last_commit_id.version, "commit version")
+    twin_same_snapshot(b.app, a.app, "restored node vs never-stopped node")
+}
+
+// Produces blocks 1..len(shape): 't' one alice -> bob send, 'e' empty.
+func twin_run(mut nd Ref[GnoLandNode], shape str) {
+    var seq i64 = 0
+    var h i64 = 1
+    for h <= len(shape) {
+        with_tx := str_slice(shape, h - 1, h) == "t"
+        twin_produce(mut nd, h, snap_test_send("alice", 0, seq, "bob", 100 + h), with_tx)
+        if with_tx { seq++ }
+        h++
+    }
+}
+
+// The restart loop of apps/gnoland/main.ao (blocks read from disk, store_in_mem=false).
+func twin_restore_loop(mut nd Ref[GnoLandNode], src Ref[BlockStore]) (i64, i64, str) {
+    var rs Ref[BftRestoreState] = gnoland_bft_restore_init(nd)
+    var h i64 = 1
+    for h <= blockstore.bs_height(src) {
+        blk, okb := blockstore.bs_load_block(src, h)
+        cm, okc := blockstore.bs_load_seen_commit(src, h)
+        assert(okb && okc, "load block " + i64_to_str(h))
+        aerr := gnoland_bft_restore_apply(mut nd, mut rs, blk, cm, "", false)
+        if aerr != "" {
+            return 0, 0, aerr
+        }
+        h++
+    }
+    return gnoland_bft_restore_finish(mut nd, rs)
+}
+
+func twin_events_str(evs []Event) str {
+    var s str = ""
+    var i i64 = 0
+    for i < len(evs) {
+        s = s + "[" + evs[i].kind
+        var j i64 = 0
+        for j < len(evs[i].attrs) {
+            s = s + " " + evs[i].attrs[j].key + "=" + evs[i].attrs[j].value
+            j++
+        }
+        s = s + "]"
+        i++
+    }
+    return s
+}
+
+func twin_entry_str(e BlockResultsEntry) str {
+    var s str = "h" + i64_to_str(e.height) + " txs"
+    var i i64 = 0
+    for i < len(e.deliver_txs) {
+        d := e.deliver_txs[i]
+        s = s + " " + i64_to_str(d.base.code) + ":" + d.base.log + ":" + bytes_to_hex(d.base.data) + ":" + i64_to_str(d.gas_wanted) + ":" + i64_to_str(d.gas_used) + twin_events_str(d.base.events)
+        i++
+    }
+    eb := e.end_block
+    s = s + " end " + i64_to_str(eb.base.code) + ":" + eb.base.log + ":" + bytes_to_hex(eb.base.data) + twin_events_str(eb.base.events) + " vals"
+    var v i64 = 0
+    for v < len(eb.validator_updates) {
+        u := eb.validator_updates[v]
+        s = s + " " + bytes_to_hex(u.address.data) + "/" + bytes_to_hex(u.pub_key.data) + "/" + i64_to_str(u.power)
+        v++
+    }
+    return s
+}
+
+func twin_results_str(nd Ref[GnoLandNode]) str {
+    var s str = ""
+    var i i64 = 0
+    for i < len(nd.rpc_env.block_results) {
+        s = s + twin_entry_str(nd.rpc_env.block_results[i]) + "\n"
+        i++
+    }
+    return s
+}
+
+// Block results, block store, app and consensus heights, app hash and snapshot.
+func twin_same_node(b Ref[GnoLandNode], c Ref[GnoLandNode], what str) {
+    twin_same_snapshot(b.app, c.app, what)
+    rb := twin_results_str(b)
+    rc := twin_results_str(c)
+    assert(rb == rc, what + ": block results\nrestored:\n" + rb + "twin:\n" + rc)
+    assert(blockstore.bs_height(b.block_store) == blockstore.bs_height(c.block_store), what + ": block store height " + i64_to_str(blockstore.bs_height(b.block_store)) + "/" + i64_to_str(blockstore.bs_height(c.block_store)))
+    assert(b.app.height == c.app.height, what + ": app height " + i64_to_str(b.app.height) + "/" + i64_to_str(c.app.height))
+    assert(b.app.base.rms.last_commit_id.version == c.app.base.rms.last_commit_id.version, what + ": store version")
+    sb := b.cs.state
+    sc := c.cs.state
+    assert(sb.last_block_height == sc.last_block_height && b.cs.height == c.cs.height, what + ": consensus height " + i64_to_str(sb.last_block_height) + "/" + i64_to_str(sc.last_block_height))
+    assert(bytes_to_hex(sb.app_hash) == bytes_to_hex(sc.app_hash) && bytes_to_hex(sb.last_results_hash) == bytes_to_hex(sc.last_results_hash), what + ": consensus hashes")
+}
+
+func twin_restore(mut b Ref[GnoLandNode], a Ref[GnoLandNode], in_mem bool) (i64, i64, str) {
+    if in_mem {
+        return gnoland_bft_restore_from_disk_store(mut b, a.block_store, make([]str, 0))
+    }
+    return twin_restore_loop(mut b, a.block_store)
+}
+
+func test_restore_twin_block_results() {
+    var k i64 = 0
+    for k < 4 {
+        var shape str = "tetee"
+        if k >= 2 { shape = "eetet" }
+        in_mem := k % 2 == 0
+        what := shape + " in_mem=" + bool_to_str(in_mem)
+        var a Ref[GnoLandNode] = twin_node()
+        twin_run(mut a, shape)
+        var b Ref[GnoLandNode] = twin_node()
+        tip, _, rerr := twin_restore(mut b, a, in_mem)
+        assert(rerr == "" && tip == 5, what + ": restore: " + rerr)
+        twin_same_node(b, a, what)
+        twin_produce(mut a, 6, Bytes{data: make([]u8, 0)}, false)
+        twin_produce(mut b, 6, Bytes{data: make([]u8, 0)}, false)
+        twin_same_node(b, a, what + ", one block later")
+        k++
+    }
+}
+
+// History `shape` from a node with no halt; restored and twin nodes both refuse past `halt`.
+func twin_halt_case(shape str, halt i64, upgrade bool, in_mem bool, want str) {
+    what := shape + " halt=" + i64_to_str(halt) + " upgrade=" + bool_to_str(upgrade) + " in_mem=" + bool_to_str(in_mem)
+    var hh i64 = halt
+    var uh i64 = 0
+    if upgrade {
+        hh = 0
+        uh = halt
+    }
+    var a Ref[GnoLandNode] = twin_node()
+    twin_run(mut a, shape)
+    var c Ref[GnoLandNode] = twin_node_halt(hh, uh)
+    twin_run(mut c, str_slice(shape, 0, halt))
+    var b Ref[GnoLandNode] = twin_node_halt(hh, uh)
+    tip, _, rerr := twin_restore(mut b, a, in_mem)
+    assert(rerr == "" && tip == halt, what + ": restore tip=" + i64_to_str(tip) + " err=" + rerr)
+    twin_same_node(b, c, what)
+    _, _, ec := gnoland_node_produce_block(mut c, 1700000000 + (halt + 1) * 5)
+    _, _, eb := gnoland_node_produce_block(mut b, 1700000000 + (halt + 1) * 5)
+    assert(ec == want && eb == ec, what + ": refusal restored=" + eb + " twin=" + ec)
+    twin_same_node(b, c, what + ", after the refused block")
+}
+
+func test_restore_twin_halt_height() {
+    twin_halt_case("teeee", 3, false, true, "node reached halt_height")
+    twin_halt_case("teete", 3, false, false, "node reached halt_height")
+    twin_halt_case("tetee", 3, false, false, "node reached halt_height")
+    twin_halt_case("teeee", 3, true, false, "upgrade halt_height reached")
+    twin_halt_case("teete", 3, true, true, "upgrade halt_height reached")
+}
+
+// D8: a node with halt height 6 writes the same snapshot (and so the same block responses) at 6 as one without.
+func test_halt_height_not_in_snapshot_or_responses() {
+    var a Ref[GnoLandNode] = twin_node_halt(0, 0)
+    var b Ref[GnoLandNode] = twin_node_halt(6, 0)
+    twin_run(mut a, "teteee")
+    twin_run(mut b, "teteee")
+    sa := bytes_to_str(node_snapshot_encode(a))
+    sb := bytes_to_str(node_snapshot_encode(b))
+    assert(gnoland_node_height(b) == 6 && len(sa) > 0 && sa == sb, "snapshots at 6 differ with halt height 6")
+    assert(str_find(sb, "upgrade_halt") < 0 && str_find(sb, "halt_height") < 0, "no halt event in the snapshot")
+}

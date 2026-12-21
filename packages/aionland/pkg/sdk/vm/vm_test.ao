@@ -16,6 +16,7 @@ func make_test_ctx(mut rms Ref[RootMultiStore], height i64, gas_limit i64) Ref[C
         cms: cms,
         gas_meter: store.new_gas_meter(gas_limit),
         is_check_tx: false,
+        rules_version: sdk.cms_rules_version(cms),
         events: make([]Event, 0),
     })
 }
@@ -290,20 +291,20 @@ func test_hardening_vm_access_controls_qeval_injection_and_msgrun_gas() {
 
     // Deploy a realm with private helper + init, AND a pure package /p/
     var r_files []MemFile = make([]MemFile, 0)
-    push(mut r_files, MemFile{name: "r.gno", body: "package r\nvar x int\nfunc init() { x = 7 }\nfunc secret() int { x = 999; return x }\nfunc Get() int { return x }\n"})
+    push(mut r_files, MemFile{name: "r.gno", body: "package test\nvar x int\nfunc init() { x = 7 }\nfunc secret() int { x = 999; return x }\nfunc Get() int { return x }\n"})
     var ctx1 Ref[Context] = make_test_ctx(mut rms, 2, 5000000)
     _, e1 := vm_process_msg(mut vmk, mut ctx1, make_msg_add_package_data(VMMsgAddPackage{
-        creator: alice, pkg: MemPackage{name: "r", path: "gno.land/r/sec/test", files: r_files},
+        creator: alice, pkg: MemPackage{name: "test", path: "gno.land/r/sec/test", files: r_files},
         send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
     }))
     assert(e1 == "")
     store.cms_write(mut ctx1.cms)
 
     var p_files []MemFile = make([]MemFile, 0)
-    push(mut p_files, MemFile{name: "p.gno", body: "package p\nfunc Pub() int { return 1 }\n"})
+    push(mut p_files, MemFile{name: "p.gno", body: "package pure\nfunc Pub() int { return 1 }\n"})
     var ctx1b Ref[Context] = make_test_ctx(mut rms, 2, 5000000)
     _, e1b := vm_process_msg(mut vmk, mut ctx1b, make_msg_add_package_data(VMMsgAddPackage{
-        creator: alice, pkg: MemPackage{name: "p", path: "gno.land/p/sec/pure", files: p_files},
+        creator: alice, pkg: MemPackage{name: "pure", path: "gno.land/p/sec/pure", files: p_files},
         send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
     }))
     assert(e1b == "")

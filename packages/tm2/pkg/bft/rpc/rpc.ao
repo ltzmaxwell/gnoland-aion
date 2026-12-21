@@ -293,6 +293,9 @@ func new_environment(
     })
 }
 
+const RPC_MAX_BLOCK_RESULTS i64 = 512
+const RPC_MAX_TX_INDEX i64 = 2048
+
 func env_index_block_results(
     mut env Ref[Environment],
     height i64,
@@ -303,6 +306,15 @@ func env_index_block_results(
     if !is_nil(env) {
         var brs []BlockResultsEntry = env.block_results
         push(mut brs, BlockResultsEntry{height: height, deliver_txs: deliver_res, end_block: end_res})
+        if len(brs) > RPC_MAX_BLOCK_RESULTS {
+            var trimmed_brs []BlockResultsEntry = make([]BlockResultsEntry, 0)
+            var bi i64 = len(brs) - RPC_MAX_BLOCK_RESULTS
+            for bi < len(brs) {
+                push(mut trimmed_brs, brs[bi])
+                bi++
+            }
+            brs = trimmed_brs
+        }
         env.block_results = brs
 
         var idx []TxResultEntry = env.tx_index
@@ -317,6 +329,15 @@ func env_index_block_results(
                 result: deliver_res[i],
             })
             i++
+        }
+        if len(idx) > RPC_MAX_TX_INDEX {
+            var trimmed_idx []TxResultEntry = make([]TxResultEntry, 0)
+            var ti i64 = len(idx) - RPC_MAX_TX_INDEX
+            for ti < len(idx) {
+                push(mut trimmed_idx, idx[ti])
+                ti++
+            }
+            idx = trimmed_idx
         }
         env.tx_index = idx
     }
@@ -579,6 +600,9 @@ func rpc_broadcast_tx_sync(mut env Ref[Environment], id str, tx_bytes []u8) RPCR
     if is_nil(env) {
         return rpc_err(id, JSONRPC_ERR_INTERNAL, "nil environment")
     }
+    if len(tx_bytes) == 0 {
+        return rpc_err(id, JSONRPC_ERR_INVALID_PARAMS, "empty tx bytes")
+    }
     if !rpc_req_size_ok(len(tx_bytes)) {
         return rpc_err(id, JSONRPC_ERR_INVALID_PARAMS, "tx exceeds max RPC body size")
     }
@@ -625,6 +649,12 @@ func rpc_abci_query(env Ref[Environment], id str, store_name str, key []u8, heig
     if is_nil(env) {
         return rpc_err(id, JSONRPC_ERR_INTERNAL, "nil environment")
     }
+    if len(store_name) > 4096 {
+        return rpc_err(id, JSONRPC_ERR_INVALID_PARAMS, "query path exceeds max limit")
+    }
+    if !rpc_req_size_ok(len(key)) {
+        return rpc_err(id, JSONRPC_ERR_INVALID_PARAMS, "query data exceeds max RPC body size")
+    }
     qres := sdk.baseapp_query_store(env.app, store_name, key, height)
     var pok_s str = "false"
     if qres.proof_ok {
@@ -651,7 +681,7 @@ func rpc_parse_i64_dec(s str) (i64, bool) {
             return 0, false
         }
         d := c - 48
-        if acc > 922337203685477580 {
+        if acc > 922337203685477580 || (acc == 922337203685477580 && d > 7) {
             return 0, false
         }
         acc = acc * 10 + d
@@ -781,8 +811,14 @@ func rpc_consensus_state(env Ref[Environment], id str) RPCResponse {
 
 // Unified JSON-RPC 2.0 router covering all TM2 core methods.
 func rpc_dispatch(mut env Ref[Environment], req RPCRequest) RPCResponse {
+    if len(req.id) > 256 {
+        return rpc_err("", JSONRPC_ERR_INVALID_REQ, "id exceeds max length")
+    }
     if req.jsonrpc != "2.0" {
         return rpc_err(req.id, JSONRPC_ERR_INVALID_REQ, "jsonrpc must be 2.0")
+    }
+    if len(req.method) == 0 || len(req.method) > 128 {
+        return rpc_err(req.id, JSONRPC_ERR_METHOD_MISSING, "invalid method name")
     }
     if req.method == "health" {
         return rpc_health(req.id)

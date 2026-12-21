@@ -267,3 +267,35 @@ func wal_search_for_end_height(w Ref[ConsensusWAL], height i64) ([]WALRecord, bo
     }
     return out, true
 }
+
+// Prunes WAL records strictly below `min_h` and rebuilds `raw` bytes to stay consistent.
+func wal_prune_below(mut w Ref[ConsensusWAL], min_h i64) {
+    if is_nil(w) || min_h <= 1 || len(w.records) == 0 {
+        return
+    }
+    var drop i64 = 0
+    for drop < len(w.records) && w.records[drop].height < min_h {
+        drop++
+    }
+    if drop == 0 {
+        return
+    }
+    var kept []WALRecord = make([]WALRecord, 0)
+    var new_raw []u8 = make([]u8, 0)
+    var i i64 = drop
+    for i < len(w.records) {
+        rec := w.records[i]
+        push(mut kept, rec)
+        frame, ferr := wal_encode_record(rec)
+        if ferr == "" {
+            var j i64 = 0
+            for j < len(frame) {
+                push(mut new_raw, frame[j])
+                j++
+            }
+        }
+        i++
+    }
+    w.records = kept
+    w.raw = new_raw
+}

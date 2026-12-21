@@ -1,0 +1,284 @@
+package consensus
+
+import "../../crypto"
+import "../../crypto/merkle"
+import "../../crypto/tmhash"
+import "../abci"
+import "../types"
+
+// What a validator knows just before height 2, plus a valid block for that height.
+type BlockFixture struct {
+    vs          Ref[ValidatorSet]
+    next_vs     Ref[ValidatorSet]
+    cp          ConsensusParams
+    last_bid    BlockID
+    app_hash    []u8
+    results     []u8
+    blk         Block
+}
+
+// A commit for `bid` signed by the first `signers` validators, `signer` i stamping time t0 + i.
+func fix_commit(vs Ref[ValidatorSet], height i64, bid BlockID, signers i64, t0 i64) Commit {
+    var votes []Vote = make([]Vote, 0)
+    var has []i64 = make([]i64, 0)
+    var k i64 = 0
+    for k < len(vs.validators) {
+        push(mut votes, types.empty_vote())
+        push(mut has, 0)
+        k++
+    }
+    var i i64 = 0
+    for i < signers {
+        v := mk_test_vote(i, vs, types.PRECOMMIT_TYPE, height, 0, bid, t0 + i)
+        votes[v.validator_index] = v
+        has[v.validator_index] = 1
+        i++
+    }
+    return Commit{block_id: bid, precommits: votes, has_vote: has}
+}
+
+func block_fixture() BlockFixture {
+    nodes := make_4_node_cluster("bft-unit")
+    st := nodes[0].cs.state
+    last_bid := mk_test_bid("height-1")
+    lc := fix_commit(st.validators, 1, last_bid, 4, 1700000010)
+    var txs []Bytes = make([]Bytes, 0)
+    push(mut txs, merkle.bytes_str("tx-a"))
+    push(mut txs, merkle.bytes_str("tx-b"))
+    med_s, med_n := types.commit_median_time(lc, st.validators)
+    cp := abci.default_consensus_params()
+    app_hash := tmhash.sum(str_to_bytes("app"))
+    results := tmhash.sum(str_to_bytes("results"))
+    hdr := Header{
+        version: "v1.0.0-rc.0", chain_id: "bft-unit", height: 2, time_sec: med_s, time_nsec: med_n,
+        num_txs: 2, total_txs: 7, app_version: "", last_block_id: last_bid,
+        last_commit_hash: types.commit_hash(lc), data_hash: types.txs_hash(txs),
+        validators_hash: types.valset_hash(st.validators), next_validators_hash: types.valset_hash(st.next_validators),
+        consensus_hash: types.consensus_params_hash(cp), app_hash: app_hash, last_results_hash: results,
+        proposer_address: st.validators.validators[0].address,
+    }
+    return BlockFixture{
+        vs: st.validators, next_vs: st.next_validators, cp: cp, last_bid: last_bid,
+        app_hash: app_hash, results: results, blk: Block{header: hdr, txs: txs, last_commit: lc},
+    }
+}
+
+func fix_block_id(b Block) BlockID {
+    ps := types.block_make_part_set(b, types.BLOCK_PART_SIZE_BYTES)
+    return BlockID{hash: types.block_hash(b), parts_header: types.part_set_header(ps)}
+}
+
+// Validates `b` under its own id, so only the rule under test can refuse it.
+func fix_validate(f BlockFixture, b Block, foreign bool) str {
+    bid := fix_block_id(b)
+    return validate_block(
+        b, bid.hash, bid.parts_header, "bft-unit", 2, 1700000000, 0, 1700000001, 0, f.last_bid, 5,
+        f.app_hash, f.results, f.vs, f.vs, f.next_vs, f.cp, foreign
+    )
+}
+
+func with_header(b Block, h Header) Block {
+    return Block{header: h, txs: b.txs, last_commit: b.last_commit}
+}
+
+// `f.blk` with another last commit, and a header that commits to it.
+func with_last_commit(f BlockFixture, lc Commit) Block {
+    var h Header = f.blk.header
+    h.last_commit_hash = types.commit_hash(lc)
+    return Block{header: h, txs: f.blk.txs, last_commit: lc}
+}
+
+// `cm` with vote i carrying the signature of `from`'s vote j.
+func with_sig(cm Commit, i i64, from Commit, j i64) Commit {
+    var votes []Vote = make([]Vote, 0)
+    var k i64 = 0
+    for k < len(cm.precommits) {
+        var v Vote = cm.precommits[k]
+        if k == i { v.signature = from.precommits[j].signature }
+        push(mut votes, v)
+        k++
+    }
+    return Commit{block_id: cm.block_id, precommits: votes, has_vote: cm.has_vote}
+}
+
+func expect_err(got str, want str) {
+    assert(got == want, "want \"" + want + "\", got \"" + got + "\"")
+}
+
+func test_validate_block_names_each_wrong_field() {
+    f := block_fixture()
+    expect_err(fix_validate(f, f.blk, false), "")
+    bad := tmhash.sum(str_to_bytes("wrong"))
+
+    var h Header = f.blk.header
+    h.version = "v0"
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.Version: v0")
+    h = f.blk.header
+    h.chain_id = "other"
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.ChainID")
+    h = f.blk.header
+    h.height = 3
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.Height")
+    h = f.blk.header
+    h.last_block_id = mk_test_bid("other")
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.LastBlockID")
+    h = f.blk.header
+    h.num_txs = 3
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.NumTxs")
+    h = f.blk.header
+    h.total_txs = 8
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.TotalTxs")
+    h = f.blk.header
+    h.data_hash = bad
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.DataHash")
+    h = f.blk.header
+    h.last_commit_hash = bad
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.LastCommitHash")
+    h = f.blk.header
+    h.validators_hash = bad
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.ValidatorsHash")
+    h = f.blk.header
+    h.next_validators_hash = bad
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.NextValidatorsHash")
+    h = f.blk.header
+    h.consensus_hash = bad
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.ConsensusHash")
+    h = f.blk.header
+    h.app_hash = bad
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.AppHash")
+    expect_err(fix_validate(f, with_header(f.blk, h), true), "")
+    h = f.blk.header
+    h.last_results_hash = bad
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.LastResultsHash")
+    h = f.blk.header
+    h.proposer_address = crypto.address_from_preimage(str_to_bytes("stranger"))
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "Block.Header.ProposerAddress is not a validator")
+
+    // Time: the median of the last commit's vote times, and after the last block.
+    h = f.blk.header
+    h.time_sec = f.blk.header.time_sec + 1
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "block time mismatch with LastCommit MedianTime")
+    h = f.blk.header
+    h.time_sec = 1700000001
+    expect_err(fix_validate(f, with_header(f.blk, h), false), "block time is not strictly greater than last_block_time")
+}
+
+func test_validate_block_checks_last_commit_signatures_and_id() {
+    f := block_fixture()
+
+    // One forged signature; the header commits to it, so only the signature check can notice.
+    var lc Commit = fix_commit(f.vs, 1, f.last_bid, 4, 1700000010)
+    lc = with_sig(lc, 2, lc, 1)
+    expect_err(fix_validate(f, with_last_commit(f, lc), false), "invalid LastCommit: invalid Ed25519 signature in commit")
+
+    // Two of four signers is not +2/3.
+    lc = fix_commit(f.vs, 1, f.last_bid, 2, 1700000010)
+    expect_err(fix_validate(f, with_last_commit(f, lc), false), "invalid LastCommit: insufficient voting power for +2/3 Byzantine commit")
+
+    // The id the proposer signed must be the block's own.
+    bid := fix_block_id(f.blk)
+    other := mk_test_bid("other")
+    expect_err(validate_block(
+        f.blk, other.hash, bid.parts_header, "bft-unit", 2, 1700000000, 0, 1700000001, 0, f.last_bid, 5,
+        f.app_hash, f.results, f.vs, f.vs, f.next_vs, f.cp, false
+    ), "block hash mismatch with Proposal.BlockID.Hash")
+    expect_err(validate_block(
+        f.blk, bid.hash, other.parts_header, "bft-unit", 2, 1700000000, 0, 1700000001, 0, f.last_bid, 5,
+        f.app_hash, f.results, f.vs, f.vs, f.next_vs, f.cp, false
+    ), "non-canonical Proposal PartSetHeader")
+}
+
+func fix_synced(f BlockFixture, b Block, cm Commit) str {
+    bid, err := validate_synced_block(
+        b, cm, "bft-unit", 2, 1700000000, 0, 1700000001, 0, f.last_bid, 5,
+        f.app_hash, f.results, f.vs, f.vs, f.next_vs, f.cp, false
+    )
+    assert(types.block_id_equals(bid, fix_block_id(b)), "returns the block's own id")
+    return err
+}
+
+func test_replayed_and_synced_blocks_need_their_commit() {
+    f := block_fixture()
+    bid := fix_block_id(f.blk)
+    good := fix_commit(f.vs, 2, bid, 3, 1700000020)
+    var first i64 = 0
+    for good.has_vote[first] == 0 { first++ }
+    forged := with_sig(good, first, f.blk.last_commit, first)
+    few := fix_commit(f.vs, 2, bid, 2, 1700000020)
+
+    // Replay from disk.
+    rbid, rerr := verify_block_commit(f.vs, "bft-unit", f.blk, good)
+    expect_err(rerr, "")
+    assert(types.block_id_equals(rbid, bid), "replay returns the block's own id")
+    _, ferr := verify_block_commit(f.vs, "bft-unit", f.blk, forged)
+    expect_err(ferr, "invalid Ed25519 signature in commit")
+    _, werr := verify_block_commit(f.vs, "bft-unit", f.blk, few)
+    expect_err(werr, "insufficient voting power for +2/3 Byzantine commit")
+    _, nerr := verify_block_commit(f.vs, "bft-unit", f.blk, types.empty_commit())
+    expect_err(nerr, "missing commit signatures")
+
+    // Catch-up from a peer: the commit and the block's content are both checked.
+    expect_err(fix_synced(f, f.blk, good), "")
+    expect_err(fix_synced(f, f.blk, forged), "invalid commit: invalid Ed25519 signature in commit")
+    expect_err(fix_synced(f, f.blk, few), "invalid commit: insufficient voting power for +2/3 Byzantine commit")
+    var h Header = f.blk.header
+    h.data_hash = tmhash.sum(str_to_bytes("wrong"))
+    b := with_header(f.blk, h)
+    expect_err(fix_synced(f, b, fix_commit(f.vs, 2, fix_block_id(b), 3, 1700000020)), "wrong Block.Header.DataHash")
+}
+
+// Signs `p` as cluster validator `i`.
+func fix_sign_proposal(p Proposal, i i64) Proposal {
+    var out Proposal = p
+    sb, _ := types.proposal_sign_bytes("bft-unit", p)
+    sig, _ := crypto.ed25519_privkey_sign(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("cluster-val-" + i64_to_str(i))), sb)
+    out.signature = sig
+    return out
+}
+
+func test_proposal_must_be_signed_by_the_proposer() {
+    key := make_4_node_cluster("bft-unit")[0].cs.priv_val.pub_key
+    base := Proposal{height: 2, round: 1, pol_round: 0, block_id: mk_test_bid("A"), timestamp_sec: 1700000020, timestamp_nsec: 0, signature: make([]u8, 0)}
+    expect_err(validate_proposal("bft-unit", fix_sign_proposal(base, 0), key), "")
+    expect_err(validate_proposal("bft-unit", fix_sign_proposal(base, 1), key), "invalid Ed25519 sig")
+    expect_err(validate_proposal("bft-unit", base, key), "invalid Ed25519 sig")
+    expect_err(validate_proposal("other", fix_sign_proposal(base, 0), key), "invalid Ed25519 sig")
+
+    var p Proposal = base
+    p.pol_round = 1
+    expect_err(validate_proposal("bft-unit", fix_sign_proposal(p, 0), key), "invalid pol_round")
+    p = base
+    p.block_id = BlockID{hash: base.block_id.hash, parts_header: PartSetHeader{total: types.MAX_BLOCK_PARTS_COUNT + 1, hash: base.block_id.hash}}
+    expect_err(validate_proposal("bft-unit", fix_sign_proposal(p, 0), key), "malformed block id")
+}
+
+// For a validator locked on A at round 1 that is offered `prop` with +2/3 prevotes at `pol_round`.
+func expect_prevote(want BlockID, want_lock bool, prop BlockID, pol_round i64) {
+    got, on_lock := lock_prevote_target(1, mk_test_bid("A"), prop, pol_round, prop)
+    assert(on_lock == want_lock && types.block_id_equals(got, want), "lock rule at pol_round " + i64_to_str(pol_round))
+}
+
+func test_locked_validator_prevotes_its_lock() {
+    a := mk_test_bid("A")
+    b := mk_test_bid("B")
+
+    // Locked on A at round 1: B needs +2/3 prevotes from round 2 or later.
+    expect_prevote(a, true, b, -1)
+    expect_prevote(a, true, b, 1)
+    expect_prevote(b, false, b, 2)
+    expect_prevote(a, false, a, -1)
+
+    // A claimed pol_round counts only if this node saw those prevotes.
+    vs := make_4_node_cluster("bft-unit")[0].cs.state.validators
+    var hvs Ref[HeightVoteSet] = new_height_vote_set("bft-unit", 1, vs)
+    assert(verified_pol_round(mut hvs, 2, b, 1, 3) == -1, "a claim without prevotes")
+    var i i64 = 0
+    for i < 3 {
+        _, _, _ = hvs_add_vote(mut hvs, mk_test_vote(i, vs, types.PREVOTE_TYPE, 1, 2, b, 1700000002))
+        i++
+    }
+    assert(verified_pol_round(mut hvs, 2, b, 1, 3) == 2, "three of four prevotes seen")
+    assert(verified_pol_round(mut hvs, 2, a, 1, 3) == -1, "the prevotes were for another block")
+    assert(verified_pol_round(mut hvs, 2, b, 2, 3) == -1, "not after the lock round")
+    assert(verified_pol_round(mut hvs, 2, b, 1, 2) == -1, "not before the current round")
+}

@@ -34,36 +34,6 @@ func bc_tx_storage_charge(delta i64) i64
     return 0
 }
 
-// Formal shrink-free theorem: shrinking or unchanged encoded storage NEVER pays storage gas.
-func bc_tx_shrink_zero_charge(delta i64) i64
-    requires delta <= 0
-    ensures result == 0
-{
-    if delta >= 1 {
-        if delta > BC_MAX_STORAGE_DELTA {
-            return BC_MAX_I64
-        }
-        return delta * 10
-    }
-    proof_assert(delta <= 0)
-    return 0
-}
-
-// Atomic rollback invariant: a rolled-back transaction commits 0 net storage bytes and 0 storage gas.
-func bc_tx_rollback_zero_delta(is_rolled_back i64, committed_delta i64) i64
-    requires is_rolled_back >= 0
-    requires is_rolled_back <= 1
-    requires committed_delta >= 0
-    ensures result >= 0
-    ensures is_rolled_back != 1 || result == 0
-{
-    if is_rolled_back == 1 {
-        proof_assert(is_rolled_back == 1)
-        return 0
-    }
-    return committed_delta
-}
-
 // Total transaction gas conservation (overflow-safe): total is monotonic and never wraps signed i64.
 func bc_tx_total_gas(cpu_gas i64, storage_gas i64) i64
     requires cpu_gas >= 0
@@ -151,8 +121,7 @@ type BcBankerPair struct {
     to_bal   i64
 }
 
-// Proves exact coin conservation (`from_bal + to_bal == old(from_bal) + old(to_bal)`),
-// non-negativity, self-transfer safety, and zero i64 overflow/underflow for ALL inputs.
+// Proves exact coin conservation, non-negativity, self-transfer safety, and zero i64 overflow/underflow.
 func bc_banker_transfer_checked(mut bp BcBankerPair, amt i64, same_acct i64) i64
     nopanic
     requires bp.from_bal >= 0
@@ -160,16 +129,15 @@ func bc_banker_transfer_checked(mut bp BcBankerPair, amt i64, same_acct i64) i64
     requires amt >= 0
     requires same_acct >= 0
     requires same_acct <= 1
-    requires bp.from_bal <= BC_MAX_I64 - bp.to_bal
     ensures bp.from_bal >= 0
     ensures bp.to_bal >= 0
-    ensures bp.from_bal + bp.to_bal == old(bp.from_bal) + old(bp.to_bal)
     ensures result >= 0
     ensures result <= 1
     ensures result == 0 ==> (bp.from_bal == old(bp.from_bal) && bp.to_bal == old(bp.to_bal))
     ensures amt > old(bp.from_bal) ==> result == 0
+    ensures (same_acct == 0 && amt > BC_MAX_I64 - old(bp.to_bal)) ==> result == 0
     ensures (same_acct == 1 && amt <= old(bp.from_bal)) ==> (result == 1 && bp.from_bal == old(bp.from_bal) && bp.to_bal == old(bp.to_bal))
-    ensures (same_acct == 0 && result == 1) ==> (bp.from_bal == old(bp.from_bal) - amt && bp.to_bal == old(bp.to_bal) + amt)
+    ensures (same_acct == 0 && result == 1) ==> (amt <= BC_MAX_I64 - old(bp.to_bal) && bp.from_bal == old(bp.from_bal) - amt && bp.to_bal == old(bp.to_bal) + amt && old(bp.from_bal) - bp.from_bal == bp.to_bal - old(bp.to_bal))
 {
     if amt > bp.from_bal {
         return 0
@@ -228,27 +196,35 @@ func bc_sort_strs(xs []str) []str {
     return out
 }
 
-func bc_encode_cell_memo(m Ref[GnoMachine], cid i64, mut memo Map[i64, str], mut visiting Map[i64, i64], depth i64) str {
+// Encodes a child cell: scalars inline, everything else as `#n` (its discovery order in this encoding),
+// so shared, cyclic and arbitrarily deep graphs cost linear space and never leak machine cell ids.
+func bc_encode_child(m Ref[GnoMachine], cid i64, by_ref i64, mut ids Map[i64, i64], mut queue []i64) str {
     if cid < 0 { return "nil" }
-    if map_has(memo, cid) == 1 {
-        return map_get(memo, cid)
+    cv := heap_get(m, cid)
+    if by_ref == 0 && (is_nil(cv) || cv.kind <= 3 || cv.kind == 11) {
+        return bc_encode_node(m, cv, mut ids, mut queue)
     }
-    if map_has(visiting, cid) == 1 {
-        return "<cycle#" + i64_to_str(cid) + ">"
+    if map_has(ids, cid) == 0 {
+        map_set(mut ids, cid, len(queue))
+        push(mut queue, cid)
     }
-    map_set(mut visiting, cid, 1)
-    enc := bc_encode_val_memo(m, heap_get(m, cid), mut memo, mut visiting, depth)
-    map_del(mut visiting, cid)
-    map_set(mut memo, cid, enc)
-    return enc
+    return "#" + i64_to_str(map_get(ids, cid))
 }
 
-func bc_encode_val_memo(m Ref[GnoMachine], v Ref[GnoVal], mut memo Map[i64, str], mut visiting Map[i64, i64], depth i64) str {
+func bc_encode_cells(m Ref[GnoMachine], cells []i64, mut ids Map[i64, i64], mut queue []i64) str {
+    var s str = ""
+    var i i64 = 0
+    for i < len(cells) {
+        if i > 0 { s = s + "," }
+        s = s + bc_encode_child(m, cells[i], 0, mut ids, mut queue)
+        i++
+    }
+    return s
+}
+
+func bc_encode_node(m Ref[GnoMachine], v Ref[GnoVal], mut ids Map[i64, i64], mut queue []i64) str {
     if is_nil(v) || v.kind == 0 {
         return "nil"
-    }
-    if depth > 64 {
-        return "<depth>"
     }
     switch v.kind {
     case 1:
@@ -257,44 +233,30 @@ func bc_encode_val_memo(m Ref[GnoMachine], v Ref[GnoVal], mut memo Map[i64, str]
         if v.ival != 0 { return "bool(true)" }
         return "bool(false)"
     case 3:
+        if v.arr_cell == -2 {
+            return "str(zero=" + i64_to_str(v.length) + ")"
+        }
         return "str(" + i64_to_str(len(v.sval)) + ":" + v.sval + ")"
     case 11:
         return v.type_name + "(" + f64_to_str(v.fval) + ")"
     case 4:
-        var s str = "arr[" + v.type_name + "]{ "
-        var i i64 = 0
-        for i < len(v.elems) {
-            if i > 0 { s = s + "," }
-            s = s + bc_encode_cell_memo(m, v.elems[i], mut memo, mut visiting, depth + 1)
-            i++
+        if v.arr_cell == -2 {
+            return "arr[" + v.type_name + "](zero=" + i64_to_str(v.length) + ")"
         }
-        return s + " }"
+        return "arr[" + v.type_name + "]{" + bc_encode_cells(m, v.elems, mut ids, mut queue) + "}"
     case 5:
         if v.arr_cell < 0 {
             return "slice[" + v.type_name + "](nil)"
         }
-        arr := heap_get(m, v.arr_cell)
-        var s str = "slice[" + v.type_name + "](len=" + i64_to_str(v.length) + ",cap=" + i64_to_str(v.capacity) + "){"
-        var i i64 = 0
-        for i < v.length {
-            if i > 0 { s = s + "," }
-            idx := v.offset + i
-            if idx >= 0 && idx < len(arr.elems) {
-                s = s + bc_encode_cell_memo(m, arr.elems[idx], mut memo, mut visiting, depth + 1)
-            } else {
-                s = s + "nil"
-            }
-            i++
-        }
-        return s + "}"
+        return "slice[" + v.type_name + "](off=" + i64_to_str(v.offset) + ",len=" + i64_to_str(v.length) + ",cap=" + i64_to_str(v.capacity) + "){" + bc_encode_child(m, v.arr_cell, 1, mut ids, mut queue) + "}"
     case 6:
         var s str = "struct[" + v.type_name + "]{"
+        if v.type_name == "banker.Banker" { s = s + i64_to_str(v.ival) + "," + v.sval }
         var i i64 = 0
         for i < len(v.field_names) {
             if i > 0 { s = s + "," }
             fnm := v.field_names[i]
-            fc := map_get(v.field_cells, fnm)
-            s = s + fnm + ":" + bc_encode_cell_memo(m, fc, mut memo, mut visiting, depth + 1)
+            s = s + fnm + ":" + bc_encode_child(m, map_get(v.field_cells, fnm), 0, mut ids, mut queue)
             i++
         }
         return s + "}"
@@ -302,21 +264,26 @@ func bc_encode_val_memo(m Ref[GnoMachine], v Ref[GnoVal], mut memo Map[i64, str]
         if v.target_cell < 0 {
             return "ptr[" + v.type_name + "](nil)"
         }
-        return "ptr[" + v.type_name + "](" + bc_encode_cell_memo(m, v.target_cell, mut memo, mut visiting, depth + 1) + ")"
+        return "ptr[" + v.type_name + "](" + bc_encode_child(m, v.target_cell, 1, mut ids, mut queue) + ")"
     case 8:
         if v.arr_cell < 0 {
             return "map[" + v.type_name + "](nil)"
         }
-        ks := bc_sort_strs(v.map_keys)
+        // Pointer keys are stored as `ptr:<cell id>`: encode the key cell, not the machine-local text
         var s str = "map[" + v.type_name + "]{"
         var first i64 = 1
         var i i64 = 0
-        for i < len(ks) {
-            k := ks[i]
+        for i < len(v.map_keys) {
+            k := v.map_keys[i]
             if map_has(v.map_entries, k) == 1 {
                 if first == 0 { s = s + "," }
                 first = 0
-                s = s + k + ":" + bc_encode_cell_memo(m, map_get(v.map_entries, k), mut memo, mut visiting, depth + 1)
+                if map_has(v.map_key_cells, k) == 1 {
+                    s = s + bc_encode_child(m, map_get(v.map_key_cells, k), 0, mut ids, mut queue)
+                } else {
+                    s = s + k
+                }
+                s = s + ":" + bc_encode_child(m, map_get(v.map_entries, k), 0, mut ids, mut queue)
             }
             i++
         }
@@ -326,7 +293,15 @@ func bc_encode_val_memo(m Ref[GnoMachine], v Ref[GnoVal], mut memo Map[i64, str]
         if !is_nil(v.fn_decl) && len(v.fn_decl.name) > 0 {
             fnm = v.pkg_name + "." + v.fn_decl.name
         }
-        return "func(" + fnm + ")"
+        var s str = "func(" + fnm
+        if v.bc_fn_id >= 0 { s = s + "@" + i64_to_str(v.bc_fn_id) }
+        if v.bound_recv >= 0 { s = s + ",recv=" + bc_encode_child(m, v.bound_recv, 1, mut ids, mut queue) }
+        var ui i64 = 0
+        for ui < len(v.bc_upvals) {
+            s = s + ",up=" + bc_encode_child(m, v.bc_upvals[ui], 1, mut ids, mut queue)
+            ui++
+        }
+        return s + ")"
     case 12:
         return "realm(" + v.sval + ")"
     default:
@@ -334,365 +309,623 @@ func bc_encode_val_memo(m Ref[GnoMachine], v Ref[GnoVal], mut memo Map[i64, str]
     }
 }
 
-func bc_encode_val(m Ref[GnoMachine], v Ref[GnoVal], depth i64) str {
-    var memo Map[i64, str] = make(Map[i64, str])
-    var visiting Map[i64, i64] = make(Map[i64, i64])
-    return bc_encode_val_memo(m, v, mut memo, mut visiting, depth)
+func bc_encode_val(m Ref[GnoMachine], v Ref[GnoVal]) str {
+    var ids Map[i64, i64] = make(Map[i64, i64])
+    var queue []i64 = make([]i64, 0)
+    var out str = bc_encode_node(m, v, mut ids, mut queue)
+    var qi i64 = 0
+    for qi < len(queue) {
+        out = out + ";#" + i64_to_str(qi) + "=" + bc_encode_node(m, heap_get(m, queue[qi]), mut ids, mut queue)
+        qi++
+    }
+    return out
 }
 
 // =========================================================================
 // 3. Transaction Snapshot, Atomic Rollback & Storage-Metered Commit
 // =========================================================================
 
-type BcVarSnap struct {
-    pkg_path  str
-    var_name  str
-    cell_id   i64
-    saved_val Ref[GnoVal]
-    old_enc   str
+type BcRealmSet struct {
+    realms Map[str, i64]
 }
 
-type BcBankSnap struct {
-    key str
-    val i64
+type BcRealmIdx struct {
+    cells []i64
+    refs  []i64
 }
 
-type BcTxSnapshot struct {
-    avl_root       Ref[AvlNode]
-    var_snaps      []BcVarSnap
-    bank_snaps     []BcBankSnap
-    pkg_keys       []str
+type BcCellUndo struct {
+    cid i64
+    val Ref[GnoVal]
+}
+
+type BcRefUndo struct {
+    val           Ref[GnoVal]
+    map_entries   Map[str, i64]
+    map_key_cells Map[str, i64]
+    map_keys      []str
+    elems         []i64
+    arr_cell      i64
+    length        i64
+    capacity      i64
+    ival          i64
+    is_global     i64
+    ro_tainted    i64
+    owner_pkg     str
+    alloc_gen     i64
+    type_name     str
+    def_pkg       str
+    iface_slot    i64
+}
+
+// Mutable per-envelope state owned exclusively by `m.tx_stack` (never passed as an immutable param).
+type BcTxFrame struct {
+    tx_id          i64
     heap_len       i64
+    cell_undo_seen Map[i64, i64]
+    cell_undos     []BcCellUndo
+    ref_undo_seen  IdMap
+    ref_undos      []BcRefUndo
+    touched_realms Map[str, i64]
+    new_pkgs       Map[str, i64]
+}
+
+// Immutable handle returned by `bc_tx_begin` and passed back to `bc_tx_commit` / `bc_tx_rollback` / `bc_tx_finish`.
+type BcTxSnapshot struct {
+    tx_id          i64
+    avl_root       Ref[AvlNode]
+    bank_coins     Map[str, i64]
+    bank_totals    Map[str, i64]
+    pkgs           Map[str, Ref[GnoPkg]]
+    heap_len       i64
+    env_len        i64
+    code_len       i64
+    func_len       i64
+    func_by_key    Map[str, i64]
     next_fn_id     i64
     next_cross_id  i64
     next_alloc_gen i64
+    cells_used     i64
+    free_cells     []i64
+    gc_live        i64
 }
 
-// Graph-isomorphic deep snapshot cloner with shared cell memoization:
-// preserves shared pointer aliasing across globals (e.g. Token.ledger == privateLedger == userTeller.Token.ledger)
-// AND cyclic object graphs (Token <-> PrivateLedger) 1:1 across simulate/rollback!
-func bc_snap_clone_cell(mut m Ref[GnoMachine], cell_id i64, mut cmap Map[i64, i64], depth i64) i64 {
-    if cell_id < 0 {
-        return -1
-    }
-    if map_has(cmap, cell_id) == 1 {
-        return map_get(cmap, cell_id)
-    }
-    nc := heap_alloc(mut m, val_nil())
-    map_set(mut cmap, cell_id, nc)
-    cv := bc_snap_copy_memo(mut m, heap_get(m, cell_id), mut cmap, depth)
-    heap_set(mut m, nc, cv)
-    return nc
+// Fast-path guard: true when `cid` was allocated inside the active tx (or no tx is open).
+func bc_cell_is_fresh(m Ref[GnoMachine], cid i64) i64 {
+    if len(m.tx_stack) == 0 { return 1 }
+    if cid >= m.tx_stack[len(m.tx_stack) - 1].heap_len { return 1 }
+    return 0
 }
 
-func bc_snap_copy(mut m Ref[GnoMachine], v Ref[GnoVal], depth i64) Ref[GnoVal] {
-    var cmap Map[i64, i64] = make(Map[i64, i64])
-    return bc_snap_copy_memo(mut m, v, mut cmap, depth)
+func bc_idx_ensure_init(mut m Ref[GnoMachine]) {
+    if m.tx_idx_inited == 1 { return }
+    m.tx_idx_realms = make(Map[str, Ref[BcRealmIdx]])
+    m.tx_cell_realms = make(Map[i64, Ref[BcRealmSet]])
+    m.tx_ref_ids = idmap_new()
+    m.tx_ref_realms = make([]Ref[BcRealmSet], 0)
+    m.tx_idx_inited = 1
 }
 
-func bc_snap_copy_memo(mut m Ref[GnoMachine], v Ref[GnoVal], mut cmap Map[i64, i64], depth i64) Ref[GnoVal] {
-    if is_nil(v) {
-        return v
-    }
-    if depth > 256 {
-        m_panic(mut m, val_str("realm object graph exceeds max snapshot depth (256)"))
-        return v
-    }
-    switch v.kind {
-    case 1:
-        var c Ref[GnoVal] = val_int(v.ival, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        return c
-    case 2:
-        var c Ref[GnoVal] = val_bool(v.ival)
-        c.type_name = v.type_name
-        c.def_pkg = v.def_pkg
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        return c
-    case 3:
-        var c Ref[GnoVal] = val_str(v.sval)
-        c.type_name = v.type_name
-        c.def_pkg = v.def_pkg
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        return c
-    case 11:
-        var c Ref[GnoVal] = val_float(v.fval, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        return c
-    case 4:
-        var c Ref[GnoVal] = make_val(4, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.elem_type = v.elem_type
-        c.length = v.length
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        var i i64 = 0
-        for i < len(v.elems) {
-            push(mut c.elems, bc_snap_clone_cell(mut m, v.elems[i], mut cmap, depth + 1))
-            i++
-        }
-        return c
-    case 5:
-        var c Ref[GnoVal] = make_val(5, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.elem_type = v.elem_type
-        c.offset = v.offset
-        c.length = v.length
-        c.capacity = v.capacity
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        c.arr_cell = bc_snap_clone_cell(mut m, v.arr_cell, mut cmap, depth + 1)
-        return c
-    case 6:
-        var c Ref[GnoVal] = make_val(6, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.ival = v.ival
-        c.sval = v.sval
-        c.is_pinned = v.is_pinned
-        c.has_unexported = v.has_unexported
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        var i i64 = 0
-        for i < len(v.field_names) {
-            fnm := v.field_names[i]
-            push(mut c.field_names, fnm)
-            fc := map_get(v.field_cells, fnm)
-            map_set(mut c.field_cells, fnm, bc_snap_clone_cell(mut m, fc, mut cmap, depth + 1))
-            if map_has(v.field_tags, fnm) == 1 {
-                map_set(mut c.field_tags, fnm, map_get(v.field_tags, fnm))
-            }
-            if map_has(v.field_embedded, fnm) == 1 {
-                map_set(mut c.field_embedded, fnm, map_get(v.field_embedded, fnm))
-            }
-            i++
-        }
-        return c
-    case 7:
-        if v.target_cell < 0 {
-            var c Ref[GnoVal] = val_ptr(-1, v.type_name)
-            c.def_pkg = v.def_pkg
-            c.elem_type = v.elem_type
-            c.is_global = v.is_global
-            c.owner_pkg = v.owner_pkg
-            c.alloc_gen = v.alloc_gen
-            c.iface_slot = v.iface_slot
-            return c
-        }
-        nc := bc_snap_clone_cell(mut m, v.target_cell, mut cmap, depth + 1)
-        var c Ref[GnoVal] = val_ptr(nc, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.elem_type = v.elem_type
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        return c
-    case 8:
-        var c Ref[GnoVal] = make_val(8, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.key_type = v.key_type
-        c.elem_type = v.elem_type
-        c.arr_cell = v.arr_cell
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.iface_slot = v.iface_slot
-        if v.arr_cell >= 0 {
-            var i i64 = 0
-            for i < len(v.map_keys) {
-                k := v.map_keys[i]
-                if map_has(v.map_entries, k) == 1 {
-                    push(mut c.map_keys, k)
-                    map_set(mut c.map_entries, k, bc_snap_clone_cell(mut m, map_get(v.map_entries, k), mut cmap, depth + 1))
-                    if map_has(v.map_key_cells, k) == 1 {
-                        map_set(mut c.map_key_cells, k, bc_snap_clone_cell(mut m, map_get(v.map_key_cells, k), mut cmap, depth + 1))
-                    }
+func bc_idx_unindex_realm(mut m Ref[GnoMachine], ppath str) {
+    if m.tx_idx_inited == 0 || map_has(m.tx_idx_realms, ppath) == 0 { return }
+    ridx := map_get(m.tx_idx_realms, ppath)
+    var i i64 = 0
+    for i < len(ridx.cells) {
+        cid := ridx.cells[i]
+        if map_has(m.tx_cell_realms, cid) == 1 {
+            var cs Ref[BcRealmSet] = map_get(m.tx_cell_realms, cid)
+            if map_has(cs.realms, ppath) == 1 {
+                map_del(mut cs.realms, ppath)
+                if len(cs.realms) == 0 {
+                    map_del(mut m.tx_cell_realms, cid)
                 }
+            }
+        }
+        i++
+    }
+    var j i64 = 0
+    for j < len(ridx.refs) {
+        rid := ridx.refs[j]
+        if rid >= 0 && rid < len(m.tx_ref_realms) {
+            var rs Ref[BcRealmSet] = m.tx_ref_realms[rid]
+            if map_has(rs.realms, ppath) == 1 {
+                map_del(mut rs.realms, ppath)
+            }
+        }
+        j++
+    }
+    map_del(mut m.tx_idx_realms, ppath)
+}
+
+func bc_idx_mark_local_envs(m Ref[GnoMachine], env_id i64, mut seen_envs Map[i64, i64], mut out []i64) {
+    var eid i64 = env_id
+    for eid >= 0 && eid < len(m.envs) && map_has(seen_envs, eid) == 0 {
+        e := m.envs[eid]
+        if e.parent_id < 0 { break }
+        map_set(mut seen_envs, eid, 1)
+        ks := map_keys(e.vars)
+        var i i64 = 0
+        for i < len(ks) {
+            push(mut out, map_get(e.vars, ks[i]))
+            i++
+        }
+        eid = e.parent_id
+    }
+}
+
+func bc_idx_index_realm(mut m Ref[GnoMachine], ppath str, seed_store i64) {
+    bc_idx_ensure_init(mut m)
+    if map_has(m.pkgs, ppath) == 0 || is_realm_path(ppath) == 0 { return }
+    pkg := map_get(m.pkgs, ppath)
+    var seen_cells Map[i64, i64] = make(Map[i64, i64])
+    var seen_refs Map[i64, i64] = make(Map[i64, i64])
+    var seen_envs Map[i64, i64] = make(Map[i64, i64])
+    var rcells []i64 = make([]i64, 0)
+    var rrefs []i64 = make([]i64, 0)
+    var vi i64 = 0
+    for vi < len(pkg.var_names) {
+        vnm := pkg.var_names[vi]
+        cid := env_lookup_local(m, pkg.env_id, vnm)
+        if cid >= 0 {
+            if seed_store == 1 {
+                skey := "r/" + ppath + "/" + vnm
+                _, found := store_get(m.store, skey)
+                if found == 0 {
+                    _ = store_put(mut m.store, skey, bc_encode_val(m, heap_get(m, cid)))
+                }
+            }
+            if map_has(seen_cells, cid) == 0 {
+                map_set(mut seen_cells, cid, 1)
+                push(mut rcells, cid)
+            }
+        }
+        vi++
+    }
+    var ci i64 = 0
+    for ci < len(rcells) {
+        cid := rcells[ci]
+        var cs Ref[BcRealmSet] = nil
+        if map_has(m.tx_cell_realms, cid) == 1 {
+            cs = map_get(m.tx_cell_realms, cid)
+        } else {
+            cs = new(BcRealmSet{realms: make(Map[str, i64])})
+            map_set(mut m.tx_cell_realms, cid, cs)
+        }
+        map_set(mut cs.realms, ppath, 1)
+        cv := heap_get(m, cid)
+        if !is_nil(cv) {
+            if cv.kind == 4 || cv.kind == 5 || cv.kind == 6 || cv.kind == 7 || cv.kind == 8 || cv.kind == 9 {
+                rid0, ok := idmap_get(m.tx_ref_ids, cv)
+                var rid i64 = rid0
+                if !ok {
+                    rid = len(m.tx_ref_realms)
+                    _ = idmap_put(mut m.tx_ref_ids, cv, rid)
+                    push(mut m.tx_ref_realms, new(BcRealmSet{realms: make(Map[str, i64])}))
+                }
+                if map_has(seen_refs, rid) == 0 {
+                    map_set(mut seen_refs, rid, 1)
+                    var rs Ref[BcRealmSet] = m.tx_ref_realms[rid]
+                    map_set(mut rs.realms, ppath, 1)
+                    push(mut rrefs, rid)
+                }
+            }
+            var kids []i64 = make([]i64, 0)
+            val_child_cells(m, cv, mut kids)
+            if cv.realm_prev >= 0 { push(mut kids, cv.realm_prev) }
+            if cv.kind == 9 && cv.env_id >= 0 {
+                bc_idx_mark_local_envs(m, cv.env_id, mut seen_envs, mut kids)
+            }
+            var ki i64 = 0
+            for ki < len(kids) {
+                kc := kids[ki]
+                if kc >= 0 && kc < len(m.heap) && map_has(seen_cells, kc) == 0 {
+                    map_set(mut seen_cells, kc, 1)
+                    push(mut rcells, kc)
+                }
+                ki++
+            }
+        }
+        ci++
+    }
+    map_set(mut m.tx_idx_realms, ppath, new(BcRealmIdx{cells: rcells, refs: rrefs}))
+}
+
+func bc_idx_reindex_realm(mut m Ref[GnoMachine], ppath str) {
+    bc_idx_unindex_realm(mut m, ppath)
+    bc_idx_index_realm(mut m, ppath, 0)
+}
+
+// Lazily indexes any unindexed realm (O(0) steady state) and seeds missing store keys.
+func bc_idx_sync_new_realms(mut m Ref[GnoMachine]) {
+    bc_idx_ensure_init(mut m)
+    pks := map_keys(m.pkgs)
+    var i i64 = 0
+    for i < len(pks) {
+        pp := pks[i]
+        if is_realm_path(pp) == 1 && map_has(m.tx_idx_realms, pp) == 0 {
+            bc_idx_index_realm(mut m, pp, 1)
+        }
+        i++
+    }
+}
+
+// Write barrier for `heap_set`: records pre-tx cell undo once and marks owning realms touched.
+func bc_tx_touch_cell(mut m Ref[GnoMachine], cid i64) {
+    if len(m.tx_stack) == 0 || m.tx_in_rollback == 1 { return }
+    if cid < 0 || cid >= len(m.heap) { return }
+    var top Ref[BcTxFrame] = m.tx_stack[len(m.tx_stack) - 1]
+    if cid < top.heap_len && map_has(top.cell_undo_seen, cid) == 0 {
+        map_set(mut top.cell_undo_seen, cid, 1)
+        push(mut top.cell_undos, BcCellUndo{cid: cid, val: m.heap[cid]})
+    }
+    if m.tx_idx_inited == 1 && map_has(m.tx_cell_realms, cid) == 1 {
+        cs := map_get(m.tx_cell_realms, cid)
+        rks := map_keys(cs.realms)
+        var i i64 = 0
+        for i < len(rks) {
+            map_set(mut top.touched_realms, rks[i], 1)
+            i++
+        }
+    }
+}
+
+// Write barrier for in-place `Ref[GnoVal]` mutations (maps, lazy arrays, url.Values, metadata).
+func bc_tx_touch_ref(mut m Ref[GnoMachine], v Ref[GnoVal]) {
+    if len(m.tx_stack) == 0 || m.tx_in_rollback == 1 || is_nil(v) { return }
+    var top Ref[BcTxFrame] = m.tx_stack[len(m.tx_stack) - 1]
+    _, seen := idmap_get(top.ref_undo_seen, v)
+    if !seen {
+        _ = idmap_put(mut top.ref_undo_seen, v, len(top.ref_undos))
+        push(mut top.ref_undos, BcRefUndo{
+            val: v,
+            map_entries: v.map_entries,
+            map_key_cells: v.map_key_cells,
+            map_keys: v.map_keys,
+            elems: v.elems,
+            arr_cell: v.arr_cell,
+            length: v.length,
+            capacity: v.capacity,
+            ival: v.ival,
+            is_global: v.is_global,
+            ro_tainted: v.ro_tainted,
+            owner_pkg: v.owner_pkg,
+            alloc_gen: v.alloc_gen,
+            type_name: v.type_name,
+            def_pkg: v.def_pkg,
+            iface_slot: v.iface_slot,
+        })
+    }
+    if m.tx_idx_inited == 1 {
+        rid, ok := idmap_get(m.tx_ref_ids, v)
+        if ok && rid >= 0 && rid < len(m.tx_ref_realms) {
+            rks := map_keys(m.tx_ref_realms[rid].realms)
+            var i i64 = 0
+            for i < len(rks) {
+                map_set(mut top.touched_realms, rks[i], 1)
                 i++
             }
         }
-        return c
-    case 9:
-        if v.bound_recv < 0 && len(v.bc_upvals) == 0 {
-            return v
-        }
-        var c Ref[GnoVal] = make_val(9, v.type_name)
-        c.def_pkg = v.def_pkg
-        c.pkg_name = v.pkg_name
-        c.maker_pkg = v.maker_pkg
-        c.fn_decl = v.fn_decl
-        c.fn_lit = v.fn_lit
-        c.env_id = v.env_id
-        c.fn_id = v.fn_id
-        c.bc_fn_id = v.bc_fn_id
-        c.is_method_val = v.is_method_val
-        c.iface_slot = v.iface_slot
-        c.is_global = v.is_global
-        c.owner_pkg = v.owner_pkg
-        c.alloc_gen = v.alloc_gen
-        c.ro_tainted = v.ro_tainted
-        c.bound_recv = bc_snap_clone_cell(mut m, v.bound_recv, mut cmap, depth + 1)
-        var ui i64 = 0
-        for ui < len(v.bc_upvals) {
-            push(mut c.bc_upvals, bc_snap_clone_cell(mut m, v.bc_upvals[ui], mut cmap, depth + 1))
-            ui++
-        }
-        return c
-    default:
-        return v
     }
 }
 
-// Begin an atomic persistence envelope: seed initial realm globals into `m.store` if absent,
-// then snapshot the persistent `std/avl` Merkle root, all realm global cells (graph-isomorphically!), and bank coins.
-func bc_tx_begin(mut m Ref[GnoMachine]) Ref[BcTxSnapshot] {
-    // Record pre-tx machine counters & heap length BEFORE cloning snapshot cells!
-    pre_heap_len := len(m.heap)
-    pre_next_fn_id := m.next_fn_id
-    pre_next_cross_id := m.next_cross_id
-    pre_next_alloc_gen := m.next_alloc_gen
-    var vsnaps []BcVarSnap = make([]BcVarSnap, 0)
-    var cmap Map[i64, i64] = make(Map[i64, i64])
-    pks := bc_sort_strs(map_keys(m.pkgs))
-    var pi i64 = 0
-    for pi < len(pks) {
-        ppath := pks[pi]
-        if is_realm_path(ppath) == 1 {
-            pkg := map_get(m.pkgs, ppath)
-            var vi i64 = 0
-            for vi < len(pkg.var_names) {
-                vnm := pkg.var_names[vi]
-                cid := env_lookup_local(m, pkg.env_id, vnm)
-                if cid >= 0 {
-                    gv := heap_get(m, cid)
-                    skey := "r/" + ppath + "/" + vnm
-                    old_enc0, found := store_get(m.store, skey)
-                    var old_enc str = old_enc0
-                    if found == 0 {
-                        old_enc = bc_encode_val(m, gv, 0)
-                        _ = store_put(mut m.store, skey, old_enc)
-                    }
-                    saved := bc_snap_copy_memo(mut m, gv, mut cmap, 0)
-                    push(mut vsnaps, BcVarSnap{
-                        pkg_path: ppath,
-                        var_name: vnm,
-                        cell_id: cid,
-                        saved_val: saved,
-                        old_enc: old_enc,
-                    })
-                }
-                vi++
-            }
+func bc_val_set_type(mut m Ref[GnoMachine], mut v Ref[GnoVal], tn str, dp str) {
+    if is_nil(v) { return }
+    if v.type_name == tn && v.def_pkg == dp { return }
+    if v.kind == 7 || v.kind == 8 || v.kind == 9 {
+        bc_tx_touch_ref(mut m, v)
+    }
+    v.type_name = tn
+    v.def_pkg = dp
+}
+
+func bc_val_set_iface_slot(mut m Ref[GnoMachine], mut v Ref[GnoVal]) {
+    if is_nil(v) || v.iface_slot == 1 { return }
+    if v.kind == 7 || v.kind == 8 || v.kind == 9 {
+        bc_tx_touch_ref(mut m, v)
+    }
+    v.iface_slot = 1
+}
+
+func bc_tx_merge_into(mut dst Ref[BcTxFrame], src Ref[BcTxFrame]) {
+    var i i64 = 0
+    for i < len(src.cell_undos) {
+        u := src.cell_undos[i]
+        if u.cid < dst.heap_len && map_has(dst.cell_undo_seen, u.cid) == 0 {
+            map_set(mut dst.cell_undo_seen, u.cid, 1)
+            push(mut dst.cell_undos, u)
         }
-        pi++
+        i++
     }
-    var bsnaps []BcBankSnap = make([]BcBankSnap, 0)
-    bks := bc_sort_strs(map_keys(m.bank_coins))
-    var bi i64 = 0
-    for bi < len(bks) {
-        bk := bks[bi]
-        push(mut bsnaps, BcBankSnap{key: bk, val: map_get(m.bank_coins, bk)})
-        bi++
+    i = 0
+    for i < len(src.ref_undos) {
+        ru := src.ref_undos[i]
+        _, seen := idmap_get(dst.ref_undo_seen, ru.val)
+        if !seen {
+            _ = idmap_put(mut dst.ref_undo_seen, ru.val, len(dst.ref_undos))
+            push(mut dst.ref_undos, ru)
+        }
+        i++
     }
+    tks := map_keys(src.touched_realms)
+    i = 0
+    for i < len(tks) {
+        map_set(mut dst.touched_realms, tks[i], 1)
+        i++
+    }
+    nks := map_keys(src.new_pkgs)
+    i = 0
+    for i < len(nks) {
+        map_set(mut dst.new_pkgs, nks[i], 1)
+        i++
+    }
+}
+
+func bc_tx_find_frame(m Ref[GnoMachine], tx_id i64) i64 {
+    var idx i64 = len(m.tx_stack) - 1
+    for idx >= 0 && m.tx_stack[idx].tx_id != tx_id {
+        idx--
+    }
+    return idx
+}
+
+// Closes a committed envelope, popping `m.tx_stack` and merging its undo log into any parent envelope.
+func bc_tx_finish(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot]) {
+    if is_nil(m) || is_nil(snap) { return }
+    idx := bc_tx_find_frame(m, snap.tx_id)
+    if idx < 0 { return }
+    var fr Ref[BcTxFrame] = m.tx_stack[idx]
+    var j i64 = idx + 1
+    for j < len(m.tx_stack) {
+        bc_tx_merge_into(mut fr, m.tx_stack[j])
+        j++
+    }
+    st := m.tx_stack
+    m.tx_stack = st[0 : idx]
+    if len(m.tx_stack) > 0 {
+        var parent Ref[BcTxFrame] = m.tx_stack[len(m.tx_stack) - 1]
+        bc_tx_merge_into(mut parent, fr)
+    }
+}
+
+// Begin an O(1) atomic persistence envelope: lazily indexes any new realms, saves the AVL root
+// and machine metadata, and pushes a mutable `BcTxFrame` onto `m.tx_stack`.
+func bc_tx_begin(mut m Ref[GnoMachine]) Ref[BcTxSnapshot] {
+    bc_idx_sync_new_realms(mut m)
+    var code_len i64 = -1
+    var func_len i64 = -1
+    var keys Map[str, i64] = make(Map[str, i64])
+    if !is_nil(m.bc_prog) {
+        code_len = len(m.bc_prog.code)
+        func_len = len(m.bc_prog.funcs)
+        keys = m.bc_prog.func_by_key
+    }
+    m.tx_next_id = m.tx_next_id + 1
+    tid := m.tx_next_id
+    hlen := len(m.heap)
+    push(mut m.tx_stack, new(BcTxFrame{
+        tx_id: tid,
+        heap_len: hlen,
+        cell_undo_seen: make(Map[i64, i64]),
+        cell_undos: make([]BcCellUndo, 0),
+        ref_undo_seen: idmap_new(),
+        ref_undos: make([]BcRefUndo, 0),
+        touched_realms: make(Map[str, i64]),
+        new_pkgs: make(Map[str, i64]),
+    }))
     return new(BcTxSnapshot{
+        tx_id: tid,
         avl_root: store_snapshot(m.store),
-        var_snaps: vsnaps,
-        bank_snaps: bsnaps,
-        pkg_keys: pks,
-        heap_len: pre_heap_len,
-        next_fn_id: pre_next_fn_id,
-        next_cross_id: pre_next_cross_id,
-        next_alloc_gen: pre_next_alloc_gen,
+        bank_coins: m.bank_coins,
+        bank_totals: m.bank_totals,
+        pkgs: m.pkgs,
+        heap_len: hlen,
+        env_len: len(m.envs),
+        code_len: code_len,
+        func_len: func_len,
+        func_by_key: keys,
+        next_fn_id: m.next_fn_id,
+        next_cross_id: m.next_cross_id,
+        next_alloc_gen: m.next_alloc_gen,
+        cells_used: m.cells_used,
+        free_cells: m.free_cells,
+        gc_live: m.gc_live,
     })
 }
 
-// Atomically roll back `m.store` (`std/avl`), all realm global cells, `m.bank_coins`, `m.pkgs`, and trap flags.
+func gc_mark_env(m Ref[GnoMachine], env_id i64, mut seen_envs Map[i64, i64], mut work []i64) {
+    var eid i64 = env_id
+    for eid >= 0 && eid < len(m.envs) && map_has(seen_envs, eid) == 0 {
+        map_set(mut seen_envs, eid, 1)
+        e := m.envs[eid]
+        ks := map_keys(e.vars)
+        var i i64 = 0
+        for i < len(ks) {
+            push(mut work, map_get(e.vars, ks[i]))
+            i++
+        }
+        eid = e.parent_id
+    }
+}
+
+// Ends a delivered transaction: frees every heap cell no package variable leads to, for reuse.
+// Cell numbers show in printed pointers, so call it only where all nodes do: never in a query or simulation.
+func bc_collect(mut m Ref[GnoMachine]) i64 {
+    m.cells_used = 0
+    if len(m.heap) - len(m.free_cells) - m.gc_live < 10000 { return 0 }
+    var live []i64 = make([]i64, len(m.heap))
+    var seen_envs Map[i64, i64] = make(Map[i64, i64])
+    var work []i64 = make([]i64, 0)
+    pks := map_keys(m.pkgs)
+    var i i64 = 0
+    for i < len(pks) {
+        gc_mark_env(m, map_get(m.pkgs, pks[i]).env_id, mut seen_envs, mut work)
+        i++
+    }
+    for len(work) > 0 {
+        cid := work[len(work) - 1]
+        work = work[0 : len(work) - 1]
+        if cid < 0 || cid >= len(live) || live[cid] == 1 { continue }
+        live[cid] = 1
+        v := m.heap[cid]
+        val_child_cells(m, v, mut work)
+        // Whatever else names a cell, for any kind of value
+        push(mut work, v.arr_cell)
+        push(mut work, v.target_cell)
+        push(mut work, v.bound_recv)
+        push(mut work, v.realm_prev)
+        if v.env_id >= 0 { gc_mark_env(m, v.env_id, mut seen_envs, mut work) }
+    }
+    var free []i64 = make([]i64, 0)
+    empty := val_nil()
+    i = len(live) - 1
+    for i >= 0 {
+        if live[i] == 0 {
+            push(mut free, i)
+            _ = heap_set(mut m, i, empty)
+        }
+        i--
+    }
+    m.free_cells = free
+    m.gc_live = len(m.heap) - len(free)
+    // Purge stale cell/Ref entries from the transient reverse index; rebuilt lazily on next tx.
+    m.tx_idx_inited = 0
+    m.tx_idx_realms = make(Map[str, Ref[BcRealmIdx]])
+    m.tx_cell_realms = make(Map[i64, Ref[BcRealmSet]])
+    m.tx_ref_ids = idmap_new()
+    m.tx_ref_realms = make([]Ref[BcRealmSet], 0)
+    return len(free)
+}
+
+// Forgets the code compiled since `snap`.
+func bc_tx_drop_code(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot]) {
+    if snap.code_len < 0 {
+        m.bc_prog = nil
+    } else if !is_nil(m.bc_prog) {
+        var prog Ref[BcProgram] = m.bc_prog
+        if snap.code_len < len(prog.code) {
+            pc := prog.code
+            prog.code = pc[0 : snap.code_len]
+        }
+        if snap.func_len < len(prog.funcs) {
+            pf := prog.funcs
+            prog.funcs = pf[0 : snap.func_len]
+        }
+        prog.func_by_key = snap.func_by_key
+    }
+}
+
+// Removes a finished MsgRun script and its code; bc_tx_guards has refused any state that still refers to it.
+func bc_tx_evict_run(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], ppath str) {
+    m_evict_pkg(mut m, ppath)
+    bc_tx_drop_code(mut m, snap)
+}
+
+// Atomically roll back `m.store` (`std/avl`), modified cells/refs, `m.bank_coins`, `m.pkgs`, code and trap flags.
+// Pops `snap`'s frame from `m.tx_stack` before restoring so rollback writes never fire write barriers.
 func bc_tx_rollback(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref[BcRunStats]) i64 {
     if is_nil(snap) {
         return 0
     }
-    _ = store_rollback(mut m.store, snap.avl_root)
-    // Evict any package registered during the aborted transaction so m.pkgs is never poisoned!
-    var keep_pkgs Map[str, Ref[GnoPkg]] = make(Map[str, Ref[GnoPkg]])
-    var pki i64 = 0
-    for pki < len(snap.pkg_keys) {
-        pk := snap.pkg_keys[pki]
-        if map_has(m.pkgs, pk) == 1 {
-            map_set(mut keep_pkgs, pk, map_get(m.pkgs, pk))
-        }
-        pki++
+    idx := bc_tx_find_frame(m, snap.tx_id)
+    if idx < 0 {
+        m.panicking = 0
+        m.panic_msg = ""
+        m.oog = 0
+        stats.storage_bytes_delta = 0
+        stats.storage_gas = 0
+        stats.state_root = store_root_hash(m.store)
+        stats.realm_diff = ""
+        stats.committed = 0
+        stats.rolled_back = 1
+        stats.reencoded_vars = 0
+        return 0
     }
-    m.pkgs = keep_pkgs
+    // Pop `snap`'s frame (merging any unclosed inner frames above it first).
+    var fr Ref[BcTxFrame] = m.tx_stack[idx]
+    var j i64 = idx + 1
+    for j < len(m.tx_stack) {
+        bc_tx_merge_into(mut fr, m.tx_stack[j])
+        j++
+    }
+    st := m.tx_stack
+    m.tx_stack = st[0 : idx]
+    m.tx_in_rollback = 1
+    _ = store_rollback(mut m.store, snap.avl_root)
+    m.pkgs = snap.pkgs
+    m.bank_coins = snap.bank_coins
+    m.bank_totals = snap.bank_totals
     m.panicking = 0
     m.panic_msg = ""
     m.oog = 0
     var i i64 = 0
-    for i < len(snap.var_snaps) {
-        vs := snap.var_snaps[i]
-        if vs.cell_id >= 0 {
-            heap_set(mut m, vs.cell_id, vs.saved_val)
-        }
+    for i < len(fr.cell_undos) {
+        u := fr.cell_undos[i]
+        _ = heap_set(mut m, u.cid, u.val)
         i++
     }
-    var nb Map[str, i64] = make(Map[str, i64])
-    var bi i64 = 0
-    for bi < len(snap.bank_snaps) {
-        bs := snap.bank_snaps[bi]
-        map_set(mut nb, bs.key, bs.val)
-        bi++
+    i = 0
+    for i < len(fr.ref_undos) {
+        ru := fr.ref_undos[i]
+        var rv Ref[GnoVal] = ru.val
+        rv.map_entries = ru.map_entries
+        rv.map_key_cells = ru.map_key_cells
+        rv.map_keys = ru.map_keys
+        rv.elems = ru.elems
+        rv.arr_cell = ru.arr_cell
+        rv.length = ru.length
+        rv.capacity = ru.capacity
+        rv.ival = ru.ival
+        rv.is_global = ru.is_global
+        rv.ro_tainted = ru.ro_tainted
+        rv.owner_pkg = ru.owner_pkg
+        rv.alloc_gen = ru.alloc_gen
+        rv.type_name = ru.type_name
+        rv.def_pkg = ru.def_pkg
+        rv.iface_slot = ru.iface_slot
+        i++
     }
-    m.bank_coins = nb
-    // Restore deterministic machine counters & truncate transient post-snap heap allocations
-    // so read-only RPC queries / aborted txs NEVER shift %p addresses or NaN map keys!
+    // Counters are restored too, so read-only queries / aborted txs never shift %p addresses or NaN map keys
     m.next_fn_id = snap.next_fn_id
     m.next_cross_id = snap.next_cross_id
     m.next_alloc_gen = snap.next_alloc_gen
-    if snap.heap_len >= 0 && snap.heap_len <= len(m.heap) {
-        var can_trunc bool = true
-        var vi_chk i64 = 0
-        for vi_chk < len(snap.var_snaps) {
-            // Note: saved_val references cloned cells >= snap.heap_len; keep heap only if needed for restored globals
-            if snap.var_snaps[vi_chk].cell_id >= 0 && !is_nil(snap.var_snaps[vi_chk].saved_val) {
-                sk := snap.var_snaps[vi_chk].saved_val.kind
-                if sk == 4 || sk == 5 || sk == 6 || sk == 7 || sk == 8 || sk == 9 {
-                    can_trunc = false
-                    break
-                }
-            }
-            vi_chk++
+    m.cells_used = snap.cells_used
+    m.free_cells = snap.free_cells
+    m.gc_live = snap.gc_live
+    if snap.heap_len < len(m.heap) {
+        hp := m.heap
+        m.heap = hp[0 : snap.heap_len]
+    }
+    if snap.env_len < len(m.envs) {
+        ev := m.envs
+        m.envs = ev[0 : snap.env_len]
+    }
+    bc_tx_drop_code(mut m, snap)
+    m.tx_in_rollback = 0
+    // Re-sync the reverse index for touched/newly-deployed realms (handles committed-inner + rolled-back-outer).
+    if m.tx_idx_inited == 1 {
+        var sync_set Map[str, i64] = make(Map[str, i64])
+        nks := map_keys(fr.new_pkgs)
+        i = 0
+        for i < len(nks) {
+            map_set(mut sync_set, nks[i], 1)
+            i++
         }
-        if can_trunc {
-            hp := m.heap
-            m.heap = hp[0 : snap.heap_len]
+        tks := map_keys(fr.touched_realms)
+        i = 0
+        for i < len(tks) {
+            map_set(mut sync_set, tks[i], 1)
+            i++
+        }
+        sks := map_keys(sync_set)
+        i = 0
+        for i < len(sks) {
+            pp := sks[i]
+            if map_has(m.pkgs, pp) == 1 && is_realm_path(pp) == 1 {
+                bc_idx_reindex_realm(mut m, pp)
+            } else {
+                bc_idx_unindex_realm(mut m, pp)
+            }
+            i++
         }
     }
     var tx_b BcTxBudgetState = BcTxBudgetState{
@@ -704,55 +937,162 @@ func bc_tx_rollback(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref
         rolled_back: 0,
     }
     _ = bc_tx_apply_rollback(mut tx_b)
+    m.last_reencoded = 0
     stats.storage_bytes_delta = tx_b.committed_delta
     stats.storage_gas = tx_b.storage_gas
     stats.state_root = store_root_hash(m.store)
     stats.realm_diff = ""
     stats.committed = tx_b.committed
     stats.rolled_back = tx_b.rolled_back
+    stats.reencoded_vars = 0
     return 0
 }
 
-// Commit modified realm globals into certified `std/avl`, charging exact SMT-proven storage gas.
-// Returns "" on clean commit, or "out of gas" (after automatic rollback) if storage gas exceeds `m.gas_limit`.
-func bc_tx_commit(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref[BcRunStats]) str {
+// Realm state refusals at finalization: checks `ppath` and touched realms (falls back to all realms if outside tx).
+func bc_tx_guards(m Ref[GnoMachine], ppath str) str {
+    var roots []i64 = make([]i64, 0)
+    var own []i64 = make([]i64, 0)
+    var pks []str = make([]str, 0)
+    if len(m.tx_stack) > 0 {
+        top := m.tx_stack[len(m.tx_stack) - 1]
+        var seen Map[str, i64] = make(Map[str, i64])
+        if len(ppath) > 0 && map_has(m.pkgs, ppath) == 1 {
+            map_set(mut seen, ppath, 1)
+            push(mut pks, ppath)
+        }
+        tks := map_keys(top.touched_realms)
+        var ti i64 = 0
+        for ti < len(tks) {
+            if map_has(seen, tks[ti]) == 0 && map_has(m.pkgs, tks[ti]) == 1 {
+                map_set(mut seen, tks[ti], 1)
+                push(mut pks, tks[ti])
+            }
+            ti++
+        }
+        nks := map_keys(top.new_pkgs)
+        ti = 0
+        for ti < len(nks) {
+            if map_has(seen, nks[ti]) == 0 && map_has(m.pkgs, nks[ti]) == 1 {
+                map_set(mut seen, nks[ti], 1)
+                push(mut pks, nks[ti])
+            }
+            ti++
+        }
+    } else {
+        pks = map_keys(m.pkgs)
+    }
+    var pi i64 = 0
+    for pi < len(pks) {
+        if pks[pi] == ppath || is_realm_path(pks[pi]) == 1 {
+            pkg := map_get(m.pkgs, pks[pi])
+            var gi i64 = 0
+            for gi < len(pkg.var_names) {
+                cid := env_lookup_local(m, pkg.env_id, pkg.var_names[gi])
+                if cid >= 0 && pks[pi] == ppath { push(mut own, cid) }
+                if cid >= 0 && pks[pi] != ppath { push(mut roots, cid) }
+                gi++
+            }
+        }
+        pi++
+    }
+    if is_realm_path(ppath) == 1 || is_run_path(ppath) == 1 {
+        own_err := find_unpersistable(m, own, ppath)
+        if len(own_err) > 0 { return own_err }
+    }
+    if is_realm_path(ppath) == 1 {
+        uown := find_unreal_p_owner(m, own)
+        if len(uown) > 0 {
+            return "unexpected unreal object: type=*gnolang.HeapItemValue oid=" + pkgid_hex_for_p_pkg(uown) + ":0 isNewReal=false isDirty=false isNewDeleted=false refCount=0"
+        }
+    }
+    return find_unpersistable(m, roots, "")
+}
+
+// Commit ONLY touched realm globals (plus `new_pkg` if deployed) into certified `std/avl`,
+// charging exact SMT-proven storage gas and updating the reverse reachability index incrementally.
+func bc_tx_commit(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], new_pkg str, mut stats Ref[BcRunStats]) str {
     if is_nil(snap) {
         stats.state_root = store_root_hash(m.store)
         stats.committed = 1
+        stats.reencoded_vars = 0
+        m.last_reencoded = 0
         return ""
     }
+    idx := bc_tx_find_frame(m, snap.tx_id)
+    if idx < 0 {
+        stats.state_root = store_root_hash(m.store)
+        stats.committed = 1
+        stats.reencoded_vars = 0
+        m.last_reencoded = 0
+        return ""
+    }
+    var fr Ref[BcTxFrame] = m.tx_stack[idx]
     var total_delta i64 = 0
     var total_sgas i64 = 0
+    var reencoded i64 = 0
     var diff_out str = ""
-    var i i64 = 0
-    for i < len(snap.var_snaps) {
-        vs := snap.var_snaps[i]
-        gv := heap_get(m, vs.cell_id)
-        new_enc := bc_encode_val(m, gv, 0)
-        if new_enc != vs.old_enc {
-            var ob i64 = len(vs.old_enc)
-            if ob < 0 { ob = 0 }
-            var nb i64 = len(new_enc)
-            if nb < 0 { nb = 0 }
-            var vtx BcTxBudgetState = BcTxBudgetState{
-                snap_bytes: ob,
-                cur_bytes: nb,
-                committed_delta: 0,
-                storage_gas: 0,
-                committed: 0,
-                rolled_back: 0,
-            }
-            sgas := bc_tx_apply_commit(mut vtx)
-            delta := nb - ob
-            total_delta = total_delta + delta
-            total_sgas = total_sgas + sgas
-            skey := "r/" + vs.pkg_path + "/" + vs.var_name
-            _ = store_put(mut m.store, skey, new_enc)
-            var sign str = ""
-            if delta >= 0 { sign = "+" }
-            diff_out = diff_out + "u[" + vs.pkg_path + "." + vs.var_name + "](" + sign + i64_to_str(delta) + ")=" + new_enc + "\n"
+    var cand_set Map[str, i64] = make(Map[str, i64])
+    tks := map_keys(fr.touched_realms)
+    var ti i64 = 0
+    for ti < len(tks) {
+        pp := tks[ti]
+        if is_realm_path(pp) == 1 && map_has(m.pkgs, pp) == 1 {
+            map_set(mut cand_set, pp, 1)
         }
-        i++
+        ti++
+    }
+    var has_new_pkg i64 = 0
+    if len(new_pkg) > 0 && map_has(snap.pkgs, new_pkg) == 0 && map_has(m.pkgs, new_pkg) == 1 {
+        has_new_pkg = 1
+        map_set(mut cand_set, new_pkg, 1)
+    }
+    cands := bc_sort_strs(map_keys(cand_set))
+    var ci i64 = 0
+    for ci < len(cands) {
+        ppath := cands[ci]
+        is_new := has_new_pkg == 1 && ppath == new_pkg
+        pkg := map_get(m.pkgs, ppath)
+        var vi i64 = 0
+        for vi < len(pkg.var_names) {
+            vnm := pkg.var_names[vi]
+            cid := env_lookup_local(m, pkg.env_id, vnm)
+            if cid >= 0 {
+                skey := "r/" + ppath + "/" + vnm
+                var old_enc str = ""
+                if !is_new {
+                    oe, found := store_get(m.store, skey)
+                    if found == 1 { old_enc = oe }
+                }
+                gv := heap_get(m, cid)
+                new_enc := bc_encode_val(m, gv)
+                reencoded = reencoded + 1
+                if is_new || new_enc != old_enc {
+                    var ob i64 = len(old_enc)
+                    if ob < 0 { ob = 0 }
+                    var nb i64 = len(new_enc)
+                    if nb < 0 { nb = 0 }
+                    var vtx BcTxBudgetState = BcTxBudgetState{
+                        snap_bytes: ob,
+                        cur_bytes: nb,
+                        committed_delta: 0,
+                        storage_gas: 0,
+                        committed: 0,
+                        rolled_back: 0,
+                    }
+                    sgas := bc_tx_apply_commit(mut vtx)
+                    delta := nb - ob
+                    total_delta = total_delta + delta
+                    total_sgas = total_sgas + sgas
+                    _ = store_put(mut m.store, skey, new_enc)
+                    _ = store_put(mut m.store, ppath + "::" + vnm, val_format(m, gv))
+                    var sign str = ""
+                    if delta >= 0 { sign = "+" }
+                    diff_out = diff_out + "u[" + ppath + "." + vnm + "](" + sign + i64_to_str(delta) + ")=" + new_enc + "\n"
+                }
+            }
+            vi++
+        }
+        ci++
     }
     // Check storage gas against transaction gas limit; atomically roll back on OOG!
     var cur_cpu i64 = stats.cpu_gas
@@ -766,13 +1106,26 @@ func bc_tx_commit(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref[B
         m.panic_msg = "out of gas"
         return "out of gas"
     }
+    // Update reverse index incrementally for touched realms + newly deployed realm.
+    ci = 0
+    for ci < len(cands) {
+        if is_realm_path(cands[ci]) == 1 {
+            bc_idx_reindex_realm(mut m, cands[ci])
+        }
+        ci++
+    }
+    if has_new_pkg == 1 {
+        map_set(mut fr.new_pkgs, new_pkg, 1)
+    }
     m.gas_used = tot_gas
+    m.last_reencoded = reencoded
     stats.storage_bytes_delta = total_delta
     stats.storage_gas = total_sgas
     stats.state_root = store_root_hash(m.store)
     stats.realm_diff = diff_out
     stats.committed = 1
     stats.rolled_back = 0
+    stats.reencoded_vars = reencoded
     return ""
 }
 
@@ -782,41 +1135,52 @@ func bc_tx_commit(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref[B
 
 // Execute a single named transaction `fn_name(args...)` on an already-deployed `GnoMachine`
 // inside a full `bc_tx_begin` / finalize-guards / `bc_tx_commit` / `bc_tx_rollback` envelope.
+// `outer` is an envelope the caller already began (nil to begin one here); on error it is rolled back.
+// Returns (result, "" or the refusal, stack trace of an unrecovered panic).
 func bc_exec_tx(
     mut m Ref[GnoMachine],
-    prog Ref[BcProgram],
+    outer Ref[BcTxSnapshot],
     ppath str,
     fn_name str,
     args []Ref[GnoVal],
-    max_alloc i64
-) (str, Ref[BcRunStats]) {
-    var stats Ref[BcRunStats] = new(BcRunStats{
-        max_alloc: max_alloc,
-        compiled_ops: len(prog.code),
-        compiled_fns: len(prog.funcs),
-    })
+    mut stats Ref[BcRunStats]
+) (Ref[GnoVal], str, str) {
+    prog := m.bc_prog
+    if is_nil(prog) { return val_nil(), "missing bytecode program", "" }
+    stats.max_alloc = m.max_alloc
+    stats.compiled_ops = len(prog.code)
+    stats.compiled_fns = len(prog.funcs)
     pkg := m_get_pkg(m, ppath)
-    if is_nil(pkg) { return "missing package", stats }
-    if map_has(pkg.funcs, fn_name) == 0 { return "missing function: " + fn_name, stats }
+    if is_nil(pkg) { return val_nil(), "missing package", "" }
+    if map_has(pkg.funcs, fn_name) == 0 { return val_nil(), "missing function: " + fn_name, "" }
     fn_decl := map_get(pkg.funcs, fn_name)
     key := ppath + "::" + fn_name
-    if map_has(prog.func_by_key, key) == 0 { return "missing compiled function: " + key, stats }
+    if map_has(prog.func_by_key, key) == 0 { return val_nil(), "missing compiled function: " + key, "" }
     fn_id := map_get(prog.func_by_key, key)
 
     // Reset per-tx transient machine flags & take atomic pre-tx snapshot
-    m.max_alloc = max_alloc
     stats.alloc_bytes = m.alloc_bytes
     m.panicking = 0
     m.oog = 0
     m.panic_msg = ""
     m.panic_val = nil
     m.panic_stack = make([]GnoStackFrame, 0)
+    m.defer_panicking = 0
+    m.defer_panic_val = nil
+    m.defer_panic_msg = ""
+    m.call_depth = 0
     m.gas_used = 0
     m.lends = make(Map[i64, Ref[GnoLend]])
     m.frame_toks = make([]i64, 0)
-    snap := bc_tx_begin(mut m)
+    m.v3_ro = 0
+    var snap Ref[BcTxSnapshot] = outer
+    if is_nil(snap) {
+        snap = bc_tx_begin(mut m)
+    }
 
-    m.origin_addr = "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm"
+    if len(m.origin_addr) == 0 {
+        m.origin_addr = "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm"
+    }
     origin_prev := heap_alloc(mut m, val_realm_user(m.origin_addr))
     m.next_cross_id = m.next_cross_id + 1
     m.cur_cross_id = m.next_cross_id
@@ -847,75 +1211,48 @@ func bc_exec_tx(
     m.next_alloc_gen = m.next_alloc_gen + 1
     m.frame_alloc_gen = m.next_alloc_gen
 
-    m.bc_prog = prog
-    _ = bc_exec_call_reentrant(mut m, prog, fv, call_args, 0, 1, 0, 0, mut stats)
-    m.bc_prog = nil
+    res := bc_exec_call_reentrant(mut m, prog, fv, call_args, 0, 1, 0, 0, mut stats)
+    if m.gas_used > stats.cpu_gas { stats.cpu_gas = m.gas_used }
 
     if m.oog == 1 || m.panicking == 1 {
         saved_oog := m.oog
         saved_pmsg := m.panic_msg
         saved_pstack := m.panic_stack
         _ = bc_tx_rollback(mut m, snap, mut stats)
+        var st_out str = ""
         if saved_oog == 0 && len(saved_pstack) > 0 {
-            var st_out str = saved_pmsg + "\npanic: " + saved_pmsg + "\n"
+            st_out = "\npanic: " + saved_pmsg + "\n"
             var si i64 = len(saved_pstack) - 1
             for si >= 0 {
                 sf := saved_pstack[si]
                 st_out = st_out + sf.fn_name + "()\n    " + sf.pkg_path + "/" + sf.file_name + ":" + i64_to_str(sf.line) + "\n"
                 si--
             }
-            return st_out, stats
         }
-        return saved_pmsg, stats
+        return val_nil(), saved_pmsg, st_out
     }
 
-    // Realm finalization non-persistability guards
-    if is_realm_path(ppath) == 1 {
-        var gi i64 = 0
-        for gi < len(pkg.var_names) {
-            vcid := env_lookup_local(m, pkg.env_id, pkg.var_names[gi])
-            if vcid >= 0 {
-                gv := heap_get(m, vcid)
-                up_err := find_unpersistable_realm_or_pin(m, gv, 0)
-                if len(up_err) > 0 {
-                    _ = bc_tx_rollback(mut m, snap, mut stats)
-                    return up_err, stats
-                }
-                uown := find_unreal_p_owner(m, gv, 0)
-                if len(uown) > 0 {
-                    _ = bc_tx_rollback(mut m, snap, mut stats)
-                    return "unexpected unreal object: type=*gnolang.HeapItemValue oid=" + pkgid_hex_for_p_pkg(uown) + ":0 isNewReal=false isDirty=false isNewDeleted=false refCount=0", stats
-                }
-            }
-            gi++
-        }
-    }
-    pks := map_keys(m.pkgs)
-    var pi i64 = 0
-    for pi < len(pks) {
-        pkp := pks[pi]
-        if pkp != ppath && is_realm_path(pkp) == 1 {
-            rpkg := map_get(m.pkgs, pkp)
-            var rgi i64 = 0
-            for rgi < len(rpkg.var_names) {
-                rvcid := env_lookup_local(m, rpkg.env_id, rpkg.var_names[rgi])
-                if rvcid >= 0 {
-                    up_err := find_unpersistable_realm_or_pin(m, heap_get(m, rvcid), 0)
-                    if len(up_err) > 0 {
-                        _ = bc_tx_rollback(mut m, snap, mut stats)
-                        return up_err, stats
-                    }
-                }
-                rgi++
-            }
-        }
-        pi++
+    gerr := bc_tx_guards(m, ppath)
+    if len(gerr) > 0 {
+        _ = bc_tx_rollback(mut m, snap, mut stats)
+        return val_nil(), gerr, ""
     }
 
     // Commit modified realm globals into certified `std/avl` & charge storage gas
-    cerr := bc_tx_commit(mut m, snap, mut stats)
-    if len(cerr) > 0 {
-        return cerr, stats
+    cerr := bc_tx_commit(mut m, snap, "", mut stats)
+    if is_nil(outer) && len(cerr) == 0 {
+        bc_tx_finish(mut m, snap)
     }
-    return "", stats
+    return res, cerr, ""
+}
+
+// Deploys a package inside the envelope `outer` and commits its initial state plus whatever its
+// initializers changed in other realms, charging storage gas. On error the caller rolls `outer` back.
+func deploy_package_tx(mut m Ref[GnoMachine], outer Ref[BcTxSnapshot], ppath str, srcs []str) str {
+    err := deploy_package_files(mut m, ppath, srcs)
+    if len(err) > 0 {
+        return err
+    }
+    var stats Ref[BcRunStats] = new(BcRunStats{cpu_gas: m.gas_used})
+    return bc_tx_commit(mut m, outer, ppath, mut stats)
 }

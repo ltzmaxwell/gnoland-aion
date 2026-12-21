@@ -332,9 +332,8 @@ EOF
     PVER_HTML="$(curl -sf -X POST -H "Origin: http://127.0.0.1:${GNOWEB_PORT}" "http://127.0.0.1:${GNOWEB_PORT}/playground/verify" \
         --data-urlencode "pkg_path=gno.land/r/demo/play_demo" \
         --data-urlencode "code=package play_demo
-// @requires x >= 0
 // @ensures result == x + 1
-func Next(x int) int { return x + 1 }
+func Next(x int) int { if x >= 9223372036854775807 { panic(\"overflow\") }; return x + 1 }
 func Render(p string) string { return \"# Deployed from Playground!\" }")"
     echo "$PVER_HTML" | grep -o "gnoprove result (proven)[^<]*" || { echo "FAIL: gnoweb /playground/verify did not return proven!" >&2; exit 1; }
     echo "  gnoweb POST /playground/deploy (live MsgAddPackage from Playground):"
@@ -342,9 +341,8 @@ func Render(p string) string { return \"# Deployed from Playground!\" }")"
         --data-urlencode "signer=alice" \
         --data-urlencode "pkg_path=gno.land/r/demo/play_demo" \
         --data-urlencode "code=package play_demo
-// @requires x >= 0
 // @ensures result == x + 1
-func Next(x int) int { return x + 1 }
+func Next(x int) int { if x >= 9223372036854775807 { panic(\"overflow\") }; return x + 1 }
 func Render(p string) string { return \"# Deployed from Playground!\" }")"
     echo "$PDEP_HTML" | grep -o "Deploy Broadcasted:[^<]*" || { echo "FAIL: gnoweb /playground/deploy failed!" >&2; exit 1; }
     wait_next_block

@@ -1,5 +1,6 @@
 package gnoland
 
+import "../../../tm2/pkg/amino"
 import "../../../tm2/pkg/bft/abci"
 import "../../../tm2/pkg/bft/rpc"
 import "../../../tm2/pkg/crypto"
@@ -423,4 +424,223 @@ func test_wave1_ante_checkpoint_pipelining_and_vm_rollback() {
     tx_sq := build_signed_tx(pv_bob, "wave1-test", 1, 4, ma_sq, fee, "squat")
     res_sq := gnoland_broadcast_tx_commit(mut nd, tx_sq, 1700000023)
     assert(res_sq.err == "" && res_sq.deliver_tx.base.code != 0 && str_find(res_sq.deliver_tx.base.log, "unauthorized") >= 0, "bob cannot squat alice r/demo namespace")
+}
+
+func limit_test_memo(n i64) str {
+    var b []u8 = make([]u8, 0)
+    var i i64 = 0
+    for i < n {
+        push(mut b, 97)
+        i++
+    }
+    return bytes_to_str(b)
+}
+
+// One 100ugnot MsgSend to `to` per key, signed by every key at sequence `seq`.
+func limit_test_tx(keys []PrivKeyEd25519, to Address, amt i64, seq i64, fee Fee, memo str) []u8 {
+    var msgs []MsgData = make([]MsgData, 0)
+    var i i64 = 0
+    for i < len(keys) {
+        from := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(keys[i]))
+        var cs []Coin = make([]Coin, 0)
+        push(mut cs, Coin{denom: ugnot.DENOM, amount: amt})
+        push(mut msgs, sdk.make_msg_send_data(MsgSend{from_address: from, to_address: to, amount: cs}))
+        i++
+    }
+    var sigs []Signature = make([]Signature, 0)
+    i = 0
+    for i < len(keys) {
+        sdoc := sdk.tx_sign_doc_bytes("limits-1", i, seq, fee, msgs, memo)
+        sig, _ := crypto.ed25519_privkey_sign(keys[i], sdoc)
+        push(mut sigs, Signature{pub_key: crypto.ed25519_privkey_pubkey(keys[i]), signature: sig})
+        i++
+    }
+    return sdk.encode_tx(Tx{msgs: msgs, fee: fee, signatures: sigs, memo: memo})
+}
+
+func limit_test_coins(app Ref[GnoLandApp], addr Address) []Coin {
+    acc, ok := sdk.cms_auth_get_account(app.base.deliver_cms, addr)
+    if !ok { return make([]Coin, 0) }
+    return acc.coins
+}
+
+// CheckTx and DeliverTx must agree, and match what Go's default auth params accept.
+// Blocks made by gnoland_node_produce_block (1-validator broadcast_tx_commit) serve a sync frame per height.
+func test_produce_block_frames_fast_sync_to_full_node() {
+    v0, _, ev := new_testchain_node("psync-test", 0, 1, 26656)
+    f0, _, ef := new_testchain_full_node("psync-test", 1, 26666)
+    assert(ev == "" && ef == "")
+    var v Ref[GnoLandNode] = v0
+    var f Ref[GnoLandNode] = f0
+    pv_bob := testchain_dev_privkey("bob")
+    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_bob))
+    charlie := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(testchain_dev_privkey("charlie")))
+    var signers []Address = make([]Address, 0)
+    push(mut signers, bob)
+    var ms []MsgData = make([]MsgData, 0)
+    push(mut ms, MsgData{type_url: sdk.TYPE_URL_MSG_SEND, signers: signers,
+        payload: sdk.encode_msg_send(MsgSend{from_address: bob, to_address: charlie, amount: vm.ugnot_coins(100)})})
+    fee := Fee{gas_wanted: 500000, gas_fee: Coin{denom: "ugnot", amount: 500}}
+    bc := gnoland_broadcast_tx_commit(mut v, build_signed_tx(pv_bob, "psync-test", 1, 0, ms, fee, "s0"), 1700000010)
+    assert(bc.err == "" && bc.deliver_tx.base.code == 0 && bc.height == 1, "send committed at height 1")
+    _, _, e2 := gnoland_node_produce_block(mut v, 1700000011)
+    assert(e2 == "", "empty block 2")
+    var h i64 = 1
+    for h <= 2 {
+        frame, ok := gnoland_bft_export_sync_block(v, h)
+        assert(ok, "frame exported")
+        ah, aerr := gnoland_bft_apply_sync_block(mut f, frame)
+        assert(aerr == "", "full node applies frame: " + aerr)
+        assert(ah == v.committed_blocks[h - 1].app_hash_hex, "app hash matches validator")
+        h++
+    }
+    assert(gnoland_node_height(f) == 2, "full node at height 2")
+}
+
+// blocks.wal whose line k is not block k (older binary skipped heights) is refused; a torn tail is not judged.
+func test_wal_check_heights_refuses_shifted_log() {
+    v0, _, ev := new_testchain_node("walchk-test", 0, 1, 26656)
+    assert(ev == "")
+    var v Ref[GnoLandNode] = v0
+    var ln []str = make([]str, 0)
+    var t i64 = 1
+    for t <= 3 {
+        _, _, e := gnoland_node_produce_block(mut v, 1700000000 + t)
+        assert(e == "", "block made")
+        l, ok := gnoland_bft_export_sync_block(v, t)
+        assert(ok && gnoland_wal_line_height(l) == t, "line holds its height")
+        push(mut ln, l)
+        t++
+    }
+    good := ln[0] + "\n" + ln[1] + "\n" + ln[2] + "\n"
+    assert(gnoland_wal_check_heights(good, 3, true) == "", "log from this binary accepted")
+    assert(gnoland_wal_check_heights(good + "4|0|-1|17", 999, false) == "", "torn tail not judged")
+    assert(gnoland_wal_check_heights(ln[0] + "\n" + ln[2] + "\n" + ln[1] + "\n", 1, true) == "", "only lines up to max_n")
+    werr := gnoland_wal_check_heights(ln[0] + "\n" + ln[2] + "\n", 999, false)
+    assert(str_find(werr, "line 2 holds height 3") >= 0 && str_find(werr, "resync") >= 0, "shifted log refused: " + werr)
+    merr := gnoland_wal_check_heights(ln[0] + "\n", 3, true)
+    assert(str_find(merr, "no line for height 2 of 3") >= 0, "short log refused: " + merr)
+    // Absent and empty blocks.wal both read as "": refused next to stored blocks, fine for a new home.
+    eerr := gnoland_wal_check_heights("", 8, true)
+    assert(str_find(eerr, "no line for height 1 of 8") >= 0 && str_find(eerr, "incomplete") >= 0, "empty log refused: " + eerr)
+    assert(gnoland_wal_check_heights("", 0, true) == "", "new home with no blocks and no log starts")
+}
+
+func test_tx_limits_match_go_in_check_and_deliver() {
+    var gs GnoGenesisState = default_genesis_state("limits-1")
+    var keys []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var one []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var i i64 = 0
+    for i < 8 {
+        pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("limits-" + i64_to_str(i)))
+        push(mut keys, pv)
+        if i < 1 { push(mut one, pv) }
+        addr := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv))
+        push(mut gs.balances, GenesisBalance{address: addr, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+        i++
+    }
+    to := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("limits-to"))))
+    nd0, _, err := new_inmemory_node("limits-1", gs, default_app_options("local-1"))
+    assert(err == "")
+    var app Ref[GnoLandApp] = nd0.app
+    fee := Fee{gas_wanted: 3000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+    no_fee := Fee{gas_wanted: 3000000, gas_fee: Coin{denom: "", amount: 0}}
+
+    // Refused txs: same answer on both paths, and neither fee nor sequence moves.
+    var bad []Bytes = make([]Bytes, 0)
+    var why []str = make([]str, 0)
+    push(mut bad, Bytes{data: limit_test_tx(one, to, 100, 0, fee, limit_test_memo(65537))})
+    push(mut why, "memo exceeds")
+    push(mut bad, Bytes{data: limit_test_tx(keys, to, 100, 0, fee, "")})
+    push(mut why, "too many signatures")
+    push(mut bad, Bytes{data: limit_test_tx(one, to, 100, 0, no_fee, "")})
+    push(mut why, "invalid fee")
+    push(mut bad, Bytes{data: limit_test_tx(one, to, 0, 0, fee, "")})
+    push(mut why, "invalid MsgSend")
+    i = 0
+    for i < len(bad) {
+        chk := gnoland_check_tx(mut app, RequestCheckTx{tx: bad[i].data, check_typ: abci.CHECK_TX_NEW})
+        del := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: bad[i].data})
+        assert(chk.base.code != 0 && str_find(chk.base.log, why[i]) >= 0, "CheckTx must say '" + why[i] + "', got: " + chk.base.log)
+        assert(del.base.code == chk.base.code && del.base.log == chk.base.log, "DeliverTx must refuse like CheckTx (" + why[i] + "), got: " + del.base.log)
+        i++
+    }
+
+    // Accepted txs, at the limit; the sequence is still 0 because the refusals were free.
+    memo_tx := limit_test_tx(one, to, 100, 0, fee, limit_test_memo(65536))
+    c1 := gnoland_check_tx(mut app, RequestCheckTx{tx: memo_tx, check_typ: abci.CHECK_TX_NEW})
+    assert(c1.base.code == 0, "CheckTx takes a 65536-byte memo: " + c1.base.log)
+    d1 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: memo_tx})
+    assert(d1.base.code == 0, "DeliverTx takes a 65536-byte memo: " + d1.base.log)
+    assert(std.coins_amount_of(limit_test_coins(app, to), ugnot.DENOM) == 100, "the coins moved")
+}
+
+func test_seven_signers_and_session_signature() {
+    var gs GnoGenesisState = default_genesis_state("limits-1")
+    var seven []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var i i64 = 0
+    for i < 7 {
+        pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("limits-" + i64_to_str(i)))
+        push(mut seven, pv)
+        addr := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv))
+        push(mut gs.balances, GenesisBalance{address: addr, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+        i++
+    }
+    to := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(seven[0]))
+    nd0, _, err := new_inmemory_node("limits-1", gs, default_app_options("local-1"))
+    assert(err == "")
+    var app Ref[GnoLandApp] = nd0.app
+    fee := Fee{gas_wanted: 3000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+    d7 := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: limit_test_tx(seven, to, 100, 0, fee, "")})
+    assert(d7.base.code == 0, "seven signatures are allowed: " + d7.base.log)
+
+    // Field 3 (session address) names an account Go would look up and refuse.
+    var sbz []u8 = make([]u8, 0)
+    _ = amino.encode_field_key(mut sbz, 1, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut sbz, crypto.ed25519_privkey_pubkey(seven[0]).data)
+    _ = amino.encode_field_key(mut sbz, 2, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut sbz, str_to_bytes("sig"))
+    _, ok_err := decode_upstream_sig_bytes(sbz)
+    assert(ok_err == "")
+    _ = amino.encode_field_key(mut sbz, 3, amino.TYP3_BYTE_LENGTH)
+    amino.encode_byte_slice(mut sbz, to.data)
+    _, sess_err := decode_upstream_sig_bytes(sbz)
+    assert(str_find(sess_err, "session") >= 0, "a session signature must be refused, not read as a plain one")
+}
+
+func test_gnoland_query_banker_any_account_and_total_coin() {
+    var gs GnoGenesisState = default_genesis_state("qbank-1")
+    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("qbank-alice"))
+    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_a))
+    carol := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("qbank-carol"))))
+    push(mut gs.balances, GenesisBalance{address: alice, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
+    push(mut gs.balances, GenesisBalance{address: carol, amount: vm.ugnot_coins(12345), lock_until_height: 0})
+    nd0, _, err := new_inmemory_node("qbank-1", gs, default_app_options("local-1"))
+    assert(err == "", err)
+    var app Ref[GnoLandApp] = nd0.app
+    pp := "gno.land/r/demo/qbank"
+    body := "package qbank\nimport (\n\t\"chain/banker\"\n\t\"strconv\"\n)\nfunc Bal(a address) int64 { return banker.NewReadonlyBanker().GetCoin(a, \"ugnot\") }\nfunc Tot() int64 { return banker.NewReadonlyBanker().TotalCoin(\"ugnot\") }\nfunc Render(p string) string {\n\tb := banker.NewReadonlyBanker()\n\treturn strconv.FormatInt(b.GetCoin(address(p), \"ugnot\"), 10) + \"/\" + strconv.FormatInt(b.TotalCoin(\"ugnot\"), 10)\n}\n"
+    var files []MemFile = make([]MemFile, 0)
+    push(mut files, MemFile{name: "qbank.gno", body: body})
+    mp := MemPackage{name: "qbank", path: pp, files: files}
+    var msgs []MsgData = make([]MsgData, 0)
+    push(mut msgs, vm.make_msg_add_package_data(VMMsgAddPackage{creator: alice, pkg: mp, send: make([]Coin, 0), max_deposit: vm.ugnot_coins(5000000)}))
+    fee := Fee{gas_wanted: 5000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+    var cms0 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    acc0, ok0 := sdk.cms_auth_get_account(cms0, alice)
+    assert(ok0)
+    tx := build_signed_tx(pv_a, "qbank-1", acc0.account_number, acc0.sequence, msgs, fee, "")
+    dres := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx})
+    assert(dres.base.code == 0, "deploy failed: " + dres.base.log)
+    _ = gnoland_commit(mut app)
+
+    var cms1 Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    tot_s := i64_to_str(sdk.cms_bank_total_supply(cms1, ugnot.DENOM))
+    carol_b32 := crypto.address_to_bech32(carol)
+    q1 := gnoland_query(mut app, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".Bal(\"" + carol_b32 + "\")"), height: 1, prove: false})
+    assert(q1.base.code == 0 && bytes_to_str(q1.value) == "12345", "qeval carol: " + bytes_to_str(q1.value) + " " + q1.base.log)
+    q2 := gnoland_query(mut app, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".Tot()"), height: 1, prove: false})
+    assert(q2.base.code == 0 && bytes_to_str(q2.value) == tot_s, "qeval tot: " + bytes_to_str(q2.value) + " vs " + tot_s)
+    q3 := gnoland_query(mut app, RequestQuery{path: "vm/qrender", data: str_to_bytes(pp + ":" + carol_b32), height: 1, prove: false})
+    assert(q3.base.code == 0 && bytes_to_str(q3.value) == "12345/" + tot_s, "qrender: " + bytes_to_str(q3.value))
 }

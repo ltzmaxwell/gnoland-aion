@@ -336,6 +336,91 @@ func cache_kv_write(mut c Ref[CacheKVStore]) {
     }
 }
 
+func store_has_prefix(s str, pfx str) bool {
+    if len(pfx) == 0 { return true }
+    if len(s) < len(pfx) { return false }
+    return str_slice(s, 0, len(pfx)) == pfx
+}
+
+func store_prefix_end(pfx []u8) ([]u8, bool) {
+    var i i64 = len(pfx) - 1
+    for i >= 0 {
+        if i64(pfx[i]) < 255 {
+            var out []u8 = make([]u8, 0)
+            var j i64 = 0
+            for j < i {
+                push(mut out, pfx[j])
+                j++
+            }
+            push(mut out, u8(i64(pfx[i]) + 1))
+            return out, true
+        }
+        i = i - 1
+    }
+    return make([]u8, 0), false
+}
+
+func cache_kv_collect_prefix(c Ref[CacheKVStore], pfx str, start []u8, end []u8, has_end bool, mut acc Map[str, str]) {
+    if is_nil(c) { return }
+    if !is_nil(c.cache_parent) {
+        cache_kv_collect_prefix(c.cache_parent, pfx, start, end, has_end, mut acc)
+    } else if c.kind == STORE_KIND_BPTREE && !is_nil(c.bp_parent) {
+        kvs := bptree.bp_iterate_range(c.bp_parent, start, end)
+        var i i64 = 0
+        for i < len(kvs) {
+            ks := bytes_to_str(kvs[i].key)
+            if store_has_prefix(ks, pfx) { map_set(mut acc, ks, bytes_to_str(kvs[i].value)) }
+            i++
+        }
+    } else if c.kind == STORE_KIND_PLAIN && !is_nil(c.plain_parent) {
+        it0, err := db.memdb_iterator(c.plain_parent, start, end, has_end, false)
+        if err == "" && !is_nil(it0) {
+            var it Ref[MemIterator] = it0
+            for db.iter_valid(it) {
+                ks := bytes_to_str(db.iter_key(it))
+                if store_has_prefix(ks, pfx) { map_set(mut acc, ks, bytes_to_str(db.iter_value(it))) }
+                db.iter_next(mut it)
+            }
+        }
+    } else if !is_nil(c.parent) {
+        ks, vs := iavl.tree_range(c.parent, start, end, has_end)
+        var i i64 = 0
+        for i < len(ks) {
+            kstr := bytes_to_str(ks[i].data)
+            if store_has_prefix(kstr, pfx) { map_set(mut acc, kstr, bytes_to_str(vs[i].data)) }
+            i++
+        }
+    }
+    dks := map_keys(c.deleted)
+    var j i64 = 0
+    for j < len(dks) {
+        if store_has_prefix(dks[j], pfx) { map_del(mut acc, dks[j]) }
+        j++
+    }
+    wks := map_keys(c.dirty)
+    j = 0
+    for j < len(wks) {
+        if store_has_prefix(wks[j], pfx) { map_set(mut acc, wks[j], map_get(c.dirty, wks[j])) }
+        j++
+    }
+}
+
+// Returns all live (key, value) pairs matching `prefix` across nested cache layers in sorted key order.
+func cache_kv_prefix_entries(c Ref[CacheKVStore], prefix str) ([]str, []str) {
+    var acc Map[str, str] = make(Map[str, str])
+    start := str_to_bytes(prefix)
+    end, has_end := store_prefix_end(start)
+    cache_kv_collect_prefix(c, prefix, start, end, has_end, mut acc)
+    ks := sort_str_keys(map_keys(acc))
+    var vs []str = make([]str, 0)
+    var i i64 = 0
+    for i < len(ks) {
+        push(mut vs, map_get(acc, ks[i]))
+        i++
+    }
+    return ks, vs
+}
+
 // =========================================================================
 // 3. RootMultiStore & CacheMultiStore (1:1 rootmulti + cachemulti Parity)
 // =========================================================================
@@ -634,6 +719,22 @@ func rms_commit(mut rms Ref[RootMultiStore]) (CommitID, CommitInfo, str) {
     cid := CommitID{version: nv, hash: app_hash}
     rms.last_commit_id = cid
     return cid, ci, ""
+}
+
+// Prunes historical IAVL version roots below `min_ver` across all mounted IAVL stores.
+func rms_prune_below(mut rms Ref[RootMultiStore], min_ver i64) {
+    if is_nil(rms) || min_ver <= 1 {
+        return
+    }
+    var i i64 = 0
+    for i < len(rms.stores) {
+        ns := rms.stores[i]
+        if ns.kind != STORE_KIND_BPTREE && !is_nil(ns.tree) {
+            var tr Ref[Tree] = ns.tree
+            iavl.tree_prune_below(mut tr, min_ver)
+        }
+        i++
+    }
 }
 
 func rms_query_with_proof(rms Ref[RootMultiStore], store_name str, key []u8, ver i64) ([]u8, ExistenceProof, []u8, bool) {

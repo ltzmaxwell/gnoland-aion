@@ -127,6 +127,48 @@ func make_genesis_state(gen GenesisDoc) (State, str) {
     }, ""
 }
 
+// One leaf of Go's ABCIResults: field 1 Error, 2 Data, 3 Events. Equal to Go for successes
+// without events; our error types and event pkg_path are not modelled, so others differ.
+// Gas is left out because gas numbers differ from Go on purpose.
+func deliver_result_bytes(base ResponseBase) []u8 {
+    var buf []u8 = make([]u8, 0)
+    if base.code != 0 {
+        var msg []u8 = make([]u8, 0)
+        _ = amino.encode_field_key(mut msg, 1, amino.TYP3_BYTE_LENGTH)
+        amino.encode_string(mut msg, i64_to_str(base.code))
+        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.encode_byte_slice(mut buf, amino.marshal_any("/abci.StringError", msg))
+    }
+    if len(base.data) > 0 {
+        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.encode_byte_slice(mut buf, base.data)
+    }
+    var i i64 = 0
+    for i < len(base.events) {
+        ev := base.events[i]
+        var ebz []u8 = make([]u8, 0)
+        _ = amino.encode_field_key(mut ebz, 1, amino.TYP3_BYTE_LENGTH)
+        amino.encode_string(mut ebz, ev.kind)
+        var j i64 = 0
+        for j < len(ev.attrs) {
+            var abz []u8 = make([]u8, 0)
+            _ = amino.encode_field_key(mut abz, 1, amino.TYP3_BYTE_LENGTH)
+            amino.encode_string(mut abz, ev.attrs[j].key)
+            if len(ev.attrs[j].value) > 0 {
+                _ = amino.encode_field_key(mut abz, 2, amino.TYP3_BYTE_LENGTH)
+                amino.encode_string(mut abz, ev.attrs[j].value)
+            }
+            _ = amino.encode_field_key(mut ebz, 2, amino.TYP3_BYTE_LENGTH)
+            amino.encode_byte_slice(mut ebz, abz)
+            j++
+        }
+        _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+        amino.encode_byte_slice(mut buf, amino.marshal_any("/tm.Event", ebz))
+        i++
+    }
+    return buf
+}
+
 func deliver_results_hash(results []ResponseDeliverTx) []u8 {
     if len(results) == 0 {
         return make([]u8, 0)
@@ -134,13 +176,7 @@ func deliver_results_hash(results []ResponseDeliverTx) []u8 {
     var bzs []Bytes = make([]Bytes, 0)
     var i i64 = 0
     for i < len(results) {
-        r := results[i]
-        var buf []u8 = make([]u8, 0)
-        amino.encode_varint(mut buf, r.base.code)
-        amino.encode_byte_slice(mut buf, r.base.data)
-        amino.encode_varint(mut buf, r.gas_wanted)
-        amino.encode_varint(mut buf, r.gas_used)
-        push(mut bzs, merkle.bytes_of(buf))
+        push(mut bzs, merkle.bytes_of(deliver_result_bytes(results[i].base)))
         i++
     }
     return merkle.simple_hash_from_byte_slices(bzs)

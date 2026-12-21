@@ -1,0 +1,830 @@
+package gnoland
+
+import "../../../gnovm"
+import "../../../tm2/pkg/bft/types"
+import "../../../tm2/pkg/crypto"
+import "../../../tm2/pkg/iavl"
+import "../../../tm2/pkg/sdk"
+import "../../../tm2/pkg/store"
+import "../sdk/vm"
+
+// Snapshot of the committed non-VM app state (D4, D7, D8). Header line
+// `AIONSNAP <format_version> <rules_version> <height> <app_hash_hex> <body_sha256_hex>`, then a body of
+// `<decimal>;` numbers and `<len>;<bytes>` strings, ending with the VM section (both machines
+// as one object graph, gnovm/vm_snapshot.ao).
+
+const SNAP_MAGIC str = "AIONSNAP"
+const SNAP_FORMAT_VERSION i64 = 2
+const SNAP_OLDEST_FORMAT i64 = 1
+const SNAP_MAX_I64 i64 = 9223372036854775807
+
+type SnapRd struct {
+    bz  []u8
+    pos i64
+    err str
+}
+
+type SnapNodeTab struct {
+    idx Map[str, i64]
+    n   i64
+    out []u8
+}
+
+// =========================================================================
+// 1. Body codec
+// =========================================================================
+
+func snap_w_raw(mut b []u8, s str) {
+    bs := str_to_bytes(s)
+    var i i64 = 0
+    for i < len(bs) {
+        push(mut b, bs[i])
+        i++
+    }
+}
+
+func snap_w_i64(mut b []u8, v i64) {
+    snap_w_raw(mut b, i64_to_str(v))
+    push(mut b, u8(59))
+}
+
+func snap_w_bytes(mut b []u8, bs []u8) {
+    snap_w_i64(mut b, len(bs))
+    var i i64 = 0
+    for i < len(bs) {
+        push(mut b, bs[i])
+        i++
+    }
+}
+
+func snap_w_str(mut b []u8, s str) {
+    snap_w_bytes(mut b, str_to_bytes(s))
+}
+
+func snap_w_bool(mut b []u8, v bool) {
+    if v { snap_w_i64(mut b, 1) } else { snap_w_i64(mut b, 0) }
+}
+
+func snap_fail(mut r Ref[SnapRd], msg str) {
+    if r.err == "" {
+        r.err = msg + " at byte " + i64_to_str(r.pos)
+    }
+}
+
+func snap_r_i64(mut r Ref[SnapRd]) i64 {
+    if r.err != "" { return 0 }
+    n := len(r.bz)
+    var neg bool = false
+    if r.pos < n && i64(r.bz[r.pos]) == 45 {
+        neg = true
+        r.pos = r.pos + 1
+    }
+    var max u64 = u64(9223372036854775807)
+    if neg { max = u64(9223372036854775808) }
+    var v u64 = u64(0)
+    var digits i64 = 0
+    for r.pos < n && i64(r.bz[r.pos]) != 59 {
+        d := i64(r.bz[r.pos]) - 48
+        if d < 0 || d > 9 || (digits == 1 && v == u64(0)) {
+            snap_fail(mut r, "bad number in snapshot body")
+            return 0
+        }
+        du := u64(d)
+        if v > (max - du) / u64(10) {
+            snap_fail(mut r, "number too large in snapshot body")
+            return 0
+        }
+        v = v * u64(10) + du
+        digits++
+        r.pos = r.pos + 1
+    }
+    if r.pos >= n || digits == 0 {
+        snap_fail(mut r, "truncated snapshot body")
+        return 0
+    }
+    r.pos = r.pos + 1
+    if neg && v == u64(0) {
+        snap_fail(mut r, "bad number in snapshot body")
+        return 0
+    }
+    if neg && v != u64(9223372036854775808) { return 0 - i64(v) }
+    return i64(v)
+}
+
+func snap_r_bytes(mut r Ref[SnapRd]) []u8 {
+    var out []u8 = make([]u8, 0)
+    ln := snap_r_i64(mut r)
+    if r.err != "" { return out }
+    if ln < 0 || ln > len(r.bz) - r.pos {
+        snap_fail(mut r, "bad length in snapshot body")
+        return out
+    }
+    var i i64 = 0
+    for i < ln {
+        push(mut out, r.bz[r.pos + i])
+        i++
+    }
+    r.pos = r.pos + ln
+    return out
+}
+
+func snap_r_str(mut r Ref[SnapRd]) str {
+    return bytes_to_str(snap_r_bytes(mut r))
+}
+
+func snap_r_bool(mut r Ref[SnapRd]) bool {
+    v := snap_r_i64(mut r)
+    if v != 0 && v != 1 { snap_fail(mut r, "bad bool in snapshot body") }
+    return v == 1
+}
+
+// Count of a following list; refuses counts larger than the bytes left.
+func snap_r_count(mut r Ref[SnapRd]) i64 {
+    c := snap_r_i64(mut r)
+    if r.err != "" { return 0 }
+    if c < 0 || c > len(r.bz) - r.pos {
+        snap_fail(mut r, "bad count in snapshot body")
+        return 0
+    }
+    return c
+}
+
+// =========================================================================
+// 2. IAVL trees: every version, each node written once (keyed by its hash)
+// =========================================================================
+
+func snap_iavl_node(mut t Ref[SnapNodeTab], n Ref[Node]) i64 {
+    if is_nil(n) { return -1 }
+    hk := bytes_to_hex(n.hash)
+    if map_has(t.idx, hk) { return map_get(t.idx, hk) }
+    li := snap_iavl_node(mut t, n.left)
+    ri := snap_iavl_node(mut t, n.right)
+    var out []u8 = t.out
+    snap_w_bytes(mut out, n.key)
+    snap_w_bytes(mut out, n.value)
+    snap_w_i64(mut out, n.version)
+    snap_w_i64(mut out, n.size)
+    snap_w_i64(mut out, n.height)
+    snap_w_i64(mut out, li)
+    snap_w_i64(mut out, ri)
+    t.out = out
+    id := t.n
+    t.n = id + 1
+    map_set(mut t.idx, hk, id)
+    return id
+}
+
+func snap_encode_iavl(mut b []u8, tr Ref[Tree]) {
+    var tab Ref[SnapNodeTab] = new(SnapNodeTab{idx: make(Map[str, i64]), n: 0, out: make([]u8, 0)})
+    var roots []i64 = make([]i64, 0)
+    var v i64 = 0
+    for v < len(tr.versions) {
+        push(mut roots, snap_iavl_node(mut tab, tr.versions[v].root))
+        v++
+    }
+    work := snap_iavl_node(mut tab, tr.root)
+    snap_w_i64(mut b, tab.n)
+    var i i64 = 0
+    for i < len(tab.out) {
+        push(mut b, tab.out[i])
+        i++
+    }
+    snap_w_i64(mut b, tr.version)
+    snap_w_i64(mut b, work)
+    snap_w_i64(mut b, len(roots))
+    i = 0
+    for i < len(roots) {
+        snap_w_i64(mut b, roots[i])
+        i++
+    }
+}
+
+func snap_node_at(mut r Ref[SnapRd], nodes []Ref[Node], idx i64) Ref[Node] {
+    if idx < -1 || idx >= len(nodes) {
+        snap_fail(mut r, "bad node index in snapshot body")
+        return nil
+    }
+    if idx == -1 { return nil }
+    return nodes[idx]
+}
+
+func snap_bytes_lt(a []u8, b []u8) bool {
+    var i i64 = 0
+    for i < len(a) && i < len(b) {
+        if i64(a[i]) != i64(b[i]) { return i64(a[i]) < i64(b[i]) }
+        i++
+    }
+    return len(a) < len(b)
+}
+
+func snap_bytes_eq(a []u8, b []u8) bool {
+    return len(a) == len(b) && !snap_bytes_lt(a, b) && !snap_bytes_lt(b, a)
+}
+
+// Rebuilds every node hash and checks what the hash does not cover: inner key = smallest
+// key of the right subtree, ordered keys, size/height sums, child versions <= parent version,
+// root of version v made at or before v (or the tree version), working root = latest root.
+func snap_decode_iavl(mut r Ref[SnapRd]) Ref[Tree] {
+    cnt := snap_r_count(mut r)
+    var nodes []Ref[Node] = make([]Ref[Node], 0)
+    var mins []Bytes = make([]Bytes, 0)
+    var maxs []Bytes = make([]Bytes, 0)
+    var i i64 = 0
+    for i < cnt && r.err == "" {
+        key := snap_r_bytes(mut r)
+        val := snap_r_bytes(mut r)
+        ver := snap_r_i64(mut r)
+        sz := snap_r_i64(mut r)
+        ht := snap_r_i64(mut r)
+        li := snap_r_i64(mut r)
+        ri := snap_r_i64(mut r)
+        if r.err != "" { return nil }
+        if li >= i || ri >= i {
+            snap_fail(mut r, "node child after parent in snapshot body")
+            return nil
+        }
+        left := snap_node_at(mut r, nodes, li)
+        right := snap_node_at(mut r, nodes, ri)
+        var h []u8 = make([]u8, 0)
+        if li == -1 && ri == -1 {
+            if sz != 1 || ht != 0 || ver < 1 {
+                snap_fail(mut r, "bad leaf node in snapshot body")
+                return nil
+            }
+            h = iavl.leaf_node_hash(key, val, ver)
+            push(mut mins, Bytes{data: key})
+            push(mut maxs, Bytes{data: key})
+        } else if li >= 0 && ri >= 0 {
+            var mh i64 = left.height
+            if right.height > mh { mh = right.height }
+            if len(val) != 0 || sz != left.size + right.size || ht != mh + 1 || ver < left.version || ver < right.version {
+                snap_fail(mut r, "bad inner node in snapshot body")
+                return nil
+            }
+            if !snap_bytes_eq(key, mins[ri].data) || !snap_bytes_lt(maxs[li].data, mins[ri].data) {
+                snap_fail(mut r, "inner node key out of order in snapshot body")
+                return nil
+            }
+            h = iavl.inner_node_hash(ht, sz, ver, left.hash, right.hash)
+            push(mut mins, Bytes{data: mins[li].data})
+            push(mut maxs, Bytes{data: maxs[ri].data})
+        } else {
+            snap_fail(mut r, "inner node with one child in snapshot body")
+            return nil
+        }
+        push(mut nodes, new(Node{key: key, value: val, hash: h, version: ver, size: sz, height: ht, left: left, right: right}))
+        i++
+    }
+    tver := snap_r_i64(mut r)
+    work := snap_r_i64(mut r)
+    nv := snap_r_count(mut r)
+    if r.err != "" { return nil }
+    // A disk restore raises the version over skipped empty blocks without adding roots
+    // (cluster.ao fast_forward_rms_version), so a tree may hold fewer roots than versions.
+    if tver < 0 || nv < 1 || nv > tver + 1 {
+        snap_fail(mut r, "tree version count mismatch in snapshot body")
+        return nil
+    }
+    var vers []VersionRoot = make([]VersionRoot, 0)
+    var hashes []HashBytes = make([]HashBytes, 0)
+    var last_idx i64 = -1
+    i = 0
+    for i < nv && r.err == "" {
+        ridx := snap_r_i64(mut r)
+        vr := snap_node_at(mut r, nodes, ridx)
+        var newest i64 = i
+        if nv != tver + 1 { newest = tver }
+        if !is_nil(vr) && (i == 0 || vr.version > newest) {
+            snap_fail(mut r, "version root newer than its version in snapshot body")
+            return nil
+        }
+        last_idx = ridx
+        push(mut vers, VersionRoot{root: vr})
+        if is_nil(vr) {
+            push(mut hashes, HashBytes{data: make([]u8, 0)})
+        } else {
+            push(mut hashes, HashBytes{data: vr.hash})
+        }
+        i++
+    }
+    if r.err == "" && work != last_idx {
+        snap_fail(mut r, "working root is not the latest version root in snapshot body")
+    }
+    wroot := snap_node_at(mut r, nodes, work)
+    if r.err != "" { return nil }
+    return new(Tree{root: wroot, version: tver, versions: vers, version_hashes: hashes})
+}
+
+// =========================================================================
+// 3. Keeper, VM-store counters, app fields
+// =========================================================================
+
+func snap_w_addr(mut b []u8, a Address) {
+    snap_w_bytes(mut b, a.data)
+}
+
+func snap_w_vm_params(mut b []u8, p VMParams) {
+    snap_w_str(mut b, p.sysnames_pkgpath)
+    snap_w_str(mut b, p.chain_domain)
+    snap_w_str(mut b, p.chain_denom)
+    snap_w_i64(mut b, p.default_deposit)
+    snap_w_i64(mut b, p.storage_price)
+    snap_w_i64(mut b, p.max_query_output_bytes)
+    snap_w_i64(mut b, p.query_max_gas)
+    snap_w_bool(mut b, p.inert_mode_enabled)
+    snap_w_bool(mut b, p.has_approver)
+    snap_w_addr(mut b, p.approver)
+}
+
+func snap_r_vm_params(mut r Ref[SnapRd]) VMParams {
+    sp := snap_r_str(mut r)
+    cd := snap_r_str(mut r)
+    cn := snap_r_str(mut r)
+    dd := snap_r_i64(mut r)
+    pr := snap_r_i64(mut r)
+    mq := snap_r_i64(mut r)
+    qg := snap_r_i64(mut r)
+    im := snap_r_bool(mut r)
+    ha := snap_r_bool(mut r)
+    ap := snap_r_bytes(mut r)
+    return VMParams{sysnames_pkgpath: sp, chain_domain: cd, chain_denom: cn, default_deposit: dd, storage_price: pr,
+        max_query_output_bytes: mq, query_max_gas: qg, inert_mode_enabled: im, has_approver: ha, approver: Address{data: ap}}
+}
+
+func snap_w_meta(mut b []u8, m PackageMeta) {
+    snap_w_str(mut b, m.pkg_path)
+    snap_w_str(mut b, m.pkg_name)
+    snap_w_i64(mut b, m.status)
+    snap_w_addr(mut b, m.creator)
+    snap_w_i64(mut b, m.submit_height)
+    snap_w_i64(mut b, m.enable_height)
+    snap_w_str(mut b, m.pkg_hash)
+    snap_w_i64(mut b, m.storage_bytes)
+    snap_w_i64(mut b, m.deposit_locked)
+    snap_w_str(mut b, m.cert_hash)
+    snap_w_i64(mut b, m.cert_proven_count)
+    snap_w_str(mut b, m.reject_reason)
+    snap_w_i64(mut b, len(m.files))
+    var i i64 = 0
+    for i < len(m.files) {
+        snap_w_str(mut b, m.files[i].name)
+        snap_w_str(mut b, m.files[i].body)
+        i++
+    }
+}
+
+func snap_r_meta(mut r Ref[SnapRd]) PackageMeta {
+    pp := snap_r_str(mut r)
+    pn := snap_r_str(mut r)
+    st := snap_r_i64(mut r)
+    cr := snap_r_bytes(mut r)
+    sh := snap_r_i64(mut r)
+    eh := snap_r_i64(mut r)
+    ph := snap_r_str(mut r)
+    sb := snap_r_i64(mut r)
+    dl := snap_r_i64(mut r)
+    ch := snap_r_str(mut r)
+    cp := snap_r_i64(mut r)
+    rr := snap_r_str(mut r)
+    var files []MemFile = make([]MemFile, 0)
+    nf := snap_r_count(mut r)
+    var i i64 = 0
+    for i < nf && r.err == "" {
+        fname := snap_r_str(mut r)
+        fbody := snap_r_str(mut r)
+        push(mut files, MemFile{name: fname, body: fbody})
+        i++
+    }
+    return PackageMeta{pkg_path: pp, pkg_name: pn, status: st, creator: Address{data: cr}, submit_height: sh,
+        enable_height: eh, pkg_hash: ph, storage_bytes: sb, deposit_locked: dl, cert_hash: ch,
+        cert_proven_count: cp, reject_reason: rr, files: files}
+}
+
+func snap_w_gno_store(mut b []u8, gs Ref[GnoStore]) {
+    if is_nil(gs) {
+        snap_w_i64(mut b, 0)
+        snap_w_i64(mut b, 0)
+        snap_w_i64(mut b, 0)
+        return
+    }
+    ks := map_keys(gs.pkg_seq)
+    snap_w_i64(mut b, len(ks))
+    var i i64 = 0
+    for i < len(ks) {
+        snap_w_str(mut b, ks[i])
+        snap_w_i64(mut b, map_get(gs.pkg_seq, ks[i]))
+        i++
+    }
+    mks := map_keys(gs.pkg_meta)
+    snap_w_i64(mut b, len(mks))
+    i = 0
+    for i < len(mks) {
+        om := map_get(gs.pkg_meta, mks[i])
+        snap_w_str(mut b, mks[i])
+        snap_w_str(mut b, om.object_id)
+        snap_w_str(mut b, om.pkg_id)
+        snap_w_str(mut b, om.owner_id)
+        snap_w_i64(mut b, om.is_readonly)
+        snap_w_i64(mut b, om.is_dirty)
+        snap_w_i64(mut b, om.crossing_stamp)
+        i++
+    }
+    snap_w_i64(mut b, gs.global_stamp)
+}
+
+type SnapGnoStore struct {
+    pkg_seq      Map[str, i64]
+    pkg_meta     Map[str, Ref[ObjMeta]]
+    global_stamp i64
+}
+
+func snap_r_gno_store(mut r Ref[SnapRd]) SnapGnoStore {
+    var seq Map[str, i64] = make(Map[str, i64])
+    var meta Map[str, Ref[ObjMeta]] = make(Map[str, Ref[ObjMeta]])
+    var n i64 = snap_r_count(mut r)
+    var i i64 = 0
+    for i < n && r.err == "" {
+        k := snap_r_str(mut r)
+        map_set(mut seq, k, snap_r_i64(mut r))
+        i++
+    }
+    n = snap_r_count(mut r)
+    i = 0
+    for i < n && r.err == "" {
+        k := snap_r_str(mut r)
+        oid := snap_r_str(mut r)
+        pid := snap_r_str(mut r)
+        own := snap_r_str(mut r)
+        ro := snap_r_i64(mut r)
+        dirty := snap_r_i64(mut r)
+        cs := snap_r_i64(mut r)
+        map_set(mut meta, k, new(ObjMeta{object_id: oid, pkg_id: pid, owner_id: own, is_readonly: ro, is_dirty: dirty, crossing_stamp: cs}))
+        i++
+    }
+    stamp := snap_r_i64(mut r)
+    return SnapGnoStore{pkg_seq: seq, pkg_meta: meta, global_stamp: stamp}
+}
+
+// =========================================================================
+// 4. encode_non_vm / decode_non_vm
+// =========================================================================
+
+// The keeper's machine, then the base app's.
+func snap_machines(app Ref[GnoLandApp]) []Ref[GnoMachine] {
+    var ms []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
+    push(mut ms, app.vmk.machine)
+    push(mut ms, app.base.vm)
+    return ms
+}
+
+// Writes the committed state in app format `fmt`; operator settings are left out (D8).
+func encode_non_vm_ver(app Ref[GnoLandApp], fmt i64) []u8 {
+    var b []u8 = make([]u8, 0)
+    rms := app.base.rms
+    snap_w_i64(mut b, app.height)
+    snap_w_bytes(mut b, app.app_hash)
+    snap_w_i64(mut b, app.block_gas_used)
+    snap_w_i64(mut b, app.min_gas_price_amt)
+    snap_w_i64(mut b, app.min_gas_price_gas)
+    snap_w_i64(mut b, app.evidence_slashed)
+    snap_w_i64(mut b, len(app.pending_val_updates))
+    var i i64 = 0
+    for i < len(app.pending_val_updates) {
+        vu := app.pending_val_updates[i]
+        snap_w_addr(mut b, vu.address)
+        snap_w_bytes(mut b, vu.pub_key.data)
+        snap_w_i64(mut b, vu.power)
+        i++
+    }
+    snap_w_str(mut b, app.base.chain_id)
+    snap_w_i64(mut b, app.base.deliver_height)
+    snap_w_i64(mut b, app.base.deliver_time)
+    snap_w_i64(mut b, rms.last_commit_id.version)
+    snap_w_i64(mut b, len(rms.stores))
+    i = 0
+    for i < len(rms.stores) {
+        ns := rms.stores[i]
+        snap_w_str(mut b, ns.name)
+        snap_w_i64(mut b, ns.kind)
+        if ns.kind == store.STORE_KIND_IAVL {
+            snap_encode_iavl(mut b, ns.tree)
+        }
+        i++
+    }
+    vmk := app.vmk
+    snap_w_vm_params(mut b, vmk.params)
+    snap_w_i64(mut b, len(vmk.allow_prefixes))
+    i = 0
+    for i < len(vmk.allow_prefixes) {
+        snap_w_str(mut b, vmk.allow_prefixes[i])
+        i++
+    }
+    snap_w_addr(mut b, vmk.deposit_addr)
+    snap_w_i64(mut b, len(vmk.pkg_metas))
+    i = 0
+    for i < len(vmk.pkg_metas) {
+        snap_w_meta(mut b, vmk.pkg_metas[i])
+        i++
+    }
+    iks := map_keys(vmk.pkg_idx)
+    snap_w_i64(mut b, len(iks))
+    i = 0
+    for i < len(iks) {
+        snap_w_str(mut b, iks[i])
+        snap_w_i64(mut b, map_get(vmk.pkg_idx, iks[i]))
+        i++
+    }
+    snap_w_gno_store(mut b, vmk.machine.store)
+    snap_w_gno_store(mut b, app.base.vm.store)
+    gnovm.vm_snapshot_encode_ver(mut b, snap_machines(app), fmt)
+    var out []u8 = make([]u8, 0)
+    snap_w_raw(mut out, SNAP_MAGIC + " " + i64_to_str(fmt) + " " + i64_to_str(app.rules_version) + " " +
+        i64_to_str(app.height) + " " + bytes_to_hex(rms.last_commit_id.hash) + " " + sha256_hex(bytes_to_str(b)) + "\n")
+    var i2 i64 = 0
+    for i2 < len(b) {
+        push(mut out, b[i2])
+        i2++
+    }
+    return out
+}
+
+func encode_non_vm(app Ref[GnoLandApp]) []u8 {
+    return encode_non_vm_ver(app, SNAP_FORMAT_VERSION)
+}
+
+func snap_split_header(bz []u8) ([]str, i64) {
+    var parts []str = make([]str, 0)
+    var cur []u8 = make([]u8, 0)
+    var i i64 = 0
+    for i < len(bz) && i < 256 {
+        c := i64(bz[i])
+        if c == 10 {
+            push(mut parts, bytes_to_str(cur))
+            return parts, i + 1
+        }
+        if c == 32 {
+            push(mut parts, bytes_to_str(cur))
+            cur = make([]u8, 0)
+        } else {
+            push(mut cur, bz[i])
+        }
+        i++
+    }
+    return make([]str, 0), -1
+}
+
+func snap_hdr_i64(s str) (i64, bool) {
+    var r Ref[SnapRd] = new(SnapRd{bz: str_to_bytes(s + ";"), pos: 0, err: ""})
+    v := snap_r_i64(mut r)
+    return v, r.err == "" && r.pos == len(s) + 1 && i64_to_str(v) == s
+}
+
+// Restores the non-VM state into `app` (all or nothing) and applies `opts` as the
+// operator settings. Returns "" or the reason the snapshot is refused.
+func decode_non_vm(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
+    if is_nil(app) { return "nil GnoLandApp" }
+    hdr, body_at := snap_split_header(bz)
+    if body_at < 0 || len(hdr) < 2 || hdr[0] != SNAP_MAGIC {
+        return "not an AIONSNAP snapshot"
+    }
+    fv, ok1 := snap_hdr_i64(hdr[1])
+    if !ok1 || fv < SNAP_OLDEST_FORMAT || fv > SNAP_FORMAT_VERSION {
+        return "unknown snapshot format_version " + hdr[1] + " (this binary reads " + i64_to_str(SNAP_OLDEST_FORMAT) + " to " +
+            i64_to_str(SNAP_FORMAT_VERSION) + ")"
+    }
+    if len(hdr) != 6 { return "bad snapshot header" }
+    if sha256_hex(bytes_to_str(bz[body_at:len(bz)])) != hdr[5] {
+        return "snapshot body sha256 differs from the header"
+    }
+    rv, ok2 := snap_hdr_i64(hdr[2])
+    hh, ok3 := snap_hdr_i64(hdr[3])
+    if !ok2 || !ok3 || rv < 1 || hh < 0 {
+        return "bad snapshot header"
+    }
+    var r Ref[SnapRd] = new(SnapRd{bz: bz, pos: body_at, err: ""})
+    height := snap_r_i64(mut r)
+    app_hash := snap_r_bytes(mut r)
+    bgu := snap_r_i64(mut r)
+    mgp_amt := snap_r_i64(mut r)
+    mgp_gas := snap_r_i64(mut r)
+    ev := snap_r_i64(mut r)
+    var vus []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    nvu := snap_r_count(mut r)
+    var i i64 = 0
+    for i < nvu && r.err == "" {
+        va := snap_r_bytes(mut r)
+        vk := snap_r_bytes(mut r)
+        vp := snap_r_i64(mut r)
+        push(mut vus, ValidatorUpdate{address: Address{data: va}, pub_key: PubKeyEd25519{data: vk}, power: vp})
+        i++
+    }
+    chain_id := snap_r_str(mut r)
+    dh := snap_r_i64(mut r)
+    dt := snap_r_i64(mut r)
+    cver := snap_r_i64(mut r)
+    var stores []NamedStore = make([]NamedStore, 0)
+    var infos []StoreInfo = make([]StoreInfo, 0)
+    ns_cnt := snap_r_count(mut r)
+    i = 0
+    for i < ns_cnt && r.err == "" {
+        name := snap_r_str(mut r)
+        kind := snap_r_i64(mut r)
+        if r.err != "" { break }
+        if kind != store.STORE_KIND_IAVL {
+            return "snapshot store " + name + " has unsupported kind " + i64_to_str(kind)
+        }
+        tr := snap_decode_iavl(mut r)
+        if r.err != "" { break }
+        push(mut stores, NamedStore{name: name, kind: kind, tree: tr, bp_tree: nil, plain_db: nil})
+        if tr.version != cver {
+            return "snapshot store " + name + " is at version " + i64_to_str(tr.version) + ", commit version is " + i64_to_str(cver)
+        }
+        push(mut infos, StoreInfo{name: name, commit_id: CommitID{version: tr.version, hash: tr.version_hashes[len(tr.version_hashes) - 1].data}})
+        i++
+    }
+    params := snap_r_vm_params(mut r)
+    var prefixes []str = make([]str, 0)
+    npx := snap_r_count(mut r)
+    i = 0
+    for i < npx && r.err == "" {
+        push(mut prefixes, snap_r_str(mut r))
+        i++
+    }
+    dep_addr := Address{data: snap_r_bytes(mut r)}
+    var metas []PackageMeta = make([]PackageMeta, 0)
+    nm := snap_r_count(mut r)
+    i = 0
+    for i < nm && r.err == "" {
+        push(mut metas, snap_r_meta(mut r))
+        i++
+    }
+    var pidx Map[str, i64] = make(Map[str, i64])
+    ni := snap_r_count(mut r)
+    i = 0
+    for i < ni && r.err == "" {
+        k := snap_r_str(mut r)
+        map_set(mut pidx, k, snap_r_i64(mut r))
+        i++
+    }
+    kst := snap_r_gno_store(mut r)
+    bst := snap_r_gno_store(mut r)
+    var ms []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
+    if r.err == "" {
+        var vr Ref[VsRd] = new(VsRd{bz: bz, pos: r.pos, err: ""})
+        ms = gnovm.vm_snapshot_decode_ver(mut vr, fv)
+        r.pos = vr.pos
+        if vr.err != "" { r.err = vr.err }
+    }
+    if r.err != "" { return "snapshot body: " + r.err }
+    if len(ms) != 2 { return "snapshot vm section holds " + i64_to_str(len(ms)) + " machines, want 2" }
+    if is_nil(ms[0].store) || is_nil(ms[1].store) { return "snapshot vm machine has nil store" }
+    if r.pos != len(bz) { return "snapshot body has trailing bytes" }
+    if height != hh { return "snapshot header height " + hdr[3] + " differs from body height " + i64_to_str(height) }
+    // D12 app/keeper value-range validation
+    if height < 0 || bgu < 0 || mgp_amt < 0 || mgp_gas < 0 || ev < 0 || dh < 0 || dt < 0 || cver < 0 {
+        return "snapshot app scalar out of range"
+    }
+    if params.default_deposit < 0 || params.storage_price < 0 || params.max_query_output_bytes < 0 || params.query_max_gas < 0 {
+        return "snapshot vm_params scalar out of range"
+    }
+    if len(params.approver.data) != 0 && len(params.approver.data) != 20 {
+        return "snapshot vm_params approver address length invalid"
+    }
+    var seen_vu Map[str, bool] = make(Map[str, bool])
+    i = 0
+    for i < len(vus) {
+        if len(vus[i].address.data) != 20 || len(vus[i].pub_key.data) != 32 || vus[i].power < 0 || vus[i].power > types.MAX_TOTAL_VOTING_POWER {
+            return "snapshot pending_val_update invalid"
+        }
+        if crypto.ed25519_is_small_order(vus[i].pub_key.data) {
+            return "snapshot pending_val_update pubkey small-order"
+        }
+        if !crypto.address_equals(vus[i].address, crypto.ed25519_pubkey_address(vus[i].pub_key)) {
+            return "snapshot pending_val_update address mismatch"
+        }
+        vk := bytes_to_hex(vus[i].address.data)
+        if map_has(seen_vu, vk) {
+            return "snapshot duplicate pending_val_update address"
+        }
+        map_set(mut seen_vu, vk, true)
+        i++
+    }
+    pidx_ks := map_keys(pidx)
+    var seen_pi Map[i64, bool] = make(Map[i64, bool])
+    i = 0
+    for i < len(pidx_ks) {
+        pi := map_get(pidx, pidx_ks[i])
+        if pi < 0 || pi >= len(metas) {
+            return "snapshot pkg_idx out of range"
+        }
+        if metas[pi].pkg_path != pidx_ks[i] || map_has(seen_pi, pi) {
+            return "snapshot pkg_idx path mismatch"
+        }
+        map_set(mut seen_pi, pi, true)
+        i++
+    }
+    if len(pidx_ks) != len(metas) {
+        return "snapshot pkg_idx count differs from pkg_metas"
+    }
+    var rebuilt []u8 = make([]u8, 0)
+    if cver > 0 {
+        rebuilt = store.commit_info_hash(CommitInfo{version: cver, store_infos: infos})
+    }
+    if bytes_to_hex(rebuilt) != hdr[4] {
+        return "snapshot app hash mismatch: header " + hdr[4] + ", rebuilt " + bytes_to_hex(rebuilt)
+    }
+    if bytes_to_hex(app_hash) != hdr[4] { return "snapshot body app_hash differs from the rebuilt app hash" }
+
+    var rms Ref[RootMultiStore] = app.base.rms
+    old_stores := rms.stores
+    old_cid := rms.last_commit_id
+    rms.stores = stores
+    rms.last_commit_id = CommitID{version: cver, hash: rebuilt}
+    // The header sits outside the body checksum: it must name the params-store value (D5).
+    body_rv := sdk.cms_rules_version(store.rms_cache_multi_store(rms))
+    if body_rv != rv {
+        rms.stores = old_stores
+        rms.last_commit_id = old_cid
+        return "snapshot header rules_version " + i64_to_str(rv) + " differs from the state's rules_version " + i64_to_str(body_rv)
+    }
+    if fv >= 2 {
+        if ms[0].rules_version != body_rv || ms[1].rules_version != body_rv {
+            rms.stores = old_stores
+            rms.last_commit_id = old_cid
+            return "snapshot vm rules_version " + i64_to_str(ms[0].rules_version) + "/" + i64_to_str(ms[1].rules_version) +
+                " differs from the state's rules_version " + i64_to_str(body_rv)
+        }
+        var mi i64 = 0
+        for mi < len(ms) {
+            prog := ms[mi].bc_prog
+            if !is_nil(prog) {
+                var fi i64 = 0
+                for fi < len(prog.funcs) {
+                    bf := prog.funcs[fi]
+                    if !is_nil(bf) && (bf.compile_rules < 1 || bf.compile_rules > body_rv) {
+                        rms.stores = old_stores
+                        rms.last_commit_id = old_cid
+                        return "snapshot function " + bf.name + " compile_rules " + i64_to_str(bf.compile_rules) +
+                            " exceeds state rules_version " + i64_to_str(body_rv)
+                    }
+                    fi++
+                }
+            }
+            mi++
+        }
+    }
+    var base Ref[BaseApp] = app.base
+    base.name = opts.moniker
+    base.chain_id = chain_id
+    base.deliver_height = dh
+    base.deliver_time = dt
+    base.deliver_cms = nil
+    base.check_cms = nil
+    base.has_min_gp = false
+    base.min_gas_price = GasPrice{gas: 1, price: Coin{denom: "ugnot", amount: 0}}
+    if opts.has_min_gp {
+        sdk.baseapp_set_min_gas_price(mut base, opts.min_gas_price)
+    }
+    var vmk Ref[VMKeeper] = app.vmk
+    vmk.machine = ms[0]
+    base.vm = ms[1]
+    if fv == 1 {
+        gnovm.m_set_rules_version(mut vmk.machine, body_rv)
+        gnovm.m_set_rules_version(mut base.vm, body_rv)
+    }
+    vmk.params = params
+    vmk.allow_prefixes = prefixes
+    vmk.deposit_addr = dep_addr
+    vmk.pkg_metas = metas
+    vmk.pkg_idx = pidx
+    var ks Ref[GnoStore] = vmk.machine.store
+    ks.pkg_seq = kst.pkg_seq
+    ks.pkg_meta = kst.pkg_meta
+    ks.global_stamp = kst.global_stamp
+    var bs Ref[GnoStore] = base.vm.store
+    bs.pkg_seq = bst.pkg_seq
+    bs.pkg_meta = bst.pkg_meta
+    bs.global_stamp = bst.global_stamp
+    app.opts = opts
+    app.upgrade_halt_height = opts.halt_height
+    app.rules_version = body_rv
+    app.height = height
+    app.app_hash = app_hash
+    app.block_gas_used = bgu
+    app.min_gas_price_amt = mgp_amt
+    app.min_gas_price_gas = mgp_gas
+    app.evidence_slashed = ev
+    app.pending_val_updates = vus
+    app.genesis = default_genesis_state(chain_id)
+    return ""
+}
+
+// Header fields without decoding the body: (format_version, rules_version, height, app_hash_hex).
+func snapshot_header(bz []u8) (i64, i64, i64, str) {
+    hdr, at := snap_split_header(bz)
+    if at < 0 || len(hdr) != 6 { return 0, 0, 0, "" }
+    fv, _ := snap_hdr_i64(hdr[1])
+    rv, _ := snap_hdr_i64(hdr[2])
+    hh, _ := snap_hdr_i64(hdr[3])
+    return fv, rv, hh, hdr[4]
+}

@@ -1,0 +1,569 @@
+package vm
+
+import "../../../../gnovm"
+import "../../../../tm2/pkg/bft/abci"
+import "../../../../tm2/pkg/crypto"
+import "../../../../tm2/pkg/sdk"
+import "../../../../tm2/pkg/std"
+import "../../../../tm2/pkg/store"
+
+func TILL_PATH() str { return "gno.land/r/demo/till" }
+
+func till_src() str {
+    return "package till\n\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n)\n\n" +
+        "func coins(n int64) chain.Coins { return chain.Coins{chain.Coin{Denom: \"ugnot\", Amount: n}} }\n\n" +
+        "func Refund(cur realm, to address, n int64) {\n\tbanker.NewBanker(banker.BankerTypeOriginSend, cur).SendCoins(cur.Address(), to, coins(n))\n}\n\n" +
+        "func Pay(cur realm, to address, n int64) {\n\tbanker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(), to, coins(n))\n}\n\n" +
+        "var kept banker.Banker\n\nfunc Keep(cur realm) { kept = banker.NewBanker(banker.BankerTypeRealmSend, cur) }\n\n" +
+        "func PayKept(cur realm, to address, n int64) {\n\tb := kept\n\tb.SendCoins(cur.Address(), to, coins(n))\n}\n\n" +
+        "func TakeOrigin(cur realm, from address, n int64) {\n\tbanker.NewBanker(banker.BankerTypeOriginSend, cur).SendCoins(from, cur.Address(), coins(n))\n}\n\n" +
+        "func TakeRealm(cur realm, from address, n int64) {\n\tbanker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(from, cur.Address(), coins(n))\n}\n"
+}
+
+func bt_balance(mut tc Ref[TestChain], addr Address) i64 {
+    var ctx Ref[Context] = make_test_ctx(mut tc.rms, 2, 5000000)
+    acc, ok := sdk.cms_auth_get_account(ctx.cms, addr)
+    if !ok { return 0 }
+    return std.coins_amount_of(acc.coins, "ugnot")
+}
+
+func bt_call(mut tc Ref[TestChain], path str, fn_name str, who Address, n i64, send i64) str {
+    var args []str = make([]str, 0)
+    push(mut args, crypto.address_to_bech32(who))
+    push(mut args, i64_to_str(n))
+    var cs []Coin = make([]Coin, 0)
+    if send > 0 { cs = ugnot_coins(send) }
+    _, err := tc_call_args(mut tc, path, fn_name, args, cs, 5000000)
+    return err
+}
+
+// Asserts the balances as differences from `a0`, alice's balance before the first call.
+func bt_expect(mut tc Ref[TestChain], bob Address, a0 i64, spent i64, till i64, got i64) {
+    alice := tc.alice
+    s := a0 - bt_balance(mut tc, alice)
+    t := bt_balance(mut tc, derive_pkg_address(TILL_PATH()))
+    g := bt_balance(mut tc, bob)
+    assert(s == spent && t == till && g == got, "caller spent " + i64_to_str(s) + ", realm " + i64_to_str(t) + ", recipient " + i64_to_str(g))
+}
+
+func bt_setup(seed str) (Ref[TestChain], Address) {
+    var tc Ref[TestChain] = tc_new(seed)
+    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes(seed + "-bob"))))
+    err := tc_deploy(mut tc, "till", TILL_PATH(), till_src())
+    assert(err == "", err)
+    return tc, bob
+}
+
+func test_banker_spends_only_its_own_realm() {
+    tc0, bob := bt_setup("banker-own")
+    var tc Ref[TestChain] = tc0
+    alice := tc.alice
+    a0 := bt_balance(mut tc, alice)
+
+    e1 := bt_call(mut tc, TILL_PATH(), "Refund", bob, 600, 1000)
+    assert(e1 == "", e1)
+    bt_expect(mut tc, bob, a0, 1000, 400, 600)
+
+    // The realm holds 400, but this message attached only 100.
+    e2 := bt_call(mut tc, TILL_PATH(), "Refund", bob, 300, 100)
+    assert(str_find(e2, "exceeded") > 0, e2)
+    bt_expect(mut tc, bob, a0, 1000, 400, 600)
+
+    e3 := bt_call(mut tc, TILL_PATH(), "Pay", bob, 300, 0)
+    assert(e3 == "", e3)
+    bt_expect(mut tc, bob, a0, 1000, 100, 900)
+
+    _, ek := tc_call(mut tc, TILL_PATH(), "Keep")
+    assert(ek == "", ek)
+    ep := bt_call(mut tc, TILL_PATH(), "PayKept", bob, 25, 0)
+    assert(ep == "", ep)
+    bt_expect(mut tc, bob, a0, 1000, 75, 925)
+
+    e4 := bt_call(mut tc, TILL_PATH(), "TakeOrigin", alice, 50, 50)
+    assert(str_find(e4, "can only send coins from realm that created banker") >= 0, e4)
+    e5 := bt_call(mut tc, TILL_PATH(), "TakeRealm", alice, 50, 50)
+    assert(str_find(e5, "can only send coins from realm that created banker") >= 0, e5)
+    bt_expect(mut tc, bob, a0, 1000, 75, 925)
+}
+
+func test_banker_in_a_called_realm() {
+    tc0, bob := bt_setup("banker-nested")
+    var tc Ref[TestChain] = tc0
+    fwd := "gno.land/r/demo/fwd"
+    derr := tc_deploy(mut tc, "fwd", fwd, "package fwd\n\nimport \"gno.land/r/demo/till\"\n\n" +
+        "func Pay(cur realm, to address, n int64) { till.Pay(cross(cur), to, n) }\n\nfunc Refund(cur realm, to address, n int64) { till.Refund(cross(cur), to, n) }\n")
+    assert(derr == "", derr)
+    alice := tc.alice
+    a0 := bt_balance(mut tc, alice)
+    e0 := bt_call(mut tc, TILL_PATH(), "Refund", bob, 1, 500)
+    assert(e0 == "", e0)
+
+    // `till` spends its own coins although the message called `fwd`.
+    e1 := bt_call(mut tc, fwd, "Pay", bob, 200, 0)
+    assert(e1 == "", e1)
+    bt_expect(mut tc, bob, a0, 500, 299, 201)
+
+    // The attached coins went to `fwd`, so `till` gets no OriginSend banker.
+    e2 := bt_call(mut tc, fwd, "Refund", bob, 10, 10)
+    assert(str_find(e2, "can only be instantiated by the origin package") > 0, e2)
+    bt_expect(mut tc, bob, a0, 500, 299, 201)
+}
+
+func bt_run(mut tc Ref[TestChain], kind str, to Address, n i64, send i64) str {
+    body := "package main\n\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n)\n\nfunc main(cur realm) {\n\tbanker.NewBanker(banker." + kind + ", cur).SendCoins(cur.Address(), \"" + crypto.address_to_bech32(to) + "\", chain.Coins{chain.Coin{Denom: \"ugnot\", Amount: " + i64_to_str(n) + "}})\n}\n"
+    var cs []Coin = make([]Coin, 0)
+    if send > 0 { cs = ugnot_coins(send) }
+    _, err := tc_msg(mut tc, make_msg_run_data(VMMsgRun{
+        caller: tc.alice, send: cs, max_deposit: make([]Coin, 0), pkg: tc_pkg("main", "", body),
+    }), 5000000)
+    return err
+}
+
+// A run script spends its caller's account, up to the message's `send` for every banker type.
+func test_banker_in_a_run_script() {
+    tc0, bob := bt_setup("banker-run")
+    var tc Ref[TestChain] = tc0
+    alice := tc.alice
+    a0 := bt_balance(mut tc, alice)
+    e1 := bt_run(mut tc, "BankerTypeOriginSend", bob, 70, 70)
+    assert(e1 == "", e1)
+    e2 := bt_run(mut tc, "BankerTypeRealmSend", bob, 30, 30)
+    assert(e2 == "", e2)
+    bt_expect(mut tc, bob, a0, 100, 0, 100)
+    e3 := bt_run(mut tc, "BankerTypeOriginSend", bob, 71, 70)
+    assert(str_find(e3, "exceeded") > 0, e3)
+    e4 := bt_run(mut tc, "BankerTypeRealmSend", bob, 5, 0)
+    assert(str_find(e4, "exceeded") > 0, e4)
+    bt_expect(mut tc, bob, a0, 100, 0, 100)
+}
+
+func MINT_REALM() str {
+    return "package mint\n\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n)\n\n" +
+        "const gold = \"/gno.land/r/demo/mint:gold\"\n\n" +
+        "func view(a address) string { return banker.NewReadonlyBanker().GetCoins(a).String() }\n\n" +
+        "func SelfSend(cur realm) string {\n\tbanker.NewBanker(banker.BankerTypeRealmIssue, cur).IssueCoin(cur.Address(), gold, 1000)\n" +
+        "\tb := banker.NewBanker(banker.BankerTypeRealmSend, cur)\n\tfor i := 0; i < 3; i++ {\n\t\tb.SendCoins(cur.Address(), cur.Address(), chain.Coins{{gold, 1000}})\n\t}\n\treturn view(cur.Address())\n}\n\n" +
+        "func Half(cur realm, to address) (out string) {\n\tdefer func() {\n\t\tif recover() != nil {\n\t\t\tout = view(cur.Address()) + \";\" + view(to)\n\t\t}\n\t}()\n" +
+        "\tbanker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(), to, chain.Coins{{gold, 400}, {\"ugnot\", 5}})\n\treturn \"sent\"\n}\n"
+}
+
+func test_self_send_keeps_the_balance_and_a_refused_send_moves_nothing() {
+    var tc Ref[TestChain] = tc_new("banker-mint")
+    derr := tc_deploy(mut tc, "mint", "gno.land/r/demo/mint", MINT_REALM())
+    assert(derr == "", derr)
+    out, err := tc_call(mut tc, "gno.land/r/demo/mint", "SelfSend")
+    assert(err == "" && str_find(out, "1000/gno.land/r/demo/mint:gold") >= 0, out + err)
+    var args []str = make([]str, 0)
+    push(mut args, crypto.address_to_bech32(derive_pkg_address("gno.land/r/demo/other")))
+    out2, err2 := tc_call_args(mut tc, "gno.land/r/demo/mint", "Half", args, make([]Coin, 0), 5000000)
+    assert(err2 == "" && str_find(out2, "1000/gno.land/r/demo/mint:gold;") >= 0 && str_find(out2, "gold;4") < 0, out2 + err2)
+    var ctx Ref[Context] = make_test_ctx(mut tc.rms, 2, 5000000)
+    acc, _ := sdk.cms_auth_get_account(ctx.cms, derive_pkg_address("gno.land/r/demo/mint"))
+    assert(std.coins_amount_of(acc.coins, "/gno.land/r/demo/mint:gold") == 1000)
+}
+
+func bt_addr(seed str) Address {
+    return crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes(seed))))
+}
+
+func bt_fund(mut tc Ref[TestChain], addr Address, amt i64) {
+    var ctx Ref[Context] = make_test_ctx(mut tc.rms, 1, 5000000)
+    assert(sdk.bank_add_coins(mut ctx, addr, ugnot_coins(amt)) == "")
+    store.cms_write(mut ctx.cms)
+}
+
+func OBS_REALM() str {
+    return "package obs\n\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n\t\"strconv\"\n)\n\n" +
+        "const tok = \"/gno.land/r/demo/obs:tok\"\n\n" +
+        "func ReadCoin(a address, d string) int64 { return banker.NewReadonlyBanker().GetCoin(a, d) }\n" +
+        "func ReadCoins(a address) string { return banker.NewReadonlyBanker().GetCoins(a).String() }\n" +
+        "func Total(d string) int64 { return banker.NewReadonlyBanker().TotalCoin(d) }\n" +
+        "func Render(path string) string {\n" +
+        "\tb := banker.NewReadonlyBanker()\n" +
+        "\treturn strconv.FormatInt(b.GetCoin(address(path), \"ugnot\"), 10) + \":\" + b.GetCoins(address(path)).String() + \":\" + strconv.FormatInt(b.TotalCoin(\"ugnot\"), 10)\n" +
+        "}\n" +
+        "func Issue(cur realm, to address, n int64) int64 {\n" +
+        "\tb := banker.NewBanker(banker.BankerTypeRealmIssue, cur)\n" +
+        "\tb.IssueCoin(to, tok, n)\n" +
+        "\treturn b.TotalCoin(tok)\n" +
+        "}\n" +
+        "func Burn(cur realm, n int64) int64 {\n" +
+        "\tb := banker.NewBanker(banker.BankerTypeRealmIssue, cur)\n" +
+        "\tb.RemoveCoin(cur.Address(), tok, n)\n" +
+        "\treturn b.TotalCoin(tok)\n" +
+        "}\n" +
+        "func Send(cur realm, to address, n int64) {\n" +
+        "\tbanker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(), to, chain.Coins{{Denom: \"ugnot\", Amount: n}})\n" +
+        "}\n"
+}
+
+func test_banker_any_account_and_total_coin_across_tx_and_queries() {
+    var tc Ref[TestChain] = tc_new("banker-obs")
+    carol := bt_addr("banker-obs-carol")
+    feecoll := bt_addr("banker-obs-fee")
+    bt_fund(mut tc, carol, 777)
+    bt_fund(mut tc, feecoll, 333)
+    dep_addr := tc.vmk.deposit_addr
+    bt_fund(mut tc, dep_addr, 222)
+
+    pp := "gno.land/r/demo/obs"
+    assert(tc_deploy(mut tc, "obs", pp, OBS_REALM()) == "")
+    carol_b32 := crypto.address_to_bech32(carol)
+    fee_b32 := crypto.address_to_bech32(feecoll)
+    dep_b32 := crypto.address_to_bech32(dep_addr)
+
+    // Expected chain-wide ugnot total: 100000000 (alice) + 777 + 333 + 222 = 100001332
+    expected_tot := i64_to_str(100001332)
+
+    // 1. MsgCall reads third-party carol, fee collector, deposit addr, and chain-wide TotalCoin
+    var a1 []str = make([]str, 0)
+    push(mut a1, carol_b32)
+    push(mut a1, "ugnot")
+    o1, e1 := tc_call_args(mut tc, pp, "ReadCoin", a1, make([]Coin, 0), 5000000)
+    assert(e1 == "" && o1 == "777", "carol GetCoin: " + o1 + " " + e1)
+
+    var a2 []str = make([]str, 0)
+    push(mut a2, fee_b32)
+    o2, e2 := tc_call_args(mut tc, pp, "ReadCoins", a2, make([]Coin, 0), 5000000)
+    assert(e2 == "" && o2 == "333ugnot", "fee GetCoins: " + o2 + " " + e2)
+
+    var a3 []str = make([]str, 0)
+    push(mut a3, dep_b32)
+    push(mut a3, "ugnot")
+    o3, e3 := tc_call_args(mut tc, pp, "ReadCoin", a3, make([]Coin, 0), 5000000)
+    dep_bal := bt_balance(mut tc, dep_addr)
+    assert(e3 == "" && dep_bal > 222 && o3 == i64_to_str(dep_bal), "deposit GetCoin: " + o3 + " vs " + i64_to_str(dep_bal) + " " + e3)
+
+    var at []str = make([]str, 0)
+    push(mut at, "ugnot")
+    ot, et := tc_call_args(mut tc, pp, "Total", at, make([]Coin, 0), 5000000)
+    assert(et == "" && ot == expected_tot, "TotalCoin before send: " + ot + " " + et)
+
+    // TotalCoin invariant under send (alice -> obs -> carol)
+    var asend []str = make([]str, 0)
+    push(mut asend, carol_b32)
+    push(mut asend, "50")
+    _, es := tc_call_args(mut tc, pp, "Send", asend, ugnot_coins(100), 5000000)
+    assert(es == "", es)
+    ot2, et2 := tc_call_args(mut tc, pp, "Total", at, make([]Coin, 0), 5000000)
+    assert(et2 == "" && ot2 == expected_tot, "TotalCoin invariant after send: " + ot2)
+
+    // 2. MsgRun reads carol + TotalCoin
+    run_body := "package main\nimport (\n\t\"chain/banker\"\n\t\"strconv\"\n)\nfunc main() {\n\tb := banker.NewReadonlyBanker()\n\tprintln(strconv.FormatInt(b.GetCoin(\"" + carol_b32 + "\", \"ugnot\"), 10) + \",\" + b.GetCoins(\"" + carol_b32 + "\").String() + \",\" + strconv.FormatInt(b.TotalCoin(\"ugnot\"), 10))\n}\n"
+    ro, re := tc_run(mut tc, run_body)
+    assert(re == "" && str_find(ro, "827,827ugnot," + expected_tot) >= 0, "MsgRun: " + ro + " " + re)
+
+    // 3. vm/qeval and vm/qrender with cms see carol and TotalCoin
+    var qcms Ref[CacheMultiStore] = store.rms_cache_multi_store(tc.rms)
+    qe := vm_query_with_cms(mut tc.vmk, qcms, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".ReadCoin(\"" + carol_b32 + "\", \"ugnot\")"), height: 2, prove: false})
+    assert(qe.base.code == 0 && bytes_to_str(qe.value) == "827", "qeval carol: " + bytes_to_str(qe.value))
+    qt := vm_query_with_cms(mut tc.vmk, qcms, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".Total(\"ugnot\")"), height: 2, prove: false})
+    assert(qt.base.code == 0 && bytes_to_str(qt.value) == expected_tot, "qeval total: " + bytes_to_str(qt.value))
+    qr := vm_query_with_cms(mut tc.vmk, qcms, RequestQuery{path: "vm/qrender", data: str_to_bytes(pp + ":" + carol_b32), height: 2, prove: false})
+    assert(qr.base.code == 0 && bytes_to_str(qr.value) == "827:827ugnot:" + expected_tot, "qrender: " + bytes_to_str(qr.value))
+
+    // 4. IssueCoin increases TotalCoin, RemoveCoin decreases TotalCoin, matches qeval
+    var ai []str = make([]str, 0)
+    push(mut ai, crypto.address_to_bech32(derive_pkg_address(pp)))
+    push(mut ai, "1000")
+    oi, ei := tc_call_args(mut tc, pp, "Issue", ai, make([]Coin, 0), 5000000)
+    assert(ei == "" && oi == "1000", "Issue total: " + oi + " " + ei)
+
+    var ai2 []str = make([]str, 0)
+    push(mut ai2, carol_b32)
+    push(mut ai2, "250")
+    oi2, ei2 := tc_call_args(mut tc, pp, "Issue", ai2, make([]Coin, 0), 5000000)
+    assert(ei2 == "" && oi2 == "1250", "Issue2 total: " + oi2 + " " + ei2)
+
+    var ab []str = make([]str, 0)
+    push(mut ab, "400")
+    ob, eb := tc_call_args(mut tc, pp, "Burn", ab, make([]Coin, 0), 5000000)
+    assert(eb == "" && ob == "850", "Burn total: " + ob + " " + eb)
+
+    var qcms2 Ref[CacheMultiStore] = store.rms_cache_multi_store(tc.rms)
+    qtok := vm_query_with_cms(mut tc.vmk, qcms2, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".Total(\"/gno.land/r/demo/obs:tok\")"), height: 2, prove: false})
+    assert(qtok.base.code == 0 && bytes_to_str(qtok.value) == "850", "qeval tok total: " + bytes_to_str(qtok.value))
+
+    // 5. Internal key / colon-ambiguity guards: "__total__" and "carol:/gno.land/r/demo/obs" return empty/0
+    var ag []str = make([]str, 0)
+    push(mut ag, "__total__")
+    og, eg := tc_call_args(mut tc, pp, "ReadCoins", ag, make([]Coin, 0), 5000000)
+    assert(eg == "" && og == "", "__total__ GetCoins must be empty, got: " + og)
+    var agc []str = make([]str, 0)
+    push(mut agc, "__total__")
+    push(mut agc, "ugnot")
+    ogc, egc := tc_call_args(mut tc, pp, "ReadCoin", agc, make([]Coin, 0), 5000000)
+    assert(egc == "" && ogc == "0", "__total__ GetCoin must be 0, got: " + ogc)
+    var acol []str = make([]str, 0)
+    push(mut acol, carol_b32 + ":/gno.land/r/demo/obs")
+    push(mut acol, "tok")
+    ocol, ecol := tc_call_args(mut tc, pp, "ReadCoin", acol, make([]Coin, 0), 5000000)
+    assert(ecol == "" && ocol == "0", "colon-crafted address GetCoin must be 0, got: " + ocol)
+}
+
+func test_banker_multi_msg_uncommitted_delta_and_constant_gas() {
+    var tc Ref[TestChain] = tc_new("banker-multi")
+    carol := bt_addr("banker-multi-carol")
+    bt_fund(mut tc, carol, 100)
+    pp := "gno.land/r/demo/obs"
+    assert(tc_deploy(mut tc, "obs", pp, OBS_REALM()) == "")
+    carol_b32 := crypto.address_to_bech32(carol)
+
+    // Multi-msg tx: parent deliver_cms -> child msg_branch1 (MsgSend) -> flush to deliver_cms -> child msg_branch2 (MsgCall)
+    var deliver_cms Ref[CacheMultiStore] = store.rms_cache_multi_store(tc.rms)
+    var b1 Ref[CacheMultiStore] = store.cms_branch(deliver_cms)
+    var ctx1 Ref[Context] = new(Context{chain_id: "test", block_height: 2, block_time_sec: 1700000000, cms: b1, gas_meter: store.new_gas_meter(5000000), is_check_tx: false, rules_version: 1, events: make([]Event, 0)})
+    assert(sdk.bank_send_coins(mut ctx1, tc.alice, carol, ugnot_coins(500)) == "")
+    store.cms_write(mut b1)
+
+    var b2 Ref[CacheMultiStore] = store.cms_branch(deliver_cms)
+    var ctx2 Ref[Context] = new(Context{chain_id: "test", block_height: 2, block_time_sec: 1700000000, cms: b2, gas_meter: store.new_gas_meter(5000000), is_check_tx: false, rules_version: 1, events: make([]Event, 0)})
+    var args []str = make([]str, 0)
+    push(mut args, carol_b32)
+    push(mut args, "ugnot")
+    out, err := vm_process_msg(mut tc.vmk, mut ctx2, make_msg_call_data(VMMsgCall{
+        caller: tc.alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg_path: pp, func_name: "ReadCoin", args: args,
+    }))
+    assert(err == "" && out == "600", "uncommitted MsgSend delta visible in MsgCall: " + out + " " + err)
+
+    // Constant GetCoins gas with 2 vs 50 unrelated accounts
+    var c_small Ref[Context] = make_test_ctx(mut tc.rms, 3, 5000000)
+    var ga []str = make([]str, 0)
+    push(mut ga, carol_b32)
+    _, e_sm := vm_process_msg(mut tc.vmk, mut c_small, make_msg_call_data(VMMsgCall{
+        caller: tc.alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg_path: pp, func_name: "ReadCoins", args: ga,
+    }))
+    assert(e_sm == "", e_sm)
+    gas_small := store.gas_consumed(c_small.gas_meter)
+
+    var k i64 = 0
+    for k < 50 {
+        bt_fund(mut tc, bt_addr("banker-extra-" + i64_to_str(k)), 10 + k)
+        k++
+    }
+    var c_big Ref[Context] = make_test_ctx(mut tc.rms, 4, 5000000)
+    _, e_bg := vm_process_msg(mut tc.vmk, mut c_big, make_msg_call_data(VMMsgCall{
+        caller: tc.alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg_path: pp, func_name: "ReadCoins", args: ga,
+    }))
+    assert(e_bg == "", e_bg)
+    gas_big := store.gas_consumed(c_big.gas_meter)
+    assert(gas_small == gas_big, "GetCoins gas must stay constant across account count: " + i64_to_str(gas_small) + " vs " + i64_to_str(gas_big))
+}
+
+func test_readonly_banker_refuses_all_mutations_even_under_recover() {
+    var tc Ref[TestChain] = tc_new("banker-ro")
+    bob := bt_addr("banker-ro-bob")
+    bob_b32 := crypto.address_to_bech32(bob)
+    pp := "gno.land/r/demo/rotest"
+    src := "package rotest\n\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n)\n\n" +
+        "const tok = \"/gno.land/r/demo/rotest:tok\"\n\n" +
+        "func tryOp(fn func()) (panicked bool) {\n\tdefer func() { if recover() != nil { panicked = true } }()\n\tfn()\n\treturn false\n}\n\n" +
+        "func CheckAll(cur realm, to address) string {\n" +
+        "\tvar b0 banker.Banker = banker.NewReadonlyBanker()\n" +
+        "\tvar b1 banker.Banker = banker.NewBanker(banker.BankerTypeReadonly)\n" +
+        "\tvar b2 banker.Banker = banker.NewBanker(banker.BankerTypeReadonly, cur)\n" +
+        "\tme := cur.Address()\n" +
+        "\tbanks := []banker.Banker{b0, b1, b2}\n" +
+        "\tok := 0\n" +
+        "\tfor _, b := range banks {\n" +
+        "\t\tif tryOp(func() { b.SendCoins(me, to, chain.Coins{{\"ugnot\", 10}}) }) { ok++ }\n" +
+        "\t\tif tryOp(func() { b.SendCoins(me, me, chain.Coins{{\"ugnot\", 10}}) }) { ok++ }\n" +
+        "\t\tif tryOp(func() { b.SendCoins(me, to, chain.Coins{{\"ugnot\", 0}}) }) { ok++ }\n" +
+        "\t\tif tryOp(func() { b.IssueCoin(to, tok, 10) }) { ok++ }\n" +
+        "\t\tif tryOp(func() { b.RemoveCoin(me, tok, 10) }) { ok++ }\n" +
+        "\t}\n" +
+        "\tif ok == 15 { return \"all15\" }\n" +
+        "\treturn \"bad\"\n" +
+        "}\n" +
+        "func CheckQeval(to address) string {\n" +
+        "\tvar b banker.Banker = banker.NewReadonlyBanker()\n" +
+        "\tok := 0\n" +
+        "\tif tryOp(func() { b.SendCoins(to, to, chain.Coins{{\"ugnot\", 1}}) }) { ok++ }\n" +
+        "\tif tryOp(func() { b.IssueCoin(to, tok, 1) }) { ok++ }\n" +
+        "\tif tryOp(func() { b.RemoveCoin(to, tok, 1) }) { ok++ }\n" +
+        "\tif ok == 3 { return \"qeval-ro-ok\" }\n" +
+        "\treturn \"bad\"\n" +
+        "}\n"
+    assert(tc_deploy(mut tc, "rotest", pp, src) == "")
+    var args []str = make([]str, 0)
+    push(mut args, bob_b32)
+    out, err := tc_call_args(mut tc, pp, "CheckAll", args, ugnot_coins(500), 5000000)
+    assert(err == "" && out == "all15", "Readonly CheckAll: " + out + " " + err)
+    assert(bt_balance(mut tc, bob) == 0, "bob received nothing")
+    assert(bt_balance(mut tc, derive_pkg_address(pp)) == 500, "realm kept its 500")
+    assert(len(tc.vmk.machine.bank_ops) == 0, "bank_ops empty")
+
+    // Also verify in MsgRun and vm/qeval
+    run_src := "package main\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n)\nfunc main(cur realm) {\n\tvar b banker.Banker = banker.NewReadonlyBanker()\n\tme := cur.Address()\n\tpan := false\n\tfunc() { defer func() { if recover() != nil { pan = true } }(); b.SendCoins(me, \"" + bob_b32 + "\", chain.Coins{{\"ugnot\", 1}}) }()\n\tif pan { println(\"ro-run-ok\") }\n}\n"
+    ro, re := tc_run(mut tc, run_src)
+    assert(re == "" && str_find(ro, "ro-run-ok") >= 0, "Readonly MsgRun: " + ro + " " + re)
+
+    var qcms Ref[CacheMultiStore] = store.rms_cache_multi_store(tc.rms)
+    qe := vm_query_with_cms(mut tc.vmk, qcms, RequestQuery{path: "vm/qeval", data: str_to_bytes(pp + ".CheckQeval(\"" + bob_b32 + "\")"), height: 2, prove: false})
+    assert(qe.base.code == 0 && bytes_to_str(qe.value) == "qeval-ro-ok", "Readonly qeval: " + bytes_to_str(qe.value) + " " + qe.base.log)
+    assert(bt_balance(mut tc, bob) == 0, "bob still 0")
+}
+
+func test_coin_methods_fmt_and_map_key_distinctness() {
+    var tc Ref[TestChain] = tc_new("coin-methods")
+    pp := "gno.land/r/demo/cointest"
+    src := "package cointest\n\nimport (\n\tc \"chain\"\n\t\"fmt\"\n\t\"math\"\n\t\"strconv\"\n\t\"ufmt\"\n)\n\n" +
+        "type MyCoin = c.Coin\n" +
+        "type CoinFull interface {\n\tString() string\n\tIsZero() bool\n\tIsPositive() bool\n\tIsNegative() bool\n\tIsEqual(c.Coin) bool\n\tIsGTE(c.Coin) bool\n\tIsLT(c.Coin) bool\n\tAdd(c.Coin) c.Coin\n\tSub(c.Coin) c.Coin\n}\n" +
+        "var globalCoin c.Coin = c.NewCoin(\"ugnot\", 100)\n\n" +
+        "func takeCoin(x c.Coin) string { return x.String() + \"|\" + fmt.Sprint(x) }\n" +
+        "func retCoin() c.Coin { return c.NewCoin(\"ugnot\", 77) }\n" +
+        "func tryPanic(fn func()) (p bool) {\n\tdefer func() { if recover() != nil { p = true } }()\n\tfn()\n\treturn false\n}\n\n" +
+        "func Check(cur realm) string {\n" +
+        "\ta := c.NewCoin(\"ugnot\", 42)\n" +
+        "\tvar v1 c.Coin = a\n" +
+        "\tvar mc MyCoin = a\n" +
+        "\tz := c.Coin{Denom: \"ugnot\", Amount: 0}\n" +
+        "\tn := c.Coin{Denom: \"ugnot\", Amount: -5}\n" +
+        "\tb := c.NewCoin(\"ugnot\", 10)\n" +
+        "\tother := c.NewCoin(\"atom\", 10)\n" +
+        "\tpa := &a\n" +
+        "\tvar s fmt.Stringer = a\n" +
+        "\tif a.String() != \"42ugnot\" || pa.String() != \"42ugnot\" || v1.String() != \"42ugnot\" || mc.String() != \"42ugnot\" || z.String() != \"0ugnot\" || n.String() != \"-5ugnot\" || s.String() != \"42ugnot\" { return \"bad-str\" }\n" +
+        "\tif globalCoin.String() != \"100ugnot\" || fmt.Sprint(globalCoin) != \"100ugnot\" { return \"bad-global\" }\n" +
+        "\tif takeCoin(a) != \"42ugnot|42ugnot\" || retCoin().String() != \"77ugnot\" || fmt.Sprint(retCoin()) != \"77ugnot\" { return \"bad-param-ret\" }\n" +
+        "\tif fmt.Sprintf(\"%s|%v\", a, pa) != \"42ugnot|42ugnot\" { return \"bad-fmt\" }\n" +
+        "\tif ufmt.Sprintf(\"%s|%s\", a, ufmt.Sprint(n)) != \"42ugnot|-5ugnot\" { return \"bad-ufmt\" }\n" +
+        "\tif !z.IsZero() || a.IsZero() || !a.IsPositive() || z.IsPositive() || !n.IsNegative() || z.IsNegative() { return \"bad-sign\" }\n" +
+        "\tif !a.IsEqual(c.NewCoin(\"ugnot\", 42)) || a.IsEqual(b) || !a.IsGTE(b) || b.IsGTE(a) || !b.IsLT(a) || a.IsLT(b) { return \"bad-cmp\" }\n" +
+        "\tif a.Add(b).String() != \"52ugnot\" || a.Sub(b).String() != \"32ugnot\" { return \"bad-arith\" }\n" +
+        "\tvar anyA any = a\n" +
+        "\tif _, ok := anyA.(CoinFull); !ok { return \"bad-iface-full\" }\n" +
+        "\tp := 0\n" +
+        "\tif tryPanic(func() { _ = a.IsEqual(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.IsGTE(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.IsLT(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.Add(other) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = a.Sub(other) }) { p++ }\n" +
+        "\tmaxC := c.NewCoin(\"ugnot\", math.MaxInt64)\n" +
+        "\tminC := c.NewCoin(\"ugnot\", math.MinInt64)\n" +
+        "\tif tryPanic(func() { _ = maxC.Add(c.NewCoin(\"ugnot\", 1)) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = minC.Add(c.NewCoin(\"ugnot\", -1)) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = minC.Sub(c.NewCoin(\"ugnot\", 1)) }) { p++ }\n" +
+        "\tif tryPanic(func() { _ = z.Sub(minC) }) { p++ }\n" +
+        "\tif p != 9 { return \"bad-panics:\" + strconv.Itoa(p) }\n" +
+        "\t// Distinct map keys: Coin{\"1ugnot\", 4} vs Coin{\"ugnot\", 41} both format as \"41ugnot\" in String()!\n" +
+        "\tm := map[c.Coin]int{}\n" +
+        "\tk1 := c.Coin{Denom: \"1ugnot\", Amount: 4}\n" +
+        "\tk2 := c.Coin{Denom: \"ugnot\", Amount: 41}\n" +
+        "\tm[k1] = 100\n" +
+        "\tm[k2] = 200\n" +
+        "\tif len(m) != 2 || m[k1] != 100 || m[k2] != 200 { return \"map-collision\" }\n" +
+        "\treturn \"coin-ok\"\n" +
+        "}\n"
+    derr := tc_deploy(mut tc, "cointest", pp, src)
+    assert(derr == "", derr)
+    out, err := tc_call(mut tc, pp, "Check")
+    assert(err == "" && out == "coin-ok", "Coin methods: " + out + " " + err)
+
+    // Verify ufmt.Println / ufmt.Print use Coin.String()
+    ro, re := tc_run(mut tc, "package main\nimport (\n\t\"chain\"\n\t\"ufmt\"\n)\nfunc main() {\n\tufmt.Println(chain.NewCoin(\"ugnot\", 42))\n\tufmt.Print(chain.Coin{Denom: \"ugnot\", Amount: -5})\n}\n")
+    assert(re == "" && ro == "42ugnot\n-5ugnot", "ufmt Println/Print: " + ro + " " + re)
+
+    // Verify valid control package deploys cleanly, then typechecker rejects each bad Coin case with a specific diagnostic
+    good_ctrl := tc_deploy(mut tc, "goodcoin", "gno.land/r/demo/goodcoin", "package goodcoin\nimport \"chain\"\nfunc F() string { a := chain.NewCoin(\"ugnot\", 1); return a.Add(a).String() }\n")
+    assert(good_ctrl == "", "valid coin control must deploy: " + good_ctrl)
+    var bad_srcs []str = make([]str, 0)
+    var bad_wants []str = make([]str, 0)
+    push(mut bad_srcs, "package badcoin0\nimport \"chain\"\nfunc F() bool { a := chain.NewCoin(\"ugnot\", 1); return a.IsValid() }\n")
+    push(mut bad_wants, "no field or method IsValid")
+    push(mut bad_srcs, "package badcoin1\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Foo() }\n")
+    push(mut bad_wants, "no field or method Foo")
+    push(mut bad_srcs, "package badcoin2\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(123) }\n")
+    push(mut bad_wants, "as chain.Coin in argument to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin3\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(a, a) }\n")
+    push(mut bad_wants, "wrong argument count in call to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin4\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.String(1) }\n")
+    push(mut bad_wants, "wrong argument count in call to chain.Coin.String")
+    push(mut bad_srcs, "package badcoin5\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); var x int = a.String(); _ = x }\n")
+    push(mut bad_wants, "as int value")
+    push(mut bad_srcs, "package badcoin6\nimport \"chain\"\nfunc F() { _ = chain.Coin.IsValid }\n")
+    push(mut bad_wants, "has no method IsValid")
+    push(mut bad_srcs, "package badcoin7\nimport \"chain\"\ntype Fake struct { Denom string; Amount int64 }\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(Fake{\"ugnot\", 2}) }\n")
+    push(mut bad_wants, "as chain.Coin in argument to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin8\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(a).Add(123) }\n")
+    push(mut bad_wants, "as chain.Coin in argument to chain.Coin.Add")
+    push(mut bad_srcs, "package badcoin9\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(a).IsValid() }\n")
+    push(mut bad_wants, "no field or method IsValid")
+    push(mut bad_srcs, "package badcoin10\nimport \"chain\"\nfunc F() { a := chain.NewCoin(\"ugnot\", 1); _ = a.Add(nil) }\n")
+    push(mut bad_wants, "cannot use nil as chain.Coin in argument to chain.Coin.Add")
+    var bi i64 = 0
+    for bi < len(bad_srcs) {
+        bname := "badcoin" + i64_to_str(bi)
+        be := tc_deploy(mut tc, bname, "gno.land/r/demo/" + bname, bad_srcs[bi])
+        assert(str_find(be, bad_wants[bi]) >= 0, "bad coin src " + i64_to_str(bi) + " want '" + bad_wants[bi] + "', got: " + be)
+        bi++
+    }
+
+    // Verify AST engine parity on aliased c.Coin literals, globals, params, returns, and map distinctness!
+    var ast_m Ref[GnoMachine] = gnovm.new_machine(5000000)
+    gnovm.m_set_ast_engine(mut ast_m)
+    ast_src := "package main\nimport (\n\tc \"chain\"\n\t\"fmt\"\n)\ntype Fake struct { Denom string; Amount int64 }\nvar g c.Coin = c.NewCoin(\"ugnot\", 100)\nfunc take(x c.Coin) string { return x.String() }\nfunc ret() c.Coin { return c.Coin{Denom: \"ugnot\", Amount: 9} }\nfunc main() {\n\tm := map[c.Coin]int{}\n\tm[c.Coin{Denom: \"1ugnot\", Amount: 4}] = 1\n\tm[c.Coin{Denom: \"ugnot\", Amount: 41}] = 2\n\tf := Fake{Denom: \"ugnot\", Amount: 5}\n\tprintln(g.String(), take(ret()), fmt.Sprint(ret()), fmt.Sprint(f), len(m))\n}\n"
+    ast_err := gnovm.run_file(mut ast_m, ast_src)
+    assert(ast_err == "" && str_find(ast_m.stdout, "100ugnot 9ugnot 9ugnot {ugnot 5} 2") >= 0, "AST coin parity: " + ast_m.stdout + " " + ast_err)
+}
+
+func test_banker_high_balance_self_send_and_overflow_guards() {
+    tc0, bob := bt_setup("banker-hi-bal")
+    var tc Ref[TestChain] = tc0
+    till_addr := derive_pkg_address(TILL_PATH())
+    hi := 5000000000000000000
+    bt_fund(mut tc, till_addr, hi)
+
+    // End-to-end high-balance (fb > BC_MAX_I64/2) self-transfer succeeds without false overflow rejection.
+    e_self := bt_call(mut tc, TILL_PATH(), "Pay", till_addr, hi, 0)
+    assert(e_self == "", "high-balance self-send: " + e_self)
+    assert(bt_balance(mut tc, till_addr) == hi)
+
+    // Seed a GnoMachine directly with two high-balance accounts (fb + tb > BC_MAX_I64)
+    // to exercise banker_move_coins overflow, valid high-balance transfer, and error precedence.
+    var m Ref[GnoMachine] = gnovm.new_machine(5000000)
+    hi_path := "gno.land/r/demo/hi"
+    from_b32 := crypto.address_to_bech32(derive_pkg_address(hi_path))
+    to_b32 := crypto.address_to_bech32(bob)
+    gnovm.set_exec_context(mut m, "test-chain", "gno.land", 2, 1700000000, crypto.address_to_bech32(tc.alice), "")
+    gnovm.m_seed_bank_coin(mut m, from_b32, "ugnot", hi)
+    gnovm.m_seed_bank_coin(mut m, to_b32, "ugnot", hi)
+    var srcs []str = make([]str, 0)
+    push(mut srcs, "package hi\nimport (\n\t\"chain\"\n\t\"chain/banker\"\n)\n" +
+        "func Send(cur realm, to address, amt int64) string {\n" +
+        "\tbanker.NewBanker(banker.BankerTypeRealmSend, cur).SendCoins(cur.Address(), to, chain.Coins{{Denom: \"ugnot\", Amount: amt}})\n" +
+        "\treturn \"ok\"\n}\n")
+    assert(gnovm.deploy_package_files(mut m, hi_path, srcs) == "")
+
+    // 1. Distinct-account overflow (tb + amt > BC_MAX_I64) returns exact recipient overflow error.
+    var a1 []str = make([]str, 0)
+    push(mut a1, to_b32)
+    push(mut a1, i64_to_str(hi))
+    s1 := gnovm.bc_tx_begin(mut m)
+    _, e_ovf := gnovm.call_pkg_tx_in(mut m, s1, hi_path, "Send", a1, 5000000)
+    var rs1 Ref[BcRunStats] = empty_bc_stats()
+    _ = gnovm.bc_tx_rollback(mut m, s1, mut rs1)
+    assert(str_find(e_ovf, "recipient balance overflow in banker.SendCoins") >= 0, "overflow err: " + e_ovf)
+
+    // 2. Valid distinct-account transfer with fb + tb > BC_MAX_I64 but tb + amt <= BC_MAX_I64 succeeds.
+    step := 1000000000000000000
+    var a2 []str = make([]str, 0)
+    push(mut a2, to_b32)
+    push(mut a2, i64_to_str(step))
+    s2 := gnovm.bc_tx_begin(mut m)
+    out2, e_ok := gnovm.call_pkg_tx_in(mut m, s2, hi_path, "Send", a2, 5000000)
+    var rs2 Ref[BcRunStats] = empty_bc_stats()
+    _ = gnovm.bc_tx_commit(mut m, s2, hi_path, mut rs2)
+    assert(e_ok == "" && out2 == "ok", "high-balance valid distinct send: " + out2 + " " + e_ok)
+
+    // 3. Insufficient balance checked before recipient overflow (amt > fb && tb + amt > BC_MAX_I64).
+    var a3 []str = make([]str, 0)
+    push(mut a3, to_b32)
+    push(mut a3, i64_to_str(hi - step + 1))
+    s3 := gnovm.bc_tx_begin(mut m)
+    _, e_ins := gnovm.call_pkg_tx_in(mut m, s3, hi_path, "Send", a3, 5000000)
+    var rs3 Ref[BcRunStats] = empty_bc_stats()
+    _ = gnovm.bc_tx_rollback(mut m, s3, mut rs3)
+    assert(str_find(e_ins, "insufficient coins in banker.SendCoins") >= 0, "insufficient err: " + e_ins)
+}

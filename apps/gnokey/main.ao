@@ -21,6 +21,7 @@ import "../../packages/tm2/pkg/storage"
 //   gnokey maketx addpkg [--key <name>] [--remote host:port] [--broadcast] ...
 //   gnokey maketx call   [--key <name>] [--remote host:port] [--broadcast] ...
 //   gnokey maketx run    [--remote host:port] [--broadcast] ...
+//   gnokey maketx schedule-upgrade [--key <name>] [--remote host:port] [--broadcast] ... <height> <rules_version>
 //   gnokey cla sign <secret> <text>
 
 const GNOKEY_VERSION str = "aionkey-v1.2.0 (1:1 gno.land/cmd/gnokey pure-Aion + secp256k1 JSON-RPC 2.0)"
@@ -98,7 +99,7 @@ func http_call_ct(host str, port i64, method str, target str, ct str, body str) 
     if fd < 0 {
         return 0, "cannot connect to " + host + ":" + i64_to_str(port)
     }
-    _ = tcp_set_timeout(fd, 8000)
+    _ = tcp_set_timeout(fd, 15000)
     req := method + " " + target + " HTTP/1.1\r\nHost: " + host + ":" + i64_to_str(port) +
         "\r\nContent-Type: " + ct + "\r\nContent-Length: " + i64_to_str(len(body)) +
         "\r\nConnection: close\r\n\r\n" + body
@@ -1183,7 +1184,56 @@ func main() i64 {
                 return 0
             }
 
-            print_str("usage: gnokey maketx <send|addpkg|call|run|enablepkg|rejectpkg> --key <name> [--broadcast] ...\n")
+            if sub == "schedule-upgrade" && len(pos_args) >= 4 {
+                chain_id := pos_args[1]
+                var acc_num i64 = 0
+                var seq i64 = 0
+                var up_h i64 = 0
+                var up_v i64 = 0
+                if broadcast {
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.address, true)
+                    if aerr != "" {
+                        print_str("error: " + aerr + "\n")
+                        return 1
+                    }
+                    acc_num = an
+                    seq = sq
+                    up_h = str_to_i64(pos_args[2])
+                    up_v = str_to_i64(pos_args[3])
+                } else if len(pos_args) >= 6 {
+                    acc_num = str_to_i64(pos_args[2])
+                    seq = str_to_i64(pos_args[3])
+                    up_h = str_to_i64(pos_args[4])
+                    up_v = str_to_i64(pos_args[5])
+                }
+                if up_h < 1 || up_v < 1 {
+                    print_str("usage: gnokey maketx schedule-upgrade --key <name> [--broadcast] <chain_id> [<acc> <seq>] <height> <rules_version>\n")
+                    return 1
+                }
+                var gw i64 = 200000
+                if gas_wanted_flag > 0 { gw = gas_wanted_flag }
+                fc, fcerr := parse_fee_coin(gas_fee_flag)
+                if fcerr != "" {
+                    print_str("error: " + fcerr + "\n")
+                    return 1
+                }
+                var msgs []MsgData = make([]MsgData, 0)
+                push(mut msgs, gnoland.make_msg_schedule_upgrade_data(MsgScheduleUpgrade{authority: from_addr, height: up_h, rules_version: up_v}))
+                raw, terr := gnoland.build_upstream_secp256k1_tx(priv32, chain_id, acc_num, seq, msgs, Fee{gas_wanted: gw, gas_fee: fc}, memo_flag)
+                if terr != "" {
+                    print_str("error: " + terr + "\n")
+                    return 1
+                }
+                if broadcast {
+                    hcode, bresp := rpc_jsonrpc_broadcast_tx_commit(rhost, rport, raw)
+                    print_str(bresp + "\n")
+                    return jsonrpc_broadcast_exit_code(hcode, bresp)
+                }
+                print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.gnoland_encode_base64(raw) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+                return 0
+            }
+
+            print_str("usage: gnokey maketx <send|addpkg|call|run|enablepkg|rejectpkg|schedule-upgrade> --key <name> [--broadcast] ...\n")
             return 1
         }
 
@@ -1391,7 +1441,52 @@ func main() i64 {
             return 0
         }
 
-        print_str("usage: gnokey maketx <send|addpkg|call|run> [--key <name>] [--remote host:port] [--broadcast] ...\n")
+        // MsgScheduleUpgrade (D5): only the genesis upgrade_authority may sign it.
+        if sub == "schedule-upgrade" && len(pos_args) >= 5 {
+            var kb Ref[KeyBase] = keyscli.new_keybase()
+            rec, kerr := keyscli.keybase_add_from_secret(mut kb, "signer", pos_args[1])
+            if kerr != "" {
+                print_str("error: " + kerr + "\n")
+                return 1
+            }
+            chain_id := pos_args[2]
+            up_h := str_to_i64(pos_args[3])
+            up_v := str_to_i64(pos_args[4])
+            var acc_num i64 = 0
+            var seq i64 = 0
+            if broadcast {
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.bech32_g1, false)
+                if aerr != "" {
+                    print_str("error: " + aerr + "\n")
+                    return 1
+                }
+                acc_num = an
+                seq = sq
+            } else if len(pos_args) >= 7 {
+                acc_num = str_to_i64(pos_args[5])
+                seq = str_to_i64(pos_args[6])
+            }
+            if up_h < 1 || up_v < 1 {
+                print_str("usage: gnokey maketx schedule-upgrade [--broadcast] <secret> <chain_id> <height> <rules_version> [<acc> <seq>]\n")
+                return 1
+            }
+            var msgs []MsgData = make([]MsgData, 0)
+            push(mut msgs, gnoland.make_msg_schedule_upgrade_data(MsgScheduleUpgrade{authority: rec.address, height: up_h, rules_version: up_v}))
+            raw, err := keyscli.keyscli_sign_msgs(kb, "signer", chain_id, acc_num, seq, 200000, 1000, memo_flag, msgs)
+            if err != "" {
+                print_str("error: " + err + "\n")
+                return 1
+            }
+            if broadcast {
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.bytes_to_hex(raw))
+                print_str(bresp + "\n")
+                return broadcast_exit_code(hcode, bresp)
+            }
+            print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+            return 0
+        }
+
+        print_str("usage: gnokey maketx <send|addpkg|call|run|schedule-upgrade> [--key <name>] [--remote host:port] [--broadcast] ...\n")
         return 1
     }
 

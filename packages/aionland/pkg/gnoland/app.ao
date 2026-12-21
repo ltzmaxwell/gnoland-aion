@@ -40,6 +40,8 @@ type GnoLandApp struct {
     pending_val_updates []ValidatorUpdate
     upgrade_halt_height i64
     evidence_slashed    i64
+    rules_version       i64 // copy of the params store value, refilled at BeginBlock and snapshot load
+    needs_binary        str // set when an applied upgrade needs rules above MAX_RULES; the node stops
 }
 
 func default_app_options(moniker str) AppOptions {
@@ -75,6 +77,8 @@ func new_gnoland_app(opts AppOptions) Ref[GnoLandApp] {
         pending_val_updates: make([]ValidatorUpdate, 0),
         upgrade_halt_height: opts.halt_height,
         evidence_slashed: 0,
+        rules_version: 1,
+        needs_binary: "",
     })
 }
 
@@ -102,6 +106,7 @@ func gnoland_init_chain(mut app Ref[GnoLandApp], gs GnoGenesisState) (ReplayRepo
         cms: cms,
         gas_meter: store.new_infinite_gas_meter(),
         is_check_tx: false,
+        rules_version: sdk.cms_rules_version(cms),
         events: make([]Event, 0),
     })
     sdk.params_set(mut ctx, "auth/max_memo_chars", i64_to_str(sdk.MAX_MEMO_CHARS))
@@ -164,6 +169,7 @@ func gnoland_credit_genesis_balances(mut app Ref[GnoLandApp], sheet str) (i64, s
         cms: cms,
         gas_meter: store.new_infinite_gas_meter(),
         is_check_tx: false,
+        rules_version: sdk.cms_rules_version(cms),
         events: make([]Event, 0),
     })
     var i i64 = 0
@@ -179,19 +185,35 @@ func gnoland_credit_genesis_balances(mut app Ref[GnoLandApp], sheet str) (i64, s
     return len(bals), ""
 }
 
+// Why BeginBlock refuses height h ("" when it runs); the disk restore stops at the same height.
+func gnoland_block_refusal(app Ref[GnoLandApp], h i64) str {
+    if is_nil(app) {
+        return "nil GnoLandApp"
+    }
+    // Block U set rules above MAX_RULES: no later block runs here (live, sync or restore).
+    if app.needs_binary != "" { return app.needs_binary }
+    if app.opts.halt_height > 0 && h > app.opts.halt_height {
+        return "node reached halt_height"
+    }
+    if app.upgrade_halt_height > 0 && h >= 1 && !upgrades.upgrades_height_in_range(h, 1, app.upgrade_halt_height) {
+        return "upgrade halt_height reached"
+    }
+    return ""
+}
+
 func gnoland_begin_block(mut app Ref[GnoLandApp], req RequestBeginBlock) ResponseBeginBlock {
     if is_nil(app) {
         return ResponseBeginBlock{base: abci.response_err(1, "nil GnoLandApp")}
     }
-    if app.opts.halt_height > 0 && req.header.height > app.opts.halt_height {
-        return ResponseBeginBlock{base: abci.response_err(99, "node reached halt_height")}
-    }
-    if app.upgrade_halt_height > 0 && req.header.height >= 1 && !upgrades.upgrades_height_in_range(req.header.height, 1, app.upgrade_halt_height) {
-        return ResponseBeginBlock{base: abci.response_err(99, "upgrade halt_height reached")}
+    refusal := gnoland_block_refusal(app, req.header.height)
+    if refusal != "" {
+        return ResponseBeginBlock{base: abci.response_err(99, refusal)}
     }
     app.height = req.header.height
     app.block_gas_used = 0
-    return sdk.baseapp_begin_block(mut app.base, req)
+    resp := sdk.baseapp_begin_block(mut app.base, req)
+    app.rules_version = sdk.cms_rules_version(app.base.deliver_cms)
+    return resp
 }
 
 // Unified Msg Router: handles both TM2 Bank MsgSend and all 5 GnoVM messages!
@@ -230,6 +252,16 @@ func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[Context], msgs []MsgD
                 return "", verr
             }
             last_out = out
+        } else if m.type_url == TYPE_URL_MSG_SCHEDULE_UPGRADE {
+            su, derr := decode_msg_schedule_upgrade(m.payload)
+            if derr != "" {
+                return "", derr
+            }
+            serr := gnoland_schedule_upgrade(mut ctx, su)
+            if serr != "" {
+                return "", serr
+            }
+            last_out = ""
         } else {
             return "", "unknown message route: " + m.type_url
         }
@@ -266,6 +298,10 @@ func gnoland_hydrate_tx_signers(tx_in Tx) (Tx, str) {
                 dm, err := vm.decode_msg_reject_package(m.payload)
                 if err != "" { return tx, err }
                 push(mut m.signers, dm.caller)
+            } else if m.type_url == TYPE_URL_MSG_SCHEDULE_UPGRADE {
+                dm, err := decode_msg_schedule_upgrade(m.payload)
+                if err != "" { return tx, err }
+                push(mut m.signers, dm.authority)
             }
         }
         push(mut msgs, m)
@@ -469,6 +505,12 @@ func gnoland_msg_amino_json(m MsgData) (str, bool) {
             "\",\"pkg_path\":\"" + gnoland_amino_json_escape(dm.pkg_path) +
             "\",\"reason\":\"" + gnoland_amino_json_escape(dm.reason) + "\"}", true
     }
+    if m.type_url == TYPE_URL_MSG_SCHEDULE_UPGRADE {
+        dm, err := decode_msg_schedule_upgrade(m.payload)
+        if err != "" { return "", false }
+        return "{\"@type\":\"/upgrade.MsgScheduleUpgrade\",\"authority\":\"" + crypto.address_to_bech32(dm.authority) +
+            "\",\"height\":\"" + i64_to_str(dm.height) + "\",\"rules_version\":\"" + i64_to_str(dm.rules_version) + "\"}", true
+    }
     return "", false
 }
 
@@ -631,6 +673,7 @@ func gnoland_apply_genesis_params(mut app Ref[GnoLandApp], toml_raw str) (i64, s
         cms: cms,
         gas_meter: store.new_infinite_gas_meter(),
         is_check_tx: false,
+        rules_version: sdk.cms_rules_version(cms),
         events: make([]Event, 0),
     })
     lines := split_char(toml_raw, 10)
@@ -687,33 +730,40 @@ func decode_upstream_sig_bytes(sbz []u8) (Signature, str) {
         if sf == 1 && st == amino.TYP3_BYTE_LENGTH {
             b, sn, sde := amino.decode_byte_slice_at(sbz, soff)
             if sde != "" { return empty, sde }
-            if len(b) == 32 || len(b) == 33 {
+            if len(b) == 0 {
+                pk = make([]u8, 0)
+            } else if len(b) == 32 || len(b) == 33 {
                 pk = b
             } else {
                 env, ae := amino.unmarshal_any(b, 0)
                 if ae != "" { return empty, "invalid pubkey Any: " + ae }
-                if env.type_url != "/tm.PubKeySecp256k1" && env.type_url != "/tm.PubKeyEd25519" {
+                if env.type_url == crypto.TYPE_URL_PUBKEY_MULTISIG {
+                    mpk, me := crypto.decode_multisig_pubkey_amino(b)
+                    if me != "" { return empty, "invalid multisig pubkey: " + me }
+                    pk = crypto.multisig_pubkey_amino_bytes(mpk)
+                } else if env.type_url == "/tm.PubKeySecp256k1" || env.type_url == "/tm.PubKeyEd25519" {
+                    if len(env.value) == 0 {
+                        return empty, "empty pubkey Any value"
+                    }
+                    pf, pt, ph, pe := amino.decode_field_key_at(env.value, 0)
+                    if pe != "" || pf != 1 || pt != amino.TYP3_BYTE_LENGTH {
+                        return empty, "invalid pubkey Any value"
+                    }
+                    raw_pk, pk_n, rpe := amino.decode_byte_slice_at(env.value, ph)
+                    if rpe != "" { return empty, rpe }
+                    if ph + pk_n != len(env.value) {
+                        return empty, "trailing bytes in pubkey Any value"
+                    }
+                    if env.type_url == "/tm.PubKeySecp256k1" && len(raw_pk) != 33 {
+                        return empty, "invalid secp256k1 pubkey length"
+                    }
+                    if env.type_url == "/tm.PubKeyEd25519" && len(raw_pk) != 32 {
+                        return empty, "invalid ed25519 pubkey length"
+                    }
+                    pk = raw_pk
+                } else {
                     return empty, "unsupported pubkey Any type_url: " + env.type_url
                 }
-                if len(env.value) == 0 {
-                    return empty, "empty pubkey Any value"
-                }
-                pf, pt, ph, pe := amino.decode_field_key_at(env.value, 0)
-                if pe != "" || pf != 1 || pt != amino.TYP3_BYTE_LENGTH {
-                    return empty, "invalid pubkey Any value"
-                }
-                raw_pk, pk_n, rpe := amino.decode_byte_slice_at(env.value, ph)
-                if rpe != "" { return empty, rpe }
-                if ph + pk_n != len(env.value) {
-                    return empty, "trailing bytes in pubkey Any value"
-                }
-                if env.type_url == "/tm.PubKeySecp256k1" && len(raw_pk) != 33 {
-                    return empty, "invalid secp256k1 pubkey length"
-                }
-                if env.type_url == "/tm.PubKeyEd25519" && len(raw_pk) != 32 {
-                    return empty, "invalid ed25519 pubkey length"
-                }
-                pk = raw_pk
             }
             soff = soff + sn
         } else if sf == 2 && st == amino.TYP3_BYTE_LENGTH {
@@ -722,10 +772,8 @@ func decode_upstream_sig_bytes(sbz []u8) (Signature, str) {
             sig = b
             soff = soff + sn
         } else if sf == 3 && st == amino.TYP3_BYTE_LENGTH {
-            // Optional session_addr in upstream std.Signature
-            _, sn, sde := amino.decode_byte_slice_at(sbz, soff)
-            if sde != "" { return empty, sde }
-            soff = soff + sn
+            // No session accounts here, and Go refuses a session it does not know.
+            return empty, "session signatures are not supported"
         } else {
             return empty, "unexpected field in Signature"
         }
@@ -805,7 +853,7 @@ func gnoland_decode_tx(buf []u8) (Tx, str) {
             if e != "" { return empty, e }
             // Disambiguate upstream field 3 (Signature) vs legacy field 3 (gas_fee string)
             var treat_as_sig bool = is_upstream
-            if !treat_as_sig && len(raw3) > 32 && raw3[0] == 10 {
+            if !treat_as_sig && len(raw3) > 32 && (raw3[0] == 10 || raw3[0] == 18) {
                 treat_as_sig = true
                 is_upstream = true
             }
@@ -869,7 +917,7 @@ func gnoland_amino_sign_docs_multi_for_cms(cms Ref[CacheMultiStore], chain_id st
     return out1, out2
 }
 
-// Stateless basic validation for every message in CheckTx so malformed msgs never enter mempool.
+// Stateless basic validation of every message, before any fee or sequence change (as Go's runTx).
 func gnoland_validate_msgs_basic(msgs []MsgData) str {
     var i i64 = 0
     for i < len(msgs) {
@@ -892,6 +940,12 @@ func gnoland_validate_msgs_basic(msgs []MsgData) str {
             }
         } else if m.type_url == sdk.TYPE_URL_MSG_PARAM {
             if len(m.payload) == 0 { return "empty MsgSetParam payload" }
+        } else if m.type_url == TYPE_URL_MSG_SCHEDULE_UPGRADE {
+            su, derr := decode_msg_schedule_upgrade(m.payload)
+            if derr != "" { return derr }
+            if len(su.authority.data) != 20 || su.height < 1 || su.rules_version < 1 {
+                return "invalid MsgScheduleUpgrade"
+            }
         } else if m.type_url == vm.TYPE_URL_MSG_ADDPKG {
             dm, derr := vm.decode_msg_add_package(m.payload)
             if derr != "" { return derr }
@@ -982,6 +1036,7 @@ func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (ResponseBase, 
         cms: sim_branch,
         gas_meter: gm,
         is_check_tx: false,
+        rules_version: sdk.cms_rules_version(sim_branch),
         events: make([]Event, 0),
     })
     // Charge txSize + sigVerify baseline gas to mirror real AnteHandler
@@ -1029,12 +1084,12 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
         return abci.response_err(3, "invalid gas_wanted"), 0, 0
     }
     var gm Ref[GasMeter] = store.new_gas_meter(gw)
+    mverr := gnoland_validate_msgs_basic(tx.msgs)
+    if mverr != "" {
+        return abci.response_err(3, mverr), gw, 0
+    }
 
     if is_check {
-        mverr := gnoland_validate_msgs_basic(tx.msgs)
-        if mverr != "" {
-            return abci.response_err(3, mverr), gw, 0
-        }
         var ba Ref[BaseApp] = app.base
         if is_nil(ba.check_cms) {
             ba.check_cms = store.rms_cache_multi_store(ba.rms)
@@ -1047,6 +1102,7 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
             cms: chk_branch,
             gas_meter: gm,
             is_check_tx: true,
+            rules_version: sdk.cms_rules_version(chk_branch),
             events: make([]Event, 0),
         })
         if !skip_sig {
@@ -1074,6 +1130,7 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
             cms: ante_branch,
             gas_meter: gm,
             is_check_tx: false,
+            rules_version: sdk.cms_rules_version(ante_branch),
             events: make([]Event, 0),
         })
         sdocs1, sdocs2 := gnoland_amino_sign_docs_multi_for_cms(ante_branch, ba_del.chain_id, tx)
@@ -1094,6 +1151,7 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
         cms: msg_branch,
         gas_meter: gm,
         is_check_tx: false,
+        rules_version: sdk.cms_rules_version(msg_branch),
         events: make([]Event, 0),
     })
 
@@ -1112,7 +1170,9 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
         // msg_branch dropped WITHOUT cms_write (AnteHandler fee + sequence stay committed!).
         return abci.response_err(5, msg_err), gw, store.gas_consumed_to_limit(gm)
     }
+    gnovm.bc_tx_finish(mut m, snap_bc)
     store.cms_write(mut msg_branch)
+    _ = gnovm.bc_collect(mut m)
     var resp_ok ResponseBase = abci.response_ok(str_to_bytes(out))
     resp_ok.events = msg_ctx.events
     return resp_ok, gw, store.gas_consumed_to_limit(gm)
@@ -1153,6 +1213,34 @@ func gnoland_record_evidence_slash(mut app Ref[GnoLandApp], count i64) {
     }
 }
 
+// EndBlock output that does not depend on the block's txs; the disk restore runs it for empty blocks.
+func gnoland_end_block_tail(mut app Ref[GnoLandApp], h i64, resp ResponseEndBlock) ResponseEndBlock {
+    var r ResponseEndBlock = resp
+    if is_nil(app) {
+        return r
+    }
+    if len(app.pending_val_updates) > 0 {
+        var vi i64 = 0
+        for vi < len(app.pending_val_updates) {
+            push(mut r.validator_updates, app.pending_val_updates[vi])
+            vi++
+        }
+        app.pending_val_updates = make([]ValidatorUpdate, 0)
+    }
+    nv, ncheck := gnoland_apply_due_upgrade(mut app, h)
+    if nv > 0 {
+        var uattrs []EventAttribute = make([]EventAttribute, 0)
+        push(mut uattrs, EventAttribute{key: "rules_version", value: i64_to_str(nv)})
+        if ncheck != "" {
+            push(mut uattrs, EventAttribute{key: "needs_binary", value: ncheck})
+            app.needs_binary = ncheck
+        }
+        push(mut r.base.events, Event{kind: "upgrade_applied", attrs: uattrs})
+    }
+    // The halt height is an operator setting (D8): the node layer acts on it, never a response.
+    return r
+}
+
 // EndBlocker: runs GasPriceKeeper dynamic fee floor update, governance ValidatorUpdates,
 // pkg/upgrades scheduled halt check, and structured pkg/log block summary.
 func gnoland_end_block(mut app Ref[GnoLandApp], req RequestEndBlock) ResponseEndBlock {
@@ -1166,21 +1254,8 @@ func gnoland_end_block(mut app Ref[GnoLandApp], req RequestEndBlock) ResponseEnd
     } else if app.block_gas_used == 0 && app.min_gas_price_amt > 1 {
         app.min_gas_price_amt = app.min_gas_price_amt - 1
     }
-    // 2. Governance ValidatorUpdates
-    if len(app.pending_val_updates) > 0 {
-        var vi i64 = 0
-        for vi < len(app.pending_val_updates) {
-            push(mut resp.validator_updates, app.pending_val_updates[vi])
-            vi++
-        }
-        app.pending_val_updates = make([]ValidatorUpdate, 0)
-    }
-    // 3. Upgrade ledger halt check (pkg/upgrades)
-    if app.upgrade_halt_height > 0 && req.height >= app.upgrade_halt_height {
-        var attrs []EventAttribute = make([]EventAttribute, 0)
-        push(mut attrs, EventAttribute{key: "halt_height", value: i64_to_str(app.upgrade_halt_height)})
-        push(mut resp.base.events, Event{kind: "upgrade_halt", attrs: attrs})
-    }
+    // 2-3. Governance ValidatorUpdates and upgrade ledger halt check (pkg/upgrades)
+    resp = gnoland_end_block_tail(mut app, req.height, resp)
     // 4. Structured pkg/log EndBlock entry
     var fields []LogField = make([]LogField, 0)
     push(mut fields, LogField{key: "height", val: i64_to_str(req.height)})
@@ -1190,10 +1265,17 @@ func gnoland_end_block(mut app Ref[GnoLandApp], req RequestEndBlock) ResponseEnd
     return resp
 }
 
+const IAVL_KEEP_VERSIONS i64 = 256
+
 func gnoland_commit(mut app Ref[GnoLandApp]) ResponseCommit {
     resp := sdk.baseapp_commit(mut app.base)
     if resp.base.code == 0 {
         app.app_hash = resp.data
+        var rms Ref[RootMultiStore] = app.base.rms
+        ver := store.rms_last_commit_id(rms).version
+        if ver > IAVL_KEEP_VERSIONS {
+            store.rms_prune_below(mut rms, ver - IAVL_KEEP_VERSIONS)
+        }
     }
     return resp
 }
@@ -1231,7 +1313,8 @@ func gnoland_query(mut app Ref[GnoLandApp], req RequestQuery) ResponseQuery {
     }
     if vm.has_prefix_str(req.path, "vm/") {
         var vmk Ref[VMKeeper] = app.vmk
-        return vm.vm_query(mut vmk, req)
+        var qcms Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+        return vm.vm_query_with_cms(mut vmk, qcms, req)
     }
     if vm.has_prefix_str(req.path, "auth/accounts/") {
         addr_s := str_slice(req.path, 14, len(req.path))
@@ -1249,6 +1332,24 @@ func gnoland_query(mut app Ref[GnoLandApp], req RequestQuery) ResponseQuery {
             pk_json = "{\"@type\":\"/tm.PubKeySecp256k1\",\"value\":\"" + gnoland_encode_base64(acc.pub_key.data) + "\"}"
         } else if acc.has_pub_key && len(acc.pub_key.data) == 32 {
             pk_json = "{\"@type\":\"/tm.PubKeyEd25519\",\"value\":\"" + gnoland_encode_base64(acc.pub_key.data) + "\"}"
+        } else if acc.has_pub_key && len(acc.pub_key.data) > 33 {
+            mpk, me := crypto.decode_multisig_pubkey_amino(acc.pub_key.data)
+            if me == "" {
+                var subs_js str = "["
+                var si i64 = 0
+                for si < len(mpk.pubkeys) {
+                    if si > 0 { subs_js = subs_js + "," }
+                    sk := mpk.pubkeys[si]
+                    if sk.kind == crypto.SUBKEY_KIND_SECP256K1 {
+                        subs_js = subs_js + "{\"@type\":\"/tm.PubKeySecp256k1\",\"value\":\"" + gnoland_encode_base64(sk.data) + "\"}"
+                    } else {
+                        subs_js = subs_js + "{\"@type\":\"/tm.PubKeyEd25519\",\"value\":\"" + gnoland_encode_base64(sk.data) + "\"}"
+                    }
+                    si++
+                }
+                subs_js = subs_js + "]"
+                pk_json = "{\"@type\":\"" + crypto.TYPE_URL_PUBKEY_MULTISIG + "\",\"threshold\":\"" + i64_to_str(mpk.k) + "\",\"pubkeys\":" + subs_js + "}"
+            }
         }
         js := "{\"BaseAccount\":{\"address\":\"" + addr_s + "\",\"coins\":\"" + std.coins_to_string(acc.coins) + "\",\"public_key\":" + pk_json + ",\"account_number\":\"" + i64_to_str(acc.account_number) + "\",\"sequence\":\"" + i64_to_str(acc.sequence) + "\"},\"attributes\":\"0\"}"
         return ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: str_to_bytes(req.path), value: str_to_bytes(js), height: app.height, proof_ok: false}
