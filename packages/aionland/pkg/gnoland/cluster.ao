@@ -333,14 +333,36 @@ func new_minimal_node(chain_id str, val_index i64, val_count i64, p2p_port i64) 
 // Wire format for Proposal + Txs:
 //   Line 0: "<height>|<round>|<pol_round>|<ts_sec>|<prop_sig_hex>"
 //   Line 1..k: "<tx_hex>"
-func encode_proposal_wire(height i64, round i64, pol_round i64, ts_sec i64, prop_sig []u8, txs []Bytes) str {
+func encode_proposal_wire_blk(height i64, round i64, pol_round i64, ts_sec i64, prop_sig []u8, blk_ts_sec i64, blk_prop Address, txs []Bytes) str {
     var out str = i64_to_str(height) + "|" + i64_to_str(round) + "|" + i64_to_str(pol_round) + "|" + i64_to_str(ts_sec) + "|" + bytes_to_hex(prop_sig)
+    if pol_round >= 0 {
+        out = out + "|" + i64_to_str(blk_ts_sec) + "|" + bytes_to_hex(blk_prop.data)
+    }
     var i i64 = 0
     for i < len(txs) {
         out = out + "\n" + bytes_to_hex(txs[i].data)
         i++
     }
     return out
+}
+
+func encode_proposal_wire(height i64, round i64, pol_round i64, ts_sec i64, prop_sig []u8, txs []Bytes) str {
+    return encode_proposal_wire_blk(height, round, pol_round, ts_sec, prop_sig, ts_sec, crypto.zero_address(), txs)
+}
+
+func resolve_proposal_blk_meta(hdr []str, p_pol i64, ts_sec i64, round_prop Address) (i64, Address, str) {
+    if len(hdr) == 5 {
+        return ts_sec, round_prop, ""
+    }
+    if len(hdr) == 7 && p_pol >= 0 {
+        blk_ts := str_to_i64(hdr[5])
+        bp_bz := hex_to_bytes(hdr[6])
+        if len(bp_bz) != 20 {
+            return 0, crypto.zero_address(), "invalid pol block proposer address"
+        }
+        return blk_ts, Address{data: bp_bz}, ""
+    }
+    return 0, crypto.zero_address(), "malformed proposal header"
 }
 
 func encode_vote_wire(v Vote) str {
@@ -535,7 +557,7 @@ func gnoland_bft_propose_round(mut nd Ref[GnoLandNode], round i64, ts_sec i64) B
     if pverr != "" || !did_pv {
         return BftProposeOut{prop_wire: "", self_prevote: empty_v, blk: blk, err: "prevote failed: " + pverr}
     }
-    wire := encode_proposal_wire(prop.height, prop.round, prop.pol_round, ts_sec, prop.signature, blk.txs)
+    wire := encode_proposal_wire_blk(prop.height, prop.round, prop.pol_round, ts_sec, prop.signature, blk.header.time_sec, blk.header.proposer_address, blk.txs)
     nd.last_prop_wire = wire
     return BftProposeOut{prop_wire: wire, self_prevote: pv, blk: blk, err: ""}
 }
@@ -556,7 +578,7 @@ func gnoland_bft_verify_proposal_only_ex(mut nd Ref[GnoLandNode], prop_wire str,
         return 0, 0, "empty proposal wire"
     }
     hdr := split_char(lines[0], 124)
-    if len(hdr) != 5 {
+    if len(hdr) != 5 && len(hdr) != 7 {
         return 0, 0, "malformed proposal header"
     }
     p_h := str_to_i64(hdr[0])
@@ -595,7 +617,11 @@ func gnoland_bft_verify_proposal_only_ex(mut nd Ref[GnoLandNode], prop_wire str,
     if !ok_p {
         return 0, 0, "cannot resolve proposer"
     }
-    blk := state.state_make_block(cs.state, cs.height, txs, cs.last_commit, proposer.address, ts_sec)
+    blk_ts, blk_prop, bmerr := resolve_proposal_blk_meta(hdr, p_pol, ts_sec, proposer.address)
+    if bmerr != "" {
+        return 0, 0, bmerr
+    }
+    blk := state.state_make_block(cs.state, cs.height, txs, cs.last_commit, blk_prop, blk_ts)
     ps := types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
     bid := BlockID{hash: types.block_hash(blk), parts_header: types.part_set_header(ps)}
     prop := Proposal{
@@ -931,7 +957,7 @@ func gnoland_verify_snapshot_sync_line(sync_line str, blk Block, ns NodeSnapshot
         return "snapshot sync_line empty proposal"
     }
     hdr := split_char(lines[0], 124)
-    if len(hdr) != 5 {
+    if len(hdr) != 5 && len(hdr) != 7 {
         return "snapshot sync_line malformed proposal header"
     }
     p_h := str_to_i64(hdr[0])
@@ -944,9 +970,6 @@ func gnoland_verify_snapshot_sync_line(sync_line str, blk Block, ns NodeSnapshot
     }
     if !testchain_round_valid(p_r) || p_pol < -1 || p_pol >= p_r {
         return "snapshot sync_line invalid round or pol_round"
-    }
-    if ts_sec != blk.header.time_sec {
-        return "snapshot sync_line timestamp mismatch"
     }
     var txs []Bytes = make([]Bytes, 0)
     var ti i64 = 1
@@ -974,7 +997,17 @@ func gnoland_verify_snapshot_sync_line(sync_line str, blk Block, ns NodeSnapshot
         types.valset_increment_proposer_priority(mut vs_p, p_r)
     }
     proposer, ok_p := types.valset_get_proposer(vs_p)
-    if !ok_p || !crypto.address_equals(proposer.address, blk.header.proposer_address) {
+    if !ok_p {
+        return "snapshot sync_line proposer mismatch"
+    }
+    blk_ts, blk_prop, bmerr := resolve_proposal_blk_meta(hdr, p_pol, ts_sec, proposer.address)
+    if bmerr != "" {
+        return "snapshot sync_line " + bmerr
+    }
+    if blk_ts != blk.header.time_sec {
+        return "snapshot sync_line timestamp mismatch"
+    }
+    if !crypto.address_equals(blk_prop, blk.header.proposer_address) {
         return "snapshot sync_line proposer mismatch"
     }
     if !crypto.bytes_eq_ct(types.block_hash(blk), ns.last_bid.hash) {
@@ -1082,7 +1115,7 @@ func gnoland_bft_apply_sync_block(mut nd Ref[GnoLandNode], sync_line str) (str, 
         return "", "sync propose verify failed: empty proposal wire"
     }
     hdr := split_char(lines[0], 124)
-    if len(hdr) != 5 {
+    if len(hdr) != 5 && len(hdr) != 7 {
         return "", "sync propose verify failed: malformed proposal header"
     }
     p_h := str_to_i64(hdr[0])
@@ -1109,7 +1142,11 @@ func gnoland_bft_apply_sync_block(mut nd Ref[GnoLandNode], sync_line str) (str, 
     if !ok_p {
         return "", "sync propose verify failed: cannot resolve proposer"
     }
-    blk := state.state_make_block(cs.state, cs.height, txs, cs.last_commit, proposer.address, ts_sec)
+    blk_ts, blk_prop, bmerr := resolve_proposal_blk_meta(hdr, p_pol, ts_sec, proposer.address)
+    if bmerr != "" {
+        return "", "sync propose verify failed: " + bmerr
+    }
+    blk := state.state_make_block(cs.state, cs.height, txs, cs.last_commit, blk_prop, blk_ts)
     ps := types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
     bid := BlockID{hash: types.block_hash(blk), parts_header: types.part_set_header(ps)}
     prop := Proposal{

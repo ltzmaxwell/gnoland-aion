@@ -324,3 +324,93 @@ func test_t28_snapshot_sync_line_and_app_validation() {
     e_pi := decode_non_vm(b_pi, default_app_options("nsnap-test"), mut dst_app)
     assert(str_find(e_pi, "pkg_idx") >= 0, "mismatched pkg_idx refused: " + e_pi)
 }
+
+func test_pol_valid_block_reproposal_liveness() {
+    // 4-validator PoL re-proposal regression: round 0 locks 2 vals without committing;
+    // round 1's different proposer re-proposes valid_block at a new timestamp and all 4 commit.
+    var vs []Ref[GnoLandNode] = make([]Ref[GnoLandNode], 0)
+    var i i64 = 0
+    for i < 4 {
+        nd0, _, e0 := new_testchain_node("pol-live", i, 4, 26656 + i)
+        assert(e0 == "", "val init")
+        push(mut vs, nd0)
+        i++
+    }
+    var p0_idx i64 = -1
+    var p1_idx i64 = -1
+    i = 0
+    for i < 4 {
+        if gnoland_bft_is_proposer_round(vs[i], 0) { p0_idx = i }
+        if gnoland_bft_is_proposer_round(vs[i], 1) { p1_idx = i }
+        i++
+    }
+    assert(p0_idx >= 0 && p1_idx >= 0 && p0_idx != p1_idx, "distinct r0 and r1 proposers")
+
+    var vp0 Ref[GnoLandNode] = vs[p0_idx]
+    var vp1 Ref[GnoLandNode] = vs[p1_idx]
+    po0 := gnoland_bft_propose_round(mut vp0, 0, 1700001000)
+    assert(po0.err == "", "r0 propose: " + po0.err)
+    var pvs0 str = encode_vote_wire(po0.self_prevote)
+    i = 0
+    for i < 4 {
+        if i != p0_idx {
+            var vi_n Ref[GnoLandNode] = vs[i]
+            w, pe := gnoland_bft_handle_propose(mut vi_n, po0.prop_wire)
+            assert(pe == "", "r0 peer prevote: " + pe)
+            pvs0 = pvs0 + "\n" + w
+        }
+        i++
+    }
+    // Only p0 and p1 receive +2/3 prevotes and lock on r0's valid_block; r0 fails to commit.
+    _, pc0e := gnoland_bft_handle_precommit(mut vp0, pvs0, 1700001000)
+    assert(pc0e == "", "p0 r0 precommit: " + pc0e)
+    _, pc1e := gnoland_bft_handle_precommit(mut vp1, pvs0, 1700001000)
+    assert(pc1e == "", "p1 r0 precommit: " + pc1e)
+    assert(vp1.cs.has_valid_block && vp1.cs.valid_round == 0, "p1 holds valid_block from r0")
+
+    // Round 1: p1 re-proposes r0's valid_block with pol_round=0 at a newer timestamp.
+    po1 := gnoland_bft_propose_round(mut vp1, 1, 1700001005)
+    assert(po1.err == "", "r1 repropose: " + po1.err)
+    var pvs1 str = encode_vote_wire(po1.self_prevote)
+    i = 0
+    for i < 4 {
+        if i != p1_idx {
+            var vi_n Ref[GnoLandNode] = vs[i]
+            w1, pe1 := gnoland_bft_handle_propose(mut vi_n, po1.prop_wire)
+            assert(pe1 == "", "r1 peer prevote on PoL reproposal failed: " + pe1)
+            pvs1 = pvs1 + "\n" + w1
+        }
+        i++
+    }
+    var pcs1 str = ""
+    i = 0
+    for i < 4 {
+        var vi_n Ref[GnoLandNode] = vs[i]
+        pcw, pce := gnoland_bft_handle_precommit(mut vi_n, pvs1, 1700001005)
+        assert(pce == "", "r1 precommit failed: " + pce)
+        if len(pcs1) > 0 { pcs1 = pcs1 + "\n" }
+        pcs1 = pcs1 + pcw
+        i++
+    }
+    i = 0
+    for i < 4 {
+        var vi_n Ref[GnoLandNode] = vs[i]
+        _, ce := gnoland_bft_handle_commit(mut vi_n, pcs1)
+        assert(ce == "", "r1 commit failed: " + ce)
+        assert(gnoland_node_height(vi_n) == 1, "committed h1")
+        i++
+    }
+    // 5th full node fast-syncs the PoL re-proposed block and verifies its snapshot sync_line.
+    fn0, _, fe0 := new_testchain_full_node("pol-live", 4, 26670)
+    assert(fe0 == "", "full node")
+    var fn Ref[GnoLandNode] = fn0
+    sl1, ok_sl1 := gnoland_bft_export_sync_block(vp1, 1)
+    assert(ok_sl1 && len(sl1) > 0, "export PoL sync_line")
+    _, aerr := gnoland_bft_apply_sync_block(mut fn, sl1)
+    assert(aerr == "", "fast-sync PoL block failed: " + aerr)
+    blk1, _, ok_b1 := gnoland_bft_tip_block_commit(vp1)
+    assert(ok_b1, "tip blk1")
+    ns1, ns1e, _ := node_snapshot_decode(node_snapshot_encode(vp1))
+    assert(ns1e == "", "ns1 decode")
+    assert(gnoland_verify_snapshot_sync_line(sl1, blk1, ns1, "pol-live") == "", "PoL snapshot sync_line verify")
+}
