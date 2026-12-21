@@ -337,8 +337,8 @@ func p2p_peer_call(transport str, loc_nk NodeKey, peer PeerEndpoint, method str,
     if fd < 0 {
         return 0, ""
     }
-    _ = tcp_set_timeout(fd, 2500)
-    sc0, serr := netnode.tcp_make_secret_connection_timeout(fd, loc_nk, 2500)
+    _ = tcp_set_timeout(fd, 1500)
+    sc0, serr := netnode.tcp_make_secret_connection_timeout(fd, loc_nk, 1500)
     if serr != "" {
         _ = tcp_close(fd)
         return 0, ""
@@ -364,7 +364,7 @@ func p2p_peer_call(transport str, loc_nk NodeKey, peer PeerEndpoint, method str,
         _ = tcp_close(fd)
         return 0, ""
     }
-    _, resp_bz, rerr := netnode.tcp_mconn_recv_msg_timeout(fd, mut sc, 3000)
+    _, resp_bz, rerr := netnode.tcp_mconn_recv_msg_timeout(fd, mut sc, 2000)
     _ = tcp_close(fd)
     if rerr != "" || len(resp_bz) == 0 {
         return 0, ""
@@ -2949,12 +2949,15 @@ func try_serve_rpc_from_snapshot(pool RpcPool, snap RpcReadSnapshot, raw str) (s
             return "", false
         }
         if rpc_method == "abci_query" {
+            qpath := json_extract_str(body, "path")
+            if len(qpath) > 4096 {
+                return http_resp(400, "Bad Request", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rpc_raw_id + ",\"error\":{\"code\":-32602,\"message\":\"abci_query path exceeds 4096 bytes\"}}"), true
+            }
             q_h := json_extract_str_or_i64(body, "height", 0)
             q_p := str_find(body, "\"prove\":true") >= 0 || str_find(body, "\"prove\": true") >= 0
             if q_h > 0 || q_p {
                 return "", false
             }
-            qpath := json_extract_str(body, "path")
             d_raw := json_extract_str(body, "data")
             var d_dec str = ""
             if len(d_raw) > 0 {
