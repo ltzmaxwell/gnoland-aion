@@ -82,8 +82,7 @@ TM2_REP="$("$AIONC" check --report \
     --sign-cert "$SIGN_KEY" \
     "$ROOT/packages/tm2")"
 echo "  tm2:      $TM2_REP"
-echo "$TM2_REP" | grep -q "status=proven"
-echo "$TM2_REP" | grep -q "unknown=0"
+[[ "$TM2_REP" == *"status=proven"* ]] && [[ "$TM2_REP" == *"unknown=0"* ]]
 "$AIONC" verify-cert --offline --pubkey "$PUB_KEY" \
     --dep-cert "$TMP_DIR/avl.cert.json" \
     --dep-cert "$TMP_DIR/binary.cert.json" \
@@ -98,8 +97,7 @@ GNOVM_REP="$("$AIONC" check --report \
     --sign-cert "$SIGN_KEY" \
     "$ROOT/packages/gnovm")"
 echo "  gnovm:    $GNOVM_REP"
-echo "$GNOVM_REP" | grep -q "status=proven"
-echo "$GNOVM_REP" | grep -q "unknown=0"
+[[ "$GNOVM_REP" == *"status=proven"* ]] && [[ "$GNOVM_REP" == *"unknown=0"* ]]
 "$AIONC" verify-cert --offline --pubkey "$PUB_KEY" \
     --dep-cert "$TMP_DIR/avl.cert.json" \
     "$ROOT/packages/gnovm" "$TMP_DIR/gnovm.cert.json"
@@ -116,8 +114,7 @@ SDK_REP="$("$AIONC" check --report \
     --sign-cert "$SIGN_KEY" \
     "$ROOT/packages/aionland")"
 echo "  aionland: $SDK_REP"
-echo "$SDK_REP" | grep -q "status=proven"
-echo "$SDK_REP" | grep -q "unknown=0"
+[[ "$SDK_REP" == *"status=proven"* ]] && [[ "$SDK_REP" == *"unknown=0"* ]]
 "$AIONC" verify-cert --offline --pubkey "$PUB_KEY" \
     --dep-cert "$TMP_DIR/avl.cert.json" \
     --dep-cert "$TMP_DIR/binary.cert.json" \
