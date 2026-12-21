@@ -2439,6 +2439,9 @@ func handle_p2p_route(
             if bar_p > 0 && str_to_i64(str_slice(l0_p, 0, bar_p)) > nd.cs.height {
                 peer_is_ahead = true
             }
+            if err == "stale proposal round" {
+                return 409, "stale proposal round: local_round=" + i64_to_str(nd.cs.round), false, false, false
+            }
             return 409, err, false, peer_is_ahead, false
         }
         if is_fresh {
@@ -2562,20 +2565,20 @@ func run_proposer_bft2_round(
     mut dkv Ref[DiskKV],
     mut mstats Ref[NodeMetricStats],
     ts_sec i64
-) (bool, bool) {
+) (bool, bool, i64) {
     if !gnoland.gnoland_bft_is_proposer_round(nd, round) {
-        return false, false
+        return false, false, 0
     }
     po := gnoland.gnoland_bft_propose_round(mut nd, round, ts_sec)
     if po.err != "" {
-        return false, false
+        return false, false, 0
     }
     perr1 := persist_pv_state(pv_state_file, nd)
     if perr1 != "" {
         if !is_nil(dbs) && dbs.save_err == "" { dbs.save_err = "priv_validator_state fsync failed: " + perr1 }
         print_str("CRITICAL STOP: priv_validator_state was not saved (proposer r=" + i64_to_str(round) + "): " + perr1 + "\n")
         _ = flush_stdout()
-        return false, false
+        return false, false, 0
     }
 
     loc_nk := nd.node_key
@@ -2583,6 +2586,8 @@ func run_proposer_bft2_round(
     var prevotes_str str = gnoland.encode_vote_wire(po.self_prevote)
     var pv_cnt i64 = 1
     var peer_ahead bool = false
+    var higher_round_cnt i64 = 0
+    var min_higher_round i64 = 0
     var i i64 = 0
     for i < len(peers) {
         if !is_self_peer(peers[i], my_p2p_port, my_nid) {
@@ -2606,28 +2611,40 @@ func run_proposer_bft2_round(
                 if peer_lh > nd.cs.height {
                     peer_ahead = true
                 }
+            } else if c == 409 && str_find(rb, "stale proposal round: local_round=") == 0 {
+                pr := str_to_i64(str_slice(rb, 34, len(rb)))
+                if pr > round && pr <= round + 16 && pr <= gnoland.TESTCHAIN_MAX_ROUNDS {
+                    higher_round_cnt++
+                    if min_higher_round == 0 || pr < min_higher_round {
+                        min_higher_round = pr
+                    }
+                }
             }
         }
         i++
+    }
+    var peer_round i64 = 0
+    if 3 * higher_round_cnt > val_count {
+        peer_round = min_higher_round
     }
     pv_ok, pv_power, total_power := gnoland.gnoland_bft_votes_have_quorum(nd, prevotes_str)
     if !pv_ok {
         print_str("[proposer r=" + i64_to_str(round) + "] waiting for >2/3 prevote power quorum (" + i64_to_str(pv_power) + "/" + i64_to_str(total_power) + ")\n")
         _ = flush_stdout()
-        return false, peer_ahead
+        return false, peer_ahead, peer_round
     }
 
     med_ts := gnoland.gnoland_bft_verified_median_time(nd, prevotes_str, ts_sec)
     self_pc, spc_err := gnoland.gnoland_bft_handle_precommit(mut nd, prevotes_str, med_ts)
     if spc_err != "" {
-        return false, peer_ahead
+        return false, peer_ahead, peer_round
     }
     perr2 := persist_pv_state(pv_state_file, nd)
     if perr2 != "" {
         if !is_nil(dbs) && dbs.save_err == "" { dbs.save_err = "priv_validator_state fsync failed: " + perr2 }
         print_str("CRITICAL STOP: priv_validator_state was not saved (proposer r=" + i64_to_str(round) + "): " + perr2 + "\n")
         _ = flush_stdout()
-        return false, peer_ahead
+        return false, peer_ahead, peer_round
     }
     var precommits_str str = self_pc
     var pc_cnt i64 = 1
@@ -2649,14 +2666,14 @@ func run_proposer_bft2_round(
     if !pc_ok {
         print_str("[proposer r=" + i64_to_str(round) + "] waiting for >2/3 precommit power quorum (" + i64_to_str(pc_power) + "/" + i64_to_str(pc_total) + ")\n")
         _ = flush_stdout()
-        return false, peer_ahead
+        return false, peer_ahead, peer_round
     }
 
     ah, cerr := gnoland.gnoland_bft_handle_commit(mut nd, precommits_str)
     if cerr != "" {
         print_str("[proposer r=" + i64_to_str(round) + "] local commit error: " + cerr + "\n")
         _ = flush_stdout()
-        return false, peer_ahead
+        return false, peer_ahead, peer_round
     }
     persist_committed_block_all(wal_file, mut dbs, mut dkv, nd, mut mstats)
 
@@ -2669,7 +2686,7 @@ func run_proposer_bft2_round(
     }
     print_str("[proposer r=" + i64_to_str(round) + "] committed height=" + i64_to_str(gnoland.gnoland_node_height(nd)) + " txs=" + i64_to_str(len(po.blk.txs)) + " power=" + i64_to_str(pc_power) + "/" + i64_to_str(pc_total) + " quorum=" + i64_to_str(pc_cnt) + "/" + i64_to_str(val_count) + " app_hash=" + str_slice(ah, 0, 16) + "...\n")
     _ = flush_stdout()
-    return true, false
+    return true, false, 0
 }
 
 
@@ -7767,7 +7784,7 @@ func main() i64 {
 
         var eff_block_ms i64 = block_ms
         if eff_block_ms < 200 { eff_block_ms = 200 }
-        failover_ms := eff_block_ms * 2 + 1200
+        failover_ms := eff_block_ms * 2 + 1800
         stagger_sync_ms := eff_block_ms + 900 + val_idx * 300
 
         for running && sig_shutdown_requested() == 0 && !block_save_failed(dbs) {
@@ -7880,13 +7897,15 @@ func main() i64 {
                 }
             }
 
-            // Timeout-Propose Round Escalation: monotonically advance cur_round (0 -> 1 -> 2 -> ... <= TESTCHAIN_MAX_ROUNDS)
-            if stall_ms >= failover_ms {
+            // Timeout-Propose Round Escalation with linear Tendermint round backoff (prevents 2-vCPU round-chase storms)
+            var eff_failover_ms i64 = failover_ms + cur_round * 600
+            if eff_failover_ms > 10000 { eff_failover_ms = 10000 }
+            if stall_ms >= eff_failover_ms {
                 // A lone validator needs a new round only when it already signed in this one, then lost
                 // the block (crash or full disk before the save): its signer rightly refuses to sign again.
                 pvs := nd.cs.priv_val.state
                 signed_here := pvs.height == gnoland.gnoland_node_height(nd) + 1 && pvs.round >= cur_round
-                if (val_cnt > 1 || signed_here) && cur_round < gnoland.TESTCHAIN_MAX_ROUNDS {
+                if gnoland.gnoland_bft_is_validator(nd) && (val_cnt > 1 || signed_here) && cur_round < gnoland.TESTCHAIN_MAX_ROUNDS {
                     cur_round = cur_round + 1
                     snap_dirty = true
                     print_str("[val-" + i64_to_str(val_idx) + "] timeoutPropose -> escalating to round " + i64_to_str(cur_round) + " at height " + i64_to_str(gnoland.gnoland_node_height(nd) + 1) + "\n")
@@ -7906,7 +7925,7 @@ func main() i64 {
                     if ts <= prev_ts {
                         ts = prev_ts + 1
                     }
-                    committed, peer_ahead := run_proposer_bft2_round(mut nd, cur_round, p2p_transport, peers, p2p_port, val_cnt, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats, ts)
+                    committed, peer_ahead, peer_round := run_proposer_bft2_round(mut nd, cur_round, p2p_transport, peers, p2p_port, val_cnt, wal_file, pv_state_file, mut dbs, mut dkv, mut mstats, ts)
                     if committed {
                         now_ok := time_ms()
                         last_stall_ms = now_ok
@@ -7924,6 +7943,13 @@ func main() i64 {
                             did_stagger_sync = false
                             snap_dirty = true
                         }
+                    } else if peer_round > cur_round {
+                        cur_round = peer_round
+                        now_pr := time_ms()
+                        last_stall_ms = now_pr
+                        last_block_ms = now_pr - eff_block_ms
+                        did_stagger_sync = false
+                        snap_dirty = true
                     } else {
                         last_block_ms = time_ms()
                     }
