@@ -53,7 +53,7 @@ stop_node() {
     PIDS[i]=""
 }
 
-rpc() { curl -sf --max-time 3 "http://127.0.0.1:$((BASE + 10 * $1 + 1))$2" 2>/dev/null; }
+rpc() { curl -sf --max-time 10 "http://127.0.0.1:$((BASE + 10 * $1 + 1))$2" 2>/dev/null; }
 
 height() {
     rpc "$1" /status | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["result"]["sync_info"]["latest_block_height"]))' 2>/dev/null || echo 0
@@ -141,17 +141,18 @@ wait_height 4 "$(height 2)" "full node catch-up"
 # Lookups at or below the snapshot answer like the full node, which ran every block.
 OLD_TXS="$(rpc 4 "/txs?limit=100" | python3 -c 'import json,sys
 for t in json.load(sys.stdin):
-    if t["height"] <= int(sys.argv[1]): print(t["hash"])' "$LOADED")"
+    if t["height"] <= int(sys.argv[1]): print(t["hash"])' "$LOADED")" || fail "full node /txs?limit=100 failed"
 [[ -n "$OLD_TXS" ]] || fail "no tx at or below the snapshot height $LOADED"
 for th in $OLD_TXS; do
     a="$(rpc 2 "/tx?hash=$th")" || fail "validator 2: /tx?hash=$th failed: $a"
-    [[ "$a" == "$(rpc 4 "/tx?hash=$th")" ]] || fail "validator 2 /tx?hash=$th differs from the full node: $a"
+    b="$(rpc 4 "/tx?hash=$th")" || fail "full node 4: /tx?hash=$th failed: $b"
+    [[ "$a" == "$b" ]] || fail "validator 2 /tx?hash=$th differs from the full node: $a vs $b"
 done
 for h in $(seq 1 "$LOADED"); do
     req="{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"block_results\",\"params\":{\"height\":\"$h\"}}"
-    a="$(curl -sf --max-time 3 -X POST "http://127.0.0.1:$((BASE + 21))/" -d "$req")"
-    b="$(curl -sf --max-time 3 -X POST "http://127.0.0.1:$((BASE + 41))/" -d "$req")"
-    [[ -n "$a" && "$a" == "$b" ]] || fail "block_results at height $h differ: validator 2 '$a', full node '$b'"
+    a="$(curl -sf --max-time 10 -X POST "http://127.0.0.1:$((BASE + 21))/" -d "$req")" || fail "validator 2 block_results height $h curl failed"
+    b="$(curl -sf --max-time 10 -X POST "http://127.0.0.1:$((BASE + 41))/" -d "$req")" || fail "full node 4 block_results height $h curl failed"
+    [[ -n "$a" && "$a" != *'"error"'* && "$a" == "$b" ]] || fail "block_results at height $h differ or errored: validator 2 '$a', full node '$b'"
 done
 echo "  $(echo "$OLD_TXS" | wc -w | tr -d ' ') tx lookups and block_results 1..$LOADED match the full node"
 
