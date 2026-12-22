@@ -4,111 +4,111 @@ import "../crypto"
 
 func test_coin_and_denom_parity() {
     // Valid denoms (native & realm-issued)
-    assert(validate_denom("ugnot") == "", "ugnot valid")
-    assert(validate_denom("abc") == "", "3-char denom valid")
-    assert(validate_denom("ab") != "", "2-char denom rejected")
-    assert(validate_denom("UGNOT") != "", "uppercase denom rejected")
-    assert(validate_denom("1ugnot") != "", "leading digit denom rejected")
+    assert(ValidateDenom("ugnot") == "", "ugnot valid")
+    assert(ValidateDenom("abc") == "", "3-char denom valid")
+    assert(ValidateDenom("ab") != "", "2-char denom rejected")
+    assert(ValidateDenom("UGNOT") != "", "uppercase denom rejected")
+    assert(ValidateDenom("1ugnot") != "", "leading digit denom rejected")
 
     // Realm denom security boundary
     rdenom := "/gno.land/r/demo/foo:bar1"
-    assert(validate_denom(rdenom) == "", "realm denom valid")
-    assert(is_realm_denom(rdenom), "is_realm_denom true")
-    assert(!is_realm_denom("ugnot"), "ugnot is not realm denom")
-    pkg, base, err := parse_realm_denom(rdenom)
+    assert(ValidateDenom(rdenom) == "", "realm denom valid")
+    assert(IsRealmDenom(rdenom), "is_realm_denom true")
+    assert(!IsRealmDenom("ugnot"), "ugnot is not realm denom")
+    pkg, base, err := ParseRealmDenom(rdenom)
     assert(err == "" && pkg == "gno.land/r/demo/foo" && base == "bar1", "parse_realm_denom exact")
-    _, _, bad_base := parse_realm_denom("/gno.land/r/demo/foo:1bar")
+    _, _, bad_base := ParseRealmDenom("/gno.land/r/demo/foo:1bar")
     assert(bad_base != "", "realm base starting with digit rejected")
 
     // ParseCoin & ParseCoins canonical sorting + duplicate rejection
-    c, cerr := parse_coin("1000ugnot")
-    assert(cerr == "" && c.denom == "ugnot" && c.amount == 1000, "parse 1000ugnot")
-    assert(coin_to_string(c) == "1000ugnot", "coin_to_string")
+    c, cerr := ParseCoin("1000ugnot")
+    assert(cerr == "" && c.Denom == "ugnot" && c.Amount == 1000, "parse 1000ugnot")
+    assert(CoinToString(c) == "1000ugnot", "coin_to_string")
 
-    cs, cserr := parse_coins("500ugnot,100atom")
+    cs, cserr := ParseCoins("500ugnot,100atom")
     assert(cserr == "" && len(cs) == 2, "parse multiple coins")
-    assert(coins_to_string(cs) == "100atom,500ugnot", "coins sorted canonically")
+    assert(CoinsToString(cs) == "100atom,500ugnot", "coins sorted canonically")
 
-    _, dup_err := parse_coins("100ugnot,200ugnot")
+    _, dup_err := ParseCoins("100ugnot,200ugnot")
     assert(dup_err != "", "duplicate denom rejected")
 
-    _, zero_err := parse_coins("0ugnot")
+    _, zero_err := ParseCoins("0ugnot")
     assert(zero_err != "", "zero coin in Coins rejected")
 
     // Coins Add / Sub / Overflow / Conservation
-    c2, _ := parse_coins("50atom,500ugnot")
-    sum_cs, serr := coins_add(cs, c2)
-    assert(serr == "" && coins_to_string(sum_cs) == "150atom,1000ugnot", "coins_add")
+    c2, _ := ParseCoins("50atom,500ugnot")
+    sum_cs, serr := CoinsAdd(cs, c2)
+    assert(serr == "" && CoinsToString(sum_cs) == "150atom,1000ugnot", "coins_add")
 
-    diff_cs, derr := coins_sub(sum_cs, c2)
-    assert(derr == "" && coins_to_string(diff_cs) == "100atom,500ugnot", "coins_sub roundtrip")
+    diff_cs, derr := CoinsSub(sum_cs, c2)
+    assert(derr == "" && CoinsToString(diff_cs) == "100atom,500ugnot", "coins_sub roundtrip")
 
-    _, under_err := coins_sub(c2, sum_cs)
+    _, under_err := CoinsSub(c2, sum_cs)
     assert(under_err != "", "coins_sub underflow rejected")
 
-    nf, nt, tok := coin_transfer_conserves(1000, 500, 300)
+    nf, nt, tok := CoinTransferConserves(1000, 500, 300)
     assert(tok && nf == 700 && nt == 800 && nf + nt == 1500, "transfer conservation")
-    _, _, tovf := coin_transfer_conserves(1000, MAX_I64 - 10, 50)
+    _, _, tovf := CoinTransferConserves(1000, MAX_I64 - 10, 50)
     assert(!tovf, "transfer recipient overflow rejected")
 }
 
 func test_gas_price_128bit_and_sign_guard() {
     // 1000ugnot / 100000gas == 1ugnot / 100gas
-    gp1, e1 := parse_gas_price("1000ugnot/100000gas")
-    gp2, e2 := parse_gas_price("1ugnot/100gas")
+    gp1, e1 := ParseGasPrice("1000ugnot/100000gas")
+    gp2, e2 := ParseGasPrice("1ugnot/100gas")
     assert(e1 == "" && e2 == "", "parse gas prices")
-    gte1, ge1 := gas_price_is_gte(gp1, gp2)
-    gte2, ge2 := gas_price_is_gte(gp2, gp1)
+    gte1, ge1 := GasPriceIsGte(gp1, gp2)
+    gte2, ge2 := GasPriceIsGte(gp2, gp1)
     assert(ge1 == "" && gte1 && ge2 == "" && gte2, "equal ratios GTE both ways")
 
     // Large values that would overflow i64 if multiplied directly:
     // (10^15 ugnot / 10^12 gas) > (999 ugnot / 1 gas)
-    big_a := GasPrice{gas: 1000000000000, price: Coin{denom: "ugnot", amount: 1000000000000000}}
-    big_b := GasPrice{gas: 1, price: Coin{denom: "ugnot", amount: 999}}
-    gte_big, ge_big := gas_price_is_gte(big_a, big_b)
+    big_a := GasPrice{Gas: 1000000000000, Price: Coin{Denom: "ugnot", Amount: 1000000000000000}}
+    big_b := GasPrice{Gas: 1, Price: Coin{Denom: "ugnot", Amount: 999}}
+    gte_big, ge_big := GasPriceIsGte(big_a, big_b)
     assert(ge_big == "" && gte_big, "128-bit cross-mul without i64 overflow")
 
     // Negative gas rejected (prevents sign-flip bypass!)
-    neg_gp := GasPrice{gas: -10, price: Coin{denom: "ugnot", amount: 0}}
-    _, neg_err := gas_price_is_gte(neg_gp, gp2)
+    neg_gp := GasPrice{Gas: -10, Price: Coin{Denom: "ugnot", Amount: 0}}
+    _, neg_err := GasPriceIsGte(neg_gp, gp2)
     assert(neg_err != "", "negative gas rejected")
 }
 
 func test_tx_validate_basic_and_account_sequence() {
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("std-tx-signer"))
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.ed25519_pubkey_address(pk)
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("std-tx-signer"))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
 
     var signers []Address = make([]Address, 0)
     push(mut signers, addr)
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, MsgData{type_url: "/bank.MsgSend", signers: signers, payload: str_to_bytes("send")})
+    push(mut msgs, MsgData{TypeURL: "/bank.MsgSend", Signers: signers, Payload: str_to_bytes("send")})
     var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{pub_key: pk, signature: make([]u8, 0)})
+    push(mut sigs, Signature{PubKey: pk, Signature: make([]u8, 0)})
 
-    fee := Fee{gas_wanted: 100000, gas_fee: Coin{denom: "ugnot", amount: 1000}}
-    tx := Tx{msgs: msgs, fee: fee, signatures: sigs, memo: "hello"}
-    assert(tx_validate_basic(tx) == "", "valid tx passes ValidateBasic")
+    fee := Fee{GasWanted: 100000, GasFee: Coin{Denom: "ugnot", Amount: 1000}}
+    tx := Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: "hello"}
+    assert(TxValidateBasic(tx) == "", "valid tx passes ValidateBasic")
 
     // GasWanted > maxGasWanted rejected
-    bad_tx := Tx{msgs: msgs, fee: Fee{gas_wanted: MAX_GAS_WANTED + 1, gas_fee: fee.gas_fee}, signatures: sigs, memo: ""}
-    assert(tx_validate_basic(bad_tx) != "", "gas overflow rejected")
+    bad_tx := Tx{Msgs: msgs, Fee: Fee{GasWanted: MAX_GAS_WANTED + 1, GasFee: fee.GasFee}, Signatures: sigs, Memo: ""}
+    assert(TxValidateBasic(bad_tx) != "", "gas overflow rejected")
 
     // Go refuses a fee with no denom, even for a zero amount; "0ugnot" is fine
-    no_fee := Tx{msgs: msgs, fee: Fee{gas_wanted: 100000, gas_fee: Coin{denom: "", amount: 0}}, signatures: sigs, memo: ""}
-    assert(tx_validate_basic(no_fee) == "invalid fee amount provided", "empty fee rejected")
-    zero_fee := Tx{msgs: msgs, fee: Fee{gas_wanted: 100000, gas_fee: Coin{denom: "ugnot", amount: 0}}, signatures: sigs, memo: ""}
-    assert(tx_validate_basic(zero_fee) == "", "zero ugnot fee passes")
+    no_fee := Tx{Msgs: msgs, Fee: Fee{GasWanted: 100000, GasFee: Coin{Denom: "", Amount: 0}}, Signatures: sigs, Memo: ""}
+    assert(TxValidateBasic(no_fee) == "invalid fee amount provided", "empty fee rejected")
+    zero_fee := Tx{Msgs: msgs, Fee: Fee{GasWanted: 100000, GasFee: Coin{Denom: "ugnot", Amount: 0}}, Signatures: sigs, Memo: ""}
+    assert(TxValidateBasic(zero_fee) == "", "zero ugnot fee passes")
 
     // Account monotonic sequence
     var acc BaseAccount = BaseAccount{
-        address: addr,
-        coins: make([]Coin, 0),
-        pub_key: pk,
-        has_pub_key: true,
-        account_number: 1,
-        sequence: 0,
+        Address: addr,
+        Coins: make([]Coin, 0),
+        PubKey: pk,
+        HasPubKey: true,
+        AccountNumber: 1,
+        Sequence: 0,
     }
-    assert(account_increment_sequence(mut acc) == "" && acc.sequence == 1, "seq 0 -> 1")
-    assert(account_increment_sequence(mut acc) == "" && acc.sequence == 2, "seq 1 -> 2")
+    assert(AccountIncrementSequence(mut acc) == "" && acc.Sequence == 1, "seq 0 -> 1")
+    assert(AccountIncrementSequence(mut acc) == "" && acc.Sequence == 2, "seq 1 -> 2")
 }

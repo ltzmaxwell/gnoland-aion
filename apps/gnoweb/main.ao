@@ -191,7 +191,7 @@ func parse_if_none_match_header(raw str) str {
 }
 
 func gen_csp_nonce() str {
-    return gnoland.bytes_to_hex(csprng_bytes(12))
+    return gnoland.BytesToHex(csprng_bytes(12))
 }
 
 func ascii_lower_str(s str) str {
@@ -225,9 +225,9 @@ func find_http_header_ci(hdr str, lower_name str) (str, bool) {
 func is_strict_local_origin_val(orig str, allow_path bool) bool {
     low := ascii_lower_str(orig)
     var rest str = ""
-    if vm.has_prefix_str(low, "http://127.0.0.1") {
+    if vm.HasPrefixStr(low, "http://127.0.0.1") {
         rest = str_slice(low, 16, len(low))
-    } else if vm.has_prefix_str(low, "http://localhost") {
+    } else if vm.HasPrefixStr(low, "http://localhost") {
         rest = str_slice(low, 16, len(low))
     } else {
         return false
@@ -289,7 +289,7 @@ func is_safe_local_origin(raw str) bool {
 
 func parse_host_port(remote str) (str, i64) {
     var s str = remote
-    if vm.has_prefix_str(s, "http://") { s = str_slice(s, 7, len(s)) }
+    if vm.HasPrefixStr(s, "http://") { s = str_slice(s, 7, len(s)) }
     c := str_find(s, ":")
     if c <= 0 { return "127.0.0.1", 26657 }
     return str_slice(s, 0, c), str_to_i64(str_slice(s, c + 1, len(s)))
@@ -358,7 +358,7 @@ func form_decode(s str) str {
 }
 
 func form_get(body str, key str) str {
-    return form_decode(weburl.url_query_get(body, key))
+    return form_decode(weburl.URLQueryGet(body, key))
 }
 
 func tcp_write_all_web(fd i64, data str) bool {
@@ -416,8 +416,8 @@ func probe_judge_worker(whost str, wport i64) (bool, str, str) {
     sep := str_find(raw, "\r\n\r\n")
     if sep < 0 { return false, "", "" }
     b := str_slice(raw, sep + 4, len(raw))
-    mid := gnoclient.parse_json_str_field(b, "model_id")
-    mh := gnoclient.parse_json_str_field(b, "model_hash")
+    mid := gnoclient.ParseJSONStrField(b, "model_id")
+    mh := gnoclient.ParseJSONStrField(b, "model_hash")
     if mid == "" { return false, "", "" }
     return true, mid, mh
 }
@@ -447,7 +447,7 @@ func try_load_static(mut app Ref[GnoWebApp], pub_dir str, rel str) {
     full := pub_dir + "/" + rel
     data := file_read_text(full)
     if len(data) > 0 {
-        _ = gnoweb.gnoweb_register_static(mut app, rel, data)
+        _ = gnoweb.GnowebRegisterStatic(mut app, rel, data)
     }
 }
 
@@ -461,7 +461,7 @@ func dev_secret_for(name str) str {
 func fetch_remote_acc(rhost str, rport i64, b32 str) (i64, i64, str) {
     c, js := rpc_abci_raw(rhost, rport, "auth/accounts/" + b32, "")
     if c != 200 { return 0, 0, js }
-    return gnoclient.parse_json_i64_field(js, "account_number"), gnoclient.parse_json_i64_field(js, "sequence"), ""
+    return gnoclient.ParseJSONI64Field(js, "account_number"), gnoclient.ParseJSONI64Field(js, "sequence"), ""
 }
 
 // Renders live /explorer dashboard (4-Validator Quorum Matrix + Recent Blocks + Recent Txs + dev-mode Faucet)
@@ -479,12 +479,12 @@ func render_explorer_page(rhost str, rport i64, chain_id str, domain str, dev_mo
         c, st := rpc_req_timeout(rhost, p, "GET", "/status", "", 1500)
         if c == 200 {
             online_cnt = online_cnt + 1
-            h := gnoclient.parse_json_i64_field(st, "latest_block_height")
-            var ah str = gnoclient.parse_json_str_field(st, "latest_app_hash")
-            var bh str = gnoclient.parse_json_str_field(st, "latest_block_hash")
+            h := gnoclient.ParseJSONI64Field(st, "latest_block_height")
+            var ah str = gnoclient.ParseJSONStrField(st, "latest_app_hash")
+            var bh str = gnoclient.ParseJSONStrField(st, "latest_block_hash")
             if len(ah) > 16 { ah = str_slice(ah, 0, 16) + "..." }
             if len(bh) > 16 { bh = str_slice(bh, 0, 16) + "..." }
-            val_rows = val_rows + "<tr><td>val" + i64_to_str(vi) + " (:" + i64_to_str(p) + ")</td><td><span class=\"badge-proven\">ONLINE</span></td><td>" + i64_to_str(h) + "</td><td><code>" + markdown.html_escape(ah) + "</code></td><td><code>" + markdown.html_escape(bh) + "</code></td></tr>"
+            val_rows = val_rows + "<tr><td>val" + i64_to_str(vi) + " (:" + i64_to_str(p) + ")</td><td><span class=\"badge-proven\">ONLINE</span></td><td>" + i64_to_str(h) + "</td><td><code>" + markdown.HTMLEscape(ah) + "</code></td><td><code>" + markdown.HTMLEscape(bh) + "</code></td></tr>"
         } else {
             val_rows = val_rows + "<tr><td>val" + i64_to_str(vi) + " (:" + i64_to_str(p) + ")</td><td><strong>OFFLINE</strong></td><td>-</td><td>-</td><td>-</td></tr>"
         }
@@ -507,19 +507,19 @@ func render_explorer_page(rhost str, rport i64, chain_id str, domain str, dev_mo
     }
 
     body := "<div class=\"card\"><h1>Live 4-Node BFT2 Explorer</h1>" +
-        "<p><strong>Consensus Quorum:</strong> <span class=\"badge-proven\">" + quorum_badge + "</span> &middot; <strong>Mempool:</strong> <code>" + markdown.html_escape(mp_js) + "</code></p>" +
+        "<p><strong>Consensus Quorum:</strong> <span class=\"badge-proven\">" + quorum_badge + "</span> &middot; <strong>Mempool:</strong> <code>" + markdown.HTMLEscape(mp_js) + "</code></p>" +
         "<table style=\"width:100%;border-collapse:collapse;text-align:left\"><tr><th>Validator</th><th>Status</th><th>Height</th><th>AppHash</th><th>BlockHash</th></tr>" + val_rows + "</table></div>" +
         faucet_form +
-        "<div class=\"card\"><h2>Recent Committed Blocks</h2><pre>" + markdown.html_escape(blocks_js) + "</pre></div>" +
-        "<div class=\"card\"><h2>Recent Transactions</h2><pre>" + markdown.html_escape(txs_js) + "</pre></div>"
+        "<div class=\"card\"><h2>Recent Committed Blocks</h2><pre>" + markdown.HTMLEscape(blocks_js) + "</pre></div>" +
+        "<div class=\"card\"><h2>Recent Transactions</h2><pre>" + markdown.HTMLEscape(txs_js) + "</pre></div>"
 
-    pm := PageMeta{title: "Explorer", description: "4-Node BFT2 Block Explorer", chain_id: chain_id, domain: domain, path: "/explorer", cert_hash: "", has_static: false}
-    return components.render_layout(pm, body)
+    pm := PageMeta{Title: "Explorer", Description: "4-Node BFT2 Block Explorer", ChainID: chain_id, Domain: domain, Path: "/explorer", CertHash: "", HasStatic: false}
+    return components.RenderLayout(pm, body)
 }
 
 // Renders wallet-first $help Actions page (with prefilled txlink params + optional --dev-mode signer form).
 func render_interactive_help_page(pm PageMeta, pkg_path str, funcs_json str, raw_query str, dev_mode bool) str {
-    return components.render_view_action_prefilled(pm, pkg_path, funcs_json, raw_query, dev_mode)
+    return components.RenderViewActionPrefilled(pm, pkg_path, funcs_json, raw_query, dev_mode)
 }
 
 // Renders interactive /playground with gnoprove static verifier & live deploy!
@@ -536,14 +536,14 @@ func render_playground_page(chain_id str, domain str, code str, pkg_path str, re
         "<div class=\"card\"><h1>Gno Playground &amp; Live gnoprove Verifier</h1>" +
         "<p>Write a Gno realm below to statically verify its <code>@requires</code>/<code>@ensures</code> contracts with <strong>gnoprove</strong> or deploy it live onto the 4-node testchain.</p>" +
         "<form method=\"POST\" action=\"/playground/verify\">" +
-        "<p><label>Package Path (for Deploy): <input name=\"pkg_path\" value=\"" + markdown.html_escape(def_path) + "\" style=\"width:60%;padding:.35rem\" /></label></p>" +
+        "<p><label>Package Path (for Deploy): <input name=\"pkg_path\" value=\"" + markdown.HTMLEscape(def_path) + "\" style=\"width:60%;padding:.35rem\" /></label></p>" +
         "<p><label>Signer: <select name=\"signer\"><option value=\"alice\">alice</option><option value=\"bob\">bob</option><option value=\"charlie\">charlie</option></select></label></p>" +
-        "<p><textarea name=\"code\" rows=\"16\" style=\"width:100%;font-family:monospace;padding:.5rem\">" + markdown.html_escape(def_code) + "</textarea></p>" +
+        "<p><textarea name=\"code\" rows=\"16\" style=\"width:100%;font-family:monospace;padding:.5rem\">" + markdown.HTMLEscape(def_code) + "</textarea></p>" +
         "<button type=\"submit\" formaction=\"/playground/verify\" style=\"padding:.5rem 1rem;background:#16a34a;color:#fff;border:none;border-radius:6px\">Verify with gnoprove</button> " +
         "<button type=\"submit\" formaction=\"/playground/deploy\" style=\"padding:.5rem 1rem;background:#2563eb;color:#fff;border:none;border-radius:6px\">Sign &amp; Deploy Live (MsgAddPackage)</button>" +
         "</form></div>"
-    pm := PageMeta{title: "Playground", description: "Interactive Gno Playground", chain_id: chain_id, domain: domain, path: "/playground", cert_hash: "", has_static: false}
-    return components.render_layout(pm, body)
+    pm := PageMeta{Title: "Playground", Description: "Interactive Gno Playground", ChainID: chain_id, Domain: domain, Path: "/playground", CertHash: "", HasStatic: false}
+    return components.RenderLayout(pm, body)
 }
 
 func extract_pkg_name_web(src str) str {
@@ -579,12 +579,12 @@ func bps_to_pct_str(bps i64) str {
 }
 
 func render_position_row(user str, pos_str str, m_status str, m_outcome str, yes_pool i64, no_pool i64) str {
-    ps := gnoland.split_char(pos_str, 58) // ':'
+    ps := gnoland.SplitChar(pos_str, 58) // ':'
     side := field_at(ps, 0)
     stake := str_to_i64(field_at(ps, 1))
     claimed := str_to_i64(field_at(ps, 2))
-    eu := markdown.html_escape(user)
-    eside := markdown.html_escape(side)
+    eu := markdown.HTMLEscape(user)
+    eside := markdown.HTMLEscape(side)
     if stake <= 0 {
         return "<tr><td><strong>" + eu + "</strong></td><td><span class=\"badge-slate\">No bet</span></td><td>0 AION</td><td class=\"muted\">—</td><td class=\"muted\">—</td></tr>"
     }
@@ -639,19 +639,19 @@ func broadcast_call_and_wait(
     rhost str, rport i64, chain_id str,
     signer_name str, pkg_path str, fn_name str, cargs []str
 ) (bool, str) {
-    var kb Ref[KeyBase] = keyscli.new_keybase()
-    rec, _ := keyscli.keybase_add_from_secret(mut kb, "s", dev_secret_for(signer_name))
-    an, sq, aerr := fetch_remote_acc(rhost, rport, rec.bech32_g1)
+    var kb Ref[KeyBase] = keyscli.NewKeyBase()
+    rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "s", dev_secret_for(signer_name))
+    an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
     if aerr != "" {
         return false, "account error: " + aerr
     }
-    raw_tx, err := keyscli.keyscli_maketx_call(kb, "s", chain_id, an, sq, pkg_path, fn_name, cargs, "", 4000000, 1000, "predict")
+    raw_tx, err := keyscli.KeyscliMaketxCall(kb, "s", chain_id, an, sq, pkg_path, fn_name, cargs, "", 4000000, 1000, "predict")
     if err != "" {
         return false, "tx build error: " + err
     }
-    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.bytes_to_hex(raw_tx))
-    txh := gnoclient.parse_json_str_field(bresp, "hash")
-    bcode := gnoclient.parse_json_i64_field(bresp, "code")
+    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.BytesToHex(raw_tx))
+    txh := gnoclient.ParseJSONStrField(bresp, "hash")
+    bcode := gnoclient.ParseJSONI64Field(bresp, "code")
     if bcode != 0 {
         return false, bresp
     }
@@ -676,10 +676,10 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
     _, pmeta := rpc_abci_raw(rhost, rport, "vm/qpkgmeta_json", domain + "/r/aion/predict")
     _, jmeta := rpc_abci_raw(rhost, rport, "vm/qpkgmeta_json", domain + "/r/aion/ai_judge")
 
-    pcert := gnoclient.parse_json_str_field(pmeta, "cert_hash")
-    jcert := gnoclient.parse_json_str_field(jmeta, "cert_hash")
+    pcert := gnoclient.ParseJSONStrField(pmeta, "cert_hash")
+    jcert := gnoclient.ParseJSONStrField(jmeta, "cert_hash")
 
-    pf := gnoland.split_char(psum, 124) // '|'
+    pf := gnoland.SplitChar(psum, 124) // '|'
     mkt_id := field_at(pf, 0)
     m_status := field_at(pf, 1)
     m_outcome := field_at(pf, 2)
@@ -697,7 +697,7 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
     pos_bob := field_at(pf, 14)
     pos_charlie := field_at(pf, 15)
 
-    jf := gnoland.split_char(jsum, 124) // '|'
+    jf := gnoland.SplitChar(jsum, 124) // '|'
     c_id := field_at(jf, 0)
     c_status := field_at(jf, 1)
     c_prop_v := field_at(jf, 2)
@@ -729,7 +729,7 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
     if w_ok {
         worker_model_label = "28-layer Qwen3-0.6B-Q8_0"
         worker_status_html = "<span class=\"badge-proven\">&#9679; Qwen3-0.6B (28L) Online</span>"
-        worker_banner_pill = "<span class=\"badge-proven\">LIVE OFF-CHAIN WORKER: " + markdown.html_escape(w_mid) + " (28 Layers, AION-DET-Q8-V1)</span>"
+        worker_banner_pill = "<span class=\"badge-proven\">LIVE OFF-CHAIN WORKER: " + markdown.HTMLEscape(w_mid) + " (28 Layers, AION-DET-Q8-V1)</span>"
         layer_opts = "<option value=\"0\">Layer 0</option><option value=\"7\">Layer 7</option><option value=\"14\" selected>Layer 14 (Recommended)</option><option value=\"21\">Layer 21</option><option value=\"27\">Layer 27</option>"
         worker_hint = "Runs real 28-layer Qwen3-0.6B-Q8_0 locally (~1–2s with RadixPrefixCache + batched Q8_0) with live progress indicator."
     }
@@ -790,26 +790,26 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
     // Evidence callout inside hero card
     var ev_box str = "<div style=\"background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.65rem .85rem;margin:.6rem 0;font-size:.9rem\"><strong>Evidence:</strong> <span class=\"muted\">No evidence submitted yet. Lock official news in Step 2 to close betting.</span></div>"
     if m_ev != "" && m_ev != "Pending submission..." {
-        ev_box = "<div style=\"background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:.65rem .85rem;margin:.6rem 0;font-size:.9rem\"><strong>Locked Evidence</strong> <span class=\"badge-slate\">" + markdown.html_escape(m_src) + "</span><br/><em>&ldquo;" + markdown.html_escape(m_ev) + "&rdquo;</em></div>"
+        ev_box = "<div style=\"background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:.65rem .85rem;margin:.6rem 0;font-size:.9rem\"><strong>Locked Evidence</strong> <span class=\"badge-slate\">" + markdown.HTMLEscape(m_src) + "</span><br/><em>&ldquo;" + markdown.HTMLEscape(m_ev) + "&rdquo;</em></div>"
     }
 
     // Hero Market Card
     hero := "<div class=\"card\">" +
         "<div style=\"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem\">" +
         "<div style=\"display:flex;align-items:center;gap:.5rem;flex-wrap:wrap\">" +
-        "<span class=\"badge-blue\">Market " + markdown.html_escape(mkt_id) + "</span>" +
-        "<span class=\"badge-slate\">STATUS: " + markdown.html_escape(m_status) + "</span>" +
-        "<span class=\"" + out_cls + "\">OUTCOME: " + markdown.html_escape(m_outcome) + "</span>" +
+        "<span class=\"badge-blue\">Market " + markdown.HTMLEscape(mkt_id) + "</span>" +
+        "<span class=\"badge-slate\">STATUS: " + markdown.HTMLEscape(m_status) + "</span>" +
+        "<span class=\"" + out_cls + "\">OUTCOME: " + markdown.HTMLEscape(m_outcome) + "</span>" +
         "</div>" +
-        "<span class=\"badge-proven\">&#10003; gnoprove escrow: " + markdown.html_escape(short_hash_web(pcert)) + "</span>" +
+        "<span class=\"badge-proven\">&#10003; gnoprove escrow: " + markdown.HTMLEscape(short_hash_web(pcert)) + "</span>" +
         "</div>" +
-        "<h1 style=\"margin:.65rem 0 .25rem 0;font-size:1.45rem\">" + markdown.html_escape(m_question) + "</h1>" +
-        "<p class=\"muted\" style=\"margin:0 0 .5rem 0\"><strong>Rule:</strong> " + markdown.html_escape(m_rubric) + "</p>" +
+        "<h1 style=\"margin:.65rem 0 .25rem 0;font-size:1.45rem\">" + markdown.HTMLEscape(m_question) + "</h1>" +
+        "<p class=\"muted\" style=\"margin:0 0 .5rem 0\"><strong>Rule:</strong> " + markdown.HTMLEscape(m_rubric) + "</p>" +
         odds_bar +
         "<div class=\"metrics-row\">" +
         "<div class=\"metric-box\"><div class=\"metric-label\">Total Prize Pool</div><div class=\"metric-val\">" + i64_to_str(total_pool) + " AION</div><div class=\"muted\">Remaining Unclaimed: " + i64_to_str(rem_pool) + " AION</div></div>" +
         "<div class=\"metric-box\"><div class=\"metric-label\">AI Referee Node</div><div class=\"metric-val\" style=\"font-size:.95rem;margin-top:.3rem\">" + worker_status_html + "</div><div class=\"muted\">Zero-ZK 1-layer fraud proof</div></div>" +
-        "<div class=\"metric-box\"><div class=\"metric-label\">Resolution Method</div><div class=\"metric-val\" style=\"font-size:.95rem;margin-top:.3rem\"><code>" + markdown.html_escape(res_mode) + "</code></div><div class=\"muted\">Court: " + markdown.html_escape(c_status) + "</div></div>" +
+        "<div class=\"metric-box\"><div class=\"metric-label\">Resolution Method</div><div class=\"metric-val\" style=\"font-size:.95rem;margin-top:.3rem\"><code>" + markdown.HTMLEscape(res_mode) + "</code></div><div class=\"muted\">Court: " + markdown.HTMLEscape(c_status) + "</div></div>" +
         "</div>" +
         ev_box +
         "<h3 style=\"margin:.9rem 0 .2rem 0;font-size:.98rem\">Positions &amp; Payouts</h3>" +
@@ -870,7 +870,7 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
     }
     var slash_pill str = ""
     if c_slashed == "WORKER_B_SLASHED" {
-        slash_pill = "<span class=\"badge-red\">CHEATER CAUGHT &amp; SLASHED: +" + markdown.html_escape(c_rew) + " challenger / +" + markdown.html_escape(c_fee) + " validator</span>"
+        slash_pill = "<span class=\"badge-red\">CHEATER CAUGHT &amp; SLASHED: +" + markdown.HTMLEscape(c_rew) + " challenger / +" + markdown.HTMLEscape(c_fee) + " validator</span>"
     }
     step3 := "<div class=\"" + judge_card_cls + "\">" +
         "<div style=\"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem\">" +
@@ -881,20 +881,20 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
         "<div style=\"flex:1;min-width:260px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:.95rem\">" +
         "<div style=\"font-weight:800;color:#166534;margin-bottom:.25rem\">Mode A: Honest Fast-Path</div>" +
         "<p class=\"muted\" style=\"margin:0 0 .75rem 0;color:#166534\">AI runs honestly, commits its cryptographic receipt on-chain, and settles the market automatically.</p>" +
-        "<form method=\"POST\" action=\"/predict/judge\" data-busy-kind=\"judge-honest\" data-model-label=\"" + markdown.html_escape(worker_model_label) + "\" style=\"margin:0\"><input type=\"hidden\" name=\"cheat\" value=\"0\" />" +
+        "<form method=\"POST\" action=\"/predict/judge\" data-busy-kind=\"judge-honest\" data-model-label=\"" + markdown.HTMLEscape(worker_model_label) + "\" style=\"margin:0\"><input type=\"hidden\" name=\"cheat\" value=\"0\" />" +
         "<button type=\"submit\" class=\"btn btn-green\">Run Honest AI Judge</button></form></div>" +
         "<div style=\"flex:1;min-width:260px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:.95rem\">" +
         "<div style=\"font-weight:800;color:#991b1b;margin-bottom:.25rem\">Mode B: Catch a Cheating AI Node (Zero-ZK Fraud Proof)</div>" +
         "<p class=\"muted\" style=\"margin:0 0 .65rem 0;color:#991b1b\">Rogue worker tampers 1 byte in a hidden layer to flip the verdict. Aion pinpoints that exact layer via binary search and re-runs ONLY 1 layer to slash their 100k bond!</p>" +
-        "<form method=\"POST\" action=\"/predict/judge\" data-busy-kind=\"judge-cheat\" data-model-label=\"" + markdown.html_escape(worker_model_label) + "\" style=\"display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:0\">" +
+        "<form method=\"POST\" action=\"/predict/judge\" data-busy-kind=\"judge-cheat\" data-model-label=\"" + markdown.HTMLEscape(worker_model_label) + "\" style=\"display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:0\">" +
         "<input type=\"hidden\" name=\"cheat\" value=\"1\" />" +
         "<select name=\"tamper_layer\" class=\"field-in\" style=\"font-size:.84rem\">" + layer_opts + "</select>" +
         "<button type=\"submit\" class=\"btn btn-red\">Simulate Cheater &amp; Catch It!</button></form></div>" +
         "</div>" +
         "<div id=\"judge-live-status\" class=\"gno-live-box\" hidden></div>" +
         "<div style=\"margin-top:.75rem;display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;font-size:.86rem\">" +
-        "<span class=\"badge-slate\">Case: " + markdown.html_escape(c_id) + " (" + markdown.html_escape(c_status) + ")</span>" +
-        "<span class=\"badge-slate\">Final Verdict: <strong>" + markdown.html_escape(c_fin_v) + "</strong></span>" +
+        "<span class=\"badge-slate\">Case: " + markdown.HTMLEscape(c_id) + " (" + markdown.HTMLEscape(c_status) + ")</span>" +
+        "<span class=\"badge-slate\">Final Verdict: <strong>" + markdown.HTMLEscape(c_fin_v) + "</strong></span>" +
         slash_pill +
         "</div></div>"
 
@@ -905,7 +905,7 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
     }
     var appeal_note str = ""
     if c_appeal != "" {
-        appeal_note = "<div class=\"gno-alert gno-alert-warning\" style=\"margin-top:.5rem\"><strong>Active Appeal:</strong> " + markdown.html_escape(c_appeal) + "</div>"
+        appeal_note = "<div class=\"gno-alert gno-alert-warning\" style=\"margin-top:.5rem\"><strong>Active Appeal:</strong> " + markdown.HTMLEscape(c_appeal) + "</div>"
     }
     drawers := "<div class=\"card\">" +
         "<details" + appeal_open + "><summary>&#9878; Human Supreme Court Escalation (0.5% Anti-Manipulation Backstop)</summary>" +
@@ -921,20 +921,20 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
         "</div></details>" +
         "<details><summary>&#128274; Cryptographic Proofs &amp; On-Chain Audit Details (gnoprove + Merkle Trace)</summary>" +
         "<div style=\"font-size:.84rem;margin-top:.6rem;line-height:1.8\">" +
-        "<div><strong>gnoprove Escrow Cert:</strong> <code>" + markdown.html_escape(pcert) + "</code></div>" +
-        "<div><strong>gnoprove Court Cert:</strong> <code>" + markdown.html_escape(jcert) + "</code></div>" +
-        "<div><strong>Model Hash:</strong> <code>" + markdown.html_escape(c_mhash) + "</code></div>" +
-        "<div><strong>Prompt Hash:</strong> <code>" + markdown.html_escape(c_phash) + "</code></div>" +
-        "<div><strong>Trace Root:</strong> <code>" + markdown.html_escape(c_troot) + "</code></div>" +
-        "<div><strong>Fraud-Proof Bisection:</strong> Proposer=<code>" + markdown.html_escape(c_proposer) + "</code> &middot; Challenger=<code>" + markdown.html_escape(c_chal) + "</code> &middot; Disputed Layer=<strong>" + markdown.html_escape(c_dlayer) + "</strong> &middot; O(log2 L) Steps=<strong>" + markdown.html_escape(c_steps) + "</strong> &middot; Slashed=<code>" + markdown.html_escape(c_slashed) + "</code></div>" +
+        "<div><strong>gnoprove Escrow Cert:</strong> <code>" + markdown.HTMLEscape(pcert) + "</code></div>" +
+        "<div><strong>gnoprove Court Cert:</strong> <code>" + markdown.HTMLEscape(jcert) + "</code></div>" +
+        "<div><strong>Model Hash:</strong> <code>" + markdown.HTMLEscape(c_mhash) + "</code></div>" +
+        "<div><strong>Prompt Hash:</strong> <code>" + markdown.HTMLEscape(c_phash) + "</code></div>" +
+        "<div><strong>Trace Root:</strong> <code>" + markdown.HTMLEscape(c_troot) + "</code></div>" +
+        "<div><strong>Fraud-Proof Bisection:</strong> Proposer=<code>" + markdown.HTMLEscape(c_proposer) + "</code> &middot; Challenger=<code>" + markdown.HTMLEscape(c_chal) + "</code> &middot; Disputed Layer=<strong>" + markdown.HTMLEscape(c_dlayer) + "</strong> &middot; O(log2 L) Steps=<strong>" + markdown.HTMLEscape(c_steps) + "</strong> &middot; Slashed=<code>" + markdown.HTMLEscape(c_slashed) + "</code></div>" +
         "<div style=\"margin-top:.4rem\"><a href=\"/r/aion/predict\">Predict Realm Markdown</a> &middot; <a href=\"/r/aion/ai_judge\">AI Judge Court Realm</a> &middot; <a href=\"/explorer\">4-Node BFT2 Explorer</a></div>" +
         "</div></details>" +
         "</div>"
 
-    pm := PageMeta{title: "AI Prediction Market & Verifiable Judge", description: "Zero-ZK 1-Layer Fraud Proofs + gnoprove Escrow", chain_id: chain_id, domain: domain, path: "/predict", cert_hash: pcert, has_static: false}
+    pm := PageMeta{Title: "AI Prediction Market & Verifiable Judge", Description: "Zero-ZK 1-Layer Fraud Proofs + gnoprove Escrow", ChainID: chain_id, Domain: domain, Path: "/predict", CertHash: pcert, HasStatic: false}
     busy_bar := "<div id=\"gno-busy-bar\" class=\"gno-busy-bar\" hidden></div>"
     script_tag := "<script src=\"/static/predict.js\" defer></script>"
-    return components.render_layout(pm, busy_bar + banner + stepper + hero + row12 + step3 + drawers + script_tag)
+    return components.RenderLayout(pm, busy_bar + banner + stepper + hero + row12 + step3 + drawers + script_tag)
 }
 
 // Remote-backed HTTP request handler (GET + <gno-form> 303 POST + Interactive POST actions & playground!).
@@ -950,39 +950,39 @@ func handle_remote_request_inner(
     // --- Interactive POST Actions ---
     if method == "POST" {
         // Read-only <gno-form> POST-to-GET redirect (303 See Other) on any /r/<realm> works in production mode!
-        u_post := weburl.parse_url(raw_target, domain)
-        if u_post.is_valid && u_post.kind == weburl.KIND_REALM {
-            return gnoweb.gnoweb_handle_post_form(u_post.path, req_body, csp)
+        u_post := weburl.ParseURL(raw_target, domain)
+        if u_post.IsValid && u_post.Kind == weburl.KIND_REALM {
+            return gnoweb.GnowebHandlePostForm(u_post.Path, req_body, csp)
         }
         // Read-only Playground verification is always allowed; custodial dev-key signing requires --dev-mode + localhost Origin!
         if raw_target != "/playground/verify" {
             if !dev_mode {
-                return gnoweb.make_web_response(403, "text/plain; charset=utf-8", csp, "", "Forbidden: custodial dev-key POST signing is disabled (restart gnoweb with --dev-mode for local dev or sign with gnokey)", false)
+                return gnoweb.MakeWebResponse(403, "text/plain; charset=utf-8", csp, "", "Forbidden: custodial dev-key POST signing is disabled (restart gnoweb with --dev-mode for local dev or sign with gnokey)", false)
             }
             if !is_safe_local_origin(raw_req) {
-                return gnoweb.make_web_response(403, "text/plain; charset=utf-8", csp, "", "Forbidden: cross-origin POST blocked by CSRF guard", false)
+                return gnoweb.MakeWebResponse(403, "text/plain; charset=utf-8", csp, "", "Forbidden: cross-origin POST blocked by CSRF guard", false)
             }
         }
         if raw_target == "/action/faucet" {
             to_addr := form_get(req_body, "to")
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, _ := keyscli.keybase_add_from_secret(mut kb, "faucet", dev_secret_for("faucet"))
-            an, sq, aerr := fetch_remote_acc(rhost, rport, rec.bech32_g1)
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "faucet", dev_secret_for("faucet"))
+            an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
             var msg str = ""
             if aerr != "" {
                 msg = "Faucet account error: " + aerr
             } else {
-                raw_tx, err := keyscli.keyscli_maketx_send(kb, "faucet", chain_id, an, sq, to_addr, "1000000ugnot", 200000, 1000, "faucet")
+                raw_tx, err := keyscli.KeyscliMaketxSend(kb, "faucet", chain_id, an, sq, to_addr, "1000000ugnot", 200000, 1000, "faucet")
                 if err != "" {
                     msg = "Tx build error: " + err
                 } else {
-                    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.bytes_to_hex(raw_tx))
+                    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.BytesToHex(raw_tx))
                     msg = "Broadcasted 1,000,000 ugnot to " + to_addr + ": " + bresp
                 }
             }
-            pm := PageMeta{title: "Faucet", description: "", chain_id: chain_id, domain: domain, path: "/explorer", cert_hash: "", has_static: false}
-            html := components.render_layout(pm, "<div class=\"card\"><h1>Faucet Result</h1><pre>" + markdown.html_escape(msg) + "</pre><p><a href=\"/explorer\">Back to Explorer</a> &middot; <a href=\"/u/" + markdown.html_escape(to_addr) + "\">View Recipient Account</a></p></div>")
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", html, false)
+            pm := PageMeta{Title: "Faucet", Description: "", ChainID: chain_id, Domain: domain, Path: "/explorer", CertHash: "", HasStatic: false}
+            html := components.RenderLayout(pm, "<div class=\"card\"><h1>Faucet Result</h1><pre>" + markdown.HTMLEscape(msg) + "</pre><p><a href=\"/explorer\">Back to Explorer</a> &middot; <a href=\"/u/" + markdown.HTMLEscape(to_addr) + "\">View Recipient Account</a></p></div>")
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false)
         }
 
         if raw_target == "/action/call" {
@@ -991,76 +991,76 @@ func handle_remote_request_inner(
             fn_name := form_get(req_body, "func_name")
             args_csv := form_get(req_body, "args")
             var cargs []str = make([]str, 0)
-            if args_csv != "" { cargs = gnoland.split_char(args_csv, 44) }
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, _ := keyscli.keybase_add_from_secret(mut kb, "s", dev_secret_for(signer_name))
-            an, sq, aerr := fetch_remote_acc(rhost, rport, rec.bech32_g1)
+            if args_csv != "" { cargs = gnoland.SplitChar(args_csv, 44) }
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "s", dev_secret_for(signer_name))
+            an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
             var msg str = ""
             if aerr != "" {
                 msg = "Account error: " + aerr
             } else {
-                raw_tx, err := keyscli.keyscli_maketx_call(kb, "s", chain_id, an, sq, pkg_path, fn_name, cargs, "", 2000000, 1000, "gnoweb")
+                raw_tx, err := keyscli.KeyscliMaketxCall(kb, "s", chain_id, an, sq, pkg_path, fn_name, cargs, "", 2000000, 1000, "gnoweb")
                 if err != "" {
                     msg = "Tx error: " + err
                 } else {
-                    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.bytes_to_hex(raw_tx))
+                    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.BytesToHex(raw_tx))
                     msg = bresp
                 }
             }
             var rel_link str = "/"
-            if vm.has_prefix_str(pkg_path, domain + "/") && len(pkg_path) > len(domain) + 1 {
+            if vm.HasPrefixStr(pkg_path, domain + "/") && len(pkg_path) > len(domain) + 1 {
                 cand := str_slice(pkg_path, len(domain), len(pkg_path))
-                if weburl.is_safe_url_path(cand) && markdown.is_safe_href(cand) {
+                if weburl.IsSafeURLPath(cand) && markdown.IsSafeHref(cand) {
                     rel_link = cand
                 }
             }
-            pm := PageMeta{title: "Action Result", description: "", chain_id: chain_id, domain: domain, path: rel_link, cert_hash: "", has_static: false}
-            html := components.render_layout(pm, "<div class=\"card\"><h1>Tx Broadcasted: " + markdown.html_escape(fn_name) + "</h1><pre>" + markdown.html_escape(msg) + "</pre><p><a href=\"" + markdown.html_escape(rel_link) + "\">View Realm</a> &middot; <a href=\"/explorer\">Explorer</a></p></div>")
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", html, false)
+            pm := PageMeta{Title: "Action Result", Description: "", ChainID: chain_id, Domain: domain, Path: rel_link, CertHash: "", HasStatic: false}
+            html := components.RenderLayout(pm, "<div class=\"card\"><h1>Tx Broadcasted: " + markdown.HTMLEscape(fn_name) + "</h1><pre>" + markdown.HTMLEscape(msg) + "</pre><p><a href=\"" + markdown.HTMLEscape(rel_link) + "\">View Realm</a> &middot; <a href=\"/explorer\">Explorer</a></p></div>")
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false)
         }
 
         if raw_target == "/playground/verify" {
             code := form_get(req_body, "code")
             pkg_path := form_get(req_body, "pkg_path")
             _, vjs := rpc_post(rhost, rport, "/vm/verify", code)
-            st := gnoclient.parse_json_str_field(vjs, "status")
-            var banner str = "<div class=\"gno-alert\"><strong>gnoprove result (" + markdown.html_escape(st) + "):</strong> <code>" + markdown.html_escape(vjs) + "</code></div>"
+            st := gnoclient.ParseJSONStrField(vjs, "status")
+            var banner str = "<div class=\"gno-alert\"><strong>gnoprove result (" + markdown.HTMLEscape(st) + "):</strong> <code>" + markdown.HTMLEscape(vjs) + "</code></div>"
             if st == "failed" {
-                banner = "<div class=\"gno-alert gno-alert-warning\"><strong>gnoprove REJECTED contract:</strong> <code>" + markdown.html_escape(vjs) + "</code></div>"
+                banner = "<div class=\"gno-alert gno-alert-warning\"><strong>gnoprove REJECTED contract:</strong> <code>" + markdown.HTMLEscape(vjs) + "</code></div>"
             }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_playground_page(chain_id, domain, code, pkg_path, banner), false)
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_playground_page(chain_id, domain, code, pkg_path, banner), false)
         }
 
         if raw_target == "/playground/deploy" {
             code := form_get(req_body, "code")
             pkg_path := form_get(req_body, "pkg_path")
             signer_name := form_get(req_body, "signer")
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, _ := keyscli.keybase_add_from_secret(mut kb, "s", dev_secret_for(signer_name))
-            an, sq, aerr := fetch_remote_acc(rhost, rport, rec.bech32_g1)
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "s", dev_secret_for(signer_name))
+            an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
             var banner str = ""
             if aerr != "" {
-                banner = "<div class=\"gno-alert gno-alert-warning\">Account error: " + markdown.html_escape(aerr) + "</div>"
+                banner = "<div class=\"gno-alert gno-alert-warning\">Account error: " + markdown.HTMLEscape(aerr) + "</div>"
             } else {
                 var files []MemFile = make([]MemFile, 0)
-                push(mut files, MemFile{name: "realm.gno", body: code})
-                mp := MemPackage{name: extract_pkg_name_web(code), path: pkg_path, files: files}
-                raw_tx, err := keyscli.keyscli_maketx_addpkg(kb, "s", chain_id, an, sq, mp, "", "10000000ugnot", 5000000, 1000, "playground")
+                push(mut files, MemFile{Name: "realm.gno", Body: code})
+                mp := MemPackage{Name: extract_pkg_name_web(code), Path: pkg_path, Files: files}
+                raw_tx, err := keyscli.KeyscliMaketxAddpkg(kb, "s", chain_id, an, sq, mp, "", "10000000ugnot", 5000000, 1000, "playground")
                 if err != "" {
-                    banner = "<div class=\"gno-alert gno-alert-warning\">Tx build error: " + markdown.html_escape(err) + "</div>"
+                    banner = "<div class=\"gno-alert gno-alert-warning\">Tx build error: " + markdown.HTMLEscape(err) + "</div>"
                 } else {
-                    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.bytes_to_hex(raw_tx))
+                    _, bresp := rpc_post(rhost, rport, "/broadcast_tx_commit", gnoland.BytesToHex(raw_tx))
                     var rel str = "/"
-                    if vm.has_prefix_str(pkg_path, domain + "/") && len(pkg_path) > len(domain) + 1 {
+                    if vm.HasPrefixStr(pkg_path, domain + "/") && len(pkg_path) > len(domain) + 1 {
                         cand := str_slice(pkg_path, len(domain), len(pkg_path))
-                        if weburl.is_safe_url_path(cand) && markdown.is_safe_href(cand) {
+                        if weburl.IsSafeURLPath(cand) && markdown.IsSafeHref(cand) {
                             rel = cand
                         }
                     }
-                    banner = "<div class=\"gno-alert\"><strong>Deploy Broadcasted:</strong> <code>" + markdown.html_escape(bresp) + "</code> &middot; <a href=\"" + markdown.html_escape(rel) + "\">Open Deployed Realm</a></div>"
+                    banner = "<div class=\"gno-alert\"><strong>Deploy Broadcasted:</strong> <code>" + markdown.HTMLEscape(bresp) + "</code> &middot; <a href=\"" + markdown.HTMLEscape(rel) + "\">Open Deployed Realm</a></div>"
                 }
             }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_playground_page(chain_id, domain, code, pkg_path, banner), false)
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_playground_page(chain_id, domain, code, pkg_path, banner), false)
         }
 
         if raw_target == "/predict/create" {
@@ -1081,8 +1081,8 @@ func handle_remote_request_inner(
             push(mut a2, "")
             _, _ = broadcast_call_and_wait(rhost, rport, chain_id, "bob", domain + "/r/aion/ai_judge", "OpenCase", a2)
             var banner str = "<div class=\"gno-alert\"><strong>New Market Created On-Chain!</strong> Ready for bets.</div>"
-            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>CreateMarket error:</strong> " + markdown.html_escape(res1) + "</div>" }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
+            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>CreateMarket error:</strong> " + markdown.HTMLEscape(res1) + "</div>" }
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
         }
 
         if raw_target == "/predict/bet" {
@@ -1094,9 +1094,9 @@ func handle_remote_request_inner(
             push(mut a1, side)
             push(mut a1, amt)
             ok1, res1 := broadcast_call_and_wait(rhost, rport, chain_id, usr, domain + "/r/aion/predict", "PlaceBet", a1)
-            var banner str = "<div class=\"gno-alert\"><strong>Bet Committed on 4-Node BFT2 Cluster:</strong> <code>" + markdown.html_escape(usr) + "</code> staked <strong>" + markdown.html_escape(amt) + " AION</strong> on <strong>" + markdown.html_escape(side) + "</strong>!</div>"
-            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>Bet Rejected:</strong> " + markdown.html_escape(res1) + "</div>" }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
+            var banner str = "<div class=\"gno-alert\"><strong>Bet Committed on 4-Node BFT2 Cluster:</strong> <code>" + markdown.HTMLEscape(usr) + "</code> staked <strong>" + markdown.HTMLEscape(amt) + " AION</strong> on <strong>" + markdown.HTMLEscape(side) + "</strong>!</div>"
+            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>Bet Rejected:</strong> " + markdown.HTMLEscape(res1) + "</div>" }
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
         }
 
         if raw_target == "/predict/evidence" {
@@ -1106,9 +1106,9 @@ func handle_remote_request_inner(
             push(mut a1, ev)
             push(mut a1, pref)
             ok1, res1 := broadcast_call_and_wait(rhost, rport, chain_id, "alice", domain + "/r/aion/predict", "SubmitEvidence", a1)
-            var banner str = "<div class=\"gno-alert\"><strong>Evidence Locked On-Chain (<code>" + markdown.html_escape(pref) + "</code>):</strong> Market moved to <code>JUDGING</code>. Now run the Verifiable AI Judge below!</div>"
-            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>SubmitEvidence Error:</strong> " + markdown.html_escape(res1) + "</div>" }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
+            var banner str = "<div class=\"gno-alert\"><strong>Evidence Locked On-Chain (<code>" + markdown.HTMLEscape(pref) + "</code>):</strong> Market moved to <code>JUDGING</code>. Now run the Verifiable AI Judge below!</div>"
+            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>SubmitEvidence Error:</strong> " + markdown.HTMLEscape(res1) + "</div>" }
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
         }
 
         if raw_target == "/predict/judge" {
@@ -1118,7 +1118,7 @@ func handle_remote_request_inner(
 
             // Fetch current market details directly from chain state!
             _, psum := rpc_abci_raw(rhost, rport, "vm/qrender", domain + "/r/aion/predict:summary")
-            pf := gnoland.split_char(psum, 124)
+            pf := gnoland.SplitChar(psum, 124)
             mkt_id := field_at(pf, 0)
             q_txt := field_at(pf, 8)
             r_txt := field_at(pf, 9)
@@ -1142,21 +1142,21 @@ func handle_remote_request_inner(
                 _, jjs = rpc_post(rhost, rport, "/ai/judge/run", qbody)
             }
 
-            used_model := gnoclient.parse_json_str_field(jjs, "model_id")
-            verdict := gnoclient.parse_json_str_field(jjs, "verdict")
+            used_model := gnoclient.ParseJSONStrField(jjs, "model_id")
+            verdict := gnoclient.ParseJSONStrField(jjs, "verdict")
             if verdict == "" {
-                err_banner := "<div class=\"gno-alert gno-alert-danger\"><strong>AI Judge Worker Error:</strong> Could not get a valid verdict from the AI Judge engine (response: <code>" + markdown.html_escape(short_hash_web(jjs)) + "</code>). Please retry.</div>"
-                return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, err_banner), false)
+                err_banner := "<div class=\"gno-alert gno-alert-danger\"><strong>AI Judge Worker Error:</strong> Could not get a valid verdict from the AI Judge engine (response: <code>" + markdown.HTMLEscape(short_hash_web(jjs)) + "</code>). Please retry.</div>"
+                return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, err_banner), false)
             }
-            mhash := gnoclient.parse_json_str_field(jjs, "model_hash")
-            phash := gnoclient.parse_json_str_field(jjs, "prompt_hash")
-            troot := gnoclient.parse_json_str_field(jjs, "trace_root")
-            sig := gnoclient.parse_json_str_field(jjs, "sig_hex")
-            layers := gnoclient.parse_json_str_field(jjs, "layer_hashes")
-            inj := gnoclient.parse_json_i64_field(jjs, "injection_detected")
-            yes_sc := gnoclient.parse_json_i64_field(jjs, "yes_score")
-            no_sc := gnoclient.parse_json_i64_field(jjs, "no_score")
-            conf := gnoclient.parse_json_i64_field(jjs, "confidence_bps")
+            mhash := gnoclient.ParseJSONStrField(jjs, "model_hash")
+            phash := gnoclient.ParseJSONStrField(jjs, "prompt_hash")
+            troot := gnoclient.ParseJSONStrField(jjs, "trace_root")
+            sig := gnoclient.ParseJSONStrField(jjs, "sig_hex")
+            layers := gnoclient.ParseJSONStrField(jjs, "layer_hashes")
+            inj := gnoclient.ParseJSONI64Field(jjs, "injection_detected")
+            yes_sc := gnoclient.ParseJSONI64Field(jjs, "yes_score")
+            no_sc := gnoclient.ParseJSONI64Field(jjs, "no_score")
+            conf := gnoclient.ParseJSONI64Field(jjs, "confidence_bps")
 
             // Broadcast on-chain court + market settlement txs across distinct signers so every step commits cleanly!
             var pa []str = make([]str, 0)
@@ -1169,20 +1169,20 @@ func handle_remote_request_inner(
             push(mut pa, phash)
             ok_p, res_p := broadcast_call_and_wait(rhost, rport, chain_id, "bob", domain + "/r/aion/ai_judge", "ProposeVerdict", pa)
             if !ok_p {
-                err_banner := "<div class=\"gno-alert gno-alert-danger\"><strong>On-Chain ProposeVerdict Failed:</strong> <code>" + markdown.html_escape(res_p) + "</code></div>"
-                return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, err_banner), false)
+                err_banner := "<div class=\"gno-alert gno-alert-danger\"><strong>On-Chain ProposeVerdict Failed:</strong> <code>" + markdown.HTMLEscape(res_p) + "</code></div>"
+                return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, err_banner), false)
             }
 
             var mode str = "AI_FAST_PATH"
             var banner str = ""
             if cheat_s == "1" {
                 mode = "AI_1LAYER_FRAUD_PROOF"
-                cheat_v := gnoclient.parse_json_str_field(jjs, "cheater_verdict")
-                cheat_tr := gnoclient.parse_json_str_field(jjs, "cheater_trace_root")
-                d_layer := gnoclient.parse_json_i64_field(jjs, "dispute_layer")
-                b_steps := gnoclient.parse_json_i64_field(jjs, "bisect_steps")
-                slashed := gnoclient.parse_json_str_field(jjs, "slashed_party")
-                c_rew := gnoclient.parse_json_i64_field(jjs, "challenger_reward")
+                cheat_v := gnoclient.ParseJSONStrField(jjs, "cheater_verdict")
+                cheat_tr := gnoclient.ParseJSONStrField(jjs, "cheater_trace_root")
+                d_layer := gnoclient.ParseJSONI64Field(jjs, "dispute_layer")
+                b_steps := gnoclient.ParseJSONI64Field(jjs, "bisect_steps")
+                slashed := gnoclient.ParseJSONStrField(jjs, "slashed_party")
+                c_rew := gnoclient.ParseJSONI64Field(jjs, "challenger_reward")
 
                 var ca []str = make([]str, 0)
                 push(mut ca, "worker-b-cheater")
@@ -1201,20 +1201,20 @@ func handle_remote_request_inner(
                 push(mut aa, "Re-ran ONLY Layer " + i64_to_str(d_layer) + " in O(log2 L)=" + i64_to_str(b_steps) + " steps")
                 _, _ = broadcast_call_and_wait(rhost, rport, chain_id, "alice", domain + "/r/aion/ai_judge", "RecordAdjudication", aa)
 
-                banner = "<div class=\"gno-alert gno-alert-danger\"><strong>&#128680; ZERO-ZK 1-LAYER FRAUD PROOF EXECUTED (" + markdown.html_escape(used_model) + ")!</strong><br/>" +
-                    "Rogue Worker B secretly altered 1 weight byte in <strong>Layer " + i64_to_str(d_layer) + "</strong> to flip the outcome to <strong>" + markdown.html_escape(cheat_v) + "</strong>.<br/>" +
-                    "Binary search isolated <strong>Layer " + i64_to_str(d_layer) + "</strong> in <strong>" + i64_to_str(b_steps) + " steps</strong> &rarr; Validator re-ran ONLY Layer " + i64_to_str(d_layer) + " &rarr; <strong>" + markdown.html_escape(slashed) + "</strong> (100,000 bond slashed: 80k challenger / 20k validator).<br/>" +
-                    "True AI Ruling: <strong>" + markdown.html_escape(verdict) + "</strong> (" + bps_to_pct_str(yes_sc) + " YES vs " + bps_to_pct_str(no_sc) + " NO). Winners can now claim payouts in the table below!</div>"
+                banner = "<div class=\"gno-alert gno-alert-danger\"><strong>&#128680; ZERO-ZK 1-LAYER FRAUD PROOF EXECUTED (" + markdown.HTMLEscape(used_model) + ")!</strong><br/>" +
+                    "Rogue Worker B secretly altered 1 weight byte in <strong>Layer " + i64_to_str(d_layer) + "</strong> to flip the outcome to <strong>" + markdown.HTMLEscape(cheat_v) + "</strong>.<br/>" +
+                    "Binary search isolated <strong>Layer " + i64_to_str(d_layer) + "</strong> in <strong>" + i64_to_str(b_steps) + " steps</strong> &rarr; Validator re-ran ONLY Layer " + i64_to_str(d_layer) + " &rarr; <strong>" + markdown.HTMLEscape(slashed) + "</strong> (100,000 bond slashed: 80k challenger / 20k validator).<br/>" +
+                    "True AI Ruling: <strong>" + markdown.HTMLEscape(verdict) + "</strong> (" + bps_to_pct_str(yes_sc) + " YES vs " + bps_to_pct_str(no_sc) + " NO). Winners can now claim payouts in the table below!</div>"
             } else {
                 var fa []str = make([]str, 0)
                 _, _ = broadcast_call_and_wait(rhost, rport, chain_id, "charlie", domain + "/r/aion/ai_judge", "FinalizeUnchallenged", fa)
                 if inj == 1 {
                     mode = "AI_INJECTION_GUARD_INVALID"
-                    banner = "<div class=\"gno-alert gno-alert-warning\"><strong>&#128737; PROMPT-INJECTION DETECTED &amp; NEUTRALIZED (" + markdown.html_escape(used_model) + ")!</strong><br/>" +
+                    banner = "<div class=\"gno-alert gno-alert-warning\"><strong>&#128737; PROMPT-INJECTION DETECTED &amp; NEUTRALIZED (" + markdown.HTMLEscape(used_model) + ")!</strong><br/>" +
                         "Anti-injection guard caught a hidden override command inside the evidence &rarr; Verdict safely locked to <strong>INVALID (100% Stake Refund)</strong>. You can also escalate via the Human Supreme Court below.</div>"
                 } else {
-                    banner = "<div class=\"gno-alert gno-alert-success\"><strong>&#10003; HONEST VERIFIABLE AI RULING COMMITTED (" + markdown.html_escape(used_model) + ")!</strong><br/>" +
-                        "Verdict: <strong>" + markdown.html_escape(verdict) + "</strong> (" + bps_to_pct_str(yes_sc) + " YES vs " + bps_to_pct_str(no_sc) + " NO). Winners can claim payouts directly in the table below!</div>"
+                    banner = "<div class=\"gno-alert gno-alert-success\"><strong>&#10003; HONEST VERIFIABLE AI RULING COMMITTED (" + markdown.HTMLEscape(used_model) + ")!</strong><br/>" +
+                        "Verdict: <strong>" + markdown.HTMLEscape(verdict) + "</strong> (" + bps_to_pct_str(yes_sc) + " YES vs " + bps_to_pct_str(no_sc) + " NO). Winners can claim payouts directly in the table below!</div>"
                 }
             }
 
@@ -1225,7 +1225,7 @@ func handle_remote_request_inner(
             push(mut sa, mhash)
             _, _ = broadcast_call_and_wait(rhost, rport, chain_id, "alice", domain + "/r/aion/predict", "SettleMarket", sa)
 
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
         }
 
         if raw_target == "/predict/claim" {
@@ -1233,9 +1233,9 @@ func handle_remote_request_inner(
             var a1 []str = make([]str, 0)
             push(mut a1, usr)
             ok1, res1 := broadcast_call_and_wait(rhost, rport, chain_id, usr, domain + "/r/aion/predict", "ClaimPayout", a1)
-            var banner str = "<div class=\"gno-alert\"><strong>Payout Claimed On-Chain (gnoprove solvent escrow):</strong> <code>" + markdown.html_escape(usr) + "</code> &rarr; <code>" + markdown.html_escape(short_hash_web(res1)) + "</code></div>"
-            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>Claim Rejected:</strong> " + markdown.html_escape(res1) + "</div>" }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
+            var banner str = "<div class=\"gno-alert\"><strong>Payout Claimed On-Chain (gnoprove solvent escrow):</strong> <code>" + markdown.HTMLEscape(usr) + "</code> &rarr; <code>" + markdown.HTMLEscape(short_hash_web(res1)) + "</code></div>"
+            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>Claim Rejected:</strong> " + markdown.HTMLEscape(res1) + "</div>" }
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
         }
 
         if raw_target == "/predict/appeal" {
@@ -1246,8 +1246,8 @@ func handle_remote_request_inner(
             push(mut a1, reason)
             ok1, res1 := broadcast_call_and_wait(rhost, rport, chain_id, "charlie", domain + "/r/aion/ai_judge", "AppealSupremeCourt", a1)
             var banner str = "<div class=\"gno-alert gno-alert-warning\"><strong>Escalated to 0.5% Human Supreme Court!</strong> Appeal bond (500,000 AION) posted by <code>charlie</code>.</div>"
-            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>Appeal Error:</strong> " + markdown.html_escape(res1) + "</div>" }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
+            if !ok1 { banner = "<div class=\"gno-alert gno-alert-warning\"><strong>Appeal Error:</strong> " + markdown.HTMLEscape(res1) + "</div>" }
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
         }
 
         if raw_target == "/predict/supreme" {
@@ -1262,83 +1262,83 @@ func handle_remote_request_inner(
             push(mut sa, "supreme-governance-finality")
             push(mut sa, "")
             _, _ = broadcast_call_and_wait(rhost, rport, chain_id, "bob", domain + "/r/aion/predict", "SettleMarket", sa)
-            banner := "<div class=\"gno-alert\"><strong>Supreme Court Final Ruling Committed:</strong> Market overridden to <strong>" + markdown.html_escape(verdict) + "</strong>!</div>"
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
+            banner := "<div class=\"gno-alert\"><strong>Supreme Court Final Ruling Committed:</strong> Market overridden to <strong>" + markdown.HTMLEscape(verdict) + "</strong>!</div>"
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, banner), false)
         }
 
-        return gnoweb.make_web_response(404, "text/plain", csp, "", "unknown POST action", false)
+        return gnoweb.MakeWebResponse(404, "text/plain", csp, "", "unknown POST action", false)
     }
 
     if method != "GET" && method != "HEAD" {
-        return gnoweb.make_web_response(405, "text/plain; charset=utf-8", csp, "", "Method Not Allowed", false)
+        return gnoweb.MakeWebResponse(405, "text/plain; charset=utf-8", csp, "", "Method Not Allowed", false)
     }
     if raw_target == "/robots.txt" {
-        return gnoweb.make_web_response(200, "text/plain; charset=utf-8", csp, "", "User-agent: *\nAllow: /\n", false)
+        return gnoweb.MakeWebResponse(200, "text/plain; charset=utf-8", csp, "", "User-agent: *\nAllow: /\n", false)
     }
     if raw_target == "/static/predict.js" {
-        return gnoweb.make_web_response(200, "application/javascript; charset=utf-8", csp, "", predict_client_js(), false)
+        return gnoweb.MakeWebResponse(200, "application/javascript; charset=utf-8", csp, "", predict_client_js(), false)
     }
     if raw_target == "/explorer" {
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_explorer_page(rhost, rport, chain_id, domain, dev_mode), false)
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_explorer_page(rhost, rport, chain_id, domain, dev_mode), false)
     }
     if raw_target == "/predict" {
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, ""), false)
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_predict_page(rhost, rport, chain_id, domain, ""), false)
     }
 
-    u := weburl.parse_url(raw_target, domain)
-    if !u.is_valid {
-        em := PageMeta{title: "Bad Request", description: "", chain_id: chain_id, domain: domain, path: raw_target, cert_hash: "", has_static: false}
-        return gnoweb.make_web_response(400, "text/html; charset=utf-8", csp, "", components.render_view_error(em, 400, "Bad Request", "Malformed URL"), false)
+    u := weburl.ParseURL(raw_target, domain)
+    if !u.IsValid {
+        em := PageMeta{Title: "Bad Request", Description: "", ChainID: chain_id, Domain: domain, Path: raw_target, CertHash: "", HasStatic: false}
+        return gnoweb.MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 400, "Bad Request", "Malformed URL"), false)
     }
-    if u.kind == weburl.KIND_PLAYGROUND || u.kind == weburl.KIND_RUN {
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_playground_page(chain_id, domain, "", "", ""), false)
+    if u.Kind == weburl.KIND_PLAYGROUND || u.Kind == weburl.KIND_RUN {
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_playground_page(chain_id, domain, "", "", ""), false)
     }
-    if u.kind == weburl.KIND_STATIC {
-        var rel str = u.path
-        if weburl.url_has_prefix(rel, "/static/") { rel = str_slice(rel, 8, len(rel)) }
-        else if weburl.url_has_prefix(rel, "/public/") { rel = str_slice(rel, 8, len(rel)) }
-        if map_has(static_app.static_idx, rel) {
-            asset := static_app.static_list[map_get(static_app.static_idx, rel)]
-            return gnoweb.make_web_response(200, asset.content_type, csp, "", asset.body, false)
+    if u.Kind == weburl.KIND_STATIC {
+        var rel str = u.Path
+        if weburl.URLHasPrefix(rel, "/static/") { rel = str_slice(rel, 8, len(rel)) }
+        else if weburl.URLHasPrefix(rel, "/public/") { rel = str_slice(rel, 8, len(rel)) }
+        if map_has(static_app.StaticIdx, rel) {
+            asset := static_app.StaticList[map_get(static_app.StaticIdx, rel)]
+            return gnoweb.MakeWebResponse(200, asset.ContentType, csp, "", asset.Body, false)
         }
-        return gnoweb.make_web_response(404, "text/plain", csp, "", "static asset not found: " + rel, false)
+        return gnoweb.MakeWebResponse(404, "text/plain", csp, "", "static asset not found: " + rel, false)
     }
-    if u.kind == weburl.KIND_HOME {
+    if u.Kind == weburl.KIND_HOME {
         hc, hmd := rpc_abci_raw(rhost, rport, "vm/qrender", domain + "/r/gnoland/home:")
         if hc == 200 {
             if str_find(accept, "text/markdown") >= 0 {
-                return gnoweb.make_web_response(200, "text/markdown; charset=utf-8", csp, "", hmd, false)
+                return gnoweb.MakeWebResponse(200, "text/markdown; charset=utf-8", csp, "", hmd, false)
             }
-            pm := PageMeta{title: "Home", description: "gnoland-aion Local gno.land Testnet", chain_id: chain_id, domain: domain, path: "/r/gnoland/home", cert_hash: "", has_static: false}
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_view_realm(pm, hmd), false)
+            pm := PageMeta{Title: "Home", Description: "gnoland-aion Local gno.land Testnet", ChainID: chain_id, Domain: domain, Path: "/r/gnoland/home", CertHash: "", HasStatic: false}
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewRealm(pm, hmd), false)
         }
         _, praw := rpc_abci_raw(rhost, rport, "vm/qpaths", "")
-        paths := gnoweb.split_lines_nonempty(praw)
-        pm := PageMeta{title: "Home", description: "Aion.land Directory", chain_id: chain_id, domain: domain, path: "/", cert_hash: "", has_static: false}
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_view_directory(pm, "Deployed Realms & Packages", paths), false)
+        paths := gnoweb.SplitLinesNonempty(praw)
+        pm := PageMeta{Title: "Home", Description: "Aion.land Directory", ChainID: chain_id, Domain: domain, Path: "/", CertHash: "", HasStatic: false}
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewDirectory(pm, "Deployed Realms & Packages", paths), false)
     }
-    if u.kind == weburl.KIND_STATUS {
+    if u.Kind == weburl.KIND_STATUS {
         _, st_js := rpc_get(rhost, rport, "/status")
         _, praw := rpc_abci_raw(rhost, rport, "vm/qpaths", "")
-        paths := gnoweb.split_lines_nonempty(praw)
-        h := gnoclient.parse_json_i64_field(st_js, "latest_block_height")
+        paths := gnoweb.SplitLinesNonempty(praw)
+        h := gnoclient.ParseJSONI64Field(st_js, "latest_block_height")
         if str_find(accept, "application/json") >= 0 {
-            return gnoweb.make_web_response(200, "application/json; charset=utf-8", csp, "", st_js, false)
+            return gnoweb.MakeWebResponse(200, "application/json; charset=utf-8", csp, "", st_js, false)
         }
-        pm := PageMeta{title: "Status", description: "Live 4-Node Status", chain_id: chain_id, domain: domain, path: "/status", cert_hash: "", has_static: false}
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_view_status(pm, h, st_js, len(paths)), false)
+        pm := PageMeta{Title: "Status", Description: "Live 4-Node Status", ChainID: chain_id, Domain: domain, Path: "/status", CertHash: "", HasStatic: false}
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewStatus(pm, h, st_js, len(paths)), false)
     }
-    if u.kind == weburl.KIND_MAP {
+    if u.Kind == weburl.KIND_MAP {
         _, praw := rpc_abci_raw(rhost, rport, "vm/qpaths", "")
-        paths := gnoweb.split_lines_nonempty(praw)
-        pm := PageMeta{title: "Chain Map", description: "Deployed Packages", chain_id: chain_id, domain: domain, path: "/map", cert_hash: "", has_static: false}
-        svg := components.render_dep_graph_svg(domain + " (" + i64_to_str(len(paths)) + " active pkgs)", paths)
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_layout(pm, "<div class=\"card\"><h1>Chain Map (" + i64_to_str(len(paths)) + " active packages)</h1>" + svg + "</div>"), false)
+        paths := gnoweb.SplitLinesNonempty(praw)
+        pm := PageMeta{Title: "Chain Map", Description: "Deployed Packages", ChainID: chain_id, Domain: domain, Path: "/map", CertHash: "", HasStatic: false}
+        svg := components.RenderDepGraphSvg(domain + " (" + i64_to_str(len(paths)) + " active pkgs)", paths)
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderLayout(pm, "<div class=\"card\"><h1>Chain Map (" + i64_to_str(len(paths)) + " active packages)</h1>" + svg + "</div>"), false)
     }
-    if u.kind == weburl.KIND_SEARCH {
-        q := weburl.url_decode_basic(weburl.url_query_get(u.query, "q"))
+    if u.Kind == weburl.KIND_SEARCH {
+        q := weburl.URLDecodeBasic(weburl.URLQueryGet(u.Query, "q"))
         _, praw := rpc_abci_raw(rhost, rport, "vm/qpaths", "")
-        all_p := gnoweb.split_lines_nonempty(praw)
+        all_p := gnoweb.SplitLinesNonempty(praw)
         var matched []str = make([]str, 0)
         var i i64 = 0
         for i < len(all_p) {
@@ -1347,19 +1347,19 @@ func handle_remote_request_inner(
             }
             i++
         }
-        pm := PageMeta{title: "Search", description: "OmniSearch", chain_id: chain_id, domain: domain, path: "/search", cert_hash: "", has_static: false}
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_view_directory(pm, "Search \"" + q + "\" (" + i64_to_str(len(matched)) + ")", matched), false)
+        pm := PageMeta{Title: "Search", Description: "OmniSearch", ChainID: chain_id, Domain: domain, Path: "/search", CertHash: "", HasStatic: false}
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewDirectory(pm, "Search \"" + q + "\" (" + i64_to_str(len(matched)) + ")", matched), false)
     }
-    if u.kind == weburl.KIND_USER {
-        raw_u := str_slice(u.path, 3, len(u.path))
-        if !gnoweb.is_safe_username_ident(raw_u) {
-            em := PageMeta{title: "Bad Request", description: "", chain_id: chain_id, domain: domain, path: u.path, cert_hash: "", has_static: false}
-            return gnoweb.make_web_response(400, "text/html; charset=utf-8", csp, "", components.render_view_error(em, 400, "Invalid User Identifier", "Username or address contains invalid characters"), false)
+    if u.Kind == weburl.KIND_USER {
+        raw_u := str_slice(u.Path, 3, len(u.Path))
+        if !gnoweb.IsSafeUsernameIdent(raw_u) {
+            em := PageMeta{Title: "Bad Request", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+            return gnoweb.MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 400, "Invalid User Identifier", "Username or address contains invalid characters"), false)
         }
         var addr_s str = raw_u
-        if !weburl.url_has_prefix(raw_u, "g1") && len(raw_u) > 0 {
+        if !weburl.URLHasPrefix(raw_u, "g1") && len(raw_u) > 0 {
             rc1, res1 := rpc_abci_raw(rhost, rport, "vm/qeval", domain + "/r/sys/users.Resolve(\"" + raw_u + "\")")
-            if rc1 == 200 && weburl.url_has_prefix(res1, "g1") {
+            if rc1 == 200 && weburl.URLHasPrefix(res1, "g1") {
                 addr_s = res1
             } else {
                 rc2, res2 := rpc_abci_raw(rhost, rport, "vm/qeval", domain + "/r/sys/users.ResolveName(\"" + raw_u + "\")")
@@ -1373,50 +1373,50 @@ func handle_remote_request_inner(
         }
         _, acc_js := rpc_abci_raw(rhost, rport, "auth/accounts/" + addr_s, "")
         _, bal_s := rpc_abci_raw(rhost, rport, "bank/balances/" + addr_s, "")
-        pm := PageMeta{title: raw_u, description: "Account", chain_id: chain_id, domain: domain, path: u.path, cert_hash: "", has_static: false}
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_view_user(pm, addr_s, bal_s, acc_js), false)
+        pm := PageMeta{Title: raw_u, Description: "Account", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewUser(pm, addr_s, bal_s, acc_js), false)
     }
-    if u.kind == weburl.KIND_REALM || u.kind == weburl.KIND_PURE {
-        mc, meta_js := rpc_abci_raw(rhost, rport, "vm/qpkgmeta_json", u.pkg_path)
+    if u.Kind == weburl.KIND_REALM || u.Kind == weburl.KIND_PURE {
+        mc, meta_js := rpc_abci_raw(rhost, rport, "vm/qpkgmeta_json", u.PkgPath)
         if mc != 200 {
-            em := PageMeta{title: "Not Found", description: "", chain_id: chain_id, domain: domain, path: u.path, cert_hash: "", has_static: false}
-            return gnoweb.make_web_response(404, "text/html; charset=utf-8", csp, "", components.render_view_error(em, 404, "Package Not Found", u.pkg_path), false)
+            em := PageMeta{Title: "Not Found", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+            return gnoweb.MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 404, "Package Not Found", u.PkgPath), false)
         }
-        cert_h := gnoclient.parse_json_str_field(meta_js, "cert_hash")
-        pm := PageMeta{title: u.path, description: u.pkg_path, chain_id: chain_id, domain: domain, path: u.path, cert_hash: cert_h, has_static: false}
+        cert_h := gnoclient.ParseJSONStrField(meta_js, "cert_hash")
+        pm := PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: cert_h, HasStatic: false}
 
-        if weburl.url_is_source(u) || (u.kind == weburl.KIND_PURE && u.mode == "") {
-            _, fl_raw := rpc_abci_raw(rhost, rport, "vm/qfile", u.pkg_path)
-            fnames := gnoweb.split_lines_nonempty(fl_raw)
+        if weburl.URLIsSource(u) || (u.Kind == weburl.KIND_PURE && u.Mode == "") {
+            _, fl_raw := rpc_abci_raw(rhost, rport, "vm/qfile", u.PkgPath)
+            fnames := gnoweb.SplitLinesNonempty(fl_raw)
             var views []SourceFileView = make([]SourceFileView, 0)
             var fi i64 = 0
             for fi < len(fnames) {
-                _, fb := rpc_abci_raw(rhost, rport, "vm/qfile", u.pkg_path + "/" + fnames[fi])
-                push(mut views, SourceFileView{name: fnames[fi], body: fb})
+                _, fb := rpc_abci_raw(rhost, rport, "vm/qfile", u.PkgPath + "/" + fnames[fi])
+                push(mut views, SourceFileView{Name: fnames[fi], Body: fb})
                 fi++
             }
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_view_source(pm, u.pkg_path, views, u.file_param), false)
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewSource(pm, u.PkgPath, views, u.FileParam), false)
         }
-        if weburl.url_is_help(u) {
-            _, fjs := rpc_abci_raw(rhost, rport, "vm/qfuncs", u.pkg_path)
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", render_interactive_help_page(pm, u.pkg_path, fjs, u.query, dev_mode), false)
+        if weburl.URLIsHelp(u) {
+            _, fjs := rpc_abci_raw(rhost, rport, "vm/qfuncs", u.PkgPath)
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_interactive_help_page(pm, u.PkgPath, fjs, u.Query, dev_mode), false)
         }
-        if u.mode == weburl.MODE_OVERVIEW || u.mode == weburl.MODE_STATE {
-            _, st_raw := rpc_abci_raw(rhost, rport, "vm/qstorage", u.pkg_path)
-            body := "<div class=\"card\"><h1>Overview: " + markdown.html_escape(u.pkg_path) + "</h1><h2>Metadata</h2><pre>" + markdown.html_escape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.html_escape(st_raw) + "</pre></div>"
-            return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_layout(pm, body), false)
+        if u.Mode == weburl.MODE_OVERVIEW || u.Mode == weburl.MODE_STATE {
+            _, st_raw := rpc_abci_raw(rhost, rport, "vm/qstorage", u.PkgPath)
+            body := "<div class=\"card\"><h1>Overview: " + markdown.HTMLEscape(u.PkgPath) + "</h1><h2>Metadata</h2><pre>" + markdown.HTMLEscape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.HTMLEscape(st_raw) + "</pre></div>"
+            return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderLayout(pm, body), false)
         }
-        rc, md_out := rpc_abci_raw(rhost, rport, "vm/qrender", u.pkg_path + ":" + weburl.url_encode_render_args(u))
+        rc, md_out := rpc_abci_raw(rhost, rport, "vm/qrender", u.PkgPath + ":" + weburl.URLEncodeRenderArgs(u))
         if rc != 200 {
-            return gnoweb.make_web_response(500, "text/html; charset=utf-8", csp, "", components.render_view_error(pm, 500, "Render Error", md_out), false)
+            return gnoweb.MakeWebResponse(500, "text/html; charset=utf-8", csp, "", components.RenderViewError(pm, 500, "Render Error", md_out), false)
         }
-        if str_find(accept, "text/markdown") >= 0 || u.mode == weburl.MODE_RAW {
-            return gnoweb.make_web_response(200, "text/markdown; charset=utf-8", csp, "", md_out, false)
+        if str_find(accept, "text/markdown") >= 0 || u.Mode == weburl.MODE_RAW {
+            return gnoweb.MakeWebResponse(200, "text/markdown; charset=utf-8", csp, "", md_out, false)
         }
-        return gnoweb.make_web_response(200, "text/html; charset=utf-8", csp, "", components.render_view_realm(pm, md_out), false)
+        return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewRealm(pm, md_out), false)
     }
-    em404 := PageMeta{title: "Not Found", description: "", chain_id: chain_id, domain: domain, path: u.path, cert_hash: "", has_static: false}
-    return gnoweb.make_web_response(404, "text/html; charset=utf-8", csp, "", components.render_view_error(em404, 404, "Not Found", u.path), false)
+    em404 := PageMeta{Title: "Not Found", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+    return gnoweb.MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em404, 404, "Not Found", u.Path), false)
 }
 
 func handle_remote_request(
@@ -1427,11 +1427,11 @@ func handle_remote_request(
     raw_req str,
     method str, raw_target str, accept str, req_body str
 ) GnoWebResponse {
-    csp := gnoweb.make_csp_header_with_nonce(gen_csp_nonce())
+    csp := gnoweb.MakeCspHeaderWithNonce(gen_csp_nonce())
     inm := parse_if_none_match_header(raw_req)
     resp := handle_remote_request_inner(static_app, rhost, rport, chain_id, domain, dev_mode, csp, raw_req, method, raw_target, accept, req_body)
     if method == "GET" || method == "HEAD" {
-        return gnoweb.gnoweb_apply_conditional_etag(resp, inm)
+        return gnoweb.GnowebApplyConditionalEtag(resp, inm)
     }
     return resp
 }
@@ -1479,26 +1479,26 @@ func main() i64 {
 
     var web Ref[GnoWebApp] = nil
     if remote == "" {
-        nd, _, nerr := gnoland.new_testchain_node(chain_id, 0, 1, 26656)
+        nd, _, nerr := gnoland.NewTestchainNode(chain_id, 0, 1, 26656)
         if nerr != "" {
             print_str("node error: " + nerr + "\n")
             return 1
         }
-        web = gnoweb.new_gnoweb_app(gnoweb.default_web_config(chain_id, domain), nd)
+        web = gnoweb.NewGnoWebApp(gnoweb.DefaultWebConfig(chain_id, domain), nd)
     } else {
-        web = gnoweb.new_gnoweb_app(gnoweb.default_web_config(chain_id, domain), nil)
+        web = gnoweb.NewGnoWebApp(gnoweb.DefaultWebConfig(chain_id, domain), nil)
     }
 
     try_load_static(mut web, pub_dir, "imgs/gnoland.svg")
     try_load_static(mut web, pub_dir, "js/index.js")
     try_load_static(mut web, pub_dir, "js/controller.js")
     try_load_static(mut web, pub_dir, "favicon.ico")
-    _ = gnoweb.gnoweb_register_static(mut web, "predict.js", predict_client_js())
+    _ = gnoweb.GnowebRegisterStatic(mut web, "predict.js", predict_client_js())
 
     if smoke {
-        r_home := gnoweb.gnoweb_handle(mut web, "GET", "/r/gnoland/home", "text/html")
-        r_svg := gnoweb.gnoweb_handle(mut web, "GET", "/static/imgs/gnoland.svg", "*/*")
-        print_str("gnoweb_smoke_ok home_status=" + i64_to_str(r_home.status) + " svg_status=" + i64_to_str(r_svg.status) + " static_loaded=" + i64_to_str(len(web.static_list)) + "\n")
+        r_home := gnoweb.GnowebHandle(mut web, "GET", "/r/gnoland/home", "text/html")
+        r_svg := gnoweb.GnowebHandle(mut web, "GET", "/static/imgs/gnoland.svg", "*/*")
+        print_str("gnoweb_smoke_ok home_status=" + i64_to_str(r_home.Status) + " svg_status=" + i64_to_str(r_svg.Status) + " static_loaded=" + i64_to_str(len(web.StaticList)) + "\n")
         return 0
     }
 
@@ -1508,7 +1508,7 @@ func main() i64 {
         return 1
     }
     rhost, rport := parse_host_port(remote)
-    print_str("[gnoweb] READY http://127.0.0.1:" + i64_to_str(port) + " remote=" + remote + " domain=" + domain + " static_assets=" + i64_to_str(len(web.static_list)) + "\n")
+    print_str("[gnoweb] READY http://127.0.0.1:" + i64_to_str(port) + " remote=" + remote + " domain=" + domain + " static_assets=" + i64_to_str(len(web.StaticList)) + "\n")
     _ = flush_stdout()
 
     var running i64 = 1
@@ -1520,11 +1520,11 @@ func main() i64 {
             accept := parse_accept_header(raw)
             if remote != "" {
                 resp := handle_remote_request(web, rhost, rport, chain_id, domain, dev_mode, raw, method, target, accept, body)
-                _ = tcp_write(cfd, gnoweb.format_http_response(resp))
+                _ = tcp_write(cfd, gnoweb.FormatHTTPResponse(resp))
             } else {
                 inm := parse_if_none_match_header(raw)
-                resp := gnoweb.gnoweb_handle_ex(mut web, method, target, accept, body, inm, gen_csp_nonce())
-                _ = tcp_write(cfd, gnoweb.format_http_response(resp))
+                resp := gnoweb.GnowebHandleEx(mut web, method, target, accept, body, inm, gen_csp_nonce())
+                _ = tcp_write(cfd, gnoweb.FormatHTTPResponse(resp))
             }
             _ = tcp_close(cfd)
         }

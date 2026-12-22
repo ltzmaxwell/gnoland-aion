@@ -11,8 +11,8 @@ import "../types"
 const BS_MAX_HEIGHT i64 = 9223372036854775806
 
 type BlockMeta struct {
-    block_id BlockID
-    header   Header
+    BlockID BlockID
+    Header  Header
 }
 
 type StoredBlock struct {
@@ -117,7 +117,7 @@ func blockstore_prune_drop_count(base i64, height i64, min_h i64, count i64) i64
 // 2. BlockStore Operations (SaveBlock, LoadBlock, LoadBlockMeta, LoadPart, LoadCommit)
 // =========================================================================
 
-func new_block_store() Ref[BlockStore] {
+func NewBlockStore() Ref[BlockStore] {
     return new(BlockStore{
         base: 0,
         height: 0,
@@ -125,40 +125,40 @@ func new_block_store() Ref[BlockStore] {
     })
 }
 
-func bs_height(bs Ref[BlockStore]) i64 {
+func BsHeight(bs Ref[BlockStore]) i64 {
     if is_nil(bs) {
         return 0
     }
     return bs.height
 }
 
-func bs_base(bs Ref[BlockStore]) i64 {
+func BsBase(bs Ref[BlockStore]) i64 {
     if is_nil(bs) {
         return 0
     }
     return bs.base
 }
 
-func bs_save_block(mut bs Ref[BlockStore], blk Block, parts Ref[PartSet], seen_commit Commit) str {
+func BsSaveBlock(mut bs Ref[BlockStore], blk Block, parts Ref[PartSet], seen_commit Commit) str {
     if is_nil(bs) {
         return "nil BlockStore"
     }
     ch := bs.height
-    nh := blk.header.height
+    nh := blk.Header.Height
     if ch < 0 || ch > BS_MAX_HEIGHT {
         return "invalid current blockstore height"
     }
     if !blockstore_next_height_ok(ch, nh) {
         return "non-contiguous block height in SaveBlock"
     }
-    if !types.part_set_is_complete(parts) {
+    if !types.PartSetIsComplete(parts) {
         return "cannot save block with incomplete PartSet"
     }
     bid := BlockID{
-        hash: types.block_hash(blk),
-        parts_header: types.part_set_header(parts),
+        Hash: types.BlockHash(blk),
+        PartsHeader: types.PartSetHeaderOf(parts),
     }
-    meta := BlockMeta{block_id: bid, header: blk.header}
+    meta := BlockMeta{BlockID: bid, Header: blk.Header}
     var items []StoredBlock = bs.items
     push(mut items, StoredBlock{
         meta: meta,
@@ -174,18 +174,18 @@ func bs_save_block(mut bs Ref[BlockStore], blk Block, parts Ref[PartSet], seen_c
     return ""
 }
 
-func bs_load_block(bs Ref[BlockStore], h i64) (Block, bool) {
+func BsLoadBlock(bs Ref[BlockStore], h i64) (Block, bool) {
     empty_b := Block{
-        header: Header{
-            version: "", chain_id: "", height: 0, time_sec: 0, num_txs: 0, total_txs: 0,
-            app_version: "", last_block_id: types.zero_block_id(),
-            last_commit_hash: make([]u8, 0), data_hash: make([]u8, 0),
-            validators_hash: make([]u8, 0), next_validators_hash: make([]u8, 0),
-            consensus_hash: make([]u8, 0), app_hash: make([]u8, 0),
-            last_results_hash: make([]u8, 0), proposer_address: Address{data: make([]u8, 0)},
+        Header: Header{
+            Version: "", ChainID: "", Height: 0, TimeSec: 0, NumTxs: 0, TotalTxs: 0,
+            AppVersion: "", LastBlockID: types.ZeroBlockID(),
+            LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),
+            ValidatorsHash: make([]u8, 0), NextValidatorsHash: make([]u8, 0),
+            ConsensusHash: make([]u8, 0), AppHash: make([]u8, 0),
+            LastResultsHash: make([]u8, 0), ProposerAddress: Address{Data: make([]u8, 0)},
         },
-        txs: make([]Bytes, 0),
-        last_commit: types.empty_commit(),
+        Txs: make([]Bytes, 0),
+        LastCommit: types.EmptyCommit(),
     }
     if is_nil(bs) {
         return empty_b, false
@@ -203,16 +203,16 @@ func bs_load_block(bs Ref[BlockStore], h i64) (Block, bool) {
     return bs.items[idx].block, true
 }
 
-func bs_load_block_meta(bs Ref[BlockStore], h i64) (BlockMeta, bool) {
+func BsLoadBlockMeta(bs Ref[BlockStore], h i64) (BlockMeta, bool) {
     empty_m := BlockMeta{
-        block_id: types.zero_block_id(),
-        header: Header{
-            version: "", chain_id: "", height: 0, time_sec: 0, num_txs: 0, total_txs: 0,
-            app_version: "", last_block_id: types.zero_block_id(),
-            last_commit_hash: make([]u8, 0), data_hash: make([]u8, 0),
-            validators_hash: make([]u8, 0), next_validators_hash: make([]u8, 0),
-            consensus_hash: make([]u8, 0), app_hash: make([]u8, 0),
-            last_results_hash: make([]u8, 0), proposer_address: Address{data: make([]u8, 0)},
+        BlockID: types.ZeroBlockID(),
+        Header: Header{
+            Version: "", ChainID: "", Height: 0, TimeSec: 0, NumTxs: 0, TotalTxs: 0,
+            AppVersion: "", LastBlockID: types.ZeroBlockID(),
+            LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),
+            ValidatorsHash: make([]u8, 0), NextValidatorsHash: make([]u8, 0),
+            ConsensusHash: make([]u8, 0), AppHash: make([]u8, 0),
+            LastResultsHash: make([]u8, 0), ProposerAddress: Address{Data: make([]u8, 0)},
         },
     }
     if is_nil(bs) {
@@ -231,61 +231,61 @@ func bs_load_block_meta(bs Ref[BlockStore], h i64) (BlockMeta, bool) {
     return bs.items[idx].meta, true
 }
 
-func bs_load_seen_commit(bs Ref[BlockStore], h i64) (Commit, bool) {
+func BsLoadSeenCommit(bs Ref[BlockStore], h i64) (Commit, bool) {
     if is_nil(bs) {
-        return types.empty_commit(), false
+        return types.EmptyCommit(), false
     }
     b := bs.base
     he := bs.height
     n := len(bs.items)
     if b < 0 || he < 0 {
-        return types.empty_commit(), false
+        return types.EmptyCommit(), false
     }
     idx := blockstore_slot_index(b, he, h, n)
     if idx < 0 {
-        return types.empty_commit(), false
+        return types.EmptyCommit(), false
     }
     return bs.items[idx].seen_commit, true
 }
 
 // LoadBlockCommit returns the canonical Commit for height h (stored in block h+1's LastCommit,
 // or SeenCommit if h is the latest tip).
-func bs_load_block_commit(bs Ref[BlockStore], h i64) (Commit, bool) {
+func BsLoadBlockCommit(bs Ref[BlockStore], h i64) (Commit, bool) {
     if is_nil(bs) {
-        return types.empty_commit(), false
+        return types.EmptyCommit(), false
     }
     if h < bs.height {
-        next_blk, ok := bs_load_block(bs, h + 1)
+        next_blk, ok := BsLoadBlock(bs, h + 1)
         if ok {
-            return next_blk.last_commit, true
+            return next_blk.LastCommit, true
         }
     }
-    return bs_load_seen_commit(bs, h)
+    return BsLoadSeenCommit(bs, h)
 }
 
-func bs_load_block_part(bs Ref[BlockStore], h i64, part_idx i64) (Part, bool) {
+func BsLoadBlockPart(bs Ref[BlockStore], h i64, part_idx i64) (Part, bool) {
     if is_nil(bs) {
-        return types.empty_part(), false
+        return types.EmptyPart(), false
     }
     b := bs.base
     he := bs.height
     n := len(bs.items)
     if b < 0 || he < 0 {
-        return types.empty_part(), false
+        return types.EmptyPart(), false
     }
     idx := blockstore_slot_index(b, he, h, n)
     if idx < 0 {
-        return types.empty_part(), false
+        return types.EmptyPart(), false
     }
     ps := bs.items[idx].parts
-    if is_nil(ps) || part_idx < 0 || part_idx >= ps.total {
-        return types.empty_part(), false
+    if is_nil(ps) || part_idx < 0 || part_idx >= ps.Total {
+        return types.EmptyPart(), false
     }
-    return ps.parts[part_idx], true
+    return ps.Parts[part_idx], true
 }
 
 // Drops blocks below `min_h` from RAM while always retaining at least the latest tip block.
-func bs_prune_below(mut bs Ref[BlockStore], min_h i64) {
+func BsPruneBelow(mut bs Ref[BlockStore], min_h i64) {
     if is_nil(bs) {
         return
     }

@@ -9,7 +9,7 @@ import "../crypto"
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `secret_chunk_bounds_ok` / `secret_frame_len`: proves STS 1024B chunk & 1044B frame bounds
-// - `mconn_channel_id_valid` / `mconn_packet_bounds_ok` / `mconn_recv_buf_can_append`: DoS/OOM protection
+// - `mconn_channel_id_valid` / `MconnPacketBoundsOK` / `mconn_recv_buf_can_append`: DoS/OOM protection
 // - `flow_rate_consume`: proves token-bucket non-negativity, cap bound, and exact deduction
 // - `node_info_channels_valid`: proves maxNumChannels <= 16 invariant
 
@@ -49,23 +49,23 @@ type VersionInfo struct {
 }
 
 type NodeKey struct {
-    priv_key PrivKeyEd25519
+    PrivKey PrivKeyEd25519
 }
 
 type NetAddress struct {
-    id   str
-    ip   str
-    port i64
+    ID   str
+    IP   str
+    Port i64
 }
 
 type NodeInfo struct {
-    net_address NetAddress
-    network     str // chain_id
-    software    str
-    version     str
-    channels    []u8
-    moniker     str
-    rpc_address str
+    NetAddress NetAddress
+    Network    str // chain_id
+    Software   str
+    Version    str
+    Channels   []u8
+    Moniker    str
+    RPCAddress str
 }
 
 type ChannelDescriptor struct {
@@ -121,7 +121,7 @@ func mconn_channel_id_valid(ch_id i64) bool
     return true
 }
 
-func mconn_packet_bounds_ok(payload_len i64, max_payload i64) bool
+func MconnPacketBoundsOK(payload_len i64, max_payload i64) bool
     nopanic
     requires max_payload >= 0
     ensures result ==> (payload_len >= 0 && payload_len <= max_payload)
@@ -200,7 +200,7 @@ func node_info_channels_valid(num_channels i64) bool
     return true
 }
 
-func net_port_valid(port i64) bool
+func NetPortValid(port i64) bool
     nopanic
     ensures result ==> (port >= 1 && port <= 65535)
     ensures (port < 1) ==> !result
@@ -219,61 +219,61 @@ func net_port_valid(port i64) bool
 // 2. NodeKey, NodeID, NetAddress & NodeInfo Operations
 // =========================================================================
 
-func node_key_from_seed(seed []u8) NodeKey {
-    return NodeKey{priv_key: crypto.ed25519_gen_privkey_from_secret(seed)}
+func NodeKeyFromSeed(seed []u8) NodeKey {
+    return NodeKey{PrivKey: crypto.Ed25519GenPrivkeyFromSecret(seed)}
 }
 
 // NodeID is the bech32 address of the node's Ed25519 public key (1:1 upstream TM2).
-func node_key_id(nk NodeKey) str {
-    pk := crypto.ed25519_privkey_pubkey(nk.priv_key)
-    addr := crypto.ed25519_pubkey_address(pk)
-    return crypto.address_to_bech32(addr)
+func NodeKeyID(nk NodeKey) str {
+    pk := crypto.Ed25519PrivkeyPubkey(nk.PrivKey)
+    addr := crypto.Ed25519PubkeyAddress(pk)
+    return crypto.AddressToBech32(addr)
 }
 
-func node_key_pubkey(nk NodeKey) PubKeyEd25519 {
-    return crypto.ed25519_privkey_pubkey(nk.priv_key)
+func NodeKeyPubkey(nk NodeKey) PubKeyEd25519 {
+    return crypto.Ed25519PrivkeyPubkey(nk.PrivKey)
 }
 
-func node_key_validate(nk NodeKey) str {
-    if len(nk.priv_key.seed) != 32 || len(nk.priv_key.pub) != 32 {
+func NodeKeyValidate(nk NodeKey) str {
+    if len(nk.PrivKey.Seed) != 32 || len(nk.PrivKey.Pub) != 32 {
         return "invalid node key length"
     }
-    pk := crypto.ed25519_privkey_pubkey(nk.priv_key)
-    if !crypto.bytes_eq_ct(pk.data, nk.priv_key.pub) {
+    pk := crypto.Ed25519PrivkeyPubkey(nk.PrivKey)
+    if !crypto.BytesEqCt(pk.Data, nk.PrivKey.Pub) {
         return "embedded pubkey mismatch"
     }
-    if crypto.ed25519_is_small_order(pk.data) {
+    if crypto.Ed25519IsSmallOrder(pk.Data) {
         return "small-order node public key"
     }
     return ""
 }
 
 func net_address_string(na NetAddress) str {
-    return na.id + "@" + na.ip + ":" + i64_to_str(na.port)
+    return na.ID + "@" + na.IP + ":" + i64_to_str(na.Port)
 }
 
-func node_info_validate(ni NodeInfo) str {
-    if len(ni.net_address.id) == 0 {
+func NodeInfoValidate(ni NodeInfo) str {
+    if len(ni.NetAddress.ID) == 0 {
         return "empty node id"
     }
-    if !net_port_valid(ni.net_address.port) {
+    if !NetPortValid(ni.NetAddress.Port) {
         return "invalid port"
     }
-    if len(ni.network) == 0 {
+    if len(ni.Network) == 0 {
         return "empty network/chain_id"
     }
-    if len(ni.moniker) == 0 {
+    if len(ni.Moniker) == 0 {
         return "empty moniker"
     }
-    if !node_info_channels_valid(len(ni.channels)) {
+    if !node_info_channels_valid(len(ni.Channels)) {
         return "excessive node channels"
     }
     // Check duplicate channels
     var i i64 = 0
-    for i < len(ni.channels) {
+    for i < len(ni.Channels) {
         var j i64 = i + 1
-        for j < len(ni.channels) {
-            if ni.channels[i] == ni.channels[j] {
+        for j < len(ni.Channels) {
+            if ni.Channels[i] == ni.Channels[j] {
                 return "duplicate node channels"
             }
             j++
@@ -284,16 +284,16 @@ func node_info_validate(ni NodeInfo) str {
 }
 
 func node_info_compatible(a NodeInfo, b NodeInfo) str {
-    if a.network != b.network {
-        return "incompatible networks: " + a.network + " vs " + b.network
+    if a.Network != b.Network {
+        return "incompatible networks: " + a.Network + " vs " + b.Network
     }
     // Must share at least one common channel
     var found bool = false
     var i i64 = 0
-    for i < len(a.channels) {
+    for i < len(a.Channels) {
         var j i64 = 0
-        for j < len(b.channels) {
-            if a.channels[i] == b.channels[j] {
+        for j < len(b.Channels) {
+            if a.Channels[i] == b.Channels[j] {
                 found = true
             }
             j++
@@ -320,16 +320,16 @@ func default_tm2_version_set() []VersionInfo {
 func encode_version_info(vi VersionInfo) []u8 {
     var buf []u8 = make([]u8, 0)
     if len(vi.name) > 0 {
-        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, vi.name)
+        _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, vi.name)
     }
     if len(vi.version) > 0 {
-        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, vi.version)
+        _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, vi.version)
     }
     if vi.optional {
-        _ = amino.encode_field_key(mut buf, 3, amino.TYP3_VARINT)
-        amino.encode_uvarint(mut buf, u64(1))
+        _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_VARINT)
+        amino.EncodeUvarint(mut buf, u64(1))
     }
     return buf
 }
@@ -337,17 +337,17 @@ func encode_version_info(vi VersionInfo) []u8 {
 func parse_net_address_str(raw str) NetAddress {
     at := str_find(raw, "@")
     if at <= 0 {
-        return NetAddress{id: raw, ip: "", port: 0}
+        return NetAddress{ID: raw, IP: "", Port: 0}
     }
     id_s := str_slice(raw, 0, at)
     rest := str_slice(raw, at + 1, len(raw))
     col := str_find(rest, ":")
     if col <= 0 {
-        return NetAddress{id: id_s, ip: rest, port: 0}
+        return NetAddress{ID: id_s, IP: rest, Port: 0}
     }
     ip_s := str_slice(rest, 0, col)
     port_s := str_slice(rest, col + 1, len(rest))
-    return NetAddress{id: id_s, ip: ip_s, port: str_to_i64(port_s)}
+    return NetAddress{ID: id_s, IP: ip_s, Port: str_to_i64(port_s)}
 }
 
 // 1:1 upstream gnolang/gno/tm2/pkg/p2p/types NodeInfo Amino Proto3 encoding (field numbers 1..8).
@@ -357,110 +357,110 @@ func encode_node_info(ni NodeInfo) []u8 {
     var vi i64 = 0
     for vi < len(vs) {
         vib := encode_version_info(vs[vi])
-        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, vib)
+        _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, vib)
         vi++
     }
-    if len(ni.net_address.id) > 0 && len(ni.net_address.ip) > 0 && ni.net_address.port > 0 {
-        na_str := ni.net_address.id + "@" + ni.net_address.ip + ":" + i64_to_str(ni.net_address.port)
-        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, na_str)
+    if len(ni.NetAddress.ID) > 0 && len(ni.NetAddress.IP) > 0 && ni.NetAddress.Port > 0 {
+        na_str := ni.NetAddress.ID + "@" + ni.NetAddress.IP + ":" + i64_to_str(ni.NetAddress.Port)
+        _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, na_str)
     }
-    if len(ni.network) > 0 {
-        _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, ni.network)
+    if len(ni.Network) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, ni.Network)
     }
-    if len(ni.software) > 0 {
-        _ = amino.encode_field_key(mut buf, 4, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, ni.software)
+    if len(ni.Software) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 4, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, ni.Software)
     }
-    if len(ni.version) > 0 {
-        _ = amino.encode_field_key(mut buf, 5, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, ni.version)
+    if len(ni.Version) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 5, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, ni.Version)
     }
-    if len(ni.channels) > 0 {
-        _ = amino.encode_field_key(mut buf, 6, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, ni.channels)
+    if len(ni.Channels) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 6, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, ni.Channels)
     }
-    if len(ni.moniker) > 0 {
-        _ = amino.encode_field_key(mut buf, 7, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, ni.moniker)
+    if len(ni.Moniker) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 7, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, ni.Moniker)
     }
     var other_buf []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut other_buf, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_string(mut other_buf, "off")
-    if len(ni.rpc_address) > 0 {
-        _ = amino.encode_field_key(mut other_buf, 2, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut other_buf, ni.rpc_address)
+    _ = amino.EncodeFieldKey(mut other_buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeString(mut other_buf, "off")
+    if len(ni.RPCAddress) > 0 {
+        _ = amino.EncodeFieldKey(mut other_buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut other_buf, ni.RPCAddress)
     }
-    _ = amino.encode_field_key(mut buf, 8, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut buf, other_buf)
+    _ = amino.EncodeFieldKey(mut buf, 8, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, other_buf)
     return buf
 }
 
-func encode_node_info_sized(ni NodeInfo) []u8 {
-    return amino.marshal_sized(encode_node_info(ni))
+func EncodeNodeInfoSized(ni NodeInfo) []u8 {
+    return amino.MarshalSized(encode_node_info(ni))
 }
 
-func decode_node_info_sized(buf []u8) (NodeInfo, str) {
+func DecodeNodeInfoSized(buf []u8) (NodeInfo, str) {
     empty := NodeInfo{
-        net_address: NetAddress{id: "", ip: "", port: 0},
-        network: "", software: "", version: "",
-        channels: make([]u8, 0), moniker: "", rpc_address: "",
+        NetAddress: NetAddress{ID: "", IP: "", Port: 0},
+        Network: "", Software: "", Version: "",
+        Channels: make([]u8, 0), Moniker: "", RPCAddress: "",
     }
-    body, uerr := amino.unmarshal_sized(buf)
+    body, uerr := amino.UnmarshalSized(buf)
     if uerr != "" { return empty, uerr }
     var ni NodeInfo = empty
     var off i64 = 0
     for off < len(body) {
-        fn, tp, hl, err := amino.decode_field_key_at(body, off)
+        fn, tp, hl, err := amino.DecodeFieldKeyAt(body, off)
         if err != "" { return empty, err }
         off = off + hl
         if fn == 2 && tp == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(body, off)
+            s, n, e := amino.DecodeStringAt(body, off)
             if e != "" { return empty, e }
-            ni.net_address = parse_net_address_str(s)
+            ni.NetAddress = parse_net_address_str(s)
             off = off + n
         } else if fn == 3 && tp == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(body, off)
+            s, n, e := amino.DecodeStringAt(body, off)
             if e != "" { return empty, e }
-            ni.network = s
+            ni.Network = s
             off = off + n
         } else if fn == 4 && tp == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(body, off)
+            s, n, e := amino.DecodeStringAt(body, off)
             if e != "" { return empty, e }
-            ni.software = s
+            ni.Software = s
             off = off + n
         } else if fn == 5 && tp == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(body, off)
+            s, n, e := amino.DecodeStringAt(body, off)
             if e != "" { return empty, e }
-            ni.version = s
+            ni.Version = s
             off = off + n
         } else if fn == 6 && tp == amino.TYP3_BYTE_LENGTH {
-            bs, n, e := amino.decode_byte_slice_at(body, off)
+            bs, n, e := amino.DecodeByteSliceAt(body, off)
             if e != "" { return empty, e }
-            ni.channels = bs
+            ni.Channels = bs
             off = off + n
         } else if fn == 7 && tp == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(body, off)
+            s, n, e := amino.DecodeStringAt(body, off)
             if e != "" { return empty, e }
-            ni.moniker = s
+            ni.Moniker = s
             off = off + n
         } else if fn == 8 && tp == amino.TYP3_BYTE_LENGTH {
-            ob, n, e := amino.decode_byte_slice_at(body, off)
+            ob, n, e := amino.DecodeByteSliceAt(body, off)
             if e != "" { return empty, e }
             var ooff i64 = 0
             for ooff < len(ob) {
-                ofn, otp, ohl, oerr := amino.decode_field_key_at(ob, ooff)
+                ofn, otp, ohl, oerr := amino.DecodeFieldKeyAt(ob, ooff)
                 if oerr != "" { break }
                 ooff = ooff + ohl
                 if ofn == 2 && otp == amino.TYP3_BYTE_LENGTH {
-                    rs, rn, re := amino.decode_string_at(ob, ooff)
+                    rs, rn, re := amino.DecodeStringAt(ob, ooff)
                     if re != "" { break }
-                    ni.rpc_address = rs
+                    ni.RPCAddress = rs
                     ooff = ooff + rn
                 } else if otp == amino.TYP3_BYTE_LENGTH {
-                    _, rn, re := amino.decode_byte_slice_at(ob, ooff)
+                    _, rn, re := amino.DecodeByteSliceAt(ob, ooff)
                     if re != "" { break }
                     ooff = ooff + rn
                 } else {
@@ -469,11 +469,11 @@ func decode_node_info_sized(buf []u8) (NodeInfo, str) {
             }
             off = off + n
         } else if tp == amino.TYP3_BYTE_LENGTH {
-            _, n, e := amino.decode_byte_slice_at(body, off)
+            _, n, e := amino.DecodeByteSliceAt(body, off)
             if e != "" { return empty, e }
             off = off + n
         } else if tp == amino.TYP3_VARINT {
-            _, n, e := amino.decode_uvarint_at(body, off)
+            _, n, e := amino.DecodeUvarintAt(body, off)
             if e != "" { return empty, e }
             off = off + n
         } else {
@@ -488,29 +488,29 @@ func decode_node_info_sized(buf []u8) (NodeInfo, str) {
 // =========================================================================
 
 // Encodes exact upstream Amino Any /tm.TxMessage { 1: bytes tx } for CH_MEMPOOL (0x30).
-func encode_mempool_tx_msg(tx []u8) []u8 {
+func EncodeMempoolTxMsg(tx []u8) []u8 {
     var val []u8 = make([]u8, 0)
     if len(tx) > 0 {
-        _ = amino.encode_field_key(mut val, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut val, tx)
+        _ = amino.EncodeFieldKey(mut val, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut val, tx)
     }
-    return amino.marshal_any(TYPE_URL_MEMPOOL_TX, val)
+    return amino.MarshalAny(TYPE_URL_MEMPOOL_TX, val)
 }
 
 // Decodes upstream /tm.TxMessage Amino Any, returning (raw_tx, is_wrapped).
-func decode_mempool_tx_msg(buf []u8) ([]u8, bool) {
-    env, err := amino.unmarshal_any(buf, 0)
-    if err != "" || env.type_url != TYPE_URL_MEMPOOL_TX {
+func DecodeMempoolTxMsg(buf []u8) ([]u8, bool) {
+    env, err := amino.UnmarshalAny(buf, 0)
+    if err != "" || env.TypeURL != TYPE_URL_MEMPOOL_TX {
         return buf, false
     }
-    if len(env.value) == 0 {
+    if len(env.Value) == 0 {
         return make([]u8, 0), true
     }
-    fn, tp, hl, ferr := amino.decode_field_key_at(env.value, 0)
+    fn, tp, hl, ferr := amino.DecodeFieldKeyAt(env.Value, 0)
     if ferr != "" || fn != 1 || tp != amino.TYP3_BYTE_LENGTH {
         return buf, false
     }
-    tx, _, terr := amino.decode_byte_slice_at(env.value, hl)
+    tx, _, terr := amino.DecodeByteSliceAt(env.Value, hl)
     if terr != "" {
         return buf, false
     }
@@ -518,48 +518,48 @@ func decode_mempool_tx_msg(buf []u8) ([]u8, bool) {
 }
 
 // Encodes upstream DiscoveryReactor /p2p.Request for CH_DISCOVERY (0x50).
-func encode_discovery_request() []u8 {
-    return amino.marshal_any(TYPE_URL_DISC_REQUEST, make([]u8, 0))
+func EncodeDiscoveryRequest() []u8 {
+    return amino.MarshalAny(TYPE_URL_DISC_REQUEST, make([]u8, 0))
 }
 
 // Encodes upstream DiscoveryReactor /p2p.Response { 1: repeated string peers } for CH_DISCOVERY (0x50).
-func encode_discovery_response(peers []NetAddress) []u8 {
+func EncodeDiscoveryResponse(peers []NetAddress) []u8 {
     var val []u8 = make([]u8, 0)
     var i i64 = 0
     for i < len(peers) {
-        if len(peers[i].id) > 0 && len(peers[i].ip) > 0 && peers[i].port > 0 {
-            _ = amino.encode_field_key(mut val, 1, amino.TYP3_BYTE_LENGTH)
-            amino.encode_string(mut val, net_address_string(peers[i]))
+        if len(peers[i].ID) > 0 && len(peers[i].IP) > 0 && peers[i].Port > 0 {
+            _ = amino.EncodeFieldKey(mut val, 1, amino.TYP3_BYTE_LENGTH)
+            amino.EncodeString(mut val, net_address_string(peers[i]))
         }
         i++
     }
-    return amino.marshal_any(TYPE_URL_DISC_RESPONSE, val)
+    return amino.MarshalAny(TYPE_URL_DISC_RESPONSE, val)
 }
 
 // Decodes upstream DiscoveryReactor message on CH_DISCOVERY (0x50).
-func decode_discovery_msg(buf []u8) (i64, []str, str) {
+func DecodeDiscoveryMsg(buf []u8) (i64, []str, str) {
     empty := make([]str, 0)
-    env, err := amino.unmarshal_any(buf, 0)
+    env, err := amino.UnmarshalAny(buf, 0)
     if err != "" {
         return 0, empty, err
     }
-    if env.type_url == TYPE_URL_DISC_REQUEST {
+    if env.TypeURL == TYPE_URL_DISC_REQUEST {
         return DISC_MSG_REQUEST, empty, ""
     }
-    if env.type_url == TYPE_URL_DISC_RESPONSE {
+    if env.TypeURL == TYPE_URL_DISC_RESPONSE {
         var peers []str = make([]str, 0)
         var off i64 = 0
-        for off < len(env.value) {
-            fn, tp, hl, ferr := amino.decode_field_key_at(env.value, off)
+        for off < len(env.Value) {
+            fn, tp, hl, ferr := amino.DecodeFieldKeyAt(env.Value, off)
             if ferr != "" { return 0, empty, ferr }
             off = off + hl
             if fn == 1 && tp == amino.TYP3_BYTE_LENGTH {
-                s, n, se := amino.decode_string_at(env.value, off)
+                s, n, se := amino.DecodeStringAt(env.Value, off)
                 if se != "" { return 0, empty, se }
                 push(mut peers, s)
                 off = off + n
             } else if tp == amino.TYP3_BYTE_LENGTH {
-                _, n, se := amino.decode_byte_slice_at(env.value, off)
+                _, n, se := amino.DecodeByteSliceAt(env.Value, off)
                 if se != "" { return 0, empty, se }
                 off = off + n
             } else {
@@ -568,5 +568,5 @@ func decode_discovery_msg(buf []u8) (i64, []str, str) {
         }
         return DISC_MSG_RESPONSE, peers, ""
     }
-    return 0, empty, "unknown discovery type_url: " + env.type_url
+    return 0, empty, "unknown discovery type_url: " + env.TypeURL
 }

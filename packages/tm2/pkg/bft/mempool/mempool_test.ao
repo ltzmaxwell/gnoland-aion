@@ -2,29 +2,29 @@ package mempool
 
 func test_mempool_admit_dedup_reap_and_update() {
     cfg := MempoolConfig{size: 3, max_tx_bytes: 32, max_txs_bytes: 64, cache_size: 4}
-    var mp Ref[CListMempool] = new_clist_mempool(cfg, 1)
+    var mp Ref[CListMempool] = NewCListMempool(cfg, 1)
 
     // Oversized tx rejected
-    assert(mp_check_tx(mut mp, str_to_bytes("0123456789012345678901234567890123456789"), 100) != "", "oversized tx rejected")
+    assert(MpCheckTx(mut mp, str_to_bytes("0123456789012345678901234567890123456789"), 100) != "", "oversized tx rejected")
 
     // Admit 3 valid txs
-    assert(mp_check_tx(mut mp, str_to_bytes("tx_alpha"), 1000) == "", "admit tx_alpha")
-    assert(mp_check_tx(mut mp, str_to_bytes("tx_alpha"), 1000) != "", "duplicate tx rejected")
-    assert(mp_check_tx(mut mp, str_to_bytes("tx_beta_"), 2000) == "", "admit tx_beta_")
-    assert(mp_check_tx(mut mp, str_to_bytes("tx_gamma"), 3000) == "", "admit tx_gamma")
-    assert(mp_check_tx(mut mp, str_to_bytes("tx_delta"), 100) != "", "4th tx rejected (size cap 3)")
-    assert(mp_size(mp) == 3 && mp_txs_bytes(mp) == 24, "3 txs, 24 bytes")
+    assert(MpCheckTx(mut mp, str_to_bytes("tx_alpha"), 1000) == "", "admit tx_alpha")
+    assert(MpCheckTx(mut mp, str_to_bytes("tx_alpha"), 1000) != "", "duplicate tx rejected")
+    assert(MpCheckTx(mut mp, str_to_bytes("tx_beta_"), 2000) == "", "admit tx_beta_")
+    assert(MpCheckTx(mut mp, str_to_bytes("tx_gamma"), 3000) == "", "admit tx_gamma")
+    assert(MpCheckTx(mut mp, str_to_bytes("tx_delta"), 100) != "", "4th tx rejected (size cap 3)")
+    assert(MpSize(mp) == 3 && MpTxsBytes(mp) == 24, "3 txs, 24 bytes")
 
     // Reap with gas limit 3500 -> gets tx_alpha (1000) + tx_beta_ (2000) = 3000, stops before tx_gamma (3000)
-    reaped := mp_reap_max_bytes_max_gas(mp, 100, 3500)
+    reaped := MpReapMaxBytesMaxGas(mp, 100, 3500)
     assert(len(reaped) == 2, "reap respects gas budget")
-    assert(bytes_to_str(reaped[0].data) == "tx_alpha" && bytes_to_str(reaped[1].data) == "tx_beta_", "FIFO order preserved")
+    assert(bytes_to_str(reaped[0].Data) == "tx_alpha" && bytes_to_str(reaped[1].Data) == "tx_beta_", "FIFO order preserved")
 
     // Reap with byte limit 10 -> gets only tx_alpha (8B)
-    reaped_b := mp_reap_max_bytes_max_gas(mp, 10, -1)
-    assert(len(reaped_b) == 1 && bytes_to_str(reaped_b[0].data) == "tx_alpha", "reap respects byte budget")
+    reaped_b := MpReapMaxBytesMaxGas(mp, 10, -1)
+    assert(len(reaped_b) == 1 && bytes_to_str(reaped_b[0].Data) == "tx_alpha", "reap respects byte budget")
 
     // Update evicts committed txs
-    mp_update(mut mp, 2, reaped)
-    assert(mp_size(mp) == 1 && mp_txs_bytes(mp) == 8 && mp.height == 2, "evicted 2 committed txs, 1 remains")
+    MpUpdate(mut mp, 2, reaped)
+    assert(MpSize(mp) == 1 && MpTxsBytes(mp) == 8 && mp.Height == 2, "evicted 2 committed txs, 1 remains")
 }

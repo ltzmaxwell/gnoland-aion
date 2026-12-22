@@ -5,11 +5,11 @@ import "../crypto"
 import "../std"
 
 func test_baseapp_auth_bank_conservation_atomic_rollback_and_iavl_proof() {
-    var app Ref[BaseApp] = new_base_app("gno-sdk")
-    alice_pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("alice-sdk"))
-    alice_addr := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(alice_pv))
-    bob_pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("bob-sdk"))
-    bob_addr := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(bob_pv))
+    var app Ref[BaseApp] = NewBaseApp("gno-sdk")
+    alice_pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("alice-sdk"))
+    alice_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(alice_pv))
+    bob_pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("bob-sdk"))
+    bob_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(bob_pv))
 
     var addrs []Address = make([]Address, 0)
     var coins []str = make([]str, 0)
@@ -17,202 +17,202 @@ func test_baseapp_auth_bank_conservation_atomic_rollback_and_iavl_proof() {
     push(mut coins, "10000ugnot")
     push(mut addrs, bob_addr)
     push(mut coins, "500ugnot")
-    assert(baseapp_init_chain(mut app, "sdk-chain-1", addrs, coins) == "", "init_chain ok")
+    assert(BaseAppInitChain(mut app, "sdk-chain-1", addrs, coins) == "", "init_chain ok")
 
     // BeginBlock 1
-    _ = baseapp_begin_block(mut app, RequestBeginBlock{
-        hash: make([]u8, 0),
-        header: ABCIHeader{
-            chain_id: "sdk-chain-1", height: 1, time_sec: 1700000010,
-            num_txs: 2, total_txs: 2, app_hash: make([]u8, 0), proposer_address: alice_addr,
+    _ = BaseAppBeginBlock(mut app, RequestBeginBlock{
+        Hash: make([]u8, 0),
+        Header: ABCIHeader{
+            ChainID: "sdk-chain-1", Height: 1, TimeSec: 1700000010,
+            NumTxs: 2, TotalTxs: 2, AppHash: make([]u8, 0), ProposerAddress: alice_addr,
         },
     })
 
     // Tx 1: Alice sends 2500ugnot to Bob with 100ugnot fee (gas_wanted=50000, seq=0, acc_num=0)
-    send_amt, _ := std.parse_coins("2500ugnot")
-    fee := Fee{gas_wanted: 50000, gas_fee: Coin{denom: "ugnot", amount: 100}}
-    tx1 := build_signed_send_tx(alice_pv, "sdk-chain-1", 0, 0, bob_addr, send_amt, fee, "pay bob")
+    send_amt, _ := std.ParseCoins("2500ugnot")
+    fee := Fee{GasWanted: 50000, GasFee: Coin{Denom: "ugnot", Amount: 100}}
+    tx1 := BuildSignedSendTx(alice_pv, "sdk-chain-1", 0, 0, bob_addr, send_amt, fee, "pay bob")
 
     // CheckTx nonce pipelining: seq=0 passes, duplicate seq=0 rejected, seq=1 passes back-to-back!
-    chk1 := baseapp_check_tx(mut app, RequestCheckTx{tx: tx1, check_typ: abci.CHECK_TX_NEW})
-    assert(abci.response_is_ok(chk1.base), "CheckTx tx1 (seq=0) ok")
-    chk1_dup := baseapp_check_tx(mut app, RequestCheckTx{tx: tx1, check_typ: abci.CHECK_TX_NEW})
-    assert(!abci.response_is_ok(chk1_dup.base), "CheckTx duplicate seq=0 rejected")
+    chk1 := BaseAppCheckTx(mut app, RequestCheckTx{Tx: tx1, CheckTyp: abci.CHECK_TX_NEW})
+    assert(abci.ResponseIsOK(chk1.Base), "CheckTx tx1 (seq=0) ok")
+    chk1_dup := BaseAppCheckTx(mut app, RequestCheckTx{Tx: tx1, CheckTyp: abci.CHECK_TX_NEW})
+    assert(!abci.ResponseIsOK(chk1_dup.Base), "CheckTx duplicate seq=0 rejected")
 
     // Tx 2: Alice tries to overspend 99999ugnot (seq=1) -> passes CheckTx (pipelined!), fails in DeliverTx
     // AnteHandler checkpointing ensures fee (100ugnot) -> fee_collector and seq=2 STILL commit, while 99999 transfer rolls back!
-    huge_amt, _ := std.parse_coins("99999ugnot")
-    tx2_fail := build_signed_send_tx(alice_pv, "sdk-chain-1", 0, 1, bob_addr, huge_amt, fee, "overspend")
-    chk2 := baseapp_check_tx(mut app, RequestCheckTx{tx: tx2_fail, check_typ: abci.CHECK_TX_NEW})
-    assert(abci.response_is_ok(chk2.base), "CheckTx tx2 (seq=1) pipelined ok")
+    huge_amt, _ := std.ParseCoins("99999ugnot")
+    tx2_fail := BuildSignedSendTx(alice_pv, "sdk-chain-1", 0, 1, bob_addr, huge_amt, fee, "overspend")
+    chk2 := BaseAppCheckTx(mut app, RequestCheckTx{Tx: tx2_fail, CheckTyp: abci.CHECK_TX_NEW})
+    assert(abci.ResponseIsOK(chk2.Base), "CheckTx tx2 (seq=1) pipelined ok")
 
-    del1 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx1})
-    assert(abci.response_is_ok(del1.base) && del1.gas_used > 0, "DeliverTx tx1 ok")
-    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after DeliverTx tx1")
+    del1 := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx1})
+    assert(abci.ResponseIsOK(del1.Base) && del1.GasUsed > 0, "DeliverTx tx1 ok")
+    assert(len(app.VM.TxStack) == 0, "tx_stack empty after DeliverTx tx1")
 
     // Replay attack with stale seq=0 MUST fail!
-    del_replay := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx1})
-    assert(!abci.response_is_ok(del_replay.base), "replay with stale seq=0 rejected")
+    del_replay := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx1})
+    assert(!abci.ResponseIsOK(del_replay.Base), "replay with stale seq=0 rejected")
 
-    del2 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx2_fail})
-    assert(!abci.response_is_ok(del2.base), "overspend tx fails")
-    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after failed DeliverTx tx2")
+    del2 := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx2_fail})
+    assert(!abci.ResponseIsOK(del2.Base), "overspend tx fails")
+    assert(len(app.VM.TxStack) == 0, "tx_stack empty after failed DeliverTx tx2")
 
     // Replay of failing tx2_fail MUST ALSO fail because AnteHandler checkpointed seq=2!
-    del2_replay := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx2_fail})
-    assert(!abci.response_is_ok(del2_replay.base) && del2_replay.base.code == 4, "failed tx cannot be replayed for free")
+    del2_replay := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx2_fail})
+    assert(!abci.ResponseIsOK(del2_replay.Base) && del2_replay.Base.Code == 4, "failed tx cannot be replayed for free")
 
     // Commit Block 1
-    _ = baseapp_end_block(mut app, RequestEndBlock{height: 1})
-    com1 := baseapp_commit(mut app)
-    assert(abci.response_is_ok(com1.base) && len(com1.data) == 32, "commit produces 32B AppHash")
+    _ = BaseAppEndBlock(mut app, RequestEndBlock{Height: 1})
+    com1 := BaseAppCommit(mut app)
+    assert(abci.ResponseIsOK(com1.Base) && len(com1.Data) == 32, "commit produces 32B AppHash")
 
     // Query Alice, Bob & FeeCollector with verified IAVL+ proofs:
     // Alice: 10000 - 100(tx1 fee) - 2500(tx1 send) - 100(tx2 fee) = 7300ugnot, seq == 2
     // Bob: 500 + 2500 = 3000ugnot
     // FeeCollector: 200ugnot (exact native supply conservation: 7300 + 3000 + 200 == 10500!)
-    qa := baseapp_query_store(app, "auth", auth_acct_key(alice_addr), 1)
-    assert(abci.response_is_ok(qa.base) && qa.proof_ok, "Alice IAVL proof verified")
-    alice_acc, aerr := decode_account(qa.value)
-    assert(aerr == "" && std.coins_amount_of(alice_acc.coins, "ugnot") == 7300 && alice_acc.sequence == 2, "Alice balance 7300 & seq 2 (tx2 fee+seq checkpointed, 99999 send rolled back!)")
+    qa := BaseAppQueryStore(app, "auth", AuthAcctKey(alice_addr), 1)
+    assert(abci.ResponseIsOK(qa.Base) && qa.ProofOK, "Alice IAVL proof verified")
+    alice_acc, aerr := DecodeAccount(qa.Value)
+    assert(aerr == "" && std.CoinsAmountOf(alice_acc.Coins, "ugnot") == 7300 && alice_acc.Sequence == 2, "Alice balance 7300 & seq 2 (tx2 fee+seq checkpointed, 99999 send rolled back!)")
 
-    qb := baseapp_query_store(app, "auth", auth_acct_key(bob_addr), 1)
-    assert(abci.response_is_ok(qb.base) && qb.proof_ok, "Bob IAVL proof verified")
-    bob_acc, berr := decode_account(qb.value)
-    assert(berr == "" && std.coins_amount_of(bob_acc.coins, "ugnot") == 3000, "Bob balance 3000")
+    qb := BaseAppQueryStore(app, "auth", AuthAcctKey(bob_addr), 1)
+    assert(abci.ResponseIsOK(qb.Base) && qb.ProofOK, "Bob IAVL proof verified")
+    bob_acc, berr := DecodeAccount(qb.Value)
+    assert(berr == "" && std.CoinsAmountOf(bob_acc.Coins, "ugnot") == 3000, "Bob balance 3000")
 
-    qf := baseapp_query_store(app, "auth", auth_acct_key(fee_collector_address()), 1)
-    assert(abci.response_is_ok(qf.base) && qf.proof_ok, "FeeCollector IAVL proof verified")
-    fc_acc, ferr := decode_account(qf.value)
-    assert(ferr == "" && std.coins_amount_of(fc_acc.coins, "ugnot") == 200, "FeeCollector holds 200ugnot (exact conservation: 7300 + 3000 + 200 == 10500!)")
+    qf := BaseAppQueryStore(app, "auth", AuthAcctKey(FeeCollectorAddress()), 1)
+    assert(abci.ResponseIsOK(qf.Base) && qf.ProofOK, "FeeCollector IAVL proof verified")
+    fc_acc, ferr := DecodeAccount(qf.Value)
+    assert(ferr == "" && std.CoinsAmountOf(fc_acc.Coins, "ugnot") == 200, "FeeCollector holds 200ugnot (exact conservation: 7300 + 3000 + 200 == 10500!)")
 }
 
 func test_baseapp_gnovm_realm_deploy_call_and_iavl_proof() {
-    var app Ref[BaseApp] = new_base_app("gnoland-vm")
-    pv_alice := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("alice-vm-seed-123456789012345678"))
-    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_alice))
+    var app Ref[BaseApp] = NewBaseApp("gnoland-vm")
+    pv_alice := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("alice-vm-seed-123456789012345678"))
+    alice := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_alice))
 
     var addrs []Address = make([]Address, 0)
     push(mut addrs, alice)
     var coins []str = make([]str, 0)
     push(mut coins, "1000000ugnot")
-    assert(baseapp_init_chain(mut app, "gnoland-vm-1", addrs, coins) == "")
-    _ = baseapp_commit(mut app)
+    assert(BaseAppInitChain(mut app, "gnoland-vm-1", addrs, coins) == "")
+    _ = BaseAppCommit(mut app)
 
     // 1. Deploy real stateful Gno realm `gno.land/r/demo/counter` via signed MsgAddPackage!
     src := "package counter\n\nvar count int\n\nfunc Inc(delta int) int {\n\tcount += delta\n\treturn count\n}\n\nfunc Get() int {\n\treturn count\n}\n"
-    fee := Fee{gas_wanted: 500000, gas_fee: Coin{denom: "ugnot", amount: 1000}}
-    tx_dep := build_signed_addpkg_tx(pv_alice, "gnoland-vm-1", 0, 0, "gno.land/r/demo/counter", src, fee, "deploy")
-    dres1 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_dep})
-    assert(dres1.base.code == 0, "MsgAddPackage failed: " + dres1.base.log)
-    assert(bytes_to_str(dres1.base.data) == "deployed:gno.land/r/demo/counter")
-    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after MsgAddPackage")
-    _ = baseapp_commit(mut app)
+    fee := Fee{GasWanted: 500000, GasFee: Coin{Denom: "ugnot", Amount: 1000}}
+    tx_dep := BuildSignedAddpkgTx(pv_alice, "gnoland-vm-1", 0, 0, "gno.land/r/demo/counter", src, fee, "deploy")
+    dres1 := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx_dep})
+    assert(dres1.Base.Code == 0, "MsgAddPackage failed: " + dres1.Base.Log)
+    assert(bytes_to_str(dres1.Base.Data) == "deployed:gno.land/r/demo/counter")
+    assert(len(app.VM.TxStack) == 0, "tx_stack empty after MsgAddPackage")
+    _ = BaseAppCommit(mut app)
 
     // 2. Call `Inc(7)` and `Inc(35)` via signed MsgCall!
     var args1 []str = make([]str, 0)
     push(mut args1, "7")
-    tx_c1 := build_signed_call_tx(pv_alice, "gnoland-vm-1", 0, 1, "gno.land/r/demo/counter", "Inc", args1, make([]Coin, 0), fee, "inc7")
-    dres2 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_c1})
-    assert(dres2.base.code == 0, "MsgCall Inc(7) failed: " + dres2.base.log)
-    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after MsgCall Inc(7)")
+    tx_c1 := BuildSignedCallTx(pv_alice, "gnoland-vm-1", 0, 1, "gno.land/r/demo/counter", "Inc", args1, make([]Coin, 0), fee, "inc7")
+    dres2 := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx_c1})
+    assert(dres2.Base.Code == 0, "MsgCall Inc(7) failed: " + dres2.Base.Log)
+    assert(len(app.VM.TxStack) == 0, "tx_stack empty after MsgCall Inc(7)")
 
     var args2 []str = make([]str, 0)
     push(mut args2, "35")
-    tx_c2 := build_signed_call_tx(pv_alice, "gnoland-vm-1", 0, 2, "gno.land/r/demo/counter", "Inc", args2, make([]Coin, 0), fee, "inc35")
-    dres3 := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_c2})
-    assert(dres3.base.code == 0, "MsgCall Inc(35) failed: " + dres3.base.log)
-    assert(len(app.vm.tx_stack) == 0, "tx_stack empty after MsgCall Inc(35)")
-    _ = baseapp_commit(mut app)
+    tx_c2 := BuildSignedCallTx(pv_alice, "gnoland-vm-1", 0, 2, "gno.land/r/demo/counter", "Inc", args2, make([]Coin, 0), fee, "inc35")
+    dres3 := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx_c2})
+    assert(dres3.Base.Code == 0, "MsgCall Inc(35) failed: " + dres3.Base.Log)
+    assert(len(app.VM.TxStack) == 0, "tx_stack empty after MsgCall Inc(35)")
+    _ = BaseAppCommit(mut app)
 
     // 3. Query `Get()` via `vm/qeval` -> MUST return "42"!
-    qeval := baseapp_query_store(app, "vm/qeval", str_to_bytes("gno.land/r/demo/counter|Get"), 0)
-    assert(qeval.base.code == 0 && bytes_to_str(qeval.value) == "42")
+    qeval := BaseAppQueryStore(app, "vm/qeval", str_to_bytes("gno.land/r/demo/counter|Get"), 0)
+    assert(qeval.Base.Code == 0 && bytes_to_str(qeval.Value) == "42")
 
     // 4. Query `vm/root/gno.land/r/demo/counter` in IAVL+ store -> MUST have verified Merkle inclusion proof!
-    qroot := baseapp_query_store(app, "vm", vm_store_key_root("gno.land/r/demo/counter"), 0)
-    assert(qroot.base.code == 0 && qroot.proof_ok && len(qroot.value) > 0)
+    qroot := BaseAppQueryStore(app, "vm", VMStoreKeyRoot("gno.land/r/demo/counter"), 0)
+    assert(qroot.Base.Code == 0 && qroot.ProofOK && len(qroot.Value) > 0)
 }
 
 func test_bank_add_coins_total_supply_overflow_across_accounts() {
-    var rms Ref[RootMultiStore] = store.new_root_multi_store()
-    assert(store.rms_mount_store(mut rms, "auth") == "")
-    assert(store.rms_mount_store(mut rms, "bank") == "")
-    var cms Ref[CacheMultiStore] = store.rms_cache_multi_store(rms)
+    var rms Ref[RootMultiStore] = store.NewRootMultiStore()
+    assert(store.RmsMountStore(mut rms, "auth") == "")
+    assert(store.RmsMountStore(mut rms, "bank") == "")
+    var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(rms)
     var ctx Ref[Context] = new(Context{
-        chain_id: "supply-test",
-        block_height: 1,
-        block_time_sec: 1700000000,
-        cms: cms,
-        gas_meter: store.new_gas_meter(1000000),
-        is_check_tx: false,
-        rules_version: 1,
-        events: make([]Event, 0),
+        ChainID: "supply-test",
+        BlockHeight: 1,
+        BlockTimeSec: 1700000000,
+        Cms: cms,
+        GasMeter: store.NewGasMeter(1000000),
+        IsCheckTx: false,
+        RulesVersion: 1,
+        Events: make([]Event, 0),
     })
-    a1 := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("sup-a1"))))
-    a2 := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("sup-a2"))))
+    a1 := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("sup-a1"))))
+    a2 := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("sup-a2"))))
     var c1 []Coin = make([]Coin, 0)
-    push(mut c1, Coin{denom: "ugnot", amount: SDK_MAX_I64 - 10})
-    assert(bank_add_coins(mut ctx, a1, c1) == "")
+    push(mut c1, Coin{Denom: "ugnot", Amount: SDK_MAX_I64 - 10})
+    assert(BankAddCoins(mut ctx, a1, c1) == "")
     var c2 []Coin = make([]Coin, 0)
-    push(mut c2, Coin{denom: "ugnot", amount: 10})
-    assert(bank_add_coins(mut ctx, a2, c2) == "")
-    assert(cms_bank_total_supply(ctx.cms, "ugnot") == SDK_MAX_I64)
+    push(mut c2, Coin{Denom: "ugnot", Amount: 10})
+    assert(BankAddCoins(mut ctx, a2, c2) == "")
+    assert(CmsBankTotalSupply(ctx.Cms, "ugnot") == SDK_MAX_I64)
     var c3 []Coin = make([]Coin, 0)
-    push(mut c3, Coin{denom: "ugnot", amount: 1})
-    oerr := bank_add_coins(mut ctx, a2, c3)
+    push(mut c3, Coin{Denom: "ugnot", Amount: 1})
+    oerr := BankAddCoins(mut ctx, a2, c3)
     assert(str_find(oerr, "total supply overflow") >= 0, "expected supply overflow, got: " + oerr)
-    assert(cms_bank_total_supply(ctx.cms, "ugnot") == SDK_MAX_I64)
+    assert(CmsBankTotalSupply(ctx.Cms, "ugnot") == SDK_MAX_I64)
 }
 
 func test_decode_account_rejects_corrupted_multisig_pubkey() {
-    a1 := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes("acc-ms-bad"))))
+    a1 := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("acc-ms-bad"))))
     var garbage []u8 = make([]u8, 50)
     garbage[0] = u8(255)
     acc := BaseAccount{
-        address: a1,
-        coins: make([]Coin, 0),
-        pub_key: PubKeyEd25519{data: garbage},
-        has_pub_key: true,
-        account_number: 1,
-        sequence: 0,
+        Address: a1,
+        Coins: make([]Coin, 0),
+        PubKey: PubKeyEd25519{Data: garbage},
+        HasPubKey: true,
+        AccountNumber: 1,
+        Sequence: 0,
     }
-    _, derr := decode_account(encode_account(acc))
+    _, derr := DecodeAccount(EncodeAccount(acc))
     assert(str_find(derr, "invalid stored multisig pubkey") >= 0, "corrupted >33B pubkey must fail decode_account: " + derr)
 }
 
 func test_baseapp_vm_addpkg_gnoprove_gate() {
-    var app Ref[BaseApp] = new_base_app("gnoland-prove-gate")
-    pv_alice := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("alice-prove-gate-seed-1234567890"))
-    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_alice))
+    var app Ref[BaseApp] = NewBaseApp("gnoland-prove-gate")
+    pv_alice := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("alice-prove-gate-seed-1234567890"))
+    alice := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_alice))
 
     var addrs []Address = make([]Address, 0)
     push(mut addrs, alice)
     var coins []str = make([]str, 0)
     push(mut coins, "1000000ugnot")
-    assert(baseapp_init_chain(mut app, "gnoland-pg-1", addrs, coins) == "")
-    _ = baseapp_commit(mut app)
-    fee := Fee{gas_wanted: 500000, gas_fee: Coin{denom: "ugnot", amount: 1000}}
+    assert(BaseAppInitChain(mut app, "gnoland-pg-1", addrs, coins) == "")
+    _ = BaseAppCommit(mut app)
+    fee := Fee{GasWanted: 500000, GasFee: Coin{Denom: "ugnot", Amount: 1000}}
 
     // 1. Failed contract must be rejected with preserved diagnostic and no store write.
     bad_src := "package badpg\n\n// @ensures result > a\nfunc Bad(a int) int { return a }\n"
-    tx_bad := build_signed_addpkg_tx(pv_alice, "gnoland-pg-1", 0, 0, "gno.land/r/demo/badpg", bad_src, fee, "bad")
-    r_bad := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_bad})
-    assert(r_bad.base.code != 0 && str_find(r_bad.base.log, "unproven ensures") >= 0, "failed contract must fail with diag: " + r_bad.base.log)
-    _ = baseapp_commit(mut app)
-    q_bad := baseapp_query_store(app, "vm", vm_store_key_src("gno.land/r/demo/badpg"), 0)
-    assert(len(q_bad.value) == 0, "failed contract must not be stored")
+    tx_bad := BuildSignedAddpkgTx(pv_alice, "gnoland-pg-1", 0, 0, "gno.land/r/demo/badpg", bad_src, fee, "bad")
+    r_bad := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx_bad})
+    assert(r_bad.Base.Code != 0 && str_find(r_bad.Base.Log, "unproven ensures") >= 0, "failed contract must fail with diag: " + r_bad.Base.Log)
+    _ = BaseAppCommit(mut app)
+    q_bad := BaseAppQueryStore(app, "vm", VMStoreKeySrc("gno.land/r/demo/badpg"), 0)
+    assert(len(q_bad.Value) == 0, "failed contract must not be stored")
 
     // 2. Proven contract deploys cleanly.
     good_src := "package goodpg\n\n// @ensures result == a\nfunc Id(a int) int { return a }\n"
-    tx_good := build_signed_addpkg_tx(pv_alice, "gnoland-pg-1", 0, 1, "gno.land/r/demo/goodpg", good_src, fee, "good")
-    r_good := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_good})
-    assert(r_good.base.code == 0, "proven contract must deploy: " + r_good.base.log)
+    tx_good := BuildSignedAddpkgTx(pv_alice, "gnoland-pg-1", 0, 1, "gno.land/r/demo/goodpg", good_src, fee, "good")
+    r_good := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx_good})
+    assert(r_good.Base.Code == 0, "proven contract must deploy: " + r_good.Base.Log)
 
     // 3. Conditional contract deploys cleanly.
     cond_src := "package condpg\n\n// @requires a > 0\n// @ensures result > 0\nfunc Pos(a int) int { return a }\n"
-    tx_cond := build_signed_addpkg_tx(pv_alice, "gnoland-pg-1", 0, 2, "gno.land/r/demo/condpg", cond_src, fee, "cond")
-    r_cond := baseapp_deliver_tx(mut app, RequestDeliverTx{tx: tx_cond})
-    assert(r_cond.base.code == 0, "conditional contract must deploy: " + r_cond.base.log)
-    _ = baseapp_commit(mut app)
+    tx_cond := BuildSignedAddpkgTx(pv_alice, "gnoland-pg-1", 0, 2, "gno.land/r/demo/condpg", cond_src, fee, "cond")
+    r_cond := BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: tx_cond})
+    assert(r_cond.Base.Code == 0, "conditional contract must deploy: " + r_cond.Base.Log)
+    _ = BaseAppCommit(mut app)
 }

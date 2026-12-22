@@ -12,10 +12,10 @@ import "../store"
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `bank_transfer_conserves`: proves sender underflow safety, recipient overflow safety, and exact total-supply conservation
 // - `bank_mint_conserves`: proves balance & total-supply increase identically without overflow
-// - `bank_burn_conserves`: proves balance & total-supply decrease identically without underflow
+// - `BankBurnConserves`: proves balance & total-supply decrease identically without underflow
 // - `ante_memo_len_valid`: enforces max memo bytes DoS cap
 // - `ante_sig_count_valid`: enforces max signatures per tx
-// - `ante_tx_size_gas_safe`: overflow-safe tx-size gas cost `len * cost_per_byte`
+// - `AnteTxSizeGasSafe`: overflow-safe tx-size gas cost `len * cost_per_byte`
 
 const SDK_MAX_I64      i64 = 9223372036854775807
 // Go's auth params defaults (memo in bytes): other values split tx results from Go.
@@ -30,20 +30,20 @@ const TYPE_URL_MSG_SEND   str = "/bank.MsgSend"
 const TYPE_URL_MSG_PARAM  str = "/params.MsgSetParam"
 
 type MsgSend struct {
-    from_address Address
-    to_address   Address
-    amount       []Coin
+    FromAddress Address
+    ToAddress   Address
+    Amount      []Coin
 }
 
 type Context struct {
-    chain_id       str
-    block_height   i64
-    block_time_sec i64
-    cms            Ref[CacheMultiStore]
-    gas_meter      Ref[GasMeter]
-    is_check_tx    bool
-    events         []Event
-    rules_version  i64 // read from the params store (PARAM_KEY_RULES_VERSION)
+    ChainID      str
+    BlockHeight  i64
+    BlockTimeSec i64
+    Cms          Ref[CacheMultiStore]
+    GasMeter     Ref[GasMeter]
+    IsCheckTx    bool
+    Events       []Event
+    RulesVersion i64 // read from the params store (PARAM_KEY_RULES_VERSION)
 }
 
 // =========================================================================
@@ -88,7 +88,7 @@ func bank_mint_conserves(bal i64, supply i64, amt i64) (i64, i64, bool)
 }
 
 // Proves burning decreases both account balance and total supply identically without underflow.
-func bank_burn_conserves(bal i64, supply i64, amt i64) (i64, i64, bool)
+func BankBurnConserves(bal i64, supply i64, amt i64) (i64, i64, bool)
     nopanic
     requires bal >= 0 && supply >= bal && amt >= 0
     ensures r2 ==> (r0 >= 0 && r1 >= r0 && r0 == bal - amt && r1 == supply - amt && r1 - r0 == supply - bal)
@@ -134,7 +134,7 @@ func ante_sig_count_valid(sig_count i64, limit i64) bool
     return true
 }
 
-func ante_tx_size_gas_safe(tx_len i64) (i64, bool)
+func AnteTxSizeGasSafe(tx_len i64) (i64, bool)
     nopanic
     ensures r1 ==> (tx_len >= 0 && tx_len <= MAX_TX_WIRE_SIZE && r0 == tx_len * TX_SIZE_GAS_COST && r0 >= 0)
     ensures (tx_len < 0) ==> !r1
@@ -155,77 +155,77 @@ func ante_tx_size_gas_safe(tx_len i64) (i64, bool)
 // 2. Canonical Binary Wire Codecs for Account, MsgSend, Tx & SignDoc
 // =========================================================================
 
-func encode_account(acc BaseAccount) []u8 {
+func EncodeAccount(acc BaseAccount) []u8 {
     var buf []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut buf, acc.address.data)
-    _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
-    amino.encode_string(mut buf, std.coins_to_string(acc.coins))
-    if acc.has_pub_key {
-        _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, acc.pub_key.data)
+    _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, acc.Address.Data)
+    _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeString(mut buf, std.CoinsToString(acc.Coins))
+    if acc.HasPubKey {
+        _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, acc.PubKey.Data)
     }
-    _ = amino.encode_field_key(mut buf, 4, amino.TYP3_VARINT)
-    amino.encode_varint(mut buf, acc.account_number)
-    _ = amino.encode_field_key(mut buf, 5, amino.TYP3_VARINT)
-    amino.encode_varint(mut buf, acc.sequence)
+    _ = amino.EncodeFieldKey(mut buf, 4, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, acc.AccountNumber)
+    _ = amino.EncodeFieldKey(mut buf, 5, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, acc.Sequence)
     return buf
 }
 
-func decode_account(buf []u8) (BaseAccount, str) {
+func DecodeAccount(buf []u8) (BaseAccount, str) {
     empty := BaseAccount{
-        address: crypto.zero_address(),
-        coins: make([]Coin, 0),
-        pub_key: PubKeyEd25519{data: make([]u8, 0)},
-        has_pub_key: false,
-        account_number: 0,
-        sequence: 0,
+        Address: crypto.ZeroAddress(),
+        Coins: make([]Coin, 0),
+        PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+        HasPubKey: false,
+        AccountNumber: 0,
+        Sequence: 0,
     }
     var acc BaseAccount = empty
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, hlen, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" {
             return empty, err
         }
         off = off + hlen
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            bs, n, e := amino.decode_byte_slice_at(buf, off)
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
-            addr, ae := crypto.address_from_bytes(bs)
+            addr, ae := crypto.AddressFromBytes(bs)
             if ae != "" { return empty, ae }
-            acc.address = addr
+            acc.Address = addr
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            cs_str, n, e := amino.decode_string_at(buf, off)
+            cs_str, n, e := amino.DecodeStringAt(buf, off)
             if e != "" { return empty, e }
-            cs, ce := std.parse_coins(cs_str)
+            cs, ce := std.ParseCoins(cs_str)
             if ce != "" { return empty, ce }
-            acc.coins = cs
+            acc.Coins = cs
             off = off + n
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            pkb, n, e := amino.decode_byte_slice_at(buf, off)
+            pkb, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
-            acc.pub_key = PubKeyEd25519{data: pkb}
+            acc.PubKey = PubKeyEd25519{Data: pkb}
             if len(pkb) == 32 || len(pkb) == 33 {
-                acc.has_pub_key = true
+                acc.HasPubKey = true
             } else if len(pkb) > 33 {
-                _, merr := crypto.decode_multisig_pubkey_amino(pkb)
+                _, merr := crypto.DecodeMultisigPubkeyAmino(pkb)
                 if merr != "" { return empty, "invalid stored multisig pubkey: " + merr }
-                acc.has_pub_key = true
+                acc.HasPubKey = true
             } else {
-                acc.has_pub_key = false
+                acc.HasPubKey = false
             }
             off = off + n
         } else if fnum == 4 && typ == amino.TYP3_VARINT {
-            v, n, e := amino.decode_varint_at(buf, off)
+            v, n, e := amino.DecodeVarintAt(buf, off)
             if e != "" { return empty, e }
-            acc.account_number = v
+            acc.AccountNumber = v
             off = off + n
         } else if fnum == 5 && typ == amino.TYP3_VARINT {
-            v, n, e := amino.decode_varint_at(buf, off)
+            v, n, e := amino.DecodeVarintAt(buf, off)
             if e != "" { return empty, e }
-            acc.sequence = v
+            acc.Sequence = v
             off = off + n
         } else {
             return empty, "unexpected field in BaseAccount"
@@ -234,53 +234,53 @@ func decode_account(buf []u8) (BaseAccount, str) {
     return acc, ""
 }
 
-func encode_msg_send(m MsgSend) []u8 {
+func EncodeMsgSend(m MsgSend) []u8 {
     var buf []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut buf, m.from_address.data)
-    _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut buf, m.to_address.data)
-    _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
-    amino.encode_string(mut buf, std.coins_to_string(m.amount))
+    _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, m.FromAddress.Data)
+    _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, m.ToAddress.Data)
+    _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeString(mut buf, std.CoinsToString(m.Amount))
     return buf
 }
 
 // Decodes either a raw 20-byte address or an upstream TM2 Bech32 address string ("g1...").
-func decode_addr_flex(bs []u8) (Address, str) {
+func DecodeAddrFlex(bs []u8) (Address, str) {
     if len(bs) == 20 {
-        return crypto.address_from_bytes(bs)
+        return crypto.AddressFromBytes(bs)
     }
-    return crypto.address_from_bech32(bytes_to_str(bs))
+    return crypto.AddressFromBech32(bytes_to_str(bs))
 }
 
-func decode_msg_send(buf []u8) (MsgSend, str) {
-    empty := MsgSend{from_address: crypto.zero_address(), to_address: crypto.zero_address(), amount: make([]Coin, 0)}
+func DecodeMsgSend(buf []u8) (MsgSend, str) {
+    empty := MsgSend{FromAddress: crypto.ZeroAddress(), ToAddress: crypto.ZeroAddress(), Amount: make([]Coin, 0)}
     var m MsgSend = empty
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, hlen, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" { return empty, err }
         off = off + hlen
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            bs, n, e := amino.decode_byte_slice_at(buf, off)
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
-            a, ae := decode_addr_flex(bs)
+            a, ae := DecodeAddrFlex(bs)
             if ae != "" { return empty, ae }
-            m.from_address = a
+            m.FromAddress = a
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            bs, n, e := amino.decode_byte_slice_at(buf, off)
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
-            a, ae := decode_addr_flex(bs)
+            a, ae := DecodeAddrFlex(bs)
             if ae != "" { return empty, ae }
-            m.to_address = a
+            m.ToAddress = a
             off = off + n
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(buf, off)
+            s, n, e := amino.DecodeStringAt(buf, off)
             if e != "" { return empty, e }
-            cs, ce := std.parse_coins(s)
+            cs, ce := std.ParseCoins(s)
             if ce != "" { return empty, ce }
-            m.amount = cs
+            m.Amount = cs
             off = off + n
         } else {
             return empty, "unexpected field in MsgSend"
@@ -289,149 +289,149 @@ func decode_msg_send(buf []u8) (MsgSend, str) {
     return m, ""
 }
 
-func make_msg_send_data(m MsgSend) MsgData {
+func MakeMsgSendData(m MsgSend) MsgData {
     var signers []Address = make([]Address, 0)
-    push(mut signers, m.from_address)
+    push(mut signers, m.FromAddress)
     return MsgData{
-        type_url: TYPE_URL_MSG_SEND,
-        signers: signers,
-        payload: encode_msg_send(m),
+        TypeURL: TYPE_URL_MSG_SEND,
+        Signers: signers,
+        Payload: EncodeMsgSend(m),
     }
 }
 
 // Canonical deterministic SignDoc payload signed by each Tx signer.
-func tx_sign_doc_bytes(chain_id str, acc_num i64, seq i64, fee Fee, msgs []MsgData, memo str) []u8 {
+func TxSignDocBytes(chain_id str, acc_num i64, seq i64, fee Fee, msgs []MsgData, memo str) []u8 {
     var buf []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_string(mut buf, chain_id)
-    _ = amino.encode_field_key(mut buf, 2, amino.TYP3_VARINT)
-    amino.encode_varint(mut buf, acc_num)
-    _ = amino.encode_field_key(mut buf, 3, amino.TYP3_VARINT)
-    amino.encode_varint(mut buf, seq)
-    _ = amino.encode_field_key(mut buf, 4, amino.TYP3_VARINT)
-    amino.encode_varint(mut buf, fee.gas_wanted)
-    _ = amino.encode_field_key(mut buf, 5, amino.TYP3_BYTE_LENGTH)
-    amino.encode_string(mut buf, std.coin_to_string(fee.gas_fee))
+    _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeString(mut buf, chain_id)
+    _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, acc_num)
+    _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, seq)
+    _ = amino.EncodeFieldKey(mut buf, 4, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, fee.GasWanted)
+    _ = amino.EncodeFieldKey(mut buf, 5, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeString(mut buf, std.CoinToString(fee.GasFee))
     var i i64 = 0
     for i < len(msgs) {
-        any_bz := amino.marshal_any(msgs[i].type_url, msgs[i].payload)
-        _ = amino.encode_field_key(mut buf, 6, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, any_bz)
+        any_bz := amino.MarshalAny(msgs[i].TypeURL, msgs[i].Payload)
+        _ = amino.EncodeFieldKey(mut buf, 6, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, any_bz)
         i++
     }
     if len(memo) > 0 {
-        _ = amino.encode_field_key(mut buf, 7, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, memo)
+        _ = amino.EncodeFieldKey(mut buf, 7, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, memo)
     }
     return buf
 }
 
-func encode_tx(tx Tx) []u8 {
+func EncodeTx(tx Tx) []u8 {
     var buf []u8 = make([]u8, 0)
     var i i64 = 0
-    for i < len(tx.msgs) {
-        any_bz := amino.marshal_any(tx.msgs[i].type_url, tx.msgs[i].payload)
-        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, any_bz)
+    for i < len(tx.Msgs) {
+        any_bz := amino.MarshalAny(tx.Msgs[i].TypeURL, tx.Msgs[i].Payload)
+        _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, any_bz)
         i++
     }
-    _ = amino.encode_field_key(mut buf, 2, amino.TYP3_VARINT)
-    amino.encode_varint(mut buf, tx.fee.gas_wanted)
-    _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
-    amino.encode_string(mut buf, std.coin_to_string(tx.fee.gas_fee))
+    _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, tx.Fee.GasWanted)
+    _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeString(mut buf, std.CoinToString(tx.Fee.GasFee))
     i = 0
-    for i < len(tx.signatures) {
+    for i < len(tx.Signatures) {
         var sbuf []u8 = make([]u8, 0)
-        if len(tx.signatures[i].pub_key.data) > 0 {
-            _ = amino.encode_field_key(mut sbuf, 1, amino.TYP3_BYTE_LENGTH)
-            amino.encode_byte_slice(mut sbuf, tx.signatures[i].pub_key.data)
+        if len(tx.Signatures[i].PubKey.Data) > 0 {
+            _ = amino.EncodeFieldKey(mut sbuf, 1, amino.TYP3_BYTE_LENGTH)
+            amino.EncodeByteSlice(mut sbuf, tx.Signatures[i].PubKey.Data)
         }
-        _ = amino.encode_field_key(mut sbuf, 2, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut sbuf, tx.signatures[i].signature)
-        _ = amino.encode_field_key(mut buf, 4, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, sbuf)
+        _ = amino.EncodeFieldKey(mut sbuf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut sbuf, tx.Signatures[i].Signature)
+        _ = amino.EncodeFieldKey(mut buf, 4, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, sbuf)
         i++
     }
-    if len(tx.memo) > 0 {
-        _ = amino.encode_field_key(mut buf, 5, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut buf, tx.memo)
+    if len(tx.Memo) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 5, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut buf, tx.Memo)
     }
     return buf
 }
 
-func decode_tx(buf []u8) (Tx, str) {
+func DecodeTx(buf []u8) (Tx, str) {
     empty := Tx{
-        msgs: make([]MsgData, 0),
-        fee: Fee{gas_wanted: 0, gas_fee: Coin{denom: "", amount: 0}},
-        signatures: make([]Signature, 0),
-        memo: "",
+        Msgs: make([]MsgData, 0),
+        Fee: Fee{GasWanted: 0, GasFee: Coin{Denom: "", Amount: 0}},
+        Signatures: make([]Signature, 0),
+        Memo: "",
     }
     var msgs []MsgData = make([]MsgData, 0)
     var gw i64 = 0
-    var gf Coin = Coin{denom: "", amount: 0}
+    var gf Coin = Coin{Denom: "", Amount: 0}
     var sigs []Signature = make([]Signature, 0)
     var memo str = ""
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, hlen, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" { return empty, err }
         off = off + hlen
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            abz, n, e := amino.decode_byte_slice_at(buf, off)
+            abz, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
-            env, ae := amino.unmarshal_any(abz, 0)
+            env, ae := amino.UnmarshalAny(abz, 0)
             if ae != "" { return empty, ae }
             var signers []Address = make([]Address, 0)
-            if env.type_url == TYPE_URL_MSG_SEND {
-                ms, me := decode_msg_send(env.value)
+            if env.TypeURL == TYPE_URL_MSG_SEND {
+                ms, me := DecodeMsgSend(env.Value)
                 if me != "" { return empty, me }
-                push(mut signers, ms.from_address)
-            } else if env.type_url == TYPE_URL_MSG_ADD_PKG {
-                ma, me := decode_msg_add_pkg(env.value)
+                push(mut signers, ms.FromAddress)
+            } else if env.TypeURL == TYPE_URL_MSG_ADD_PKG {
+                ma, me := decode_msg_add_pkg(env.Value)
                 if me != "" { return empty, me }
                 push(mut signers, ma.creator)
-            } else if env.type_url == TYPE_URL_MSG_CALL {
-                mc, me := decode_msg_call(env.value)
+            } else if env.TypeURL == TYPE_URL_MSG_CALL {
+                mc, me := decode_msg_call(env.Value)
                 if me != "" { return empty, me }
                 push(mut signers, mc.caller)
-            } else if env.type_url == TYPE_URL_MSG_RUN {
-                mr, me := decode_msg_run(env.value)
+            } else if env.TypeURL == TYPE_URL_MSG_RUN {
+                mr, me := decode_msg_run(env.Value)
                 if me != "" { return empty, me }
                 push(mut signers, mr.caller)
             }
-            push(mut msgs, MsgData{type_url: env.type_url, signers: signers, payload: env.value})
+            push(mut msgs, MsgData{TypeURL: env.TypeURL, Signers: signers, Payload: env.Value})
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_VARINT {
-            v, n, e := amino.decode_varint_at(buf, off)
+            v, n, e := amino.DecodeVarintAt(buf, off)
             if e != "" { return empty, e }
             gw = v
             off = off + n
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(buf, off)
+            s, n, e := amino.DecodeStringAt(buf, off)
             if e != "" { return empty, e }
             if len(s) > 0 {
-                c, ce := std.parse_coin(s)
+                c, ce := std.ParseCoin(s)
                 if ce != "" { return empty, ce }
                 gf = c
             }
             off = off + n
         } else if fnum == 4 && typ == amino.TYP3_BYTE_LENGTH {
-            sbz, n, e := amino.decode_byte_slice_at(buf, off)
+            sbz, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
             var pk []u8 = make([]u8, 0)
             var sig []u8 = make([]u8, 0)
             var soff i64 = 0
             for soff < len(sbz) {
-                sf, st, sh, se := amino.decode_field_key_at(sbz, soff)
+                sf, st, sh, se := amino.DecodeFieldKeyAt(sbz, soff)
                 if se != "" { return empty, se }
                 soff = soff + sh
                 if sf == 1 && st == amino.TYP3_BYTE_LENGTH {
-                    b, sn, sde := amino.decode_byte_slice_at(sbz, soff)
+                    b, sn, sde := amino.DecodeByteSliceAt(sbz, soff)
                     if sde != "" { return empty, sde }
                     pk = b
                     soff = soff + sn
                 } else if sf == 2 && st == amino.TYP3_BYTE_LENGTH {
-                    b, sn, sde := amino.decode_byte_slice_at(sbz, soff)
+                    b, sn, sde := amino.DecodeByteSliceAt(sbz, soff)
                     if sde != "" { return empty, sde }
                     sig = b
                     soff = soff + sn
@@ -439,10 +439,10 @@ func decode_tx(buf []u8) (Tx, str) {
                     return empty, "unexpected field in Signature"
                 }
             }
-            push(mut sigs, Signature{pub_key: PubKeyEd25519{data: pk}, signature: sig})
+            push(mut sigs, Signature{PubKey: PubKeyEd25519{Data: pk}, Signature: sig})
             off = off + n
         } else if fnum == 5 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n, e := amino.decode_string_at(buf, off)
+            s, n, e := amino.DecodeStringAt(buf, off)
             if e != "" { return empty, e }
             memo = s
             off = off + n
@@ -450,36 +450,36 @@ func decode_tx(buf []u8) (Tx, str) {
             return empty, "unexpected field in Tx"
         }
     }
-    return Tx{msgs: msgs, fee: Fee{gas_wanted: gw, gas_fee: gf}, signatures: sigs, memo: memo}, ""
+    return Tx{Msgs: msgs, Fee: Fee{GasWanted: gw, GasFee: gf}, Signatures: sigs, Memo: memo}, ""
 }
 
 // =========================================================================
 // 3. Keepers: ParamsKeeper, AccountKeeper (Auth), BankKeeper (Supply Conserved)
 // =========================================================================
 
-func params_set(mut ctx Ref[Context], key str, val str) {
-    var pk Ref[CacheKVStore] = store.cms_get_kv_store(ctx.cms, "params")
-    store.cache_kv_set(mut pk, str_to_bytes(key), str_to_bytes(val))
+func ParamsSet(mut ctx Ref[Context], key str, val str) {
+    var pk Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "params")
+    store.CacheKvSet(mut pk, str_to_bytes(key), str_to_bytes(val))
 }
 
-func cms_params_get(cms Ref[CacheMultiStore], key str) (str, bool) {
-    pk := store.cms_get_kv_store(cms, "params")
-    v, ok := store.cache_kv_get(pk, str_to_bytes(key))
+func CmsParamsGet(cms Ref[CacheMultiStore], key str) (str, bool) {
+    pk := store.CmsGetKvStore(cms, "params")
+    v, ok := store.CacheKvGet(pk, str_to_bytes(key))
     if !ok {
         return "", false
     }
     return bytes_to_str(v), true
 }
 
-func params_get(ctx Ref[Context], key str) (str, bool) {
-    return cms_params_get(ctx.cms, key)
+func ParamsGet(ctx Ref[Context], key str) (str, bool) {
+    return CmsParamsGet(ctx.Cms, key)
 }
 
 const PARAM_KEY_RULES_VERSION str = "upgrade/rules_version"
 
-// The chain's rules_version from the params store; absent (genesis) means 1.
-func cms_rules_version(cms Ref[CacheMultiStore]) i64 {
-    s, ok := cms_params_get(cms, PARAM_KEY_RULES_VERSION)
+// The chain's RulesVersion from the params store; absent (genesis) means 1.
+func CmsRulesVersion(cms Ref[CacheMultiStore]) i64 {
+    s, ok := CmsParamsGet(cms, PARAM_KEY_RULES_VERSION)
     if !ok || len(s) == 0 || len(s) > 18 { return 1 }
     v := str_to_i64(s)
     if i64_to_str(v) != s { return 1 }
@@ -487,46 +487,46 @@ func cms_rules_version(cms Ref[CacheMultiStore]) i64 {
     return v
 }
 
-func auth_acct_key(addr Address) []u8 {
-    return str_to_bytes("a/" + crypto.address_to_bech32(addr))
+func AuthAcctKey(addr Address) []u8 {
+    return str_to_bytes("a/" + crypto.AddressToBech32(addr))
 }
 
-func cms_auth_get_account(cms Ref[CacheMultiStore], addr Address) (BaseAccount, bool) {
-    ak := store.cms_get_kv_store(cms, "auth")
-    bz, ok := store.cache_kv_get(ak, auth_acct_key(addr))
+func CmsAuthGetAccount(cms Ref[CacheMultiStore], addr Address) (BaseAccount, bool) {
+    ak := store.CmsGetKvStore(cms, "auth")
+    bz, ok := store.CacheKvGet(ak, AuthAcctKey(addr))
     if !ok {
         return BaseAccount{
-            address: addr,
-            coins: make([]Coin, 0),
-            pub_key: PubKeyEd25519{data: make([]u8, 0)},
-            has_pub_key: false,
-            account_number: 0,
-            sequence: 0,
+            Address: addr,
+            Coins: make([]Coin, 0),
+            PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+            HasPubKey: false,
+            AccountNumber: 0,
+            Sequence: 0,
         }, false
     }
-    acc, err := decode_account(bz)
+    acc, err := DecodeAccount(bz)
     if err != "" {
         return BaseAccount{
-            address: addr, coins: make([]Coin, 0),
-            pub_key: PubKeyEd25519{data: make([]u8, 0)}, has_pub_key: false,
-            account_number: 0, sequence: 0,
+            Address: addr, Coins: make([]Coin, 0),
+            PubKey: PubKeyEd25519{Data: make([]u8, 0)}, HasPubKey: false,
+            AccountNumber: 0, Sequence: 0,
         }, false
     }
     return acc, true
 }
 
-func auth_get_account(ctx Ref[Context], addr Address) (BaseAccount, bool) {
-    return cms_auth_get_account(ctx.cms, addr)
+func AuthGetAccount(ctx Ref[Context], addr Address) (BaseAccount, bool) {
+    return CmsAuthGetAccount(ctx.Cms, addr)
 }
 
-func cms_auth_all_accounts(cms Ref[CacheMultiStore]) []BaseAccount {
+func CmsAuthAllAccounts(cms Ref[CacheMultiStore]) []BaseAccount {
     var out []BaseAccount = make([]BaseAccount, 0)
     if is_nil(cms) { return out }
-    ak := store.cms_get_kv_store(cms, "auth")
-    _, vs := store.cache_kv_prefix_entries(ak, "a/")
+    ak := store.CmsGetKvStore(cms, "auth")
+    _, vs := store.CacheKvPrefixEntries(ak, "a/")
     var i i64 = 0
     for i < len(vs) {
-        acc, err := decode_account(str_to_bytes(vs[i]))
+        acc, err := DecodeAccount(str_to_bytes(vs[i]))
         if err == "" {
             push(mut out, acc)
         }
@@ -535,12 +535,12 @@ func cms_auth_all_accounts(cms Ref[CacheMultiStore]) []BaseAccount {
     return out
 }
 
-func cms_bank_total_supply(cms Ref[CacheMultiStore], denom str) i64 {
-    accs := cms_auth_all_accounts(cms)
+func CmsBankTotalSupply(cms Ref[CacheMultiStore], denom str) i64 {
+    accs := CmsAuthAllAccounts(cms)
     var tot i64 = 0
     var i i64 = 0
     for i < len(accs) {
-        a := std.coins_amount_of(accs[i].coins, denom)
+        a := std.CoinsAmountOf(accs[i].Coins, denom)
         if a > 0 {
             if tot > SDK_MAX_I64 - a { return SDK_MAX_I64 }
             tot = tot + a
@@ -551,125 +551,125 @@ func cms_bank_total_supply(cms Ref[CacheMultiStore], denom str) i64 {
 }
 
 func auth_set_account(mut ctx Ref[Context], acc BaseAccount) {
-    var ak Ref[CacheKVStore] = store.cms_get_kv_store(ctx.cms, "auth")
-    store.cache_kv_set(mut ak, auth_acct_key(acc.address), encode_account(acc))
+    var ak Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "auth")
+    store.CacheKvSet(mut ak, AuthAcctKey(acc.Address), EncodeAccount(acc))
 }
 
 func auth_next_account_number(mut ctx Ref[Context]) i64 {
-    var ak Ref[CacheKVStore] = store.cms_get_kv_store(ctx.cms, "auth")
+    var ak Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "auth")
     var num i64 = 0
-    bz, ok := store.cache_kv_get(ak, str_to_bytes("global/next_acc_num"))
+    bz, ok := store.CacheKvGet(ak, str_to_bytes("global/next_acc_num"))
     if ok {
-        v, _, err := amino.decode_varint_at(bz, 0)
+        v, _, err := amino.DecodeVarintAt(bz, 0)
         if err == "" {
             num = v
         }
     }
     var nb []u8 = make([]u8, 0)
-    amino.encode_varint(mut nb, num + 1)
-    store.cache_kv_set(mut ak, str_to_bytes("global/next_acc_num"), nb)
+    amino.EncodeVarint(mut nb, num + 1)
+    store.CacheKvSet(mut ak, str_to_bytes("global/next_acc_num"), nb)
     return num
 }
 
-func bank_get_coins(ctx Ref[Context], addr Address) []Coin {
-    acc, ok := cms_auth_get_account(ctx.cms, addr)
+func BankGetCoins(ctx Ref[Context], addr Address) []Coin {
+    acc, ok := CmsAuthGetAccount(ctx.Cms, addr)
     if !ok {
         return make([]Coin, 0)
     }
-    return acc.coins
+    return acc.Coins
 }
 
-func bank_add_coins(mut ctx Ref[Context], addr Address, amt []Coin) str {
-    acc0, ok := cms_auth_get_account(ctx.cms, addr)
+func BankAddCoins(mut ctx Ref[Context], addr Address, amt []Coin) str {
+    acc0, ok := CmsAuthGetAccount(ctx.Cms, addr)
     var acc BaseAccount = acc0
     if !ok {
         acc = BaseAccount{
-            address: addr,
-            coins: make([]Coin, 0),
-            pub_key: PubKeyEd25519{data: make([]u8, 0)},
-            has_pub_key: false,
-            account_number: auth_next_account_number(mut ctx),
-            sequence: 0,
+            Address: addr,
+            Coins: make([]Coin, 0),
+            PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+            HasPubKey: false,
+            AccountNumber: auth_next_account_number(mut ctx),
+            Sequence: 0,
         }
     }
     var ci i64 = 0
     for ci < len(amt) {
         c := amt[ci]
-        amt_i := c.amount
+        amt_i := c.Amount
         if amt_i > 0 {
-            cb := std.coins_amount_of(acc.coins, c.denom)
+            cb := std.CoinsAmountOf(acc.Coins, c.Denom)
             if cb < 0 { return "negative account balance" }
-            var sup i64 = cms_bank_total_supply(ctx.cms, c.denom)
+            var sup i64 = CmsBankTotalSupply(ctx.Cms, c.Denom)
             if sup < cb { sup = cb }
             if cb >= 0 && sup >= cb && amt_i >= 0 {
                 _, _, ok_m := bank_mint_conserves(cb, sup, amt_i)
-                if !ok_m { return "total supply overflow for denom " + c.denom }
+                if !ok_m { return "total supply overflow for denom " + c.Denom }
             }
         }
         ci++
     }
-    next_cs, err := std.coins_add(acc.coins, amt)
+    next_cs, err := std.CoinsAdd(acc.Coins, amt)
     if err != "" {
         return err
     }
-    acc.coins = next_cs
+    acc.Coins = next_cs
     auth_set_account(mut ctx, acc)
     return ""
 }
 
-func bank_subtract_coins(mut ctx Ref[Context], addr Address, amt []Coin) str {
-    acc0, ok := cms_auth_get_account(ctx.cms, addr)
+func BankSubtractCoins(mut ctx Ref[Context], addr Address, amt []Coin) str {
+    acc0, ok := CmsAuthGetAccount(ctx.Cms, addr)
     if !ok {
         return "account does not exist"
     }
     var acc BaseAccount = acc0
-    next_cs, err := std.coins_sub(acc.coins, amt)
+    next_cs, err := std.CoinsSub(acc.Coins, amt)
     if err != "" {
         return err
     }
-    acc.coins = next_cs
+    acc.Coins = next_cs
     auth_set_account(mut ctx, acc)
     return ""
 }
 
 // Atomic supply-conserving transfer using verified `bank_transfer_conserves` per denomination.
-func bank_send_coins(mut ctx Ref[Context], from_addr Address, to_addr Address, amt []Coin) str {
-    verr := std.coins_validate(amt)
+func BankSendCoins(mut ctx Ref[Context], from_addr Address, to_addr Address, amt []Coin) str {
+    verr := std.CoinsValidate(amt)
     if verr != "" {
         return "invalid send coins: " + verr
     }
-    if crypto.address_equals(from_addr, to_addr) {
+    if crypto.AddressEquals(from_addr, to_addr) {
         // Self-transfer: verify sufficient balance without inflating
-        cur_acc, ok := cms_auth_get_account(ctx.cms, from_addr)
-        if !ok || !std.coins_is_all_gte(cur_acc.coins, amt) {
+        cur_acc, ok := CmsAuthGetAccount(ctx.Cms, from_addr)
+        if !ok || !std.CoinsIsAllGte(cur_acc.Coins, amt) {
             return "insufficient funds for self-transfer"
         }
         return ""
     }
-    from_acc0, fok := cms_auth_get_account(ctx.cms, from_addr)
+    from_acc0, fok := CmsAuthGetAccount(ctx.Cms, from_addr)
     if !fok {
         return "sender account does not exist"
     }
     var from_acc BaseAccount = from_acc0
-    to_acc0, tok := cms_auth_get_account(ctx.cms, to_addr)
+    to_acc0, tok := CmsAuthGetAccount(ctx.Cms, to_addr)
     var to_acc BaseAccount = to_acc0
     if !tok {
         to_acc = BaseAccount{
-            address: to_addr,
-            coins: make([]Coin, 0),
-            pub_key: PubKeyEd25519{data: make([]u8, 0)},
-            has_pub_key: false,
-            account_number: auth_next_account_number(mut ctx),
-            sequence: 0,
+            Address: to_addr,
+            Coins: make([]Coin, 0),
+            PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+            HasPubKey: false,
+            AccountNumber: auth_next_account_number(mut ctx),
+            Sequence: 0,
         }
     }
     // Pre-verify conservation & bounds for every denomination before mutating state!
     var i i64 = 0
     for i < len(amt) {
         c := amt[i]
-        var fb i64 = std.coins_amount_of(from_acc.coins, c.denom)
-        var tb i64 = std.coins_amount_of(to_acc.coins, c.denom)
-        var amt_i i64 = c.amount
+        var fb i64 = std.CoinsAmountOf(from_acc.Coins, c.Denom)
+        var tb i64 = std.CoinsAmountOf(to_acc.Coins, c.Denom)
+        var amt_i i64 = c.Amount
         if fb < 0 {
             return "negative sender balance"
         }
@@ -685,12 +685,12 @@ func bank_send_coins(mut ctx Ref[Context], from_addr Address, to_addr Address, a
         }
         i++
     }
-    nf_cs, e1 := std.coins_sub(from_acc.coins, amt)
+    nf_cs, e1 := std.CoinsSub(from_acc.Coins, amt)
     if e1 != "" { return e1 }
-    nt_cs, e2 := std.coins_add(to_acc.coins, amt)
+    nt_cs, e2 := std.CoinsAdd(to_acc.Coins, amt)
     if e2 != "" { return e2 }
-    from_acc.coins = nf_cs
-    to_acc.coins = nt_cs
+    from_acc.Coins = nf_cs
+    to_acc.Coins = nt_cs
     auth_set_account(mut ctx, from_acc)
     auth_set_account(mut ctx, to_acc)
     return ""

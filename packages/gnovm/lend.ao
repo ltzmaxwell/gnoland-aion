@@ -110,7 +110,7 @@ func v3_conv_result_mut(is_alloc_conv i64, src_mut i64) i64
     return src_mut
 }
 
-// Formal #6495 R1/R2 theorem: an object written by read-only code (ro_tainted == 1) can NEVER be stored into realm globals.
+// Formal #6495 R1/R2 theorem: an object written by read-only code (RoTainted == 1) can NEVER be stored into realm globals.
 func ro_tainted_store_allowed(is_ro_tainted i64, dst_is_global i64) i64
     requires is_ro_tainted >= 0
     requires is_ro_tainted <= 1
@@ -235,12 +235,12 @@ func is_func_type_conv_callee(ctx Ref[NonEscCtx], fx Ref[GnoExpr]) i64 {
     if is_nil(fx) {
         return 0
     }
-    if fx.kind == 16 && !is_nil(fx.ty) && fx.ty.kind == 5 {
+    if fx.Kind == 16 && !is_nil(fx.Ty) && fx.Ty.Kind == 5 {
         return 1
     }
-    if fx.kind == 1 && map_has(ctx.pkg_types, fx.name) == 1 {
-        t := map_get(ctx.pkg_types, fx.name)
-        if !is_nil(t) && t.kind == 5 {
+    if fx.Kind == 1 && map_has(ctx.pkg_types, fx.Name) == 1 {
+        t := map_get(ctx.pkg_types, fx.Name)
+        if !is_nil(t) && t.Kind == 5 {
             return 1
         }
     }
@@ -265,11 +265,11 @@ func nonesc_walk_expr(
     if is_nil(e) {
         return 0
     }
-    switch e.kind {
+    switch e.Kind {
     case 1:
         // Identifier use: if it resolves to a tracked variable, verify context_kind AND enclosing literals!
-        if map_has(scope, e.name) == 1 {
-            vid := map_get(scope, e.name)
+        if map_has(scope, e.Name) == 1 {
+            vid := map_get(scope, e.Name)
             if map_has(tracked, vid) == 1 {
                 pi := map_get(tracked, vid)
                 if context_kind == 0 {
@@ -288,59 +288,59 @@ func nonesc_walk_expr(
             }
         }
     case 7:
-        nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 0)
     case 8:
-        nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 0)
-        nonesc_walk_expr(mut ctx, e.y, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.Y, scope, tracked, enclosing_lits, 0)
     case 9:
         // CallExpr: e.x(e.args...)
         // Special case 1: Func-type conversion `F(x)` sitting in a lend place (context_kind == 1 or 2)
-        if len(e.args) == 1 && is_func_type_conv_callee(ctx, e.x) == 1 {
+        if len(e.Args) == 1 && is_func_type_conv_callee(ctx, e.X) == 1 {
             var arg_ctx i64 = 0
             if context_kind == 1 || context_kind == 2 {
                 arg_ctx = 2
             }
-            nonesc_walk_expr(mut ctx, e.args[0], scope, tracked, enclosing_lits, arg_ctx)
+            nonesc_walk_expr(mut ctx, e.Args[0], scope, tracked, enclosing_lits, arg_ctx)
             return 0
         }
         // Special case 2: Immediate call on a type assertion `f.(func())()`
-        if !is_nil(e.x) && e.x.kind == 15 {
-            nonesc_walk_expr(mut ctx, e.x.x, scope, tracked, enclosing_lits, 4)
+        if !is_nil(e.X) && e.X.Kind == 15 {
+            nonesc_walk_expr(mut ctx, e.X.X, scope, tracked, enclosing_lits, 4)
         } else {
-            nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 1)
+            nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 1)
         }
         // Check whether arguments sit in a lend place (plain non-deferred call to non-builtin ident/selector)
         var arg_ok i64 = 0
-        var is_def i64 = (e.call_flags & 4)
-        if is_def == 0 && !is_nil(e.x) {
-            if e.x.kind == 1 && is_uverse_builtin_name(e.x.name) == 0 && is_func_type_conv_callee(ctx, e.x) == 0 {
+        var is_def i64 = (e.CallFlags & 4)
+        if is_def == 0 && !is_nil(e.X) {
+            if e.X.Kind == 1 && is_uverse_builtin_name(e.X.Name) == 0 && is_func_type_conv_callee(ctx, e.X) == 0 {
                 arg_ok = 1
-            } else if e.x.kind == 10 {
+            } else if e.X.Kind == 10 {
                 arg_ok = 1
             }
         }
         var i i64 = 0
-        for i < len(e.args) {
+        for i < len(e.Args) {
             var actx i64 = 0
-            if arg_ok == 1 && !(e.has_ellipsis == 1 && i == len(e.args) - 1) {
+            if arg_ok == 1 && !(e.HasEllipsis == 1 && i == len(e.Args) - 1) {
                 actx = 2
             }
-            nonesc_walk_expr(mut ctx, e.args[i], scope, tracked, enclosing_lits, actx)
+            nonesc_walk_expr(mut ctx, e.Args[i], scope, tracked, enclosing_lits, actx)
             i++
         }
     case 10:
-        nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 0)
     case 11:
-        nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 0)
-        nonesc_walk_expr(mut ctx, e.y, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.Y, scope, tracked, enclosing_lits, 0)
     case 12:
-        nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 0)
-        nonesc_walk_expr(mut ctx, e.y, scope, tracked, enclosing_lits, 0)
-        nonesc_walk_expr(mut ctx, e.z, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.Y, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.Z, scope, tracked, enclosing_lits, 0)
     case 13:
         var i i64 = 0
-        for i < len(e.args) {
-            nonesc_walk_expr(mut ctx, e.args[i], scope, tracked, enclosing_lits, 0)
+        for i < len(e.Args) {
+            nonesc_walk_expr(mut ctx, e.Args[i], scope, tracked, enclosing_lits, 0)
             i++
         }
     case 14:
@@ -354,8 +354,8 @@ func nonesc_walk_expr(
         }
         var sub_scope Map[str, i64] = clone_str_i64_map(scope)
         var pi i64 = 0
-        for pi < len(e.fn_params) {
-            pn := e.fn_params[pi].name
+        for pi < len(e.FnParams) {
+            pn := e.FnParams[pi].Name
             if len(pn) > 0 && pn != "_" {
                 ctx.next_var_id = ctx.next_var_id + 1
                 map_set(mut sub_scope, pn, ctx.next_var_id)
@@ -377,15 +377,15 @@ func nonesc_walk_expr(
             tki++
         }
         var si i64 = 0
-        for si < len(e.body) {
-            nonesc_walk_stmt(mut ctx, e.body[si], mut sub_scope, mut sub_tracked, sub_lits)
+        for si < len(e.Body) {
+            nonesc_walk_stmt(mut ctx, e.Body[si], mut sub_scope, mut sub_tracked, sub_lits)
             si++
         }
     case 15:
         // Non-called TypeAssertExpr (e.g. `g := f.(func())` or `return f.(func())`) -> escapes!
-        nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 0)
     case 17:
-        nonesc_walk_expr(mut ctx, e.x, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, e.X, scope, tracked, enclosing_lits, 0)
     default:
         _ = 0
     }
@@ -402,41 +402,41 @@ func nonesc_walk_stmt(
     if is_nil(st) {
         return 0
     }
-    switch st.kind {
+    switch st.Kind {
     case 1:
         var sub Map[str, i64] = clone_str_i64_map(scope)
         ctx.cur_depth = ctx.cur_depth + 1
         var i i64 = 0
-        for i < len(st.body) {
-            nonesc_walk_stmt(mut ctx, st.body[i], mut sub, mut tracked, enclosing_lits)
+        for i < len(st.Body) {
+            nonesc_walk_stmt(mut ctx, st.Body[i], mut sub, mut tracked, enclosing_lits)
             i++
         }
         ctx.cur_depth = ctx.cur_depth - 1
     case 2, 14:
         var j i64 = 0
-        for j < len(st.rhs) {
-            nonesc_walk_expr(mut ctx, st.rhs[j], scope, tracked, enclosing_lits, 0)
+        for j < len(st.Rhs) {
+            nonesc_walk_expr(mut ctx, st.Rhs[j], scope, tracked, enclosing_lits, 0)
             j++
         }
         var i i64 = 0
-        for i < len(st.names) {
-            if st.names[i] != "_" {
+        for i < len(st.Names) {
+            if st.Names[i] != "_" {
                 ctx.next_var_id = ctx.next_var_id + 1
-                map_set(mut scope, st.names[i], ctx.next_var_id)
+                map_set(mut scope, st.Names[i], ctx.next_var_id)
             }
             i++
         }
     case 3:
         var j i64 = 0
-        for j < len(st.rhs) {
-            nonesc_walk_expr(mut ctx, st.rhs[j], scope, tracked, enclosing_lits, 0)
+        for j < len(st.Rhs) {
+            nonesc_walk_expr(mut ctx, st.Rhs[j], scope, tracked, enclosing_lits, 0)
             j++
         }
-        if st.op == ":=" {
+        if st.Op == ":=" {
             var i i64 = 0
-            for i < len(st.lhs) {
-                if st.lhs[i].kind == 1 && st.lhs[i].name != "_" {
-                    nm := st.lhs[i].name
+            for i < len(st.Lhs) {
+                if st.Lhs[i].Kind == 1 && st.Lhs[i].Name != "_" {
+                    nm := st.Lhs[i].Name
                     // Reusing an already-tracked parameter in `g, ok := ...` at top-level function block reassigns it -> escaping!
                     // Inside an inner block (cur_depth > 0), `g := ...` shadows the parameter without reassigning it.
                     if ctx.cur_depth == 0 && map_has(scope, nm) == 1 {
@@ -452,136 +452,136 @@ func nonesc_walk_stmt(
             }
         } else {
             var i i64 = 0
-            for i < len(st.lhs) {
-                nonesc_walk_expr(mut ctx, st.lhs[i], scope, tracked, enclosing_lits, 0)
+            for i < len(st.Lhs) {
+                nonesc_walk_expr(mut ctx, st.Lhs[i], scope, tracked, enclosing_lits, 0)
                 i++
             }
         }
     case 4:
-        nonesc_walk_expr(mut ctx, st.expr, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, st.Expr, scope, tracked, enclosing_lits, 0)
     case 5:
         var i i64 = 0
-        for i < len(st.rhs) {
-            nonesc_walk_expr(mut ctx, st.rhs[i], scope, tracked, enclosing_lits, 0)
+        for i < len(st.Rhs) {
+            nonesc_walk_expr(mut ctx, st.Rhs[i], scope, tracked, enclosing_lits, 0)
             i++
         }
     case 6:
         var sub Map[str, i64] = clone_str_i64_map(scope)
-        if !is_nil(st.init_stmt) {
-            nonesc_walk_stmt(mut ctx, st.init_stmt, mut sub, mut tracked, enclosing_lits)
+        if !is_nil(st.InitStmt) {
+            nonesc_walk_stmt(mut ctx, st.InitStmt, mut sub, mut tracked, enclosing_lits)
         }
-        nonesc_walk_expr(mut ctx, st.cond, sub, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, st.Cond, sub, tracked, enclosing_lits, 0)
         var bsub Map[str, i64] = clone_str_i64_map(sub)
         var i i64 = 0
-        for i < len(st.body) {
-            nonesc_walk_stmt(mut ctx, st.body[i], mut bsub, mut tracked, enclosing_lits)
+        for i < len(st.Body) {
+            nonesc_walk_stmt(mut ctx, st.Body[i], mut bsub, mut tracked, enclosing_lits)
             i++
         }
-        if !is_nil(st.else_stmt) {
+        if !is_nil(st.ElseStmt) {
             var esub Map[str, i64] = clone_str_i64_map(sub)
-            nonesc_walk_stmt(mut ctx, st.else_stmt, mut esub, mut tracked, enclosing_lits)
+            nonesc_walk_stmt(mut ctx, st.ElseStmt, mut esub, mut tracked, enclosing_lits)
         }
     case 7:
         var sub Map[str, i64] = clone_str_i64_map(scope)
-        if !is_nil(st.init_stmt) {
-            nonesc_walk_stmt(mut ctx, st.init_stmt, mut sub, mut tracked, enclosing_lits)
+        if !is_nil(st.InitStmt) {
+            nonesc_walk_stmt(mut ctx, st.InitStmt, mut sub, mut tracked, enclosing_lits)
         }
-        nonesc_walk_expr(mut ctx, st.cond, sub, tracked, enclosing_lits, 0)
-        if !is_nil(st.post_stmt) {
-            nonesc_walk_stmt(mut ctx, st.post_stmt, mut sub, mut tracked, enclosing_lits)
+        nonesc_walk_expr(mut ctx, st.Cond, sub, tracked, enclosing_lits, 0)
+        if !is_nil(st.PostStmt) {
+            nonesc_walk_stmt(mut ctx, st.PostStmt, mut sub, mut tracked, enclosing_lits)
         }
         var bsub Map[str, i64] = clone_str_i64_map(sub)
         var i i64 = 0
-        for i < len(st.body) {
-            nonesc_walk_stmt(mut ctx, st.body[i], mut bsub, mut tracked, enclosing_lits)
+        for i < len(st.Body) {
+            nonesc_walk_stmt(mut ctx, st.Body[i], mut bsub, mut tracked, enclosing_lits)
             i++
         }
     case 8:
-        nonesc_walk_expr(mut ctx, st.expr, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, st.Expr, scope, tracked, enclosing_lits, 0)
         var sub Map[str, i64] = clone_str_i64_map(scope)
-        if st.op == ":=" {
+        if st.Op == ":=" {
             var i i64 = 0
-            for i < len(st.names) {
-                if st.names[i] != "_" {
+            for i < len(st.Names) {
+                if st.Names[i] != "_" {
                     ctx.next_var_id = ctx.next_var_id + 1
-                    map_set(mut sub, st.names[i], ctx.next_var_id)
+                    map_set(mut sub, st.Names[i], ctx.next_var_id)
                 }
                 i++
             }
         } else {
             var li i64 = 0
-            for li < len(st.lhs) {
-                nonesc_walk_expr(mut ctx, st.lhs[li], sub, tracked, enclosing_lits, 0)
+            for li < len(st.Lhs) {
+                nonesc_walk_expr(mut ctx, st.Lhs[li], sub, tracked, enclosing_lits, 0)
                 li++
             }
         }
         var j i64 = 0
-        for j < len(st.body) {
-            nonesc_walk_stmt(mut ctx, st.body[j], mut sub, mut tracked, enclosing_lits)
+        for j < len(st.Body) {
+            nonesc_walk_stmt(mut ctx, st.Body[j], mut sub, mut tracked, enclosing_lits)
             j++
         }
     case 9:
         // SwitchStmt: handle type switch `switch g := f.(type)` tracking `g` as parameter `pi`!
         var sub Map[str, i64] = clone_str_i64_map(scope)
         var is_type_sw i64 = 0
-        if !is_nil(st.cond) && st.cond.kind == 15 && !is_nil(st.cond.ty) && st.cond.ty.name == "type" {
+        if !is_nil(st.Cond) && st.Cond.Kind == 15 && !is_nil(st.Cond.Ty) && st.Cond.Ty.Name == "type" {
             is_type_sw = 1
         }
         var sw_pi i64 = -1
         if is_type_sw == 1 {
             // Walk the type-switch subject in context_kind == 3 (allowed!)
-            if !is_nil(st.cond.x) && st.cond.x.kind == 1 && map_has(sub, st.cond.x.name) == 1 {
-                svid := map_get(sub, st.cond.x.name)
+            if !is_nil(st.Cond.X) && st.Cond.X.Kind == 1 && map_has(sub, st.Cond.X.Name) == 1 {
+                svid := map_get(sub, st.Cond.X.Name)
                 if map_has(tracked, svid) == 1 {
                     sw_pi = map_get(tracked, svid)
                 }
             }
-            nonesc_walk_expr(mut ctx, st.cond.x, sub, tracked, enclosing_lits, 3)
+            nonesc_walk_expr(mut ctx, st.Cond.X, sub, tracked, enclosing_lits, 3)
         } else {
-            if !is_nil(st.init_stmt) {
-                nonesc_walk_stmt(mut ctx, st.init_stmt, mut sub, mut tracked, enclosing_lits)
+            if !is_nil(st.InitStmt) {
+                nonesc_walk_stmt(mut ctx, st.InitStmt, mut sub, mut tracked, enclosing_lits)
             }
-            nonesc_walk_expr(mut ctx, st.cond, sub, tracked, enclosing_lits, 0)
+            nonesc_walk_expr(mut ctx, st.Cond, sub, tracked, enclosing_lits, 0)
         }
         var ci i64 = 0
-        for ci < len(st.cases) {
-            cc := st.cases[ci]
+        for ci < len(st.Cases) {
+            cc := st.Cases[ci]
             var csub Map[str, i64] = clone_str_i64_map(sub)
-            if is_type_sw == 1 && len(st.name) > 0 && st.name != "_" {
+            if is_type_sw == 1 && len(st.Name) > 0 && st.Name != "_" {
                 ctx.next_var_id = ctx.next_var_id + 1
                 gvid := ctx.next_var_id
-                map_set(mut csub, st.name, gvid)
+                map_set(mut csub, st.Name, gvid)
                 if sw_pi >= 0 {
                     map_set(mut tracked, gvid, sw_pi)
                 }
             }
             if is_type_sw == 0 {
                 var k i64 = 0
-                for k < len(cc.lhs) {
-                    nonesc_walk_expr(mut ctx, cc.lhs[k], sub, tracked, enclosing_lits, 0)
+                for k < len(cc.Lhs) {
+                    nonesc_walk_expr(mut ctx, cc.Lhs[k], sub, tracked, enclosing_lits, 0)
                     k++
                 }
             }
             var bi i64 = 0
-            for bi < len(cc.body) {
-                nonesc_walk_stmt(mut ctx, cc.body[bi], mut csub, mut tracked, enclosing_lits)
+            for bi < len(cc.Body) {
+                nonesc_walk_stmt(mut ctx, cc.Body[bi], mut csub, mut tracked, enclosing_lits)
                 bi++
             }
             ci++
         }
     case 11:
-        // defer expr: mark call_flags |= 4 so args passed to deferred calls are NOT lend places,
+        // defer expr: mark CallFlags |= 4 so args passed to deferred calls are NOT lend places,
         // while `defer f()` itself calls `f` as callee (context_kind == 1 -> stays in frame!).
-        if !is_nil(st.expr) && st.expr.kind == 9 {
-            var de Ref[GnoExpr] = st.expr
-            de.call_flags = de.call_flags | 4
+        if !is_nil(st.Expr) && st.Expr.Kind == 9 {
+            var de Ref[GnoExpr] = st.Expr
+            de.CallFlags = de.CallFlags | 4
         }
-        nonesc_walk_expr(mut ctx, st.expr, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, st.Expr, scope, tracked, enclosing_lits, 0)
     case 12:
-        nonesc_walk_expr(mut ctx, st.expr, scope, tracked, enclosing_lits, 0)
+        nonesc_walk_expr(mut ctx, st.Expr, scope, tracked, enclosing_lits, 0)
     case 16:
         // Labeled stmt
-        nonesc_walk_stmt(mut ctx, st.init_stmt, mut scope, mut tracked, enclosing_lits)
+        nonesc_walk_stmt(mut ctx, st.InitStmt, mut scope, mut tracked, enclosing_lits)
     default:
         _ = 0
     }
@@ -594,21 +594,21 @@ func mark_nonesc_params(f Ref[GnoFile]) i64 {
     }
     var ptypes Map[str, Ref[GnoType]] = make(Map[str, Ref[GnoType]])
     var ti i64 = 0
-    for ti < len(f.types) {
-        map_set(mut ptypes, f.types[ti].name, f.types[ti].ty)
+    for ti < len(f.Types) {
+        map_set(mut ptypes, f.Types[ti].name, f.Types[ti].ty)
         ti++
     }
     var fi i64 = 0
-    for fi < len(f.funcs) {
-        var fd Ref[GnoFuncDecl] = f.funcs[fi]
+    for fi < len(f.Funcs) {
+        var fd Ref[GnoFuncDecl] = f.Funcs[fi]
         var res []i64 = make([]i64, 0)
         var p0 i64 = 0
-        for p0 < len(fd.params) {
+        for p0 < len(fd.Params) {
             push(mut res, 0)
             p0++
         }
-        if fd.has_body == 0 || len(fd.params) == 0 {
-            fd.nonesc_params = res
+        if fd.HasBody == 0 || len(fd.Params) == 0 {
+            fd.NonescParams = res
             fi++
             continue
         }
@@ -623,8 +623,8 @@ func mark_nonesc_params(f Ref[GnoFile]) i64 {
         var scope Map[str, i64] = make(Map[str, i64])
         var tracked Map[i64, i64] = make(Map[i64, i64])
         var pi i64 = 0
-        for pi < len(fd.params) {
-            pn := fd.params[pi].name
+        for pi < len(fd.Params) {
+            pn := fd.Params[pi].Name
             if len(pn) > 0 && pn != "_" {
                 ctx.next_var_id = ctx.next_var_id + 1
                 vid := ctx.next_var_id
@@ -633,18 +633,18 @@ func mark_nonesc_params(f Ref[GnoFile]) i64 {
             }
             pi++
         }
-        if fd.has_recv == 1 && len(fd.recv_name) > 0 && fd.recv_name != "_" {
+        if fd.HasRecv == 1 && len(fd.RecvName) > 0 && fd.RecvName != "_" {
             ctx.next_var_id = ctx.next_var_id + 1
-            map_set(mut scope, fd.recv_name, ctx.next_var_id)
+            map_set(mut scope, fd.RecvName, ctx.next_var_id)
         }
         var si i64 = 0
-        for si < len(fd.body) {
-            nonesc_walk_stmt(mut ctx, fd.body[si], mut scope, mut tracked, make([]i64, 0))
+        for si < len(fd.Body) {
+            nonesc_walk_stmt(mut ctx, fd.Body[si], mut scope, mut tracked, make([]i64, 0))
             si++
         }
         var pk i64 = 0
-        for pk < len(fd.params) {
-            pn := fd.params[pk].name
+        for pk < len(fd.Params) {
+            pn := fd.Params[pk].Name
             if len(pn) > 0 && pn != "_" && map_has(ctx.bad, pk) == 0 {
                 res[pk] = 1
             } else {
@@ -652,7 +652,7 @@ func mark_nonesc_params(f Ref[GnoFile]) i64 {
             }
             pk++
         }
-        fd.nonesc_params = res
+        fd.NonescParams = res
         fi++
     }
     return 0
@@ -718,40 +718,40 @@ func is_stdlib_alias(name str) i64 {
     }
 }
 
-// Mirrors birthrule.go `declFunc`: reports whether `x` names a package-level
+// Mirrors birthrule.go `declFunc`: reports whether `X` names a package-level
 // non-crossing declared function `F` or `pkg.F` (NOT a package variable, NOT a method value,
 // NOT a method expression).
 func helper_is_decl_func(ctx Ref[HelperCtx], scope Map[str, i64], x Ref[GnoExpr]) i64 {
     if is_nil(x) || is_nil(ctx.cur_pkg) {
         return 0
     }
-    if x.kind == 1 {
-        if map_has(scope, x.name) == 1 {
+    if x.Kind == 1 {
+        if map_has(scope, x.Name) == 1 {
             return 0
         }
-        if map_has(ctx.cur_pkg.funcs, x.name) == 1 {
-            fd := map_get(ctx.cur_pkg.funcs, x.name)
-            if fd.is_crossing == 0 {
+        if map_has(ctx.cur_pkg.Funcs, x.Name) == 1 {
+            fd := map_get(ctx.cur_pkg.Funcs, x.Name)
+            if fd.IsCrossing == 0 {
                 return 1
             }
         }
         return 0
     }
-    if x.kind == 10 && !is_nil(x.x) && x.x.kind == 1 {
-        alias := x.x.name
+    if x.Kind == 10 && !is_nil(x.X) && x.X.Kind == 1 {
+        alias := x.X.Name
         if map_has(scope, alias) == 1 {
             return 0
         }
         if is_stdlib_alias(alias) == 1 {
             return 1
         }
-        if map_has(ctx.cur_pkg.imports, alias) == 1 {
-            ipath := map_get(ctx.cur_pkg.imports, alias)
+        if map_has(ctx.cur_pkg.Imports, alias) == 1 {
+            ipath := map_get(ctx.cur_pkg.Imports, alias)
             if map_has(ctx.pkgs, ipath) == 1 {
                 ipkg := map_get(ctx.pkgs, ipath)
-                if map_has(ipkg.funcs, x.name) == 1 {
-                    fd := map_get(ipkg.funcs, x.name)
-                    if fd.is_crossing == 0 {
+                if map_has(ipkg.Funcs, x.Name) == 1 {
+                    fd := map_get(ipkg.Funcs, x.Name)
+                    if fd.IsCrossing == 0 {
                         return 1
                     }
                 }
@@ -762,37 +762,37 @@ func helper_is_decl_func(ctx Ref[HelperCtx], scope Map[str, i64], x Ref[GnoExpr]
     return 0
 }
 
-// Mirrors preprocess.go `libVar`: reports whether `x` reads a /p/ or stdlib package-level
+// Mirrors preprocess.go `libVar`: reports whether `X` reads a /p/ or stdlib package-level
 // variable (or element/field of one).
 func is_lib_var_expr(ctx Ref[HelperCtx], scope Map[str, i64], x Ref[GnoExpr]) i64 {
     if is_nil(x) || is_nil(ctx.cur_pkg) {
         return 0
     }
-    if x.kind == 1 {
-        if map_has(scope, x.name) == 1 {
+    if x.Kind == 1 {
+        if map_has(scope, x.Name) == 1 {
             return 0
         }
-        if is_p_path(ctx.cur_pkg.pkgpath) == 1 && map_has(ctx.cur_pkg.funcs, x.name) == 0 {
-            if env_lookup_local_name(ctx.cur_pkg, x.name) == 1 {
+        if is_p_path(ctx.cur_pkg.Pkgpath) == 1 && map_has(ctx.cur_pkg.Funcs, x.Name) == 0 {
+            if env_lookup_local_name(ctx.cur_pkg, x.Name) == 1 {
                 return 1
             }
         }
         return 0
     }
-    if x.kind == 10 && !is_nil(x.x) {
-        if x.x.kind == 1 && map_has(scope, x.x.name) == 0 && map_has(ctx.cur_pkg.imports, x.x.name) == 1 {
-            ipath := map_get(ctx.cur_pkg.imports, x.x.name)
+    if x.Kind == 10 && !is_nil(x.X) {
+        if x.X.Kind == 1 && map_has(scope, x.X.Name) == 0 && map_has(ctx.cur_pkg.Imports, x.X.Name) == 1 {
+            ipath := map_get(ctx.cur_pkg.Imports, x.X.Name)
             if is_p_path(ipath) == 1 && map_has(ctx.pkgs, ipath) == 1 {
                 ipkg := map_get(ctx.pkgs, ipath)
-                if env_lookup_local_name(ipkg, x.name) == 1 {
+                if env_lookup_local_name(ipkg, x.Name) == 1 {
                     return 1
                 }
             }
         }
-        return is_lib_var_expr(ctx, scope, x.x)
+        return is_lib_var_expr(ctx, scope, x.X)
     }
-    if x.kind == 11 {
-        return is_lib_var_expr(ctx, scope, x.x)
+    if x.Kind == 11 {
+        return is_lib_var_expr(ctx, scope, x.X)
     }
     return 0
 }
@@ -802,8 +802,8 @@ func env_lookup_local_name(pkg Ref[GnoPkg], name str) i64 {
         return 0
     }
     var i i64 = 0
-    for i < len(pkg.var_names) {
-        if pkg.var_names[i] == name {
+    for i < len(pkg.VarNames) {
+        if pkg.VarNames[i] == name {
             return 1
         }
         i++
@@ -817,70 +817,70 @@ func is_static_named_callee(ctx Ref[HelperCtx], scope Map[str, i64], fx Ref[GnoE
     if is_nil(fx) || is_nil(ctx.cur_pkg) {
         return 0
     }
-    if fx.kind == 1 {
-        if map_has(scope, fx.name) == 1 {
+    if fx.Kind == 1 {
+        if map_has(scope, fx.Name) == 1 {
             return 0
         }
-        if map_has(ctx.cur_pkg.funcs, fx.name) == 1 {
+        if map_has(ctx.cur_pkg.Funcs, fx.Name) == 1 {
             return 1
         }
-        if is_uverse_builtin_name(fx.name) == 1 {
+        if is_uverse_builtin_name(fx.Name) == 1 {
             return 1
         }
         return is_lib_var_expr(ctx, scope, fx)
     }
-    if fx.kind == 10 && !is_nil(fx.x) {
+    if fx.Kind == 10 && !is_nil(fx.X) {
         // pkg.Func or pkg.LibVar
-        if fx.x.kind == 1 && map_has(scope, fx.x.name) == 0 {
-            if is_stdlib_alias(fx.x.name) == 1 {
+        if fx.X.Kind == 1 && map_has(scope, fx.X.Name) == 0 {
+            if is_stdlib_alias(fx.X.Name) == 1 {
                 return 1
             }
-            if map_has(ctx.cur_pkg.imports, fx.x.name) == 1 {
-                ipath := map_get(ctx.cur_pkg.imports, fx.x.name)
+            if map_has(ctx.cur_pkg.Imports, fx.X.Name) == 1 {
+                ipath := map_get(ctx.cur_pkg.Imports, fx.X.Name)
                 if map_has(ctx.pkgs, ipath) == 1 {
                     ipkg := map_get(ctx.pkgs, ipath)
-                    if map_has(ipkg.funcs, fx.name) == 1 {
+                    if map_has(ipkg.Funcs, fx.Name) == 1 {
                         return 1
                     }
-                    if is_p_path(ipath) == 1 && env_lookup_local_name(ipkg, fx.name) == 1 {
+                    if is_p_path(ipath) == 1 && env_lookup_local_name(ipkg, fx.Name) == 1 {
                         return 1
                     }
                     return 0
                 }
             }
             // Local type method expression `T.M`
-            if map_has(ctx.cur_pkg.structs, fx.x.name) == 1 || map_has(ctx.cur_pkg.types, fx.x.name) == 1 {
+            if map_has(ctx.cur_pkg.Structs, fx.X.Name) == 1 || map_has(ctx.cur_pkg.Types, fx.X.Name) == 1 {
                 return 1
             }
         }
         // pkg.T.M (method expression on imported type)
-        if fx.x.kind == 10 && !is_nil(fx.x.x) && fx.x.x.kind == 1 && map_has(scope, fx.x.x.name) == 0 {
-            if map_has(ctx.cur_pkg.imports, fx.x.x.name) == 1 {
-                ipath := map_get(ctx.cur_pkg.imports, fx.x.x.name)
+        if fx.X.Kind == 10 && !is_nil(fx.X.X) && fx.X.X.Kind == 1 && map_has(scope, fx.X.X.Name) == 0 {
+            if map_has(ctx.cur_pkg.Imports, fx.X.X.Name) == 1 {
+                ipath := map_get(ctx.cur_pkg.Imports, fx.X.X.Name)
                 if map_has(ctx.pkgs, ipath) == 1 {
                     ipkg := map_get(ctx.pkgs, ipath)
-                    if map_has(ipkg.structs, fx.x.name) == 1 || map_has(ipkg.types, fx.x.name) == 1 {
+                    if map_has(ipkg.Structs, fx.X.Name) == 1 || map_has(ipkg.Types, fx.X.Name) == 1 {
                         return 1
                     }
                 }
             }
         }
         // (*pkg.T).M or (*T).M (pointer method expression)
-        if fx.x.kind == 7 && fx.x.op == "*" {
+        if fx.X.Kind == 7 && fx.X.Op == "*" {
             return 1
         }
         // Otherwise: field/method on a value (or lib var table field)
         // Note: a struct field holding a func (like `h.F()`) is NOT a named callee unless it's a method or libVar!
-        if is_lib_var_expr(ctx, scope, fx.x) == 1 {
+        if is_lib_var_expr(ctx, scope, fx.X) == 1 {
             return 1
         }
         // Check if `fx.name` is a known struct field on any known struct -> if so it's a field call, NOT a method!
         // In our evaluator, `eval_call_expr` also knows at runtime whether `fv` came from a method vs a struct field!
         return 0
     }
-    if fx.kind == 11 {
+    if fx.Kind == 11 {
         // Table index call like `libtable.Table["run"](...)` or `Handlers[k](...)`
-        return is_lib_var_expr(ctx, scope, fx.x)
+        return is_lib_var_expr(ctx, scope, fx.X)
     }
     return 0
 }
@@ -888,18 +888,18 @@ func is_static_named_callee(ctx Ref[HelperCtx], scope Map[str, i64], fx Ref[GnoE
 // Check whether a direct call `call_expr` passes argument `arg_idx` to a parameter of a
 // named func type (like `type Fn func(); func run(f Fn)`), matching upstream converted-literal behavior.
 func is_converted_func_arg(ctx Ref[HelperCtx], call_expr Ref[GnoExpr], arg_idx i64) i64 {
-    if is_nil(call_expr) || is_nil(call_expr.x) || is_nil(ctx.cur_pkg) {
+    if is_nil(call_expr) || is_nil(call_expr.X) || is_nil(ctx.cur_pkg) {
         return 0
     }
     var fd Ref[GnoFuncDecl] = nil
-    if call_expr.x.kind == 1 && map_has(ctx.cur_pkg.funcs, call_expr.x.name) == 1 {
-        fd = map_get(ctx.cur_pkg.funcs, call_expr.x.name)
+    if call_expr.X.Kind == 1 && map_has(ctx.cur_pkg.Funcs, call_expr.X.Name) == 1 {
+        fd = map_get(ctx.cur_pkg.Funcs, call_expr.X.Name)
     }
-    if !is_nil(fd) && arg_idx >= 0 && arg_idx < len(fd.params) {
-        pt := fd.params[arg_idx].ty
-        if !is_nil(pt) && pt.kind == 0 && map_has(ctx.cur_pkg.types, pt.name) == 1 {
-            ut := map_get(ctx.cur_pkg.types, pt.name)
-            if !is_nil(ut) && ut.kind == 5 {
+    if !is_nil(fd) && arg_idx >= 0 && arg_idx < len(fd.Params) {
+        pt := fd.Params[arg_idx].Ty
+        if !is_nil(pt) && pt.Kind == 0 && map_has(ctx.cur_pkg.Types, pt.Name) == 1 {
+            ut := map_get(ctx.cur_pkg.Types, pt.Name)
+            if !is_nil(ut) && ut.Kind == 5 {
                 return 1
             }
         }
@@ -935,10 +935,10 @@ func helper_walk_expr(
     if is_nil(e) {
         return 0
     }
-    switch e.kind {
+    switch e.Kind {
     case 1:
-        if map_has(scope, e.name) == 1 {
-            vid := map_get(scope, e.name)
+        if map_has(scope, e.Name) == 1 {
+            vid := map_get(scope, e.Name)
             var u Ref[HelperUse] = helper_get_or_new(mut ctx, vid, cur_blk)
             helper_record_caps(mut u, enc_lits, enc_blks)
             if is_callee == 1 && !is_nil(parent_call) {
@@ -948,38 +948,38 @@ func helper_walk_expr(
             }
         }
     case 7:
-        helper_walk_expr(mut ctx, e.x, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.X, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 8:
-        helper_walk_expr(mut ctx, e.x, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
-        helper_walk_expr(mut ctx, e.y, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.X, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.Y, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 9:
         var ce Ref[GnoExpr] = e
-        if is_static_named_callee(ctx, scope, ce.x) == 1 {
+        if is_static_named_callee(ctx, scope, ce.X) == 1 {
             push(mut ctx.static_named_calls, ce)
         }
-        helper_walk_expr(mut ctx, ce.x, scope, cur_blk, enc_lits, enc_blks, ce, 1, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, ce.X, scope, cur_blk, enc_lits, enc_blks, ce, 1, -1, in_converted_lit)
         var i i64 = 0
-        for i < len(ce.args) {
+        for i < len(ce.Args) {
             var conv_arg i64 = in_converted_lit
             if is_converted_func_arg(ctx, ce, i) == 1 {
                 conv_arg = 1
             }
-            helper_walk_expr(mut ctx, ce.args[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, conv_arg)
+            helper_walk_expr(mut ctx, ce.Args[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, conv_arg)
             i++
         }
     case 10:
-        helper_walk_expr(mut ctx, e.x, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.X, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 11:
-        helper_walk_expr(mut ctx, e.x, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
-        helper_walk_expr(mut ctx, e.y, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.X, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.Y, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 12:
-        helper_walk_expr(mut ctx, e.x, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
-        helper_walk_expr(mut ctx, e.y, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
-        helper_walk_expr(mut ctx, e.z, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.X, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.Y, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.Z, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 13:
         var i i64 = 0
-        for i < len(e.args) {
-            helper_walk_expr(mut ctx, e.args[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        for i < len(e.Args) {
+            helper_walk_expr(mut ctx, e.Args[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
             i++
         }
     case 14:
@@ -988,7 +988,7 @@ func helper_walk_expr(
         ctx.next_blk_id = ctx.next_blk_id + 1
         lblk := ctx.next_blk_id
         // inPlace iff called immediately (and not inside a converted literal per upstream case 14) or crossing
-        if e.is_crossing == 1 || (is_callee == 1 && in_converted_lit == 0) {
+        if e.IsCrossing == 1 || (is_callee == 1 && in_converted_lit == 0) {
             map_set(mut ctx.in_place, lid, 1)
         } else {
             map_set(mut ctx.in_place, lid, 0)
@@ -998,8 +998,8 @@ func helper_walk_expr(
         }
         var sub_scope Map[str, i64] = clone_str_i64_map(scope)
         var pi i64 = 0
-        for pi < len(e.fn_params) {
-            pn := e.fn_params[pi].name
+        for pi < len(e.FnParams) {
+            pn := e.FnParams[pi].Name
             if len(pn) > 0 && pn != "_" {
                 ctx.next_var_id = ctx.next_var_id + 1
                 pvid := ctx.next_var_id
@@ -1010,8 +1010,8 @@ func helper_walk_expr(
             pi++
         }
         var ri i64 = 0
-        for ri < len(e.fn_rets) {
-            rn := e.fn_rets[ri].name
+        for ri < len(e.FnRets) {
+            rn := e.FnRets[ri].Name
             if len(rn) > 0 && rn != "_" {
                 ctx.next_var_id = ctx.next_var_id + 1
                 rvid := ctx.next_var_id
@@ -1032,14 +1032,14 @@ func helper_walk_expr(
         push(mut sub_lits, lid)
         push(mut sub_blks, lblk)
         var si i64 = 0
-        for si < len(e.body) {
-            helper_walk_stmt(mut ctx, e.body[si], mut sub_scope, lblk, sub_lits, sub_blks, in_converted_lit)
+        for si < len(e.Body) {
+            helper_walk_stmt(mut ctx, e.Body[si], mut sub_scope, lblk, sub_lits, sub_blks, in_converted_lit)
             si++
         }
     case 15:
-        helper_walk_expr(mut ctx, e.x, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.X, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 17:
-        helper_walk_expr(mut ctx, e.x, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, e.X, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     default:
         _ = 0
     }
@@ -1058,22 +1058,22 @@ func helper_walk_stmt(
     if is_nil(st) {
         return 0
     }
-    switch st.kind {
+    switch st.Kind {
     case 1:
         ctx.next_blk_id = ctx.next_blk_id + 1
         nblk := ctx.next_blk_id
         var sub Map[str, i64] = clone_str_i64_map(scope)
         var i i64 = 0
-        for i < len(st.body) {
-            helper_walk_stmt(mut ctx, st.body[i], mut sub, nblk, enc_lits, enc_blks, in_converted_lit)
+        for i < len(st.Body) {
+            helper_walk_stmt(mut ctx, st.Body[i], mut sub, nblk, enc_lits, enc_blks, in_converted_lit)
             i++
         }
     case 2:
         // var x = rhs  OR  var x T
-        if len(st.rhs) == 0 {
+        if len(st.Rhs) == 0 {
             var i i64 = 0
-            for i < len(st.names) {
-                nm := st.names[i]
+            for i < len(st.Names) {
+                nm := st.Names[i]
                 if nm != "_" {
                     ctx.next_var_id = ctx.next_var_id + 1
                     vid := ctx.next_var_id
@@ -1087,20 +1087,20 @@ func helper_walk_stmt(
         } else {
             var new_vids []i64 = make([]i64, 0)
             var i i64 = 0
-            for i < len(st.names) {
-                nm := st.names[i]
+            for i < len(st.Names) {
+                nm := st.Names[i]
                 if nm != "_" {
                     ctx.next_var_id = ctx.next_var_id + 1
                     vid := ctx.next_var_id
                     push(mut new_vids, vid)
                     var u Ref[HelperUse] = helper_get_or_new(mut ctx, vid, cur_blk)
                     u.defs = u.defs + 1
-                    if len(st.names) == len(st.rhs) && st.rhs[i].kind == 14 {
+                    if len(st.Names) == len(st.Rhs) && st.Rhs[i].Kind == 14 {
                         // literal def
                     } else {
                         u.lit = 0
                     }
-                    if len(st.names) == 1 && len(st.rhs) == 1 && helper_is_decl_func(ctx, scope, st.rhs[0]) == 1 {
+                    if len(st.Names) == 1 && len(st.Rhs) == 1 && helper_is_decl_func(ctx, scope, st.Rhs[0]) == 1 {
                         u.fn = 1
                     }
                 } else {
@@ -1110,32 +1110,32 @@ func helper_walk_stmt(
             }
             // Walk RHS in pre-declaration scope, passing owner_vid for literal defs
             var j i64 = 0
-            for j < len(st.rhs) {
+            for j < len(st.Rhs) {
                 var ovid i64 = -1
-                if len(st.names) == len(st.rhs) && st.rhs[j].kind == 14 {
+                if len(st.Names) == len(st.Rhs) && st.Rhs[j].Kind == 14 {
                     ovid = new_vids[j]
                 }
-                helper_walk_expr(mut ctx, st.rhs[j], scope, cur_blk, enc_lits, enc_blks, nil, 0, ovid, in_converted_lit)
+                helper_walk_expr(mut ctx, st.Rhs[j], scope, cur_blk, enc_lits, enc_blks, nil, 0, ovid, in_converted_lit)
                 j++
             }
             var k i64 = 0
-            for k < len(st.names) {
-                if st.names[k] != "_" {
-                    map_set(mut scope, st.names[k], new_vids[k])
+            for k < len(st.Names) {
+                if st.Names[k] != "_" {
+                    map_set(mut scope, st.Names[k], new_vids[k])
                 }
                 k++
             }
         }
     case 3:
-        if st.op == ":=" {
+        if st.Op == ":=" {
             var new_vids []i64 = make([]i64, 0)
             var i i64 = 0
-            for i < len(st.lhs) {
-                lh := st.lhs[i]
-                if lh.kind == 1 && lh.name != "_" {
+            for i < len(st.Lhs) {
+                lh := st.Lhs[i]
+                if lh.Kind == 1 && lh.Name != "_" {
                     var reused i64 = 0
-                    if map_has(scope, lh.name) == 1 {
-                        ovid := map_get(scope, lh.name)
+                    if map_has(scope, lh.Name) == 1 {
+                        ovid := map_get(scope, lh.Name)
                         if map_has(ctx.uses, ovid) == 1 && map_get(ctx.uses, ovid).decl_block == cur_blk {
                             var ou Ref[HelperUse] = map_get(ctx.uses, ovid)
                             ou.bad = 1
@@ -1149,12 +1149,12 @@ func helper_walk_stmt(
                         push(mut new_vids, vid)
                         var u Ref[HelperUse] = helper_get_or_new(mut ctx, vid, cur_blk)
                         u.defs = u.defs + 1
-                        if len(st.lhs) == len(st.rhs) && st.rhs[i].kind == 14 {
+                        if len(st.Lhs) == len(st.Rhs) && st.Rhs[i].Kind == 14 {
                             // literal def
                         } else {
                             u.lit = 0
                         }
-                        if len(st.lhs) == 1 && len(st.rhs) == 1 && helper_is_decl_func(ctx, scope, st.rhs[0]) == 1 {
+                        if len(st.Lhs) == 1 && len(st.Rhs) == 1 && helper_is_decl_func(ctx, scope, st.Rhs[0]) == 1 {
                             u.fn = 1
                         }
                     }
@@ -1164,110 +1164,110 @@ func helper_walk_stmt(
                 i++
             }
             var j i64 = 0
-            for j < len(st.rhs) {
+            for j < len(st.Rhs) {
                 var ovid i64 = -1
-                if len(st.lhs) == len(st.rhs) && st.rhs[j].kind == 14 {
+                if len(st.Lhs) == len(st.Rhs) && st.Rhs[j].Kind == 14 {
                     ovid = new_vids[j]
                 }
-                helper_walk_expr(mut ctx, st.rhs[j], scope, cur_blk, enc_lits, enc_blks, nil, 0, ovid, in_converted_lit)
+                helper_walk_expr(mut ctx, st.Rhs[j], scope, cur_blk, enc_lits, enc_blks, nil, 0, ovid, in_converted_lit)
                 j++
             }
             var k i64 = 0
-            for k < len(st.lhs) {
-                lh := st.lhs[k]
-                if lh.kind == 1 && lh.name != "_" {
-                    map_set(mut scope, lh.name, new_vids[k])
+            for k < len(st.Lhs) {
+                lh := st.Lhs[k]
+                if lh.Kind == 1 && lh.Name != "_" {
+                    map_set(mut scope, lh.Name, new_vids[k])
                 }
                 k++
             }
-        } else if st.op == "=" && len(st.lhs) == 1 && len(st.rhs) == 1 && st.lhs[0].kind == 1 && map_has(scope, st.lhs[0].name) == 1 {
+        } else if st.Op == "=" && len(st.Lhs) == 1 && len(st.Rhs) == 1 && st.Lhs[0].Kind == 1 && map_has(scope, st.Lhs[0].Name) == 1 {
             // Plain `f = expr`
-            vid := map_get(scope, st.lhs[0].name)
+            vid := map_get(scope, st.Lhs[0].Name)
             var u Ref[HelperUse] = helper_get_or_new(mut ctx, vid, cur_blk)
             helper_record_caps(mut u, enc_lits, enc_blks)
-            if cur_blk == u.decl_block && st.rhs[0].kind == 14 {
+            if cur_blk == u.decl_block && st.Rhs[0].Kind == 14 {
                 u.asg = u.asg + 1
-                helper_walk_expr(mut ctx, st.rhs[0], scope, cur_blk, enc_lits, enc_blks, nil, 0, vid, in_converted_lit)
+                helper_walk_expr(mut ctx, st.Rhs[0], scope, cur_blk, enc_lits, enc_blks, nil, 0, vid, in_converted_lit)
             } else {
                 u.bad = 1
-                helper_walk_expr(mut ctx, st.rhs[0], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+                helper_walk_expr(mut ctx, st.Rhs[0], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
             }
         } else {
             var i i64 = 0
-            for i < len(st.lhs) {
-                helper_walk_expr(mut ctx, st.lhs[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+            for i < len(st.Lhs) {
+                helper_walk_expr(mut ctx, st.Lhs[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
                 i++
             }
             var j i64 = 0
-            for j < len(st.rhs) {
-                helper_walk_expr(mut ctx, st.rhs[j], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+            for j < len(st.Rhs) {
+                helper_walk_expr(mut ctx, st.Rhs[j], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
                 j++
             }
         }
     case 4:
-        helper_walk_expr(mut ctx, st.expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, st.Expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 5:
         var i i64 = 0
-        for i < len(st.rhs) {
-            helper_walk_expr(mut ctx, st.rhs[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        for i < len(st.Rhs) {
+            helper_walk_expr(mut ctx, st.Rhs[i], scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
             i++
         }
     case 6:
         ctx.next_blk_id = ctx.next_blk_id + 1
         iblk := ctx.next_blk_id
         var sub Map[str, i64] = clone_str_i64_map(scope)
-        if !is_nil(st.init_stmt) {
-            helper_walk_stmt(mut ctx, st.init_stmt, mut sub, iblk, enc_lits, enc_blks, in_converted_lit)
+        if !is_nil(st.InitStmt) {
+            helper_walk_stmt(mut ctx, st.InitStmt, mut sub, iblk, enc_lits, enc_blks, in_converted_lit)
         }
-        helper_walk_expr(mut ctx, st.cond, sub, iblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, st.Cond, sub, iblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
         ctx.next_blk_id = ctx.next_blk_id + 1
         bblk := ctx.next_blk_id
         var bsub Map[str, i64] = clone_str_i64_map(sub)
         var i i64 = 0
-        for i < len(st.body) {
-            helper_walk_stmt(mut ctx, st.body[i], mut bsub, bblk, enc_lits, enc_blks, in_converted_lit)
+        for i < len(st.Body) {
+            helper_walk_stmt(mut ctx, st.Body[i], mut bsub, bblk, enc_lits, enc_blks, in_converted_lit)
             i++
         }
-        if !is_nil(st.else_stmt) {
+        if !is_nil(st.ElseStmt) {
             ctx.next_blk_id = ctx.next_blk_id + 1
             eblk := ctx.next_blk_id
             var esub Map[str, i64] = clone_str_i64_map(sub)
-            helper_walk_stmt(mut ctx, st.else_stmt, mut esub, eblk, enc_lits, enc_blks, in_converted_lit)
+            helper_walk_stmt(mut ctx, st.ElseStmt, mut esub, eblk, enc_lits, enc_blks, in_converted_lit)
         }
     case 7:
         ctx.next_blk_id = ctx.next_blk_id + 1
         fblk := ctx.next_blk_id
         var sub Map[str, i64] = clone_str_i64_map(scope)
-        if !is_nil(st.init_stmt) {
-            helper_walk_stmt(mut ctx, st.init_stmt, mut sub, fblk, enc_lits, enc_blks, in_converted_lit)
+        if !is_nil(st.InitStmt) {
+            helper_walk_stmt(mut ctx, st.InitStmt, mut sub, fblk, enc_lits, enc_blks, in_converted_lit)
         }
-        helper_walk_expr(mut ctx, st.cond, sub, fblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
-        if !is_nil(st.post_stmt) {
-            helper_walk_stmt(mut ctx, st.post_stmt, mut sub, fblk, enc_lits, enc_blks, in_converted_lit)
+        helper_walk_expr(mut ctx, st.Cond, sub, fblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        if !is_nil(st.PostStmt) {
+            helper_walk_stmt(mut ctx, st.PostStmt, mut sub, fblk, enc_lits, enc_blks, in_converted_lit)
         }
         ctx.next_blk_id = ctx.next_blk_id + 1
         bblk := ctx.next_blk_id
         var bsub Map[str, i64] = clone_str_i64_map(sub)
         var i i64 = 0
-        for i < len(st.body) {
-            helper_walk_stmt(mut ctx, st.body[i], mut bsub, bblk, enc_lits, enc_blks, in_converted_lit)
+        for i < len(st.Body) {
+            helper_walk_stmt(mut ctx, st.Body[i], mut bsub, bblk, enc_lits, enc_blks, in_converted_lit)
             i++
         }
     case 8:
-        helper_walk_expr(mut ctx, st.expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, st.Expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
         ctx.next_blk_id = ctx.next_blk_id + 1
         rblk := ctx.next_blk_id
         var sub Map[str, i64] = clone_str_i64_map(scope)
         var i i64 = 0
-        for i < len(st.names) {
-            if st.names[i] != "_" {
-                if st.op == "=" && map_has(scope, st.names[i]) == 1 {
-                    var ou Ref[HelperUse] = helper_get_or_new(mut ctx, map_get(scope, st.names[i]), cur_blk)
+        for i < len(st.Names) {
+            if st.Names[i] != "_" {
+                if st.Op == "=" && map_has(scope, st.Names[i]) == 1 {
+                    var ou Ref[HelperUse] = helper_get_or_new(mut ctx, map_get(scope, st.Names[i]), cur_blk)
                     ou.bad = 1
                 } else {
                     ctx.next_var_id = ctx.next_var_id + 1
                     rvid := ctx.next_var_id
-                    map_set(mut sub, st.names[i], rvid)
+                    map_set(mut sub, st.Names[i], rvid)
                     var ru Ref[HelperUse] = helper_get_or_new(mut ctx, rvid, rblk)
                     ru.bad = 1
                 }
@@ -1275,53 +1275,53 @@ func helper_walk_stmt(
             i++
         }
         var j i64 = 0
-        for j < len(st.body) {
-            helper_walk_stmt(mut ctx, st.body[j], mut sub, rblk, enc_lits, enc_blks, in_converted_lit)
+        for j < len(st.Body) {
+            helper_walk_stmt(mut ctx, st.Body[j], mut sub, rblk, enc_lits, enc_blks, in_converted_lit)
             j++
         }
     case 9:
         ctx.next_blk_id = ctx.next_blk_id + 1
         sblk := ctx.next_blk_id
         var sub Map[str, i64] = clone_str_i64_map(scope)
-        if !is_nil(st.init_stmt) {
-            helper_walk_stmt(mut ctx, st.init_stmt, mut sub, sblk, enc_lits, enc_blks, in_converted_lit)
+        if !is_nil(st.InitStmt) {
+            helper_walk_stmt(mut ctx, st.InitStmt, mut sub, sblk, enc_lits, enc_blks, in_converted_lit)
         }
-        helper_walk_expr(mut ctx, st.cond, sub, sblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, st.Cond, sub, sblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
         var ci i64 = 0
-        for ci < len(st.cases) {
-            cc := st.cases[ci]
+        for ci < len(st.Cases) {
+            cc := st.Cases[ci]
             ctx.next_blk_id = ctx.next_blk_id + 1
             cblk := ctx.next_blk_id
             var csub Map[str, i64] = clone_str_i64_map(sub)
-            if len(st.name) > 0 && st.name != "_" {
+            if len(st.Name) > 0 && st.Name != "_" {
                 ctx.next_var_id = ctx.next_var_id + 1
                 gvid := ctx.next_var_id
-                map_set(mut csub, st.name, gvid)
+                map_set(mut csub, st.Name, gvid)
                 var gu Ref[HelperUse] = helper_get_or_new(mut ctx, gvid, cblk)
                 gu.bad = 1
             }
             var k i64 = 0
-            for k < len(cc.lhs) {
-                helper_walk_expr(mut ctx, cc.lhs[k], sub, sblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+            for k < len(cc.Lhs) {
+                helper_walk_expr(mut ctx, cc.Lhs[k], sub, sblk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
                 k++
             }
             var bi i64 = 0
-            for bi < len(cc.body) {
-                helper_walk_stmt(mut ctx, cc.body[bi], mut csub, cblk, enc_lits, enc_blks, in_converted_lit)
+            for bi < len(cc.Body) {
+                helper_walk_stmt(mut ctx, cc.Body[bi], mut csub, cblk, enc_lits, enc_blks, in_converted_lit)
                 bi++
             }
             ci++
         }
     case 11:
-        if !is_nil(st.expr) && st.expr.kind == 9 {
-            var de Ref[GnoExpr] = st.expr
-            de.call_flags = de.call_flags | 4
+        if !is_nil(st.Expr) && st.Expr.Kind == 9 {
+            var de Ref[GnoExpr] = st.Expr
+            de.CallFlags = de.CallFlags | 4
         }
-        helper_walk_expr(mut ctx, st.expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, st.Expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 12:
-        helper_walk_expr(mut ctx, st.expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
+        helper_walk_expr(mut ctx, st.Expr, scope, cur_blk, enc_lits, enc_blks, nil, 0, -1, in_converted_lit)
     case 16:
-        helper_walk_stmt(mut ctx, st.init_stmt, mut scope, cur_blk, enc_lits, enc_blks, in_converted_lit)
+        helper_walk_stmt(mut ctx, st.InitStmt, mut scope, cur_blk, enc_lits, enc_blks, in_converted_lit)
     default:
         _ = 0
     }
@@ -1351,16 +1351,16 @@ func mark_local_helpers_in_fn(mut ctx Ref[HelperCtx], fd Ref[GnoFuncDecl]) i64 {
     var scope Map[str, i64] = make(Map[str, i64])
 
     // Seed receiver, params, named results as bad=1 (cannot become aliases or helpers)
-    if fd.has_recv == 1 && len(fd.recv_name) > 0 && fd.recv_name != "_" {
+    if fd.HasRecv == 1 && len(fd.RecvName) > 0 && fd.RecvName != "_" {
         ctx.next_var_id = ctx.next_var_id + 1
         vid := ctx.next_var_id
-        map_set(mut scope, fd.recv_name, vid)
+        map_set(mut scope, fd.RecvName, vid)
         var u Ref[HelperUse] = helper_get_or_new(mut ctx, vid, fblk)
         u.bad = 1
     }
     var pi i64 = 0
-    for pi < len(fd.params) {
-        pn := fd.params[pi].name
+    for pi < len(fd.Params) {
+        pn := fd.Params[pi].Name
         if len(pn) > 0 && pn != "_" {
             ctx.next_var_id = ctx.next_var_id + 1
             vid := ctx.next_var_id
@@ -1371,8 +1371,8 @@ func mark_local_helpers_in_fn(mut ctx Ref[HelperCtx], fd Ref[GnoFuncDecl]) i64 {
         pi++
     }
     var ri i64 = 0
-    for ri < len(fd.rets) {
-        rn := fd.rets[ri].name
+    for ri < len(fd.Rets) {
+        rn := fd.Rets[ri].Name
         if len(rn) > 0 && rn != "_" {
             ctx.next_var_id = ctx.next_var_id + 1
             vid := ctx.next_var_id
@@ -1384,8 +1384,8 @@ func mark_local_helpers_in_fn(mut ctx Ref[HelperCtx], fd Ref[GnoFuncDecl]) i64 {
     }
 
     var si i64 = 0
-    for si < len(fd.body) {
-        helper_walk_stmt(mut ctx, fd.body[si], mut scope, fblk, make([]i64, 0), make([]i64, 0), 0)
+    for si < len(fd.Body) {
+        helper_walk_stmt(mut ctx, fd.Body[si], mut scope, fblk, make([]i64, 0), make([]i64, 0), 0)
         si++
     }
 
@@ -1432,9 +1432,9 @@ func mark_local_helpers_in_fn(mut ctx Ref[HelperCtx], fd Ref[GnoFuncDecl]) i64 {
             for k < len(u.calls) {
                 var cx Ref[GnoExpr] = u.calls[k]
                 if u.fn == 1 {
-                    cx.call_flags = cx.call_flags | 1
+                    cx.CallFlags = cx.CallFlags | 1
                 } else {
-                    cx.call_flags = cx.call_flags | 2
+                    cx.CallFlags = cx.CallFlags | 2
                 }
                 k++
             }
@@ -1444,7 +1444,7 @@ func mark_local_helpers_in_fn(mut ctx Ref[HelperCtx], fd Ref[GnoFuncDecl]) i64 {
     var sci i64 = 0
     for sci < len(ctx.static_named_calls) {
         var cx Ref[GnoExpr] = ctx.static_named_calls[sci]
-        cx.call_flags = cx.call_flags | 1
+        cx.CallFlags = cx.CallFlags | 1
         sci++
     }
     return 0
@@ -1494,9 +1494,9 @@ func helper_finalize_marks(mut ctx Ref[HelperCtx]) i64 {
             for k < len(u.calls) {
                 var cx Ref[GnoExpr] = u.calls[k]
                 if u.fn == 1 {
-                    cx.call_flags = cx.call_flags | 1
+                    cx.CallFlags = cx.CallFlags | 1
                 } else {
-                    cx.call_flags = cx.call_flags | 2
+                    cx.CallFlags = cx.CallFlags | 2
                 }
                 k++
             }
@@ -1506,7 +1506,7 @@ func helper_finalize_marks(mut ctx Ref[HelperCtx]) i64 {
     var sci i64 = 0
     for sci < len(ctx.static_named_calls) {
         var cx Ref[GnoExpr] = ctx.static_named_calls[sci]
-        cx.call_flags = cx.call_flags | 1
+        cx.CallFlags = cx.CallFlags | 1
         sci++
     }
     return 0
@@ -1529,15 +1529,15 @@ func mark_local_helpers(f Ref[GnoFile], pkgs Map[str, Ref[GnoPkg]], cur_pkg Ref[
         next_lit_id: 0,
     })
     var fi i64 = 0
-    for fi < len(f.funcs) {
-        if f.funcs[fi].has_body == 1 {
-            mark_local_helpers_in_fn(mut ctx, f.funcs[fi])
+    for fi < len(f.Funcs) {
+        if f.Funcs[fi].HasBody == 1 {
+            mark_local_helpers_in_fn(mut ctx, f.Funcs[fi])
         }
         fi++
     }
     var vi i64 = 0
-    for vi < len(f.vars) {
-        vd := f.vars[vi]
+    for vi < len(f.Vars) {
+        vd := f.Vars[vi]
         if vd.is_const == 0 && !is_nil(vd.init) {
             ctx.uses = make(Map[i64, Ref[HelperUse]])
             ctx.all_vids = make([]i64, 0)
@@ -1563,45 +1563,45 @@ func is_lit_arg_expr(e Ref[GnoExpr]) i64
     if is_nil(e) {
         return 0
     }
-    if e.kind == 14 {
+    if e.Kind == 14 {
         return 1
     }
     // Func-type conversion wrapping a literal: `Fn(func() { ... })`
-    if e.kind == 9 && len(e.args) == 1 && !is_nil(e.args[0]) && e.args[0].kind == 14 {
+    if e.Kind == 9 && len(e.Args) == 1 && !is_nil(e.Args[0]) && e.Args[0].Kind == 14 {
         return 1
     }
     return 0
 }
 
 func drop_captured_lends_env(mut m Ref[GnoMachine], env_id i64, depth i64) i64 {
-    if env_id < 0 || env_id >= len(m.envs) || depth > 8 || len(map_keys(m.lends)) == 0 {
+    if env_id < 0 || env_id >= len(m.Envs) || depth > 8 || len(map_keys(m.Lends)) == 0 {
         return 0
     }
-    e := m.envs[env_id]
-    ks := map_keys(e.vars)
+    e := m.Envs[env_id]
+    ks := map_keys(e.Vars)
     var i i64 = 0
     for i < len(ks) {
-        cid := map_get(e.vars, ks[i])
-        v := heap_get(m, cid)
-        if !is_nil(v) && v.kind == 9 && v.fn_id > 0 {
-            if map_has(m.lends, v.fn_id) == 1 {
-                map_del(mut m.lends, v.fn_id)
+        cid := map_get(e.Vars, ks[i])
+        v := HeapGet(m, cid)
+        if !is_nil(v) && v.Kind == 9 && v.FnID > 0 {
+            if map_has(m.Lends, v.FnID) == 1 {
+                map_del(mut m.Lends, v.FnID)
             }
-            if v.env_id >= 0 && v.env_id != env_id {
-                drop_captured_lends_env(mut m, v.env_id, depth + 1)
+            if v.EnvID >= 0 && v.EnvID != env_id {
+                drop_captured_lends_env(mut m, v.EnvID, depth + 1)
             }
         }
         i++
     }
-    if e.parent_id >= 0 {
-        drop_captured_lends_env(mut m, e.parent_id, depth + 1)
+    if e.ParentID >= 0 {
+        drop_captured_lends_env(mut m, e.ParentID, depth + 1)
     }
     return 0
 }
 
 func drop_lend(mut m Ref[GnoMachine], fn_id i64) i64 {
-    if fn_id > 0 && map_has(m.lends, fn_id) == 1 {
-        map_del(mut m.lends, fn_id)
+    if fn_id > 0 && map_has(m.Lends, fn_id) == 1 {
+        map_del(mut m.Lends, fn_id)
     }
     return 0
 }
@@ -1610,14 +1610,14 @@ func drop_frame_lends(mut m Ref[GnoMachine], frame_tok i64) i64 {
     if frame_tok <= 0 {
         return 0
     }
-    ks := map_keys(m.lends)
+    ks := map_keys(m.Lends)
     var i i64 = 0
     for i < len(ks) {
         fid := ks[i]
-        if map_has(m.lends, fid) == 1 {
-            l := map_get(m.lends, fid)
+        if map_has(m.Lends, fid) == 1 {
+            l := map_get(m.Lends, fid)
             if !is_nil(l) && l.frame_tok == frame_tok {
-                map_del(mut m.lends, fid)
+                map_del(mut m.Lends, fid)
             }
         }
         i++
@@ -1626,13 +1626,13 @@ func drop_frame_lends(mut m Ref[GnoMachine], frame_tok i64) i64 {
 }
 
 func lend_live_as(m Ref[GnoMachine], fv Ref[GnoVal], realm str, view_only i64) i64 {
-    if is_nil(fv) || fv.fn_id <= 0 {
+    if is_nil(fv) || fv.FnID <= 0 {
         return 0
     }
-    if map_has(m.lends, fv.fn_id) == 0 {
+    if map_has(m.Lends, fv.FnID) == 0 {
         return 0
     }
-    l := map_get(m.lends, fv.fn_id)
+    l := map_get(m.Lends, fv.FnID)
     if is_nil(l) {
         return 0
     }
@@ -1641,7 +1641,7 @@ func lend_live_as(m Ref[GnoMachine], fv Ref[GnoVal], realm str, view_only i64) i
         same_realm = 1
     }
     var same_cross i64 = 0
-    if m.frame_cross_depth == l.cross_depth {
+    if m.FrameCrossDepth == l.cross_depth {
         same_cross = 1
     }
     var vo i64 = 0
@@ -1649,8 +1649,8 @@ func lend_live_as(m Ref[GnoMachine], fv Ref[GnoVal], realm str, view_only i64) i
         vo = 1
     }
     same_r := len(realm) > 0 && realm == l.realm
-    same_c := m.frame_cross_depth == l.cross_depth
-    var flen i64 = len(m.frame_toks)
+    same_c := m.FrameCrossDepth == l.cross_depth
+    var flen i64 = len(m.FrameToks)
     var ldepth i64 = l.depth
     if ldepth >= 0 {
         if flen >= 0 {
@@ -1663,7 +1663,7 @@ func lend_live_as(m Ref[GnoMachine], fv Ref[GnoVal], realm str, view_only i64) i
     } else {
         return 0
     }
-    if m.frame_toks[ldepth] != l.frame_tok {
+    if m.FrameToks[ldepth] != l.frame_tok {
         return 0
     }
     return 1
@@ -1686,14 +1686,14 @@ func lend_args(
 ) i64 {
     var has_nonesc i64 = 0
     var nonesc []i64 = make([]i64, 0)
-    if !is_nil(fv.fn_decl) {
-        nonesc = fv.fn_decl.nonesc_params
+    if !is_nil(fv.FnDecl) {
+        nonesc = fv.FnDecl.NonescParams
         has_nonesc = 1
     }
     var i i64 = 0
     for i < len(args) {
         av := args[i]
-        if is_nil(av) || av.kind != 9 || av.fn_id <= 0 {
+        if is_nil(av) || av.Kind != 9 || av.FnID <= 0 {
             i++
             continue
         }
@@ -1701,11 +1701,11 @@ func lend_args(
         if has_nonesc == 1 && i < len(nonesc) && nonesc[i] == 1 {
             ok_param = 1
         }
-        if map_has(m.lends, av.fn_id) == 1 {
+        if map_has(m.Lends, av.FnID) == 1 {
             if ok_param == 0 {
-                drop_lend(mut m, av.fn_id)
-                if av.env_id >= 0 {
-                    drop_captured_lends_env(mut m, av.env_id, 0)
+                drop_lend(mut m, av.FnID)
+                if av.EnvID >= 0 {
+                    drop_captured_lends_env(mut m, av.EnvID, 0)
                 }
             }
             i++
@@ -1727,14 +1727,14 @@ func lend_args(
             is_def = 1
         }
         if lend_grant_allowed(ok_param, is_lit, cro, is_def) == 1 && len(caller_realm) > 0 {
-            map_set(mut m.lends, av.fn_id, new(GnoLend{
+            map_set(mut m.Lends, av.FnID, new(GnoLend{
                 frame_tok: frame_tok,
                 depth: frame_depth,
                 realm: caller_realm,
                 cross_depth: caller_cross_depth,
             }))
-        } else if av.env_id >= 0 {
-            drop_captured_lends_env(mut m, av.env_id, 0)
+        } else if av.EnvID >= 0 {
+            drop_captured_lends_env(mut m, av.EnvID, 0)
         }
         i++
     }

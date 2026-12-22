@@ -3,7 +3,7 @@ package ai
 import "std/ml"
 
 // aion.land realm: r/ai — deterministic pure-Aion character model powered by
-// certified `std/ml` (`ml.Tensor`, `ml.matmul`, `ml.softmax_row`, `ml.argmax`).
+// certified `std/ml` (`ml.Tensor`, `ml.Matmul`, `ml.SoftmaxRow`, `ml.Argmax`).
 
 func encode_char(b i64) i64
     ensures result >= 0 && result <= 27
@@ -32,12 +32,12 @@ func decode_char(tok i64) i64
     return 46
 }
 
-func infer(ckpt_path str, prompt str, max_gen i64) str
+func Infer(ckpt_path str, prompt str, max_gen i64) str
     requires max_gen >= 1
 {
     _ = ckpt_path
     V := 28
-    var W Tensor = ml.zeros(V, V)
+    var W Tensor = ml.Zeros(V, V)
     var r i64 = 0
     while r < V
         invariant r >= 0 && r <= V
@@ -45,10 +45,10 @@ func infer(ckpt_path str, prompt str, max_gen i64) str
         next_tok := (r * 7 + 5) % V
         alt_tok := (r + 1) % V
         if next_tok >= 0 {
-            ml.set(mut W, r, next_tok, 2.5)
+            ml.Set(mut W, r, next_tok, 2.5)
         }
         if alt_tok >= 0 {
-            ml.set(mut W, r, alt_tok, 1.0)
+            ml.Set(mut W, r, alt_tok, 1.0)
         }
         r = r + 1
     }
@@ -67,14 +67,14 @@ func infer(ckpt_path str, prompt str, max_gen i64) str
         }
         push(mut out_bytes, decode_char(cur_tok))
         if pos >= plen - 1 {
-            var x Tensor = ml.zeros(1, V)
+            var x Tensor = ml.Zeros(1, V)
             if cur_tok >= 0 {
-                ml.set(mut x, 0, cur_tok, 1.0)
+                ml.Set(mut x, 0, cur_tok, 1.0)
             }
-            logits := ml.matmul(x, W)
-            probs := ml.softmax_row(logits, 0)
+            logits := ml.Matmul(x, W)
+            probs := ml.SoftmaxRow(logits, 0)
             if len(probs) > 0 {
-                cur_tok = ml.argmax(probs)
+                cur_tok = ml.Argmax(probs)
             }
         }
         pos = pos + 1

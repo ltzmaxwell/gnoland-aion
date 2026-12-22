@@ -1353,38 +1353,38 @@ func eval_const_exact(
     if is_nil(e) || depth > 48 {
         return cval_invalid()
     }
-    switch e.kind {
+    switch e.Kind {
     case 2:
-        if len(e.text) > 0 {
-            bi, ok := bi_from_str(e.text)
+        if len(e.Text) > 0 {
+            bi, ok := bi_from_str(e.Text)
             if ok == 1 { return cval_int(bi) }
         }
-        return cval_int(bi_from_i64(e.ival))
+        return cval_int(bi_from_i64(e.Ival))
     case 4:
-        return cval_int(bi_from_i64(e.ival))
+        return cval_int(bi_from_i64(e.Ival))
     case 3:
-        return cval_str(e.text)
+        return cval_str(e.Text)
     case 5:
-        return cval_bool(e.ival)
+        return cval_bool(e.Ival)
     case 18:
-        br, ok := br_from_float_lit(e.text)
+        br, ok := br_from_float_lit(e.Text)
         if ok == 1 { return cval_float(br) }
         return cval_invalid()
     case 1:
-        if e.name == "iota" { return cval_int(bi_from_i64(iota_val)) }
-        if e.name == "true" { return cval_bool(1) }
-        if e.name == "false" { return cval_bool(0) }
-        if map_has(local_consts, e.name) == 1 { return map_get(local_consts, e.name) }
-        if map_has(pkg_consts, e.name) == 1 { return map_get(pkg_consts, e.name) }
+        if e.Name == "iota" { return cval_int(bi_from_i64(iota_val)) }
+        if e.Name == "true" { return cval_bool(1) }
+        if e.Name == "false" { return cval_bool(0) }
+        if map_has(local_consts, e.Name) == 1 { return map_get(local_consts, e.Name) }
+        if map_has(pkg_consts, e.Name) == 1 { return map_get(pkg_consts, e.Name) }
         return cval_invalid()
     case 7:
-        sub := eval_const_exact(e.x, iota_val, pkg_consts, local_consts, depth + 1)
+        sub := eval_const_exact(e.X, iota_val, pkg_consts, local_consts, depth + 1)
         if len(sub.err) > 0 || sub.kind == 0 { return sub }
         var r_u Ref[GnoConstVal] = cval_invalid()
         if sub.kind == 1 {
-            if e.op == "-" { r_u = cval_int(bi_neg(sub.bi)) }
-            else if e.op == "+" { r_u = cval_int(bi_copy(sub.bi)) }
-            else if e.op == "^" {
+            if e.Op == "-" { r_u = cval_int(bi_neg(sub.bi)) }
+            else if e.Op == "+" { r_u = cval_int(bi_copy(sub.bi)) }
+            else if e.Op == "^" {
                 if sub.is_typed == 1 && (sub.type_name == "uint8" || sub.type_name == "byte") {
                     r_u = cval_int(bi_sub(bi_from_i64(255), sub.bi))
                 } else if sub.is_typed == 1 && sub.type_name == "uint16" {
@@ -1399,9 +1399,9 @@ func eval_const_exact(
                 }
             }
         } else if sub.kind == 2 {
-            if e.op == "-" { r_u = cval_float(br_neg(sub.br)) }
-            else if e.op == "+" { r_u = cval_float(new(GnoBigRat{num: bi_copy(sub.br.num), den: bi_copy(sub.br.den), exp10: sub.br.exp10})) }
-        } else if sub.kind == 4 && e.op == "!" {
+            if e.Op == "-" { r_u = cval_float(br_neg(sub.br)) }
+            else if e.Op == "+" { r_u = cval_float(new(GnoBigRat{num: bi_copy(sub.br.num), den: bi_copy(sub.br.den), exp10: sub.br.exp10})) }
+        } else if sub.kind == 4 && e.Op == "!" {
             if sub.bval == 0 { r_u = cval_bool(1) } else { r_u = cval_bool(0) }
         }
         if r_u.kind != 0 && sub.is_typed == 1 {
@@ -1410,40 +1410,40 @@ func eval_const_exact(
         }
         return r_u
     case 8:
-        lv := eval_const_exact(e.x, iota_val, pkg_consts, local_consts, depth + 1)
+        lv := eval_const_exact(e.X, iota_val, pkg_consts, local_consts, depth + 1)
         if len(lv.err) > 0 { return lv }
-        rv := eval_const_exact(e.y, iota_val, pkg_consts, local_consts, depth + 1)
+        rv := eval_const_exact(e.Y, iota_val, pkg_consts, local_consts, depth + 1)
         if len(rv.err) > 0 { return rv }
         if lv.kind == 0 || rv.kind == 0 { return cval_invalid() }
         // Boolean ops
         if lv.kind == 4 && rv.kind == 4 {
-            if e.op == "&&" {
+            if e.Op == "&&" {
                 if lv.bval == 1 && rv.bval == 1 { return cval_bool(1) }
                 return cval_bool(0)
             }
-            if e.op == "||" {
+            if e.Op == "||" {
                 if lv.bval == 1 || rv.bval == 1 { return cval_bool(1) }
                 return cval_bool(0)
             }
-            if e.op == "==" {
+            if e.Op == "==" {
                 if lv.bval == rv.bval { return cval_bool(1) }
                 return cval_bool(0)
             }
-            if e.op == "!=" {
+            if e.Op == "!=" {
                 if lv.bval != rv.bval { return cval_bool(1) }
                 return cval_bool(0)
             }
         }
         // String ops
         if lv.kind == 3 && rv.kind == 3 {
-            if e.op == "+" {
+            if e.Op == "+" {
                 if len(lv.sval) + len(rv.sval) > 1048576 {
                     return cval_err("CodeConstOverflow", "constant string exceeds 1 MiB limit")
                 }
                 return cval_str(lv.sval + rv.sval)
             }
             cmp_s := str_cmp(lv.sval, rv.sval)
-            switch e.op {
+            switch e.Op {
             case "==": if cmp_s == 0 { return cval_bool(1) } else { return cval_bool(0) }
             case "!=": if cmp_s != 0 { return cval_bool(1) } else { return cval_bool(0) }
             case "<":  if cmp_s < 0  { return cval_bool(1) } else { return cval_bool(0) }
@@ -1453,7 +1453,7 @@ func eval_const_exact(
             }
         }
         // Shifts: LHS may be exact-integer float (`1.0 << 3`), RHS must be non-negative integer
-        if e.op == "<<" || e.op == ">>" {
+        if e.Op == "<<" || e.Op == ">>" {
             var lbi Ref[GnoBigInt] = nil
             if lv.kind == 1 {
                 lbi = lv.bi
@@ -1482,10 +1482,10 @@ func eval_const_exact(
                 return cval_err("CodeConstOverflow", "invalid operation: negative shift count: invalid shift count " + bi_to_str(rbi) + " (must not be negative)")
             }
             if bi_cmp(rbi, bi_from_i64(4096)) > 0 {
-                if e.op == "<<" && lbi.sign != 0 {
+                if e.Op == "<<" && lbi.sign != 0 {
                     return cval_err("CodeConstOverflow", "constant shift overflow")
                 }
-                if e.op == ">>" {
+                if e.Op == ">>" {
                     if lbi.sign < 0 { return cval_int(bi_from_i64(-1)) }
                     return cval_int(bi_zero())
                 }
@@ -1493,7 +1493,7 @@ func eval_const_exact(
             }
             sh := bi_to_i64(rbi)
             var sres Ref[GnoConstVal] = nil
-            if e.op == "<<" {
+            if e.Op == "<<" {
                 if lbi.sign != 0 && bi_bitlen(lbi) + sh > 512 {
                     return cval_err("CodeConstOverflow", "constant shift overflow")
                 }
@@ -1513,7 +1513,7 @@ func eval_const_exact(
                 return cval_err("CodeInvalidOp", "invalid operation: (mismatched types " + lv.type_name + " and " + rv.type_name + ")")
             }
             var ires Ref[GnoConstVal] = nil
-            switch e.op {
+            switch e.Op {
             case "+":
                 ab_i := bi_add(lv.bi, rv.bi)
                 if bi_bitlen(ab_i) > 512 { return cval_err("CodeConstOverflow", "constant addition overflow") }
@@ -1532,7 +1532,7 @@ func eval_const_exact(
                 _, r := bi_divmod(lv.bi, rv.bi)
                 ires = cval_int(r)
             case "&", "|", "^", "&^":
-                ires = cval_int(bi_bitop(lv.bi, rv.bi, e.op))
+                ires = cval_int(bi_bitop(lv.bi, rv.bi, e.Op))
             case "==": if bi_cmp(lv.bi, rv.bi) == 0 { return cval_bool(1) } else { return cval_bool(0) }
             case "!=": if bi_cmp(lv.bi, rv.bi) != 0 { return cval_bool(1) } else { return cval_bool(0) }
             case "<":  if bi_cmp(lv.bi, rv.bi) < 0  { return cval_bool(1) } else { return cval_bool(0) }
@@ -1572,7 +1572,7 @@ func eval_const_exact(
                 }
             }
             var fres Ref[GnoConstVal] = nil
-            switch e.op {
+            switch e.Op {
             case "+": fres = cval_float(br_add(lr, rr))
             case "-": fres = cval_float(br_sub(lr, rr))
             case "*": fres = cval_float(br_mul(lr, rr))
@@ -1608,18 +1608,18 @@ func eval_const_exact(
         }
         return cval_invalid()
     case 9:
-        if !is_nil(e.x) && e.x.kind == 1 && e.x.name == "len" && len(e.args) == 1 {
-            av := eval_const_exact(e.args[0], iota_val, pkg_consts, local_consts, depth + 1)
+        if !is_nil(e.X) && e.X.Kind == 1 && e.X.Name == "len" && len(e.Args) == 1 {
+            av := eval_const_exact(e.Args[0], iota_val, pkg_consts, local_consts, depth + 1)
             if av.kind == 3 {
                 return cval_int(bi_from_i64(len(av.sval)))
             }
         }
-        if !is_nil(e.x) && e.x.kind == 1 && len(e.args) == 1 {
-            tn := e.x.name
+        if !is_nil(e.X) && e.X.Kind == 1 && len(e.Args) == 1 {
+            tn := e.X.Name
             if tn == "int" || tn == "int8" || tn == "int16" || tn == "int32" || tn == "int64" ||
                tn == "uint" || tn == "uint8" || tn == "uint16" || tn == "uint32" || tn == "uint64" ||
                tn == "uintptr" || tn == "byte" || tn == "rune" {
-                av := eval_const_exact(e.args[0], iota_val, pkg_consts, local_consts, depth + 1)
+                av := eval_const_exact(e.Args[0], iota_val, pkg_consts, local_consts, depth + 1)
                 if len(av.err) > 0 || av.kind == 0 { return av }
                 var abi Ref[GnoBigInt] = nil
                 if av.kind == 1 {
@@ -1641,7 +1641,7 @@ func eval_const_exact(
                 return rc
             }
             if tn == "float32" || tn == "float64" {
-                av := eval_const_exact(e.args[0], iota_val, pkg_consts, local_consts, depth + 1)
+                av := eval_const_exact(e.Args[0], iota_val, pkg_consts, local_consts, depth + 1)
                 if len(av.err) > 0 || av.kind == 0 { return av }
                 if av.kind == 1 || av.kind == 2 {
                     ar := cval_as_rat(av)
@@ -1660,27 +1660,27 @@ func eval_const_exact(
         }
         return cval_invalid()
     case 10:
-        if !is_nil(e.x) && e.x.kind == 1 {
-            pkg_sel := e.x.name
-            if (pkg_sel == "keccak256" || pkg_sel == "sha256") && e.name == "Size" {
+        if !is_nil(e.X) && e.X.Kind == 1 {
+            pkg_sel := e.X.Name
+            if (pkg_sel == "keccak256" || pkg_sel == "sha256") && e.Name == "Size" {
                 return cval_int(bi_from_i64(32))
             }
-            if pkg_sel == "modexp" && e.name == "MaxOperandLen" {
+            if pkg_sel == "modexp" && e.Name == "MaxOperandLen" {
                 return cval_int(bi_from_i64(1024))
             }
             if pkg_sel == "math" {
-                if e.name == "MaxInt8" { return cval_int(bi_from_i64(127)) }
-                if e.name == "MinInt8" { return cval_int(bi_from_i64(-128)) }
-                if e.name == "MaxInt16" { return cval_int(bi_from_i64(32767)) }
-                if e.name == "MinInt16" { return cval_int(bi_from_i64(-32768)) }
-                if e.name == "MaxInt32" { return cval_int(bi_from_i64(2147483647)) }
-                if e.name == "MinInt32" { return cval_int(bi_from_i64(-2147483648)) }
-                if e.name == "MaxInt64" || e.name == "MaxInt" { return cval_int(bi_from_i64(9223372036854775807)) }
-                if e.name == "MinInt64" || e.name == "MinInt" { return cval_int(bi_from_i64(-9223372036854775807 - 1)) }
-                if e.name == "MaxUint8" { return cval_int(bi_from_i64(255)) }
-                if e.name == "MaxUint16" { return cval_int(bi_from_i64(65535)) }
-                if e.name == "MaxUint32" { return cval_int(bi_from_i64(4294967295)) }
-                if e.name == "MaxUint64" { return cval_int(bi_sub(bi_shl(bi_from_i64(1), 64), bi_from_i64(1))) }
+                if e.Name == "MaxInt8" { return cval_int(bi_from_i64(127)) }
+                if e.Name == "MinInt8" { return cval_int(bi_from_i64(-128)) }
+                if e.Name == "MaxInt16" { return cval_int(bi_from_i64(32767)) }
+                if e.Name == "MinInt16" { return cval_int(bi_from_i64(-32768)) }
+                if e.Name == "MaxInt32" { return cval_int(bi_from_i64(2147483647)) }
+                if e.Name == "MinInt32" { return cval_int(bi_from_i64(-2147483648)) }
+                if e.Name == "MaxInt64" || e.Name == "MaxInt" { return cval_int(bi_from_i64(9223372036854775807)) }
+                if e.Name == "MinInt64" || e.Name == "MinInt" { return cval_int(bi_from_i64(-9223372036854775807 - 1)) }
+                if e.Name == "MaxUint8" { return cval_int(bi_from_i64(255)) }
+                if e.Name == "MaxUint16" { return cval_int(bi_from_i64(65535)) }
+                if e.Name == "MaxUint32" { return cval_int(bi_from_i64(4294967295)) }
+                if e.Name == "MaxUint64" { return cval_int(bi_sub(bi_shl(bi_from_i64(1), 64), bi_from_i64(1))) }
             }
         }
         return cval_invalid()
@@ -1693,7 +1693,7 @@ func eval_const_exact(
 // Returns (val, ok) where ok == 1 if conversion succeeded cleanly.
 func cval_to_gnoval(cv Ref[GnoConstVal], target_ty str, underlying_ty str) (Ref[GnoVal], i64) {
     if is_nil(cv) || cv.kind == 0 || len(cv.err) > 0 {
-        return val_nil(), 0
+        return ValNil(), 0
     }
     var tn str = target_ty
     var utn str = underlying_ty
@@ -1708,65 +1708,65 @@ func cval_to_gnoval(cv Ref[GnoConstVal], target_ty str, underlying_ty str) (Ref[
             var is32 i64 = 0
             if utn == "float32" { is32 = 1 }
             fv, ov := br_to_ieee_float(br_from_bi(cv.bi), is32)
-            if ov == 1 { return val_nil(), 0 }
+            if ov == 1 { return ValNil(), 0 }
             return val_float(fv, tn), 1
         }
         if utn == "uint64" || utn == "uint" || utn == "uintptr" {
             if bi_fits_u64(cv.bi) == 1 {
-                v := val_int(i64(bi_to_u64(cv.bi)), tn)
+                v := ValInt(i64(bi_to_u64(cv.bi)), tn)
                 return v, 1
             }
-            return val_nil(), 0
+            return ValNil(), 0
         }
         if len(utn) == 0 {
             if bi_fits_i64(cv.bi) == 1 {
-                return val_int(bi_to_i64(cv.bi), "int"), 1
+                return ValInt(bi_to_i64(cv.bi), "int"), 1
             }
             if bi_fits_u64(cv.bi) == 1 {
-                return val_int(i64(bi_to_u64(cv.bi)), "uint64"), 1
+                return ValInt(i64(bi_to_u64(cv.bi)), "uint64"), 1
             }
-            return val_nil(), 0
+            return ValNil(), 0
         }
         if bi_fits_i64(cv.bi) == 1 {
-            return val_int(apply_int_clamp(bi_to_i64(cv.bi), utn), tn), 1
+            return ValInt(apply_int_clamp(bi_to_i64(cv.bi), utn), tn), 1
         }
         if bi_fits_u64(cv.bi) == 1 {
-            return val_int(apply_int_clamp(i64(bi_to_u64(cv.bi)), utn), tn), 1
+            return ValInt(apply_int_clamp(i64(bi_to_u64(cv.bi)), utn), tn), 1
         }
-        return val_nil(), 0
+        return ValNil(), 0
     }
     if cv.kind == 2 {
         if utn == "int" || utn == "int8" || utn == "int16" || utn == "int32" || utn == "int64" ||
            utn == "uint" || utn == "uint8" || utn == "uint16" || utn == "uint32" || utn == "uint64" ||
            utn == "uintptr" || utn == "byte" || utn == "rune" {
             ebi, eok := br_to_exact_bi(cv.br)
-            if eok == 0 { return val_nil(), 0 }
+            if eok == 0 { return ValNil(), 0 }
             if utn == "uint64" || utn == "uint" || utn == "uintptr" {
-                if bi_fits_u64(ebi) == 1 { return val_int(i64(bi_to_u64(ebi)), tn), 1 }
-                return val_nil(), 0
+                if bi_fits_u64(ebi) == 1 { return ValInt(i64(bi_to_u64(ebi)), tn), 1 }
+                return ValNil(), 0
             }
             if bi_fits_i64(ebi) == 1 {
-                return val_int(apply_int_clamp(bi_to_i64(ebi), utn), tn), 1
+                return ValInt(apply_int_clamp(bi_to_i64(ebi), utn), tn), 1
             }
-            return val_nil(), 0
+            return ValNil(), 0
         }
         var is32 i64 = 0
         var ftn str = tn
         if len(ftn) == 0 { ftn = "float64" }
         if utn == "float32" || ftn == "float32" { is32 = 1 }
         fv, ov := br_to_ieee_float(cv.br, is32)
-        if ov == 1 { return val_nil(), 0 }
+        if ov == 1 { return ValNil(), 0 }
         return val_float(fv, ftn), 1
     }
     if cv.kind == 3 {
         var vs Ref[GnoVal] = val_str(cv.sval)
-        if len(tn) > 0 { vs.type_name = tn }
+        if len(tn) > 0 { vs.TypeName = tn }
         return vs, 1
     }
     if cv.kind == 4 {
         var vb Ref[GnoVal] = val_bool(cv.bval)
-        if len(tn) > 0 { vb.type_name = tn }
+        if len(tn) > 0 { vb.TypeName = tn }
         return vb, 1
     }
-    return val_nil(), 0
+    return ValNil(), 0
 }

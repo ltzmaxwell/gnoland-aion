@@ -17,10 +17,10 @@ import "../crypto/tmhash"
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `bptree_next_version`: overflow-safe strict version monotonicity
-// - `bptree_leaf_split_point`: proves 90/10 & 50/50 leaf split invariants
-// - `bptree_inner_split_point`: proves balanced inner split with consumed separator
+// - `BPTreeLeafSplitPoint`: proves 90/10 & 50/50 leaf split invariants
+// - `BPTreeInnerSplitPoint`: proves balanced inner split with consumed separator
 // - `bptree_mini_slot_pos` & `bptree_mini_parent`: proves MiniMerkle heap bounds & termination
-// - `bptree_expected_depth_100`: proves gas-depth estimator floor (>= 100) & bounds
+// - `BPTreeExpectedDepth100`: proves gas-depth estimator floor (>= 100) & bounds
 
 const BPTREE_B             i64 = 32
 const BPTREE_MIN_KEYS      i64 = 16
@@ -38,8 +38,8 @@ type BPBytes struct {
 }
 
 type BPKeyVal struct {
-    key   []u8
-    value []u8
+    Key   []u8
+    Value []u8
 }
 
 type BPChildRef struct {
@@ -64,13 +64,13 @@ type BPVersionRoot struct {
 }
 
 type BPTree struct {
-    root           Ref[BPNode]
-    last_saved     Ref[BPNode]
-    version        i64
-    versions       []BPVersionRoot
-    version_hashes []BPBytes
-    sentinel       []u8
-    empty_hash     []u8
+    Root          Ref[BPNode]
+    LastSaved     Ref[BPNode]
+    Version       i64
+    Versions      []BPVersionRoot
+    VersionHashes []BPBytes
+    Sentinel      []u8
+    EmptyHash     []u8
 }
 
 type BPInnerOp struct {
@@ -79,9 +79,9 @@ type BPInnerOp struct {
 }
 
 type BPExistenceProof struct {
-    key   []u8
-    value []u8
-    ops   []BPInnerOp // leaf-to-root order (exact ICS23 BptreeSpec)
+    Key   []u8
+    Value []u8
+    Ops   []BPInnerOp // leaf-to-root order (exact ICS23 BptreeSpec)
 }
 
 type BPNonExistenceProof struct {
@@ -111,7 +111,7 @@ func bptree_next_version(cur_ver i64) (i64, bool)
 }
 
 // Proves exact upstream leaf split point: 90/10 (31/2) on append, 50/50 (17/16) otherwise.
-func bptree_leaf_split_point(total i64, insert_pos i64) i64
+func BPTreeLeafSplitPoint(total i64, insert_pos i64) i64
     nopanic
     requires total == BPTREE_B + 1
     requires insert_pos >= 0 && insert_pos <= BPTREE_B
@@ -128,7 +128,7 @@ func bptree_leaf_split_point(total i64, insert_pos i64) i64
 }
 
 // Proves exact upstream inner split point: 16 left keys, 1 promoted separator, 15 right keys.
-func bptree_inner_split_point(total_keys i64) i64
+func BPTreeInnerSplitPoint(total_keys i64) i64
     nopanic
     requires total_keys == BPTREE_B
     ensures result == BPTREE_MIN_KEYS
@@ -157,7 +157,7 @@ func bptree_mini_parent(pos i64) i64
 
 // Proves exact upstream gas depth estimator (tm2/pkg/store/bptree/store.go:89-98):
 // floor at 100 (1.00 op), otherwise bitlen(size) * 20 (since log_32 = log_2 / 5, x100 = x20).
-func bptree_expected_depth_100(size i64) i64
+func BPTreeExpectedDepth100(size i64) i64
     nopanic
     requires size >= 0
     ensures result >= 100
@@ -241,18 +241,18 @@ func bp_bytes_cmp(a []u8, b []u8) i64 {
 func bp_sentinel_hash() []u8 {
     var b []u8 = make([]u8, 1)
     b[0] = u8(BPTREE_DOMAIN_EMPTY)
-    return tmhash.sum(b)
+    return tmhash.Sum(b)
 }
 
 func bp_empty_tree_hash() []u8 {
-    return tmhash.sum(make([]u8, 0))
+    return tmhash.Sum(make([]u8, 0))
 }
 
 // SHA256(0x00 || uvarint(len(key)) || key || 0x20 || valueHash)
 func hash_leaf_slot_from_value_hash(key []u8, value_hash []u8) []u8 {
     var buf []u8 = make([]u8, 0)
     push(mut buf, u8(BPTREE_DOMAIN_LEAF))
-    amino.encode_uvarint(mut buf, u64(len(key)))
+    amino.EncodeUvarint(mut buf, u64(len(key)))
     var i i64 = 0
     for i < len(key) {
         push(mut buf, key[i])
@@ -264,12 +264,12 @@ func hash_leaf_slot_from_value_hash(key []u8, value_hash []u8) []u8 {
         push(mut buf, value_hash[i])
         i++
     }
-    return tmhash.sum(buf)
+    return tmhash.Sum(buf)
 }
 
 // SHA256(0x00 || uvarint(len(key)) || key || 0x20 || SHA256(value))
 func hash_leaf_slot(key []u8, value []u8) []u8 {
-    vh := tmhash.sum(value)
+    vh := tmhash.Sum(value)
     return hash_leaf_slot_from_value_hash(key, vh)
 }
 
@@ -290,7 +290,7 @@ func hash_inner(left []u8, right []u8, sent []u8) []u8 {
         push(mut buf, right[i])
         i++
     }
-    return tmhash.sum(buf)
+    return tmhash.Sum(buf)
 }
 
 // =========================================================================
@@ -575,7 +575,7 @@ func bp_leaf_insert(mut leaf Ref[BPNode], key []u8, val []u8, vh []u8, sent []u8
     var safe_pos i64 = pos
     if safe_pos < 0 { safe_pos = 0 }
     if safe_pos > BPTREE_B { safe_pos = BPTREE_B }
-    sp := bptree_leaf_split_point(BPTREE_B + 1, safe_pos)
+    sp := BPTreeLeafSplitPoint(BPTREE_B + 1, safe_pos)
     var lk []BPBytes = make([]BPBytes, 0)
     var lv []BPBytes = make([]BPBytes, 0)
     var lvh []BPBytes = make([]BPBytes, 0)
@@ -738,7 +738,7 @@ func bp_inner_insert(mut inner Ref[BPNode], key []u8, val []u8, vh []u8, sent []
         i++
     }
 
-    sp := bptree_inner_split_point(BPTREE_B) // 16
+    sp := BPTreeInnerSplitPoint(BPTREE_B) // 16
     sep := bp_bytes_clone(all_k[sp].data)
 
     var lk []BPBytes = make([]BPBytes, 0)
@@ -797,7 +797,7 @@ func bp_inner_insert(mut inner Ref[BPNode], key []u8, val []u8, vh []u8, sent []
 }
 
 func bp_tree_insert(root Ref[BPNode], key []u8, val []u8, sent []u8) (Ref[BPNode], bool) {
-    vh := tmhash.sum(val)
+    vh := tmhash.Sum(val)
     var r Ref[BPNode] = nil
     if is_nil(root) {
         r = bp_new_empty_leaf(sent)
@@ -1300,15 +1300,15 @@ func bp_tree_remove_root(root Ref[BPNode], key []u8, sent []u8) (Ref[BPNode], []
 // 8. Query, Index Lookup, Range Scan & Versioned BPTree API
 // =========================================================================
 
-func new_bptree() Ref[BPTree] {
+func NewBPTree() Ref[BPTree] {
     return new(BPTree{
-        root: nil,
-        last_saved: nil,
-        version: 0,
-        versions: make([]BPVersionRoot, 0),
-        version_hashes: make([]BPBytes, 0),
-        sentinel: bp_sentinel_hash(),
-        empty_hash: bp_empty_tree_hash(),
+        Root: nil,
+        LastSaved: nil,
+        Version: 0,
+        Versions: make([]BPVersionRoot, 0),
+        VersionHashes: make([]BPBytes, 0),
+        Sentinel: bp_sentinel_hash(),
+        EmptyHash: bp_empty_tree_hash(),
     })
 }
 
@@ -1328,19 +1328,19 @@ func bp_get_from_root(root Ref[BPNode], key []u8) ([]u8, bool) {
     return make([]u8, 0), false
 }
 
-func bp_get(t Ref[BPTree], key []u8) ([]u8, bool) {
+func BpGet(t Ref[BPTree], key []u8) ([]u8, bool) {
     if is_nil(t) {
         return make([]u8, 0), false
     }
-    return bp_get_from_root(t.root, key)
+    return bp_get_from_root(t.Root, key)
 }
 
-func bp_has(t Ref[BPTree], key []u8) bool {
-    _, ok := bp_get(t, key)
+func BpHas(t Ref[BPTree], key []u8) bool {
+    _, ok := BpGet(t, key)
     return ok
 }
 
-func bp_set_checked(mut t Ref[BPTree], key []u8, val []u8) (bool, str) {
+func BpSetChecked(mut t Ref[BPTree], key []u8, val []u8) (bool, str) {
     if is_nil(t) {
         return false, "bptree: nil tree"
     }
@@ -1350,48 +1350,48 @@ func bp_set_checked(mut t Ref[BPTree], key []u8, val []u8) (bool, str) {
     if len(key) > BPTREE_MAX_KEY_LEN {
         return false, "bptree: key exceeds max length"
     }
-    nr, updated := bp_tree_insert(t.root, key, val, t.sentinel)
-    t.root = nr
+    nr, updated := bp_tree_insert(t.Root, key, val, t.Sentinel)
+    t.Root = nr
     return updated, ""
 }
 
-func bp_set(mut t Ref[BPTree], key []u8, val []u8) bool {
-    updated, err := bp_set_checked(mut t, key, val)
+func BpSet(mut t Ref[BPTree], key []u8, val []u8) bool {
+    updated, err := BpSetChecked(mut t, key, val)
     if err != "" {
         return false
     }
     return updated
 }
 
-func bp_remove(mut t Ref[BPTree], key []u8) ([]u8, bool) {
+func BpRemove(mut t Ref[BPTree], key []u8) ([]u8, bool) {
     if is_nil(t) {
         return make([]u8, 0), false
     }
-    nr, old_v, found := bp_tree_remove_root(t.root, key, t.sentinel)
+    nr, old_v, found := bp_tree_remove_root(t.Root, key, t.Sentinel)
     if found {
-        t.root = nr
+        t.Root = nr
     }
     return old_v, found
 }
 
-func bp_rollback(mut t Ref[BPTree]) {
+func BpRollback(mut t Ref[BPTree]) {
     if !is_nil(t) {
-        t.root = t.last_saved
+        t.Root = t.LastSaved
     }
 }
 
-func bp_size(t Ref[BPTree]) i64 {
+func BpSize(t Ref[BPTree]) i64 {
     if is_nil(t) {
         return 0
     }
-    return bp_node_size(t.root)
+    return bp_node_size(t.Root)
 }
 
-func bp_height(t Ref[BPTree]) i64 {
-    if is_nil(t) || is_nil(t.root) {
+func BpHeight(t Ref[BPTree]) i64 {
+    if is_nil(t) || is_nil(t.Root) {
         return 0
     }
-    return t.root.height
+    return t.Root.height
 }
 
 func bp_root_hash_of(root Ref[BPNode], empty_h []u8) []u8 {
@@ -1405,63 +1405,63 @@ func bp_working_hash(t Ref[BPTree]) []u8 {
     if is_nil(t) {
         return bp_empty_tree_hash()
     }
-    return bp_root_hash_of(t.root, t.empty_hash)
+    return bp_root_hash_of(t.Root, t.EmptyHash)
 }
 
-func bp_hash(t Ref[BPTree]) []u8 {
+func BpHash(t Ref[BPTree]) []u8 {
     if is_nil(t) {
         return bp_empty_tree_hash()
     }
-    return bp_root_hash_of(t.last_saved, t.empty_hash)
+    return bp_root_hash_of(t.LastSaved, t.EmptyHash)
 }
 
-func bp_version(t Ref[BPTree]) i64 {
+func BpVersion(t Ref[BPTree]) i64 {
     if is_nil(t) {
         return 0
     }
-    return t.version
+    return t.Version
 }
 
-func bp_save_version_checked(mut t Ref[BPTree]) ([]u8, i64, str) {
+func BpSaveVersionChecked(mut t Ref[BPTree]) ([]u8, i64, str) {
     if is_nil(t) {
         return bp_empty_tree_hash(), 0, "bptree: nil tree"
     }
-    if t.version < 0 {
-        return bp_hash(t), t.version, "bptree: negative version"
+    if t.Version < 0 {
+        return BpHash(t), t.Version, "bptree: negative version"
     }
-    nv, ok := bptree_next_version(t.version)
+    nv, ok := bptree_next_version(t.Version)
     if !ok {
-        return bp_hash(t), t.version, "bptree: version overflow"
+        return BpHash(t), t.Version, "bptree: version overflow"
     }
     h := bp_working_hash(t)
-    t.version = nv
-    t.last_saved = t.root
-    var vs []BPVersionRoot = t.versions
-    push(mut vs, BPVersionRoot{root: t.root})
-    t.versions = vs
-    var vhs []BPBytes = t.version_hashes
+    t.Version = nv
+    t.LastSaved = t.Root
+    var vs []BPVersionRoot = t.Versions
+    push(mut vs, BPVersionRoot{root: t.Root})
+    t.Versions = vs
+    var vhs []BPBytes = t.VersionHashes
     push(mut vhs, BPBytes{data: h})
-    t.version_hashes = vhs
+    t.VersionHashes = vhs
     return h, nv, ""
 }
 
-func bp_save_version(mut t Ref[BPTree]) ([]u8, i64) {
-    h, nv, _ := bp_save_version_checked(mut t)
+func BpSaveVersion(mut t Ref[BPTree]) ([]u8, i64) {
+    h, nv, _ := BpSaveVersionChecked(mut t)
     return h, nv
 }
 
-func bp_get_versioned(t Ref[BPTree], key []u8, ver i64) ([]u8, bool) {
-    if is_nil(t) || ver < 1 || ver > len(t.versions) {
+func BpGetVersioned(t Ref[BPTree], key []u8, ver i64) ([]u8, bool) {
+    if is_nil(t) || ver < 1 || ver > len(t.Versions) {
         return make([]u8, 0), false
     }
-    return bp_get_from_root(t.versions[ver - 1].root, key)
+    return bp_get_from_root(t.Versions[ver - 1].root, key)
 }
 
-func bp_version_hash(t Ref[BPTree], ver i64) ([]u8, bool) {
-    if is_nil(t) || ver < 1 || ver > len(t.version_hashes) {
+func BpVersionHash(t Ref[BPTree], ver i64) ([]u8, bool) {
+    if is_nil(t) || ver < 1 || ver > len(t.VersionHashes) {
         return make([]u8, 0), false
     }
-    return bp_bytes_clone(t.version_hashes[ver - 1].data), true
+    return bp_bytes_clone(t.VersionHashes[ver - 1].data), true
 }
 
 func bp_get_with_index_root(root Ref[BPNode], key []u8) (i64, []u8, bool) {
@@ -1529,7 +1529,7 @@ func bp_collect_range(n Ref[BPNode], start []u8, end []u8, mut out []BPKeyVal) {
                 if len(end) > 0 && bp_bytes_cmp(k, end) >= 0 {
                     return
                 }
-                push(mut out, BPKeyVal{key: bp_bytes_clone(k), value: bp_bytes_clone(n.values[i].data)})
+                push(mut out, BPKeyVal{Key: bp_bytes_clone(k), Value: bp_bytes_clone(n.values[i].data)})
             }
             i++
         }
@@ -1549,12 +1549,12 @@ func bp_collect_range(n Ref[BPNode], start []u8, end []u8, mut out []BPKeyVal) {
     }
 }
 
-func bp_iterate_range(t Ref[BPTree], start []u8, end []u8) []BPKeyVal {
+func BpIterateRange(t Ref[BPTree], start []u8, end []u8) []BPKeyVal {
     var out []BPKeyVal = make([]BPKeyVal, 0)
     if is_nil(t) {
         return out
     }
-    bp_collect_range(t.root, start, end, mut out)
+    bp_collect_range(t.Root, start, end, mut out)
     return out
 }
 
@@ -1568,7 +1568,7 @@ type BPPathStep struct {
 }
 
 func bp_create_existence_proof(root Ref[BPNode], key []u8) (BPExistenceProof, str) {
-    empty := BPExistenceProof{key: make([]u8, 0), value: make([]u8, 0), ops: make([]BPInnerOp, 0)}
+    empty := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
     if is_nil(root) {
         return empty, "bptree: empty tree"
     }
@@ -1618,23 +1618,23 @@ func bp_create_existence_proof(root Ref[BPNode], key []u8) (BPExistenceProof, st
         pi = pi - 1
     }
     return BPExistenceProof{
-        key: bp_bytes_clone(key),
-        value: leaf_val,
-        ops: all_ops,
+        Key: bp_bytes_clone(key),
+        Value: leaf_val,
+        Ops: all_ops,
     }, ""
 }
 
 func bp_compute_existence_root(proof BPExistenceProof, sent []u8) ([]u8, bool) {
-    if len(proof.key) == 0 {
+    if len(proof.Key) == 0 {
         return make([]u8, 0), false
     }
-    if len(proof.ops) < BPTREE_MINI_DEPTH || len(proof.ops) > BPTREE_MAX_PROOF_OPS || (len(proof.ops) % BPTREE_MINI_DEPTH) != 0 {
+    if len(proof.Ops) < BPTREE_MINI_DEPTH || len(proof.Ops) > BPTREE_MAX_PROOF_OPS || (len(proof.Ops) % BPTREE_MINI_DEPTH) != 0 {
         return make([]u8, 0), false
     }
-    var cur []u8 = hash_leaf_slot(proof.key, proof.value)
+    var cur []u8 = hash_leaf_slot(proof.Key, proof.Value)
     var i i64 = 0
-    for i < len(proof.ops) {
-        op := proof.ops[i]
+    for i < len(proof.Ops) {
+        op := proof.Ops[i]
         if len(op.sibling) != BPTREE_HASH_SIZE {
             return make([]u8, 0), false
         }
@@ -1650,11 +1650,11 @@ func bp_compute_existence_root(proof BPExistenceProof, sent []u8) ([]u8, bool) {
     return cur, true
 }
 
-func bp_verify_membership(root_hash []u8, proof BPExistenceProof, key []u8, value []u8) bool {
+func BpVerifyMembership(root_hash []u8, proof BPExistenceProof, key []u8, value []u8) bool {
     if len(root_hash) != BPTREE_HASH_SIZE {
         return false
     }
-    if !bp_bytes_eq(proof.key, key) || !bp_bytes_eq(proof.value, value) {
+    if !bp_bytes_eq(proof.Key, key) || !bp_bytes_eq(proof.Value, value) {
         return false
     }
     sent := bp_sentinel_hash()
@@ -1666,7 +1666,7 @@ func bp_verify_membership(root_hash []u8, proof BPExistenceProof, key []u8, valu
 }
 
 func bp_get_membership_proof_from_root(root Ref[BPNode], key []u8) (BPExistenceProof, str) {
-    empty := BPExistenceProof{key: make([]u8, 0), value: make([]u8, 0), ops: make([]BPInnerOp, 0)}
+    empty := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
     if is_nil(root) {
         return empty, "bptree: empty tree"
     }
@@ -1674,7 +1674,7 @@ func bp_get_membership_proof_from_root(root Ref[BPNode], key []u8) (BPExistenceP
 }
 
 func bp_get_non_membership_proof_from_root(root Ref[BPNode], key []u8) (BPNonExistenceProof, str) {
-    empty_ex := BPExistenceProof{key: make([]u8, 0), value: make([]u8, 0), ops: make([]BPInnerOp, 0)}
+    empty_ex := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
     empty := BPNonExistenceProof{key: make([]u8, 0), has_left: false, left: empty_ex, has_right: false, right: empty_ex}
     if is_nil(root) {
         return empty, "bptree: empty tree"
@@ -1716,38 +1716,38 @@ func bp_get_non_membership_proof_from_root(root Ref[BPNode], key []u8) (BPNonExi
     return out, ""
 }
 
-func bp_get_membership_proof(t Ref[BPTree], key []u8) (BPExistenceProof, str) {
-    empty := BPExistenceProof{key: make([]u8, 0), value: make([]u8, 0), ops: make([]BPInnerOp, 0)}
-    if is_nil(t) || t.version == 0 {
+func BpGetMembershipProof(t Ref[BPTree], key []u8) (BPExistenceProof, str) {
+    empty := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
+    if is_nil(t) || t.Version == 0 {
         return empty, "bptree: no committed state"
     }
-    return bp_get_membership_proof_from_root(t.last_saved, key)
+    return bp_get_membership_proof_from_root(t.LastSaved, key)
 }
 
-func bp_get_non_membership_proof(t Ref[BPTree], key []u8) (BPNonExistenceProof, str) {
-    empty_ex := BPExistenceProof{key: make([]u8, 0), value: make([]u8, 0), ops: make([]BPInnerOp, 0)}
+func BpGetNonMembershipProof(t Ref[BPTree], key []u8) (BPNonExistenceProof, str) {
+    empty_ex := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
     empty := BPNonExistenceProof{key: make([]u8, 0), has_left: false, left: empty_ex, has_right: false, right: empty_ex}
-    if is_nil(t) || t.version == 0 {
+    if is_nil(t) || t.Version == 0 {
         return empty, "bptree: no committed state"
     }
-    return bp_get_non_membership_proof_from_root(t.last_saved, key)
+    return bp_get_non_membership_proof_from_root(t.LastSaved, key)
 }
 
-func bp_get_membership_proof_versioned(t Ref[BPTree], key []u8, ver i64) (BPExistenceProof, str) {
-    empty := BPExistenceProof{key: make([]u8, 0), value: make([]u8, 0), ops: make([]BPInnerOp, 0)}
-    if is_nil(t) || ver < 1 || ver > len(t.versions) {
+func BpGetMembershipProofVersioned(t Ref[BPTree], key []u8, ver i64) (BPExistenceProof, str) {
+    empty := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
+    if is_nil(t) || ver < 1 || ver > len(t.Versions) {
         return empty, "bptree: version not found"
     }
-    return bp_get_membership_proof_from_root(t.versions[ver - 1].root, key)
+    return bp_get_membership_proof_from_root(t.Versions[ver - 1].root, key)
 }
 
-func bp_get_non_membership_proof_versioned(t Ref[BPTree], key []u8, ver i64) (BPNonExistenceProof, str) {
-    empty_ex := BPExistenceProof{key: make([]u8, 0), value: make([]u8, 0), ops: make([]BPInnerOp, 0)}
+func BpGetNonMembershipProofVersioned(t Ref[BPTree], key []u8, ver i64) (BPNonExistenceProof, str) {
+    empty_ex := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
     empty := BPNonExistenceProof{key: make([]u8, 0), has_left: false, left: empty_ex, has_right: false, right: empty_ex}
-    if is_nil(t) || ver < 1 || ver > len(t.versions) {
+    if is_nil(t) || ver < 1 || ver > len(t.Versions) {
         return empty, "bptree: version not found"
     }
-    return bp_get_non_membership_proof_from_root(t.versions[ver - 1].root, key)
+    return bp_get_non_membership_proof_from_root(t.Versions[ver - 1].root, key)
 }
 
 // ICS23 non-existence adjacency verification:
@@ -1781,7 +1781,7 @@ func bp_is_rightmost_path(ops []BPInnerOp, from_top i64, sent []u8) bool {
     return true
 }
 
-func bp_verify_non_membership(root_hash []u8, proof BPNonExistenceProof, key []u8) bool {
+func BpVerifyNonMembership(root_hash []u8, proof BPNonExistenceProof, key []u8) bool {
     if len(root_hash) != BPTREE_HASH_SIZE {
         return false
     }
@@ -1793,7 +1793,7 @@ func bp_verify_non_membership(root_hash []u8, proof BPNonExistenceProof, key []u
     }
     sent := bp_sentinel_hash()
     if proof.has_left {
-        if bp_bytes_cmp(proof.left.key, key) >= 0 {
+        if bp_bytes_cmp(proof.left.Key, key) >= 0 {
             return false
         }
         lh, lok := bp_compute_existence_root(proof.left, sent)
@@ -1802,7 +1802,7 @@ func bp_verify_non_membership(root_hash []u8, proof BPNonExistenceProof, key []u
         }
     }
     if proof.has_right {
-        if bp_bytes_cmp(key, proof.right.key) >= 0 {
+        if bp_bytes_cmp(key, proof.right.Key) >= 0 {
             return false
         }
         rh, rok := bp_compute_existence_root(proof.right, sent)
@@ -1811,14 +1811,14 @@ func bp_verify_non_membership(root_hash []u8, proof BPNonExistenceProof, key []u
         }
     }
     if proof.has_left && !proof.has_right {
-        return bp_is_rightmost_path(proof.left.ops, len(proof.left.ops) - 1, sent)
+        return bp_is_rightmost_path(proof.left.Ops, len(proof.left.Ops) - 1, sent)
     }
     if !proof.has_left && proof.has_right {
-        return bp_is_leftmost_path(proof.right.ops, len(proof.right.ops) - 1, sent)
+        return bp_is_leftmost_path(proof.right.Ops, len(proof.right.Ops) - 1, sent)
     }
     // Both neighbors present: walk from top (root) down until paths diverge
-    lops := proof.left.ops
-    rops := proof.right.ops
+    lops := proof.left.Ops
+    rops := proof.right.Ops
     if len(lops) != len(rops) {
         return false
     }

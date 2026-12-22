@@ -12,7 +12,7 @@ import "../db"
 import "../p2p"
 
 // Real crash-safe on-disk persistence for Tendermint2:
-// - `write_file_atomic`: tmp + pwrite + fsync + atomic POSIX rename (1:1 tm2/pkg/os)
+// - `WriteFileAtomic`: tmp + pwrite + fsync + atomic POSIX rename (1:1 tm2/pkg/os)
 // - `DiskKV`: CRC32C-framed append-log KV database with crash-tail truncation & compaction
 // - `DiskFilePV`: atomic `priv_validator_state.json` persisting (H, R, S) BEFORE returning signatures
 // - `DiskWAL`: CRC32C-framed persistent ConsensusWAL with crash-tail recovery
@@ -32,7 +32,7 @@ const DISK_KV_OP_DEL       u8  = 2
 // 1. Formally Verified On-Disk Frame & Anti-Double-Sign Kernels (nopanic)
 // =========================================================================
 
-func disk_kv_bounds_ok(klen i64, vlen i64) bool
+func DiskKVBoundsOK(klen i64, vlen i64) bool
     nopanic
     ensures result ==> (klen >= 0 && klen <= DISK_MAX_KEY_LEN && vlen >= 0 && vlen <= DISK_MAX_VAL_LEN)
     ensures (klen < 0) ==> !result
@@ -59,7 +59,7 @@ func disk_kv_frame_size(klen i64, vlen i64) i64
     return tot
 }
 
-func disk_bs_payload_ok(plen i64) bool
+func DiskBsPayloadOK(plen i64) bool
     nopanic
     ensures result ==> (plen >= 0 && plen <= DISK_MAX_VAL_LEN)
     ensures (plen < 0) ==> !result
@@ -81,7 +81,7 @@ func disk_bs_frame_size(plen i64) i64
     return n
 }
 
-func disk_bs_idx_offset(height i64) i64
+func DiskBsIdxOffset(height i64) i64
     nopanic
     requires height >= 1 && height <= DISK_BS_MAX_HEIGHT
     ensures result == (height - 1) * DISK_BS_IDX_REC_SIZE
@@ -155,8 +155,8 @@ func sync_parent_dir(path str) {
     }
 }
 
-// Writes data to `path.tmp`, fsyncs, closes, atomically renames over `path`, and fsyncs parent dir.
-func write_file_atomic(path str, data []u8) str {
+// Writes data to `path.tmp`, fsyncs, closes, atomically renames over `Path`, and fsyncs parent dir.
+func WriteFileAtomic(path str, data []u8) str {
     tmp := path + ".tmp"
     fd := file_open(tmp, 2) // truncate/create
     if fd < 0 {
@@ -189,11 +189,11 @@ func truncate_file_prefix_atomic(path str, raw []u8, valid_off i64) str {
     if valid_off >= len(raw) {
         return ""
     }
-    prefix := slice_sub(raw, 0, valid_off)
-    return write_file_atomic(path, prefix)
+    prefix := SliceSub(raw, 0, valid_off)
+    return WriteFileAtomic(path, prefix)
 }
 
-func read_file_all(path str) ([]u8, str) {
+func ReadFileAll(path str) ([]u8, str) {
     if !file_exists(path) {
         return make([]u8, 0), "file does not exist: " + path
     }
@@ -263,7 +263,7 @@ func json_find_str(doc str, key str) (str, bool) {
     return "", false
 }
 
-func parse_i64_dec(s str) (i64, bool) {
+func ParseI64Dec(s str) (i64, bool) {
     if len(s) == 0 {
         return 0, false
     }
@@ -323,7 +323,7 @@ func json_find_i64(doc str, key str) (i64, bool) {
             if quoted && (j >= dlen || str_byte(doc, j) != 34) {
                 return 0, false
             }
-            return parse_i64_dec(str_slice(doc, st, j))
+            return ParseI64Dec(str_slice(doc, st, j))
         }
         i++
     }
@@ -335,18 +335,18 @@ func json_find_i64(doc str, key str) (i64, bool) {
 // =========================================================================
 
 type DiskKV struct {
-    path               str
-    fd                 i64
-    write_off          i64
-    mem                Ref[MemDB]
-    total_writes       i64
-    live_keys          i64
-    auto_compact_min   i64
-    auto_compact_ratio i64
-    compactions        i64
+    Path             str
+    Fd               i64
+    WriteOff         i64
+    Mem              Ref[MemDB]
+    TotalWrites      i64
+    LiveKeys         i64
+    AutoCompactMin   i64
+    AutoCompactRatio i64
+    Compactions      i64
 }
 
-func slice_sub(buf []u8, lo i64, hi i64) []u8 {
+func SliceSub(buf []u8, lo i64, hi i64) []u8 {
     if lo < 0 || hi < lo || hi > len(buf) {
         return make([]u8, 0)
     }
@@ -369,11 +369,11 @@ func encode_disk_kv_frame(op u8, k []u8, v []u8) ([]u8, str) {
     if vlen > DISK_MAX_VAL_LEN { return make([]u8, 0), "val exceeds max len" }
     _ = disk_kv_frame_size(klen, vlen)
     var buf []u8 = make([]u8, 0)
-    wal.push_be32(mut buf, DISK_KV_MAGIC)
+    wal.PushBe32(mut buf, DISK_KV_MAGIC)
     push(mut buf, op)
-    wal.push_be32(mut buf, u64(klen))
-    wal.push_be32(mut buf, u64(vlen))
-    wal.push_be32(mut buf, 0) // reserved flags
+    wal.PushBe32(mut buf, u64(klen))
+    wal.PushBe32(mut buf, u64(vlen))
+    wal.PushBe32(mut buf, 0) // reserved flags
     var i i64 = 0
     for i < klen {
         push(mut buf, k[i])
@@ -384,32 +384,32 @@ func encode_disk_kv_frame(op u8, k []u8, v []u8) ([]u8, str) {
         push(mut buf, v[i])
         i++
     }
-    crc := wal.crc32c_bytes(buf)
-    wal.push_be32(mut buf, u64(crc))
+    crc := wal.Crc32cBytes(buf)
+    wal.PushBe32(mut buf, u64(crc))
     return buf, ""
 }
 
 // Opens or creates a persistent CRC32C DiskKV log, replaying intact records & truncating crash tails.
-func disk_kv_open(path str) (Ref[DiskKV], str) {
-    var m Ref[MemDB] = db.new_mem_db()
+func DiskKVOpen(path str) (Ref[DiskKV], str) {
+    var m Ref[MemDB] = db.NewMemDB()
     var valid_off i64 = 0
     var tot_w i64 = 0
     var live_k i64 = 0
     if file_exists(path) {
-        raw, rerr := read_file_all(path)
+        raw, rerr := ReadFileAll(path)
         if rerr != "" {
             return nil, "failed to read DiskKV: " + rerr
         }
         n := len(raw)
         var pos i64 = 0
         for pos + 21 <= n {
-            magic := wal.read_be32(raw, pos)
+            magic := wal.ReadBe32(raw, pos)
             if magic != DISK_KV_MAGIC {
                 break
             }
             op := raw[pos + 4]
-            klen := i64(wal.read_be32(raw, pos + 5))
-            vlen := i64(wal.read_be32(raw, pos + 9))
+            klen := i64(wal.ReadBe32(raw, pos + 5))
+            vlen := i64(wal.ReadBe32(raw, pos + 9))
             if klen < 0 { break }
             if klen > DISK_MAX_KEY_LEN { break }
             if vlen < 0 { break }
@@ -418,22 +418,22 @@ func disk_kv_open(path str) (Ref[DiskKV], str) {
             if pos + flen > n {
                 break
             }
-            body := slice_sub(raw, pos, pos + flen - 4)
-            got_crc := wal.read_be32(raw, pos + flen - 4)
-            exp_crc := u64(wal.crc32c_bytes(body))
+            body := SliceSub(raw, pos, pos + flen - 4)
+            got_crc := wal.ReadBe32(raw, pos + flen - 4)
+            exp_crc := u64(wal.Crc32cBytes(body))
             if got_crc != exp_crc {
                 break
             }
-            k := slice_sub(raw, pos + 17, pos + 17 + klen)
-            v := slice_sub(raw, pos + 17 + klen, pos + 17 + klen + vlen)
+            k := SliceSub(raw, pos + 17, pos + 17 + klen)
+            v := SliceSub(raw, pos + 17 + klen, pos + 17 + klen + vlen)
             if op == DISK_KV_OP_SET {
-                _, existed, _ := db.memdb_get(m, k)
-                db.memdb_set(mut m, k, v)
+                _, existed, _ := db.MemDBGet(m, k)
+                db.MemDBSet(mut m, k, v)
                 if !existed { live_k = live_k + 1 }
                 tot_w = tot_w + 1
             } else if op == DISK_KV_OP_DEL {
-                _, existed, _ := db.memdb_get(m, k)
-                db.memdb_delete(mut m, k)
+                _, existed, _ := db.MemDBGet(m, k)
+                db.MemDBDelete(mut m, k)
                 if existed && live_k > 0 { live_k = live_k - 1 }
                 tot_w = tot_w + 1
             }
@@ -452,113 +452,113 @@ func disk_kv_open(path str) (Ref[DiskKV], str) {
         return nil, "failed to open DiskKV: " + path
     }
     return new(DiskKV{
-        path: path, fd: fd, write_off: valid_off, mem: m,
-        total_writes: tot_w, live_keys: live_k,
-        auto_compact_min: 512, auto_compact_ratio: 4, compactions: 0,
+        Path: path, Fd: fd, WriteOff: valid_off, Mem: m,
+        TotalWrites: tot_w, LiveKeys: live_k,
+        AutoCompactMin: 512, AutoCompactRatio: 4, Compactions: 0,
     }), ""
 }
 
-func disk_kv_set_auto_compact(mut dkv Ref[DiskKV], min_writes i64, ratio i64) {
+func DiskKVSetAutoCompact(mut dkv Ref[DiskKV], min_writes i64, ratio i64) {
     if !is_nil(dkv) {
         var mw i64 = min_writes
         if mw < 0 { mw = 0 }
         var rt i64 = ratio
         if rt < 2 { rt = 2 }
         if rt > 16 { rt = 16 }
-        dkv.auto_compact_min = mw
-        dkv.auto_compact_ratio = rt
+        dkv.AutoCompactMin = mw
+        dkv.AutoCompactRatio = rt
     }
 }
 
 func disk_kv_maybe_compact(mut dkv Ref[DiskKV]) str {
     if is_nil(dkv) { return "" }
-    tw := dkv.total_writes
-    lk := dkv.live_keys
-    mw := dkv.auto_compact_min
-    rt := dkv.auto_compact_ratio
+    tw := dkv.TotalWrites
+    lk := dkv.LiveKeys
+    mw := dkv.AutoCompactMin
+    rt := dkv.AutoCompactRatio
     if tw >= 0 && lk >= 0 && lk <= 100000000 && mw > 0 && rt >= 1 && rt <= 16 {
         if disk_kv_should_compact(tw, lk, mw, rt) {
-            return disk_kv_compact(mut dkv)
+            return DiskKVCompact(mut dkv)
         }
     }
     return ""
 }
 
-// Appends a key-value record without per-op fsync (call `disk_kv_flush` at batch end for bulk seeding).
-func disk_kv_set_nosync(mut dkv Ref[DiskKV], k []u8, v []u8) str {
-    if is_nil(dkv) || dkv.fd < 0 {
+// Appends a key-value record without per-op fsync (call `DiskKVFlush` at batch end for bulk seeding).
+func DiskKVSetNosync(mut dkv Ref[DiskKV], k []u8, v []u8) str {
+    if is_nil(dkv) || dkv.Fd < 0 {
         return "closed DiskKV"
     }
     frame, err := encode_disk_kv_frame(DISK_KV_OP_SET, k, v)
     if err != "" { return err }
-    w := file_pwrite(dkv.fd, dkv.write_off, frame)
+    w := file_pwrite(dkv.Fd, dkv.WriteOff, frame)
     if w != len(frame) { return "short write to DiskKV" }
-    dkv.write_off = dkv.write_off + w
-    var m Ref[MemDB] = dkv.mem
-    _, existed, _ := db.memdb_get(m, k)
-    db.memdb_set(mut m, k, v)
-    if !existed { dkv.live_keys = dkv.live_keys + 1 }
-    dkv.total_writes = dkv.total_writes + 1
+    dkv.WriteOff = dkv.WriteOff + w
+    var m Ref[MemDB] = dkv.Mem
+    _, existed, _ := db.MemDBGet(m, k)
+    db.MemDBSet(mut m, k, v)
+    if !existed { dkv.LiveKeys = dkv.LiveKeys + 1 }
+    dkv.TotalWrites = dkv.TotalWrites + 1
     return ""
 }
 
-func disk_kv_flush(mut dkv Ref[DiskKV]) str {
-    if is_nil(dkv) || dkv.fd < 0 {
+func DiskKVFlush(mut dkv Ref[DiskKV]) str {
+    if is_nil(dkv) || dkv.Fd < 0 {
         return "closed DiskKV"
     }
-    if file_fsync(dkv.fd) < 0 { return "DiskKV fsync failed" }
+    if file_fsync(dkv.Fd) < 0 { return "DiskKV fsync failed" }
     return disk_kv_maybe_compact(mut dkv)
 }
 
-func disk_kv_set(mut dkv Ref[DiskKV], k []u8, v []u8) str {
-    if is_nil(dkv) || dkv.fd < 0 {
+func DiskKVSet(mut dkv Ref[DiskKV], k []u8, v []u8) str {
+    if is_nil(dkv) || dkv.Fd < 0 {
         return "closed DiskKV"
     }
     frame, err := encode_disk_kv_frame(DISK_KV_OP_SET, k, v)
     if err != "" { return err }
-    w := file_pwrite(dkv.fd, dkv.write_off, frame)
+    w := file_pwrite(dkv.Fd, dkv.WriteOff, frame)
     if w != len(frame) { return "short write to DiskKV" }
-    if file_fsync(dkv.fd) < 0 { return "DiskKV fsync failed" }
-    dkv.write_off = dkv.write_off + w
-    var m Ref[MemDB] = dkv.mem
-    _, existed, _ := db.memdb_get(m, k)
-    db.memdb_set(mut m, k, v)
-    if !existed { dkv.live_keys = dkv.live_keys + 1 }
-    dkv.total_writes = dkv.total_writes + 1
+    if file_fsync(dkv.Fd) < 0 { return "DiskKV fsync failed" }
+    dkv.WriteOff = dkv.WriteOff + w
+    var m Ref[MemDB] = dkv.Mem
+    _, existed, _ := db.MemDBGet(m, k)
+    db.MemDBSet(mut m, k, v)
+    if !existed { dkv.LiveKeys = dkv.LiveKeys + 1 }
+    dkv.TotalWrites = dkv.TotalWrites + 1
     return disk_kv_maybe_compact(mut dkv)
 }
 
-func disk_kv_delete(mut dkv Ref[DiskKV], k []u8) str {
-    if is_nil(dkv) || dkv.fd < 0 {
+func DiskKVDelete(mut dkv Ref[DiskKV], k []u8) str {
+    if is_nil(dkv) || dkv.Fd < 0 {
         return "closed DiskKV"
     }
     frame, err := encode_disk_kv_frame(DISK_KV_OP_DEL, k, make([]u8, 0))
     if err != "" { return err }
-    w := file_pwrite(dkv.fd, dkv.write_off, frame)
+    w := file_pwrite(dkv.Fd, dkv.WriteOff, frame)
     if w != len(frame) { return "short write to DiskKV" }
-    if file_fsync(dkv.fd) < 0 { return "DiskKV fsync failed" }
-    dkv.write_off = dkv.write_off + w
-    var m Ref[MemDB] = dkv.mem
-    _, existed, _ := db.memdb_get(m, k)
-    db.memdb_delete(mut m, k)
-    if existed && dkv.live_keys > 0 { dkv.live_keys = dkv.live_keys - 1 }
-    dkv.total_writes = dkv.total_writes + 1
+    if file_fsync(dkv.Fd) < 0 { return "DiskKV fsync failed" }
+    dkv.WriteOff = dkv.WriteOff + w
+    var m Ref[MemDB] = dkv.Mem
+    _, existed, _ := db.MemDBGet(m, k)
+    db.MemDBDelete(mut m, k)
+    if existed && dkv.LiveKeys > 0 { dkv.LiveKeys = dkv.LiveKeys - 1 }
+    dkv.TotalWrites = dkv.TotalWrites + 1
     return disk_kv_maybe_compact(mut dkv)
 }
 
-func disk_kv_get(dkv Ref[DiskKV], k []u8) ([]u8, bool) {
+func DiskKVGet(dkv Ref[DiskKV], k []u8) ([]u8, bool) {
     if is_nil(dkv) {
         return make([]u8, 0), false
     }
-    v, ok, _ := db.memdb_get(dkv.mem, k)
+    v, ok, _ := db.MemDBGet(dkv.Mem, k)
     return v, ok
 }
 
-func disk_kv_close(mut dkv Ref[DiskKV]) {
-    if !is_nil(dkv) && dkv.fd >= 0 {
-        _ = file_fsync(dkv.fd)
-        _ = file_close(dkv.fd)
-        dkv.fd = -1
+func DiskKVClose(mut dkv Ref[DiskKV]) {
+    if !is_nil(dkv) && dkv.Fd >= 0 {
+        _ = file_fsync(dkv.Fd)
+        _ = file_close(dkv.Fd)
+        dkv.Fd = -1
     }
 }
 
@@ -566,43 +566,43 @@ func disk_kv_close(mut dkv Ref[DiskKV]) {
 // 4. Persistent Atomic FilePV (priv_validator_key.json & priv_validator_state.json)
 // =========================================================================
 
-func save_priv_validator_key(path str, pv PrivKeyEd25519) str {
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.address_to_bech32(crypto.ed25519_pubkey_address(pk))
-    js := "{\"address\":\"" + addr + "\",\"pub_key\":\"" + crypto.bytes_to_hex(pk.data) + "\",\"priv_key_seed\":\"" + crypto.bytes_to_hex(pv.seed) + "\"}\n"
-    return write_file_atomic(path, str_to_bytes(js))
+func SavePrivValidatorKey(path str, pv PrivKeyEd25519) str {
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(pk))
+    js := "{\"address\":\"" + addr + "\",\"pub_key\":\"" + crypto.BytesToHex(pk.Data) + "\",\"priv_key_seed\":\"" + crypto.BytesToHex(pv.Seed) + "\"}\n"
+    return WriteFileAtomic(path, str_to_bytes(js))
 }
 
-func load_priv_validator_key(path str) (PrivKeyEd25519, str) {
-    empty := PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)}
-    bz, err := read_file_all(path)
+func LoadPrivValidatorKey(path str) (PrivKeyEd25519, str) {
+    empty := PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
+    bz, err := ReadFileAll(path)
     if err != "" { return empty, err }
     doc := bytes_to_str(bz)
     s_hex, ok := json_find_str(doc, "priv_key_seed")
     if !ok || len(s_hex) != 64 {
         return empty, "invalid priv_validator_key.json"
     }
-    seed := crypto.hex_to_bytes(s_hex)
-    pv, perr := crypto.ed25519_gen_privkey_from_seed(seed)
+    seed := crypto.HexToBytes(s_hex)
+    pv, perr := crypto.Ed25519GenPrivkeyFromSeed(seed)
     if perr != "" { return empty, perr }
     return pv, ""
 }
 
-func save_priv_validator_state(path str, fpv Ref[FilePV]) str {
+func SavePrivValidatorState(path str, fpv Ref[FilePV]) str {
     if is_nil(fpv) {
         return "nil FilePV"
     }
-    st := fpv.state
-    js := "{\"height\":" + i64_to_str(st.height) + ",\"round\":" + i64_to_str(st.round) + ",\"step\":" + i64_to_str(st.step) + ",\"signature\":\"" + crypto.bytes_to_hex(st.signature) + "\",\"signbytes\":\"" + crypto.bytes_to_hex(st.sign_bytes) + "\"}\n"
-    return write_file_atomic(path, str_to_bytes(js))
+    st := fpv.State
+    js := "{\"height\":" + i64_to_str(st.Height) + ",\"round\":" + i64_to_str(st.Round) + ",\"step\":" + i64_to_str(st.Step) + ",\"signature\":\"" + crypto.BytesToHex(st.Signature) + "\",\"signbytes\":\"" + crypto.BytesToHex(st.SignBytes) + "\"}\n"
+    return WriteFileAtomic(path, str_to_bytes(js))
 }
 
-func load_priv_validator_state(state_path str, pv PrivKeyEd25519) (Ref[FilePV], str) {
-    var fpv Ref[FilePV] = privval.new_file_pv(pv)
+func LoadPrivValidatorState(state_path str, pv PrivKeyEd25519) (Ref[FilePV], str) {
+    var fpv Ref[FilePV] = privval.NewFilePV(pv)
     if !file_exists(state_path) {
         return fpv, ""
     }
-    bz, err := read_file_all(state_path)
+    bz, err := ReadFileAll(state_path)
     if err != "" { return nil, err }
     doc := bytes_to_str(bz)
     h, hok := json_find_i64(doc, "height")
@@ -614,10 +614,10 @@ func load_priv_validator_state(state_path str, pv PrivKeyEd25519) (Ref[FilePV], 
     if h < 0 || r < 0 || s < 0 || s > 3 {
         return nil, "invalid HRS bounds in priv_validator_state.json"
     }
-    var lss LastSignState = fpv.state
-    lss.height = h
-    lss.round = r
-    lss.step = s
+    var lss LastSignState = fpv.State
+    lss.Height = h
+    lss.Round = r
+    lss.Step = s
     sig_hex0, has_sig0 := json_find_str(doc, "signature")
     var sig_hex str = sig_hex0
     var has_sig bool = has_sig0
@@ -627,7 +627,7 @@ func load_priv_validator_state(state_path str, pv PrivKeyEd25519) (Ref[FilePV], 
         has_sig = has_sig1
     }
     if has_sig && len(sig_hex) > 0 {
-        lss.signature = crypto.hex_to_bytes(sig_hex)
+        lss.Signature = crypto.HexToBytes(sig_hex)
     }
     sb_hex0, has_sb0 := json_find_str(doc, "signbytes")
     var sb_hex str = sb_hex0
@@ -638,19 +638,19 @@ func load_priv_validator_state(state_path str, pv PrivKeyEd25519) (Ref[FilePV], 
         has_sb = has_sb1
     }
     if has_sb && len(sb_hex) > 0 {
-        lss.sign_bytes = crypto.hex_to_bytes(sb_hex)
+        lss.SignBytes = crypto.HexToBytes(sb_hex)
     }
-    fpv.state = lss
+    fpv.State = lss
     return fpv, ""
 }
 
 // Signs a Vote and ATOMICALLY fsyncs `priv_validator_state.json` BEFORE returning the signature!
-func disk_pv_sign_vote(mut fpv Ref[FilePV], state_path str, chain_id str, v Vote) (Vote, str) {
-    sv, err := privval.privval_sign_vote(mut fpv, chain_id, v)
+func DiskPvSignVote(mut fpv Ref[FilePV], state_path str, chain_id str, v Vote) (Vote, str) {
+    sv, err := privval.PrivvalSignVote(mut fpv, chain_id, v)
     if err != "" {
         return v, err
     }
-    serr := save_priv_validator_state(state_path, fpv)
+    serr := SavePrivValidatorState(state_path, fpv)
     if serr != "" {
         return v, "CRITICAL: failed to persist priv_validator_state: " + serr
     }
@@ -658,12 +658,12 @@ func disk_pv_sign_vote(mut fpv Ref[FilePV], state_path str, chain_id str, v Vote
 }
 
 // Signs a Proposal and ATOMICALLY fsyncs `priv_validator_state.json` BEFORE returning the signature!
-func disk_pv_sign_proposal(mut fpv Ref[FilePV], state_path str, chain_id str, p Proposal) (Proposal, str) {
-    sp, err := privval.privval_sign_proposal(mut fpv, chain_id, p)
+func DiskPvSignProposal(mut fpv Ref[FilePV], state_path str, chain_id str, p Proposal) (Proposal, str) {
+    sp, err := privval.PrivvalSignProposal(mut fpv, chain_id, p)
     if err != "" {
         return p, err
     }
-    serr := save_priv_validator_state(state_path, fpv)
+    serr := SavePrivValidatorState(state_path, fpv)
     if serr != "" {
         return p, "CRITICAL: failed to persist priv_validator_state: " + serr
     }
@@ -675,22 +675,22 @@ func disk_pv_sign_proposal(mut fpv Ref[FilePV], state_path str, chain_id str, p 
 // =========================================================================
 
 type DiskWAL struct {
-    path      str
-    fd        i64
-    write_off i64
-    cwal      Ref[ConsensusWAL]
+    Path     str
+    Fd       i64
+    WriteOff i64
+    Cwal     Ref[ConsensusWAL]
 }
 
-func disk_wal_open(path str) (Ref[DiskWAL], str) {
-    var cw Ref[ConsensusWAL] = wal.new_wal()
+func DiskWALOpen(path str) (Ref[DiskWAL], str) {
+    var cw Ref[ConsensusWAL] = wal.NewWal()
     var woff i64 = 0
     if file_exists(path) {
-        raw, rerr := read_file_all(path)
+        raw, rerr := ReadFileAll(path)
         if rerr != "" {
             return nil, "failed to read DiskWAL: " + rerr
         }
-        cw = wal.wal_open_from_bytes(raw)
-        woff = len(cw.raw)
+        cw = wal.WalOpenFromBytes(raw)
+        woff = len(cw.Raw)
         if woff < len(raw) {
             terr := truncate_file_prefix_atomic(path, raw, woff)
             if terr != "" {
@@ -702,45 +702,45 @@ func disk_wal_open(path str) (Ref[DiskWAL], str) {
     if fd < 0 {
         return nil, "failed to open DiskWAL: " + path
     }
-    return new(DiskWAL{path: path, fd: fd, write_off: woff, cwal: cw}), ""
+    return new(DiskWAL{Path: path, Fd: fd, WriteOff: woff, Cwal: cw}), ""
 }
 
-func disk_wal_write(mut dw Ref[DiskWAL], kind i64, height i64, payload []u8) str {
-    if is_nil(dw) || dw.fd < 0 {
+func DiskWALWrite(mut dw Ref[DiskWAL], kind i64, height i64, payload []u8) str {
+    if is_nil(dw) || dw.Fd < 0 {
         return "closed DiskWAL"
     }
-    frame, err := wal.wal_encode_record(WALRecord{kind: kind, height: height, payload: payload})
+    frame, err := wal.WalEncodeRecord(WALRecord{Kind: kind, Height: height, Payload: payload})
     if err != "" { return err }
-    w := file_pwrite(dw.fd, dw.write_off, frame)
+    w := file_pwrite(dw.Fd, dw.WriteOff, frame)
     if w != len(frame) { return "short write to DiskWAL" }
-    if file_fsync(dw.fd) < 0 { return "DiskWAL fsync failed" }
-    dw.write_off = dw.write_off + w
-    var cw Ref[ConsensusWAL] = dw.cwal
-    return wal.wal_write(mut cw, kind, height, payload)
+    if file_fsync(dw.Fd) < 0 { return "DiskWAL fsync failed" }
+    dw.WriteOff = dw.WriteOff + w
+    var cw Ref[ConsensusWAL] = dw.Cwal
+    return wal.WalWrite(mut cw, kind, height, payload)
 }
 
-func disk_wal_write_end_height(mut dw Ref[DiskWAL], height i64) str {
-    return disk_wal_write(mut dw, wal.WAL_MSG_END_HEIGHT, height, make([]u8, 0))
+func DiskWALWriteEndHeight(mut dw Ref[DiskWAL], height i64) str {
+    return DiskWALWrite(mut dw, wal.WAL_MSG_END_HEIGHT, height, make([]u8, 0))
 }
 
-func disk_wal_close(mut dw Ref[DiskWAL]) {
-    if !is_nil(dw) && dw.fd >= 0 {
-        _ = file_fsync(dw.fd)
-        _ = file_close(dw.fd)
-        dw.fd = -1
+func DiskWALClose(mut dw Ref[DiskWAL]) {
+    if !is_nil(dw) && dw.Fd >= 0 {
+        _ = file_fsync(dw.Fd)
+        _ = file_close(dw.Fd)
+        dw.Fd = -1
     }
 }
 
 type DiskBlockStore struct {
-    path           str
-    idx_path       str
-    fd             i64
-    idx_fd         i64
-    write_off      i64
-    base_height    i64 // 1 for genesis-synced homes; H > 1 for peer-snapshot-joined homes
-    indexed_height i64
-    bs             Ref[BlockStore]
-    save_err       str // first failed save; the node must stop, later blocks cannot be saved
+    Path          str
+    IdxPath       str
+    Fd            i64
+    IdxFd         i64
+    WriteOff      i64
+    BaseHeight    i64 // 1 for genesis-synced homes; H > 1 for peer-snapshot-joined homes
+    IndexedHeight i64
+    Bs            Ref[BlockStore]
+    SaveErr       str // first failed save; the node must stop, later blocks cannot be saved
 }
 
 func disk_bs_read_base(path str) (i64, str) {
@@ -748,7 +748,7 @@ func disk_bs_read_base(path str) (i64, str) {
     if !file_exists(bp) {
         return 1, ""
     }
-    raw, err := read_file_all(bp)
+    raw, err := ReadFileAll(bp)
     if err != "" {
         return 0, "failed to read DiskBlockStore base_height: " + err
     }
@@ -757,45 +757,45 @@ func disk_bs_read_base(path str) (i64, str) {
     for end > 0 && (str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13 || str_byte(s, end - 1) == 32) {
         end--
     }
-    v, ok := parse_i64_dec(str_slice(s, 0, end))
+    v, ok := ParseI64Dec(str_slice(s, 0, end))
     if !ok || v < 1 || v > DISK_BS_MAX_HEIGHT {
         return 0, "corrupt DiskBlockStore base_height file: " + bp
     }
     return v, ""
 }
 
-func disk_bs_set_base_height(mut dbs Ref[DiskBlockStore], base_h i64) str {
-    if is_nil(dbs) || dbs.fd < 0 {
+func DiskBsSetBaseHeight(mut dbs Ref[DiskBlockStore], base_h i64) str {
+    if is_nil(dbs) || dbs.Fd < 0 {
         return "closed DiskBlockStore"
     }
     if base_h < 1 || base_h > DISK_BS_MAX_HEIGHT {
         return "base_height out of range"
     }
-    if dbs.indexed_height > 0 {
+    if dbs.IndexedHeight > 0 {
         return "cannot change base_height on non-empty DiskBlockStore"
     }
     if base_h > 1 {
-        werr := write_file_atomic(dbs.path + ".base", str_to_bytes(i64_to_str(base_h) + "\n"))
+        werr := WriteFileAtomic(dbs.Path + ".base", str_to_bytes(i64_to_str(base_h) + "\n"))
         if werr != "" {
             return "failed to write DiskBlockStore base_height: " + werr
         }
-    } else if file_exists(dbs.path + ".base") {
-        if file_remove(dbs.path + ".base") != 0 {
+    } else if file_exists(dbs.Path + ".base") {
+        if file_remove(dbs.Path + ".base") != 0 {
             return "failed to remove stale DiskBlockStore base_height file"
         }
     }
-    dbs.base_height = base_h
+    dbs.BaseHeight = base_h
     return ""
 }
 
 func push_be64(mut buf []u8, v u64) {
-    wal.push_be32(mut buf, v >> 32)
-    wal.push_be32(mut buf, v & 4294967295)
+    wal.PushBe32(mut buf, v >> 32)
+    wal.PushBe32(mut buf, v & 4294967295)
 }
 
 func read_be64(buf []u8, off i64) u64 {
-    hi := wal.read_be32(buf, off)
-    lo := wal.read_be32(buf, off + 4)
+    hi := wal.ReadBe32(buf, off)
+    lo := wal.ReadBe32(buf, off + 4)
     return (hi << 32) | lo
 }
 
@@ -804,9 +804,9 @@ func encode_bs_idx_entry(height i64, off i64, flen i64) []u8 {
     var rec []u8 = make([]u8, 0)
     push_be64(mut rec, u64(height))
     push_be64(mut rec, u64(off))
-    wal.push_be32(mut rec, u64(flen))
-    crc := wal.crc32c_bytes(rec)
-    wal.push_be32(mut rec, u64(crc))
+    wal.PushBe32(mut rec, u64(flen))
+    crc := wal.Crc32cBytes(rec)
+    wal.PushBe32(mut rec, u64(crc))
     return rec
 }
 
@@ -814,15 +814,15 @@ func decode_bs_idx_entry(rec []u8) (i64, i64, i64, bool) {
     if len(rec) != DISK_BS_IDX_REC_SIZE {
         return 0, 0, 0, false
     }
-    body := slice_sub(rec, 0, 20)
-    got_crc := wal.read_be32(rec, 20)
-    exp_crc := u64(wal.crc32c_bytes(body))
+    body := SliceSub(rec, 0, 20)
+    got_crc := wal.ReadBe32(rec, 20)
+    exp_crc := u64(wal.Crc32cBytes(body))
     if got_crc != exp_crc {
         return 0, 0, 0, false
     }
     h := i64(read_be64(rec, 0))
     off := i64(read_be64(rec, 8))
-    flen := i64(wal.read_be32(rec, 16))
+    flen := i64(wal.ReadBe32(rec, 16))
     max_flen := 12 + DISK_MAX_VAL_LEN
     if h < 1 || h > DISK_BS_MAX_HEIGHT || off < 0 || flen < 12 || flen > max_flen || off > (9223372036854775807 - flen) {
         return 0, 0, 0, false
@@ -832,48 +832,48 @@ func decode_bs_idx_entry(rec []u8) (i64, i64, i64, bool) {
 
 func encode_bs_record(blk Block, seen Commit) ([]u8, str) {
     var pay []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut pay, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut pay, blockchain.encode_block(blk))
-    _ = amino.encode_field_key(mut pay, 2, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut pay, blockchain.encode_commit(seen))
+    _ = amino.EncodeFieldKey(mut pay, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut pay, blockchain.EncodeBlock(blk))
+    _ = amino.EncodeFieldKey(mut pay, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut pay, blockchain.EncodeCommit(seen))
     plen := len(pay)
     if plen < 0 { return make([]u8, 0), "negative payload" }
     if plen > DISK_MAX_VAL_LEN { return make([]u8, 0), "block record exceeds max size" }
     _ = disk_bs_frame_size(plen)
     var frame []u8 = make([]u8, 0)
-    wal.push_be32(mut frame, DISK_BS_MAGIC)
-    wal.push_be32(mut frame, u64(plen))
+    wal.PushBe32(mut frame, DISK_BS_MAGIC)
+    wal.PushBe32(mut frame, u64(plen))
     var i i64 = 0
     for i < plen {
         push(mut frame, pay[i])
         i++
     }
-    crc := wal.crc32c_bytes(frame)
-    wal.push_be32(mut frame, u64(crc))
+    crc := wal.Crc32cBytes(frame)
+    wal.PushBe32(mut frame, u64(crc))
     return frame, ""
 }
 
 func decode_bs_payload(pay []u8) (Block, Commit, str) {
-    eb := blockchain.empty_block()
-    ec := types.empty_commit()
+    eb := blockchain.EmptyBlock()
+    ec := types.EmptyCommit()
     var blk Block = eb
     var cm Commit = ec
     var off i64 = 0
     for off < len(pay) {
-        fn, tp, hl, err := amino.decode_field_key_at(pay, off)
+        fn, tp, hl, err := amino.DecodeFieldKeyAt(pay, off)
         if err != "" { return eb, ec, err }
         off = off + hl
         if fn == 1 && tp == amino.TYP3_BYTE_LENGTH {
-            bs, n, e := amino.decode_byte_slice_at(pay, off)
+            bs, n, e := amino.DecodeByteSliceAt(pay, off)
             if e != "" { return eb, ec, e }
-            b, be := blockchain.decode_block(bs)
+            b, be := blockchain.DecodeBlock(bs)
             if be != "" { return eb, ec, be }
             blk = b
             off = off + n
         } else if fn == 2 && tp == amino.TYP3_BYTE_LENGTH {
-            bs, n, e := amino.decode_byte_slice_at(pay, off)
+            bs, n, e := amino.DecodeByteSliceAt(pay, off)
             if e != "" { return eb, ec, e }
-            c, ce := blockchain.decode_commit(bs)
+            c, ce := blockchain.DecodeCommit(bs)
             if ce != "" { return eb, ec, ce }
             cm = c
             off = off + n
@@ -884,8 +884,8 @@ func decode_bs_payload(pay []u8) (Block, Commit, str) {
     return blk, cm, ""
 }
 
-func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
-    var bs Ref[BlockStore] = blockstore.new_block_store()
+func DiskBsOpen(path str) (Ref[DiskBlockStore], str) {
+    var bs Ref[BlockStore] = blockstore.NewBlockStore()
     var valid_off i64 = 0
     base_h, berr := disk_bs_read_base(path)
     if berr != "" {
@@ -895,30 +895,30 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
     idx_path := path + ".idx"
     var idx_buf []u8 = make([]u8, 0)
     if file_exists(path) {
-        raw, rerr := read_file_all(path)
+        raw, rerr := ReadFileAll(path)
         if rerr != "" {
             return nil, "failed to read DiskBlockStore: " + rerr
         }
         n := len(raw)
         var pos i64 = 0
         for pos + 12 <= n {
-            if wal.read_be32(raw, pos) != DISK_BS_MAGIC {
+            if wal.ReadBe32(raw, pos) != DISK_BS_MAGIC {
                 break
             }
-            plen := i64(wal.read_be32(raw, pos + 4))
+            plen := i64(wal.ReadBe32(raw, pos + 4))
             if plen < 0 { break }
             if plen > DISK_MAX_VAL_LEN { break }
             flen := disk_bs_frame_size(plen)
             if pos + flen > n {
                 break
             }
-            body := slice_sub(raw, pos, pos + flen - 4)
-            got_crc := wal.read_be32(raw, pos + flen - 4)
-            exp_crc := u64(wal.crc32c_bytes(body))
+            body := SliceSub(raw, pos, pos + flen - 4)
+            got_crc := wal.ReadBe32(raw, pos + flen - 4)
+            exp_crc := u64(wal.Crc32cBytes(body))
             if got_crc != exp_crc {
                 break
             }
-            pay := slice_sub(raw, pos + 8, pos + 8 + plen)
+            pay := SliceSub(raw, pos + 8, pos + 8 + plen)
             blk, cm, derr := decode_bs_payload(pay)
             if derr != "" {
                 break
@@ -927,25 +927,25 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
             if max_h == 0 {
                 expect_h = base_h
             }
-            if blk.header.height != expect_h {
+            if blk.Header.Height != expect_h {
                 if max_h == 0 {
-                    return nil, "DiskBlockStore first block height " + i64_to_str(blk.header.height) +
+                    return nil, "DiskBlockStore first block height " + i64_to_str(blk.Header.Height) +
                         " does not match base_height " + i64_to_str(base_h)
                 }
                 break
             }
-            parts := types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
-            serr := blockstore.bs_save_block(mut bs, blk, parts, cm)
+            parts := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
+            serr := blockstore.BsSaveBlock(mut bs, blk, parts, cm)
             if serr != "" {
                 break
             }
-            rec := encode_bs_idx_entry(blk.header.height, pos, flen)
+            rec := encode_bs_idx_entry(blk.Header.Height, pos, flen)
             var ri i64 = 0
             for ri < len(rec) {
                 push(mut idx_buf, rec[ri])
                 ri++
             }
-            max_h = blk.header.height
+            max_h = blk.Header.Height
             pos = pos + flen
         }
         valid_off = pos
@@ -957,10 +957,10 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
         }
     }
     if max_h > 0 {
-        ierr := write_file_atomic(idx_path, idx_buf)
+        ierr := WriteFileAtomic(idx_path, idx_buf)
         if ierr != "" { return nil, "failed to write DiskBlockStore index: " + ierr }
     } else if file_exists(idx_path) {
-        ierr := write_file_atomic(idx_path, make([]u8, 0))
+        ierr := WriteFileAtomic(idx_path, make([]u8, 0))
         if ierr != "" { return nil, "failed to clear DiskBlockStore index: " + ierr }
     }
     fd := file_open(path, 1)
@@ -973,15 +973,15 @@ func disk_bs_open(path str) (Ref[DiskBlockStore], str) {
         return nil, "failed to open DiskBlockStore index: " + idx_path
     }
     return new(DiskBlockStore{
-        path: path, idx_path: idx_path, fd: fd, idx_fd: idx_fd,
-        write_off: valid_off, base_height: base_h, indexed_height: max_h, bs: bs, save_err: "",
+        Path: path, IdxPath: idx_path, Fd: fd, IdxFd: idx_fd,
+        WriteOff: valid_off, BaseHeight: base_h, IndexedHeight: max_h, Bs: bs, SaveErr: "",
     }), ""
 }
 
 // Fast O(1) indexed open: reads ONLY the last 24-byte CRC32C record of `<path>.idx` AND verifies
 // the tail block frame in `<path>` without scanning historical blocks! Falls back to full scan +
 // crash-tail truncation whenever `<path>` has unindexed trailing blocks or any mismatch.
-func disk_bs_open_indexed(path str) (Ref[DiskBlockStore], str) {
+func DiskBsOpenIndexed(path str) (Ref[DiskBlockStore], str) {
     idx_path := path + ".idx"
     base_h, berr := disk_bs_read_base(path)
     if berr != "" {
@@ -999,12 +999,12 @@ func disk_bs_open_indexed(path str) (Ref[DiskBlockStore], str) {
                 th, toff, tlen, ok := decode_bs_idx_entry(tail_rec)
                 if ok && th >= base_h && (th - base_h + 1) == (isz / DISK_BS_IDX_REC_SIZE) && (toff + tlen) == dsz {
                     cand := new(DiskBlockStore{
-                        path: path, idx_path: idx_path, fd: fd, idx_fd: idx_fd,
-                        write_off: toff + tlen, base_height: base_h, indexed_height: th,
-                        bs: blockstore.new_block_store(), save_err: "",
+                        Path: path, IdxPath: idx_path, Fd: fd, IdxFd: idx_fd,
+                        WriteOff: toff + tlen, BaseHeight: base_h, IndexedHeight: th,
+                        Bs: blockstore.NewBlockStore(), SaveErr: "",
                     })
                     // Verify tail block frame magic + CRC32C + decoded height before trusting O(1) open
-                    _, _, verr := disk_bs_load_block_indexed(cand, th)
+                    _, _, verr := DiskBsLoadBlockIndexed(cand, th)
                     if verr == "" {
                         return cand, ""
                     }
@@ -1018,25 +1018,25 @@ func disk_bs_open_indexed(path str) (Ref[DiskBlockStore], str) {
         }
     }
     // Index missing, behind data file, or damaged after crash -> scan once, truncate torn tail & rebuild!
-    dbs0, oerr := disk_bs_open(path)
+    dbs0, oerr := DiskBsOpen(path)
     if oerr != "" {
         return nil, oerr
     }
     // Clear in-RAM BlockStore after rebuild so callers using indexed mode stay O(1) RAM.
     var dbs Ref[DiskBlockStore] = dbs0
-    dbs.bs = blockstore.new_block_store()
+    dbs.Bs = blockstore.NewBlockStore()
     return dbs, ""
 }
 
 // Strict O(1) random-access block loader using binary `blocks.idx` (24B pread + 1 block frame pread).
 // Verifies BOTH index CRC32C and block frame CRC32C + decoded height without scanning any other block!
-func disk_bs_load_block_indexed(dbs Ref[DiskBlockStore], height i64) (Block, Commit, str) {
-    eb := blockchain.empty_block()
-    ec := types.empty_commit()
-    if is_nil(dbs) || dbs.fd < 0 || dbs.idx_fd < 0 {
+func DiskBsLoadBlockIndexed(dbs Ref[DiskBlockStore], height i64) (Block, Commit, str) {
+    eb := blockchain.EmptyBlock()
+    ec := types.EmptyCommit()
+    if is_nil(dbs) || dbs.Fd < 0 || dbs.IdxFd < 0 {
         return eb, ec, "closed DiskBlockStore"
     }
-    var bh i64 = dbs.base_height
+    var bh i64 = dbs.BaseHeight
     if bh < 1 { bh = 1 }
     if height < bh {
         return eb, ec, "height out of indexed range"
@@ -1044,11 +1044,11 @@ func disk_bs_load_block_indexed(dbs Ref[DiskBlockStore], height i64) (Block, Com
     if height > DISK_BS_MAX_HEIGHT {
         return eb, ec, "height out of indexed range"
     }
-    if height > dbs.indexed_height {
+    if height > dbs.IndexedHeight {
         return eb, ec, "height out of indexed range"
     }
     ioff := disk_bs_idx_offset_base(bh, height)
-    rec := file_pread(dbs.idx_fd, ioff, DISK_BS_IDX_REC_SIZE)
+    rec := file_pread(dbs.IdxFd, ioff, DISK_BS_IDX_REC_SIZE)
     rh, boff, blen, ok := decode_bs_idx_entry(rec)
     if !ok || rh != height {
         return eb, ec, "corrupt or mismatched blocks.idx entry"
@@ -1056,14 +1056,14 @@ func disk_bs_load_block_indexed(dbs Ref[DiskBlockStore], height i64) (Block, Com
     if blen < 12 || blen > 12 + DISK_MAX_VAL_LEN {
         return eb, ec, "block frame length out of bounds"
     }
-    raw := file_pread(dbs.fd, boff, blen)
+    raw := file_pread(dbs.Fd, boff, blen)
     if len(raw) != blen {
         return eb, ec, "short block frame pread"
     }
-    if wal.read_be32(raw, 0) != DISK_BS_MAGIC {
+    if wal.ReadBe32(raw, 0) != DISK_BS_MAGIC {
         return eb, ec, "bad block frame magic"
     }
-    plen := i64(wal.read_be32(raw, 4))
+    plen := i64(wal.ReadBe32(raw, 4))
     if plen < 0 {
         return eb, ec, "block frame length mismatch"
     }
@@ -1073,40 +1073,40 @@ func disk_bs_load_block_indexed(dbs Ref[DiskBlockStore], height i64) (Block, Com
     if disk_bs_frame_size(plen) != blen {
         return eb, ec, "block frame length mismatch"
     }
-    body := slice_sub(raw, 0, blen - 4)
-    got_crc := wal.read_be32(raw, blen - 4)
-    exp_crc := u64(wal.crc32c_bytes(body))
+    body := SliceSub(raw, 0, blen - 4)
+    got_crc := wal.ReadBe32(raw, blen - 4)
+    exp_crc := u64(wal.Crc32cBytes(body))
     if got_crc != exp_crc {
         return eb, ec, "block frame CRC32C mismatch"
     }
-    pay := slice_sub(raw, 8, 8 + plen)
+    pay := SliceSub(raw, 8, 8 + plen)
     blk, cm, derr := decode_bs_payload(pay)
     if derr != "" {
         return eb, ec, derr
     }
-    if blk.header.height != height {
+    if blk.Header.Height != height {
         return eb, ec, "decoded block height mismatch with blocks.idx"
     }
     return blk, cm, ""
 }
 
-func disk_bs_save_block(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSet], seen Commit) str {
-    if is_nil(dbs) || dbs.fd < 0 {
+func DiskBsSaveBlock(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSet], seen Commit) str {
+    if is_nil(dbs) || dbs.Fd < 0 {
         return "closed DiskBlockStore"
     }
-    var bh i64 = dbs.base_height
+    var bh i64 = dbs.BaseHeight
     if bh < 1 { bh = 1 }
-    h := blk.header.height
+    h := blk.Header.Height
     if h < bh {
         return "block height out of range"
     }
     if h > DISK_BS_MAX_HEIGHT {
         return "block height out of range"
     }
-    if !types.part_set_is_complete(parts) {
+    if !types.PartSetIsComplete(parts) {
         return "cannot save block with incomplete PartSet"
     }
-    cur_h := blockstore.bs_height(dbs.bs)
+    cur_h := blockstore.BsHeight(dbs.Bs)
     if cur_h == 0 {
         if h != bh {
             return "DiskBlockStore expects initial base height"
@@ -1116,73 +1116,73 @@ func disk_bs_save_block(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSe
     }
     frame, err := encode_bs_record(blk, seen)
     if err != "" { return err }
-    boff := dbs.write_off
-    w := file_pwrite(dbs.fd, boff, frame)
+    boff := dbs.WriteOff
+    w := file_pwrite(dbs.Fd, boff, frame)
     if w != len(frame) { return "short write to DiskBlockStore" }
-    if file_fsync(dbs.fd) < 0 { return "DiskBlockStore fsync failed" }
-    dbs.write_off = boff + w
-    if dbs.idx_fd >= 0 {
+    if file_fsync(dbs.Fd) < 0 { return "DiskBlockStore fsync failed" }
+    dbs.WriteOff = boff + w
+    if dbs.IdxFd >= 0 {
         rec := encode_bs_idx_entry(h, boff, w)
         ioff := disk_bs_idx_offset_base(bh, h)
-        iw := file_pwrite(dbs.idx_fd, ioff, rec)
+        iw := file_pwrite(dbs.IdxFd, ioff, rec)
         if iw != len(rec) { return "short write to blocks.idx" }
-        if file_fsync(dbs.idx_fd) < 0 { return "blocks.idx fsync failed" }
-        if h > dbs.indexed_height {
-            dbs.indexed_height = h
+        if file_fsync(dbs.IdxFd) < 0 { return "blocks.idx fsync failed" }
+        if h > dbs.IndexedHeight {
+            dbs.IndexedHeight = h
         }
     }
-    var bs Ref[BlockStore] = dbs.bs
-    return blockstore.bs_save_block(mut bs, blk, parts, seen)
+    var bs Ref[BlockStore] = dbs.Bs
+    return blockstore.BsSaveBlock(mut bs, blk, parts, seen)
 }
 
 // Fast indexed save without duplicating full historical blocks in RAM (for large-scale block stores).
-func disk_bs_save_block_indexed_only(mut dbs Ref[DiskBlockStore], blk Block, seen Commit, do_sync bool) str {
-    if is_nil(dbs) || dbs.fd < 0 || dbs.idx_fd < 0 {
+func DiskBsSaveBlockIndexedOnly(mut dbs Ref[DiskBlockStore], blk Block, seen Commit, do_sync bool) str {
+    if is_nil(dbs) || dbs.Fd < 0 || dbs.IdxFd < 0 {
         return "closed DiskBlockStore"
     }
-    var bh i64 = dbs.base_height
+    var bh i64 = dbs.BaseHeight
     if bh < 1 { bh = 1 }
-    h := blk.header.height
+    h := blk.Header.Height
     if h < bh {
         return "block height out of range"
     }
     if h > DISK_BS_MAX_HEIGHT {
         return "block height out of range"
     }
-    if dbs.indexed_height == 0 {
+    if dbs.IndexedHeight == 0 {
         if h != bh {
             return "non-contiguous initial block height for indexed DiskBlockStore"
         }
-    } else if h != dbs.indexed_height + 1 {
+    } else if h != dbs.IndexedHeight + 1 {
         return "non-contiguous block height for indexed DiskBlockStore"
     }
     frame, err := encode_bs_record(blk, seen)
     if err != "" { return err }
-    boff := dbs.write_off
-    w := file_pwrite(dbs.fd, boff, frame)
+    boff := dbs.WriteOff
+    w := file_pwrite(dbs.Fd, boff, frame)
     if w != len(frame) { return "short write to DiskBlockStore" }
-    if do_sync && file_fsync(dbs.fd) < 0 { return "DiskBlockStore fsync failed" }
-    dbs.write_off = boff + w
+    if do_sync && file_fsync(dbs.Fd) < 0 { return "DiskBlockStore fsync failed" }
+    dbs.WriteOff = boff + w
     rec := encode_bs_idx_entry(h, boff, w)
     ioff := disk_bs_idx_offset_base(bh, h)
-    iw := file_pwrite(dbs.idx_fd, ioff, rec)
+    iw := file_pwrite(dbs.IdxFd, ioff, rec)
     if iw != len(rec) { return "short write to blocks.idx" }
-    if do_sync && file_fsync(dbs.idx_fd) < 0 { return "blocks.idx fsync failed" }
-    dbs.indexed_height = h
+    if do_sync && file_fsync(dbs.IdxFd) < 0 { return "blocks.idx fsync failed" }
+    dbs.IndexedHeight = h
     return ""
 }
 
-func disk_bs_close(mut dbs Ref[DiskBlockStore]) {
+func DiskBsClose(mut dbs Ref[DiskBlockStore]) {
     if !is_nil(dbs) {
-        if dbs.fd >= 0 {
-            _ = file_fsync(dbs.fd)
-            _ = file_close(dbs.fd)
-            dbs.fd = -1
+        if dbs.Fd >= 0 {
+            _ = file_fsync(dbs.Fd)
+            _ = file_close(dbs.Fd)
+            dbs.Fd = -1
         }
-        if dbs.idx_fd >= 0 {
-            _ = file_fsync(dbs.idx_fd)
-            _ = file_close(dbs.idx_fd)
-            dbs.idx_fd = -1
+        if dbs.IdxFd >= 0 {
+            _ = file_fsync(dbs.IdxFd)
+            _ = file_close(dbs.IdxFd)
+            dbs.IdxFd = -1
         }
     }
 }
@@ -1191,55 +1191,55 @@ func disk_bs_close(mut dbs Ref[DiskBlockStore]) {
 // 6. NodeKey & GenesisFile JSON Persistence for `--home <dir>`
 // =========================================================================
 
-func save_node_key(path str, nk NodeKey) str {
-    js := "{\"node_id\":\"" + p2p.node_key_id(nk) + "\",\"priv_key_seed\":\"" + crypto.bytes_to_hex(nk.priv_key.seed) + "\"}\n"
-    return write_file_atomic(path, str_to_bytes(js))
+func SaveNodeKey(path str, nk NodeKey) str {
+    js := "{\"node_id\":\"" + p2p.NodeKeyID(nk) + "\",\"priv_key_seed\":\"" + crypto.BytesToHex(nk.PrivKey.Seed) + "\"}\n"
+    return WriteFileAtomic(path, str_to_bytes(js))
 }
 
-func load_node_key(path str) (NodeKey, str) {
-    empty := NodeKey{priv_key: PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)}}
-    bz, err := read_file_all(path)
+func LoadNodeKey(path str) (NodeKey, str) {
+    empty := NodeKey{PrivKey: PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}}
+    bz, err := ReadFileAll(path)
     if err != "" { return empty, err }
     s_hex, ok := json_find_str(bytes_to_str(bz), "priv_key_seed")
     if !ok || len(s_hex) != 64 {
         return empty, "invalid node_key.json"
     }
-    pv, perr := crypto.ed25519_gen_privkey_from_seed(crypto.hex_to_bytes(s_hex))
+    pv, perr := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(s_hex))
     if perr != "" { return empty, perr }
-    return NodeKey{priv_key: pv}, ""
+    return NodeKey{PrivKey: pv}, ""
 }
 
 type GenesisAccount struct {
-    address Address
-    coins   str
+    Address Address
+    Coins   str
 }
 
 type GenesisBundle struct {
-    doc      GenesisDoc
-    accounts []GenesisAccount
+    Doc      GenesisDoc
+    Accounts []GenesisAccount
 }
 
 // Line-oriented deterministic genesis file format (JSON header + validator & account entries).
-func save_genesis_bundle(path str, gb GenesisBundle) str {
-    var out str = "chain_id=" + gb.doc.chain_id + "\n"
-    out = out + "genesis_time=" + i64_to_str(gb.doc.genesis_time_sec) + "\n"
-    out = out + "initial_height=" + i64_to_str(gb.doc.initial_height) + "\n"
+func SaveGenesisBundle(path str, gb GenesisBundle) str {
+    var out str = "chain_id=" + gb.Doc.ChainID + "\n"
+    out = out + "genesis_time=" + i64_to_str(gb.Doc.GenesisTimeSec) + "\n"
+    out = out + "initial_height=" + i64_to_str(gb.Doc.InitialHeight) + "\n"
     var i i64 = 0
-    for i < len(gb.doc.validators) {
-        v := gb.doc.validators[i]
-        out = out + "val=" + crypto.bytes_to_hex(v.pub_key.data) + "," + i64_to_str(v.voting_power) + "\n"
+    for i < len(gb.Doc.Validators) {
+        v := gb.Doc.Validators[i]
+        out = out + "val=" + crypto.BytesToHex(v.PubKey.Data) + "," + i64_to_str(v.VotingPower) + "\n"
         i++
     }
     i = 0
-    for i < len(gb.accounts) {
-        a := gb.accounts[i]
-        out = out + "acc=" + crypto.address_to_bech32(a.address) + "," + a.coins + "\n"
+    for i < len(gb.Accounts) {
+        a := gb.Accounts[i]
+        out = out + "acc=" + crypto.AddressToBech32(a.Address) + "," + a.Coins + "\n"
         i++
     }
-    return write_file_atomic(path, str_to_bytes(out))
+    return WriteFileAtomic(path, str_to_bytes(out))
 }
 
-func split_char(s str, ch i64) []str {
+func SplitChar(s str, ch i64) []str {
     var out []str = make([]str, 0)
     var start i64 = 0
     var i i64 = 0
@@ -1256,20 +1256,20 @@ func split_char(s str, ch i64) []str {
     return out
 }
 
-func load_genesis_bundle(path str) (GenesisBundle, str) {
+func LoadGenesisBundle(path str) (GenesisBundle, str) {
     empty_doc := GenesisDoc{
-        genesis_time_sec: 1700000000,
-        chain_id: "",
-        initial_height: 1,
-        consensus_params: abci.default_consensus_params(),
-        validators: make([]Validator, 0),
-        app_hash: make([]u8, 0),
-        app_state_json: "{}",
+        GenesisTimeSec: 1700000000,
+        ChainID: "",
+        InitialHeight: 1,
+        ConsensusParams: abci.DefaultConsensusParams(),
+        Validators: make([]Validator, 0),
+        AppHash: make([]u8, 0),
+        AppStateJSON: "{}",
     }
-    empty := GenesisBundle{doc: empty_doc, accounts: make([]GenesisAccount, 0)}
-    bz, err := read_file_all(path)
+    empty := GenesisBundle{Doc: empty_doc, Accounts: make([]GenesisAccount, 0)}
+    bz, err := ReadFileAll(path)
     if err != "" { return empty, err }
-    lines := split_char(bytes_to_str(bz), 10)
+    lines := SplitChar(bytes_to_str(bz), 10)
     var doc GenesisDoc = empty_doc
     var vals []Validator = make([]Validator, 0)
     var accs []GenesisAccount = make([]GenesisAccount, 0)
@@ -1277,41 +1277,41 @@ func load_genesis_bundle(path str) (GenesisBundle, str) {
     for i < len(lines) {
         ln := lines[i]
         if len(ln) >= 9 && str_slice(ln, 0, 9) == "chain_id=" {
-            doc.chain_id = str_slice(ln, 9, len(ln))
+            doc.ChainID = str_slice(ln, 9, len(ln))
         } else if len(ln) >= 13 && str_slice(ln, 0, 13) == "genesis_time=" {
-            v, ok := parse_i64_dec(str_slice(ln, 13, len(ln)))
-            if ok { doc.genesis_time_sec = v }
+            v, ok := ParseI64Dec(str_slice(ln, 13, len(ln)))
+            if ok { doc.GenesisTimeSec = v }
         } else if len(ln) >= 15 && str_slice(ln, 0, 15) == "initial_height=" {
-            v, ok := parse_i64_dec(str_slice(ln, 15, len(ln)))
-            if ok { doc.initial_height = v }
+            v, ok := ParseI64Dec(str_slice(ln, 15, len(ln)))
+            if ok { doc.InitialHeight = v }
         } else if len(ln) >= 4 && str_slice(ln, 0, 4) == "val=" {
-            parts := split_char(str_slice(ln, 4, len(ln)), 44)
+            parts := SplitChar(str_slice(ln, 4, len(ln)), 44)
             if len(parts) == 2 {
-                pk := PubKeyEd25519{data: crypto.hex_to_bytes(parts[0])}
-                vp, ok := parse_i64_dec(parts[1])
-                if ok && len(pk.data) == 32 && vp > 0 {
-                    push(mut vals, types.new_validator(pk, vp))
+                pk := PubKeyEd25519{Data: crypto.HexToBytes(parts[0])}
+                vp, ok := ParseI64Dec(parts[1])
+                if ok && len(pk.Data) == 32 && vp > 0 {
+                    push(mut vals, types.NewValidator(pk, vp))
                 }
             }
         } else if len(ln) >= 4 && str_slice(ln, 0, 4) == "acc=" {
-            parts := split_char(str_slice(ln, 4, len(ln)), 44)
+            parts := SplitChar(str_slice(ln, 4, len(ln)), 44)
             if len(parts) == 2 {
-                addr, ae := crypto.address_from_bech32(parts[0])
+                addr, ae := crypto.AddressFromBech32(parts[0])
                 if ae == "" {
-                    push(mut accs, GenesisAccount{address: addr, coins: parts[1]})
+                    push(mut accs, GenesisAccount{Address: addr, Coins: parts[1]})
                 }
             }
         }
         i++
     }
-    if len(doc.chain_id) == 0 || len(vals) == 0 {
+    if len(doc.ChainID) == 0 || len(vals) == 0 {
         return empty, "incomplete genesis file"
     }
-    doc.validators = vals
-    return GenesisBundle{doc: doc, accounts: accs}, ""
+    doc.Validators = vals
+    return GenesisBundle{Doc: doc, Accounts: accs}, ""
 }
 
-func init_home_dirs(home_dir str) str {
+func InitHomeDirs(home_dir str) str {
     if dir_mkdir_all(home_dir + "/config") < 0 {
         return "failed to mkdir config"
     }
@@ -1326,16 +1326,16 @@ func init_home_dirs(home_dir str) str {
 // =========================================================================
 
 // Rewrites only live keys from `dkv.mem` to a fresh temporary WAL and atomically swaps it in!
-func disk_kv_compact(mut dkv Ref[DiskKV]) str {
-    if is_nil(dkv) || dkv.fd < 0 {
+func DiskKVCompact(mut dkv Ref[DiskKV]) str {
+    if is_nil(dkv) || dkv.Fd < 0 {
         return "closed DiskKV"
     }
-    tmp := dkv.path + ".compact"
+    tmp := dkv.Path + ".compact"
     fd2 := file_open(tmp, 2) // create/truncate
     if fd2 < 0 {
         return "failed to open compact file"
     }
-    it0, ierr := db.memdb_iterator(dkv.mem, make([]u8, 0), make([]u8, 0), false, false)
+    it0, ierr := db.MemDBIterator(dkv.Mem, make([]u8, 0), make([]u8, 0), false, false)
     if ierr != "" {
         _ = file_close(fd2)
         _ = file_remove(tmp)
@@ -1343,50 +1343,50 @@ func disk_kv_compact(mut dkv Ref[DiskKV]) str {
     }
     var it Ref[MemIterator] = it0
     var off i64 = 0
-    for db.iter_valid(it) {
-        k := db.iter_key(it)
-        v := db.iter_value(it)
+    for db.IterValid(it) {
+        k := db.IterKey(it)
+        v := db.IterValue(it)
         frame, ferr := encode_disk_kv_frame(DISK_KV_OP_SET, k, v)
         if ferr != "" {
-            db.iter_close(mut it)
+            db.IterClose(mut it)
             _ = file_close(fd2)
             _ = file_remove(tmp)
             return ferr
         }
         w := file_pwrite(fd2, off, frame)
         if w != len(frame) {
-            db.iter_close(mut it)
+            db.IterClose(mut it)
             _ = file_close(fd2)
             _ = file_remove(tmp)
             return "short write during compaction"
         }
         off = off + w
-        db.iter_next(mut it)
+        db.IterNext(mut it)
     }
-    db.iter_close(mut it)
+    db.IterClose(mut it)
     if file_fsync(fd2) < 0 {
         _ = file_close(fd2)
         _ = file_remove(tmp)
         return "compact fsync failed"
     }
     _ = file_close(fd2)
-    old_fd := dkv.fd
-    if file_rename(tmp, dkv.path) < 0 {
+    old_fd := dkv.Fd
+    if file_rename(tmp, dkv.Path) < 0 {
         _ = file_remove(tmp)
         return "compact rename failed"
     }
-    sync_parent_dir(dkv.path)
-    nfd := file_open(dkv.path, 1)
+    sync_parent_dir(dkv.Path)
+    nfd := file_open(dkv.Path, 1)
     if nfd < 0 {
-        dkv.fd = -1
+        dkv.Fd = -1
         _ = file_close(old_fd)
         return "failed to reopen compacted DiskKV"
     }
-    dkv.fd = nfd
+    dkv.Fd = nfd
     _ = file_close(old_fd)
-    dkv.write_off = off
-    dkv.total_writes = dkv.live_keys
-    dkv.compactions = dkv.compactions + 1
+    dkv.WriteOff = off
+    dkv.TotalWrites = dkv.LiveKeys
+    dkv.Compactions = dkv.Compactions + 1
     return ""
 }
 
@@ -1401,7 +1401,7 @@ type TM2Config struct {
     timeout_commit_ms    i64
 }
 
-func default_tm2_config(moniker str, p2p_port i64, rpc_port i64, peers str) TM2Config {
+func DefaultTM2Config(moniker str, p2p_port i64, rpc_port i64, peers str) TM2Config {
     return TM2Config{
         moniker: moniker,
         p2p_laddr: "tcp://127.0.0.1:" + i64_to_str(p2p_port),
@@ -1414,7 +1414,7 @@ func default_tm2_config(moniker str, p2p_port i64, rpc_port i64, peers str) TM2C
     }
 }
 
-func save_config_toml(path str, cfg TM2Config) str {
+func SaveConfigToml(path str, cfg TM2Config) str {
     var s str = "# Tendermint2 Configuration (TOML)\n"
     s = s + "moniker = \"" + cfg.moniker + "\"\n\n"
     s = s + "[rpc]\n"
@@ -1427,7 +1427,7 @@ func save_config_toml(path str, cfg TM2Config) str {
     s = s + "timeout_prevote_ms = " + i64_to_str(cfg.timeout_prevote_ms) + "\n"
     s = s + "timeout_precommit_ms = " + i64_to_str(cfg.timeout_precommit_ms) + "\n"
     s = s + "timeout_commit_ms = " + i64_to_str(cfg.timeout_commit_ms) + "\n"
-    return write_file_atomic(path, str_to_bytes(s))
+    return WriteFileAtomic(path, str_to_bytes(s))
 }
 
 func trim_ws_and_quotes(s str) str {
@@ -1446,11 +1446,11 @@ func trim_ws_and_quotes(s str) str {
     return out
 }
 
-func load_config_toml(path str) (TM2Config, str) {
-    var cfg TM2Config = default_tm2_config("tm2-node", 26656, 26657, "")
-    bz, err := read_file_all(path)
+func LoadConfigToml(path str) (TM2Config, str) {
+    var cfg TM2Config = DefaultTM2Config("tm2-node", 26656, 26657, "")
+    bz, err := ReadFileAll(path)
     if err != "" { return cfg, err }
-    lines := split_char(bytes_to_str(bz), 10)
+    lines := SplitChar(bytes_to_str(bz), 10)
     var section str = ""
     var i i64 = 0
     for i < len(lines) {
@@ -1464,7 +1464,7 @@ func load_config_toml(path str) (TM2Config, str) {
             i++
             continue
         }
-        kv := split_char(ln, 61) // '='
+        kv := SplitChar(ln, 61) // '='
         if len(kv) == 2 {
             k := trim_ws_and_quotes(kv[0])
             v := trim_ws_and_quotes(kv[1])
@@ -1477,16 +1477,16 @@ func load_config_toml(path str) (TM2Config, str) {
             } else if section == "p2p" && k == "persistent_peers" {
                 cfg.persistent_peers = v
             } else if section == "consensus" && k == "timeout_propose_ms" {
-                n, ok := parse_i64_dec(v)
+                n, ok := ParseI64Dec(v)
                 if ok { cfg.timeout_propose_ms = n }
             } else if section == "consensus" && k == "timeout_prevote_ms" {
-                n, ok := parse_i64_dec(v)
+                n, ok := ParseI64Dec(v)
                 if ok { cfg.timeout_prevote_ms = n }
             } else if section == "consensus" && k == "timeout_precommit_ms" {
-                n, ok := parse_i64_dec(v)
+                n, ok := ParseI64Dec(v)
                 if ok { cfg.timeout_precommit_ms = n }
             } else if section == "consensus" && k == "timeout_commit_ms" {
-                n, ok := parse_i64_dec(v)
+                n, ok := ParseI64Dec(v)
                 if ok { cfg.timeout_commit_ms = n }
             }
         }
@@ -1496,30 +1496,30 @@ func load_config_toml(path str) (TM2Config, str) {
 }
 
 // Saves standard TM2 genesis.json with Amino @type pubkey representation.
-func save_genesis_json(path str, gb GenesisBundle) str {
+func SaveGenesisJSON(path str, gb GenesisBundle) str {
     var js str = "{\n"
-    js = js + "  \"genesis_time\":" + i64_to_str(gb.doc.genesis_time_sec) + ",\n"
-    js = js + "  \"chain_id\":\"" + gb.doc.chain_id + "\",\n"
-    js = js + "  \"initial_height\":" + i64_to_str(gb.doc.initial_height) + ",\n"
+    js = js + "  \"genesis_time\":" + i64_to_str(gb.Doc.GenesisTimeSec) + ",\n"
+    js = js + "  \"chain_id\":\"" + gb.Doc.ChainID + "\",\n"
+    js = js + "  \"initial_height\":" + i64_to_str(gb.Doc.InitialHeight) + ",\n"
     js = js + "  \"validators\":[\n"
     var i i64 = 0
-    for i < len(gb.doc.validators) {
-        v := gb.doc.validators[i]
-        js = js + "    {\"address\":\"" + crypto.address_to_bech32(v.address) + "\",\"pub_key\":{\"@type\":\"/tm.PubKeyEd25519\",\"value\":\"" + crypto.bytes_to_hex(v.pub_key.data) + "\"},\"power\":" + i64_to_str(v.voting_power) + "}"
-        if i + 1 < len(gb.doc.validators) { js = js + "," }
+    for i < len(gb.Doc.Validators) {
+        v := gb.Doc.Validators[i]
+        js = js + "    {\"address\":\"" + crypto.AddressToBech32(v.Address) + "\",\"pub_key\":{\"@type\":\"/tm.PubKeyEd25519\",\"value\":\"" + crypto.BytesToHex(v.PubKey.Data) + "\"},\"power\":" + i64_to_str(v.VotingPower) + "}"
+        if i + 1 < len(gb.Doc.Validators) { js = js + "," }
         js = js + "\n"
         i++
     }
     js = js + "  ],\n"
     js = js + "  \"accounts\":[\n"
     i = 0
-    for i < len(gb.accounts) {
-        a := gb.accounts[i]
-        js = js + "    {\"address\":\"" + crypto.address_to_bech32(a.address) + "\",\"coins\":\"" + a.coins + "\"}"
-        if i + 1 < len(gb.accounts) { js = js + "," }
+    for i < len(gb.Accounts) {
+        a := gb.Accounts[i]
+        js = js + "    {\"address\":\"" + crypto.AddressToBech32(a.Address) + "\",\"coins\":\"" + a.Coins + "\"}"
+        if i + 1 < len(gb.Accounts) { js = js + "," }
         js = js + "\n"
         i++
     }
     js = js + "  ]\n}\n"
-    return write_file_atomic(path, str_to_bytes(js))
+    return WriteFileAtomic(path, str_to_bytes(js))
 }

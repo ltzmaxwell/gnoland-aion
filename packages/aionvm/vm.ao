@@ -6,8 +6,8 @@ import "std/avl"
 // - Lexer + recursive-descent AST/token evaluator with deterministic gas metering
 // - Persistent realm `state` variables & `sget`/`sset` backed by Merkle `std/avl`
 // - Atomic O(1) persistent AVL rollback on Out-Of-Gas or runtime error
-// - Dynamic realm deployment (`deploy_realm`), calls (`call_realm`), `Render(path)` (`query_render`),
-//   and cryptographic Merkle AVL inclusion proofs (`prove_key`).
+// - Dynamic realm deployment (`DeployRealm`), calls (`CallRealm`), `Render(path)` (`QueryRender`),
+//   and cryptographic Merkle AVL inclusion proofs (`ProveKey`).
 
 type VmTok struct {
     kind i64
@@ -29,8 +29,8 @@ type VmVal struct {
 }
 
 type Machine struct {
-    store  Ref[AvlNode]
-    realms []str
+    Store  Ref[AvlNode]
+    Realms []str
 }
 
 type VmCtx struct {
@@ -290,7 +290,7 @@ func read_var(mut ctx Ref[VmCtx], name str) VmVal {
         if charge_gas(mut ctx, 10) == 0 {
             return val_int(0)
         }
-        raw, ok := avl.get(ctx.store, ctx.pkg + "/" + name)
+        raw, ok := avl.Get(ctx.store, ctx.pkg + "/" + name)
         if ok == 0 {
             return val_int(0)
         }
@@ -311,7 +311,7 @@ func write_var(mut ctx Ref[VmCtx], name str, v VmVal, is_local i64) i64 {
         if charge_gas(mut ctx, 25) == 0 {
             return 0
         }
-        ctx.store = avl.set(ctx.store, ctx.pkg + "/" + name, val_to_str(v))
+        ctx.store = avl.Set(ctx.store, ctx.pkg + "/" + name, val_to_str(v))
         return 1
     }
     map_set(mut ctx.locals, name, encode_local(v))
@@ -397,7 +397,7 @@ func eval_primary(mut ctx Ref[VmCtx]) VmVal {
                     return val_str("")
                 }
                 k := val_to_str(args[0])
-                raw, ok := avl.get(ctx.store, ctx.pkg + "/kv/" + k)
+                raw, ok := avl.Get(ctx.store, ctx.pkg + "/kv/" + k)
                 if ok == 0 {
                     return val_str("")
                 }
@@ -409,7 +409,7 @@ func eval_primary(mut ctx Ref[VmCtx]) VmVal {
                 }
                 k := val_to_str(args[0])
                 v := val_to_str(args[1])
-                ctx.store = avl.set(ctx.store, ctx.pkg + "/kv/" + k, v)
+                ctx.store = avl.Set(ctx.store, ctx.pkg + "/kv/" + k, v)
                 return val_int(1)
             }
             // Intra-realm user function call
@@ -689,7 +689,7 @@ func parse_realm_index(mut ctx Ref[VmCtx], init_state i64) str {
                 if charge_gas(mut ctx, 25) == 0 {
                     return rpath
                 }
-                ctx.store = avl.set(ctx.store, ctx.pkg + "/" + sv, val_to_str(init_v))
+                ctx.store = avl.Set(ctx.store, ctx.pkg + "/" + sv, val_to_str(init_v))
             }
             continue
         }
@@ -756,20 +756,20 @@ func parse_args_csv(csv str) []VmVal {
     return out
 }
 
-func new_machine() Ref[Machine] {
-    return new(Machine{store: nil, realms: make([]str, 0)})
+func NewMachine() Ref[Machine] {
+    return new(Machine{Store: nil, Realms: make([]str, 0)})
 }
 
-func state_root(m Ref[Machine]) str {
-    return avl.tree_hash(m.store)
+func StateRoot(m Ref[Machine]) str {
+    return avl.TreeHash(m.Store)
 }
 
-func prove_key(m Ref[Machine], full_key str) ([]AvlProofStep, i64) {
-    return avl.prove(m.store, full_key)
+func ProveKey(m Ref[Machine], full_key str) ([]AvlProofStep, i64) {
+    return avl.Prove(m.Store, full_key)
 }
 
-func deploy_realm(mut m Ref[Machine], pkg_path, source, caller str, gas_limit i64) (i64, str) {
-    saved_store := m.store
+func DeployRealm(mut m Ref[Machine], pkg_path, source, caller str, gas_limit i64) (i64, str) {
+    saved_store := m.Store
     toks := tokenize(source)
     var ctx Ref[VmCtx] = new(VmCtx{
         toks: toks,
@@ -777,7 +777,7 @@ func deploy_realm(mut m Ref[Machine], pkg_path, source, caller str, gas_limit i6
         funcs: make([]VmFunc, 0),
         state_vars: make(Map[str, i64]),
         locals: make(Map[str, str]),
-        store: m.store,
+        store: m.Store,
         pkg: pkg_path,
         caller: caller,
         gas_used: 0,
@@ -787,23 +787,23 @@ func deploy_realm(mut m Ref[Machine], pkg_path, source, caller str, gas_limit i6
         err: "",
     })
     if charge_gas(mut ctx, 50) == 0 {
-        m.store = saved_store
+        m.Store = saved_store
         return ctx.gas_used, ctx.err
     }
     parse_realm_index(mut ctx, 1)
     if len(ctx.err) > 0 {
-        m.store = saved_store
+        m.Store = saved_store
         return ctx.gas_used, ctx.err
     }
-    ctx.store = avl.set(ctx.store, "__code__/" + pkg_path, source)
-    m.store = ctx.store
-    push(mut m.realms, pkg_path)
+    ctx.store = avl.Set(ctx.store, "__code__/" + pkg_path, source)
+    m.Store = ctx.store
+    push(mut m.Realms, pkg_path)
     return ctx.gas_used, ""
 }
 
-func call_realm(mut m Ref[Machine], pkg_path, fn_name, args_csv, caller str, gas_limit i64) (str, i64, str) {
-    saved_store := m.store
-    src, ok := avl.get(m.store, "__code__/" + pkg_path)
+func CallRealm(mut m Ref[Machine], pkg_path, fn_name, args_csv, caller str, gas_limit i64) (str, i64, str) {
+    saved_store := m.Store
+    src, ok := avl.Get(m.Store, "__code__/" + pkg_path)
     if ok == 0 {
         return "", 0, "realm not found: " + pkg_path
     }
@@ -814,7 +814,7 @@ func call_realm(mut m Ref[Machine], pkg_path, fn_name, args_csv, caller str, gas
         funcs: make([]VmFunc, 0),
         state_vars: make(Map[str, i64]),
         locals: make(Map[str, str]),
-        store: m.store,
+        store: m.Store,
         pkg: pkg_path,
         caller: caller,
         gas_used: 0,
@@ -826,24 +826,24 @@ func call_realm(mut m Ref[Machine], pkg_path, fn_name, args_csv, caller str, gas
     parse_realm_index(mut ctx, 0)
     fidx := find_func(ctx, fn_name)
     if fidx < 0 {
-        m.store = saved_store
+        m.Store = saved_store
         return "", ctx.gas_used, "function not found: " + fn_name
     }
     args := parse_args_csv(args_csv)
     res := call_vm_func(mut ctx, fidx, args)
     if len(ctx.err) > 0 {
         // Atomic O(1) persistent AVL rollback!
-        m.store = saved_store
+        m.Store = saved_store
         return "", ctx.gas_used, ctx.err
     }
-    m.store = ctx.store
+    m.Store = ctx.store
     return val_to_str(res), ctx.gas_used, ""
 }
 
-func query_render(mut m Ref[Machine], pkg_path, path str) (str, str) {
-    saved_store := m.store
-    out, _, err := call_realm(mut m, pkg_path, "Render", path, "query", 50000)
+func QueryRender(mut m Ref[Machine], pkg_path, path str) (str, str) {
+    saved_store := m.Store
+    out, _, err := CallRealm(mut m, pkg_path, "Render", path, "query", 50000)
     // Render is always read-only
-    m.store = saved_store
+    m.Store = saved_store
     return out, err
 }

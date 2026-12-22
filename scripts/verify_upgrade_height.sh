@@ -20,6 +20,7 @@ GNOKEY="${AION_GNOKEY:-$ROOT/bin/gnokey}"
 OLD_REV=88f2926
 BASE="${UPH_PORT_BASE:-42350}"  # V=BASE/+1, B2=BASE+10/+11, F=BASE+20/+21, min2=BASE+30/+31 (42350-42399)
 VP=$BASE; B2P=$((BASE + 10)); FP=$((BASE + 20)); M2P=$((BASE + 30))
+. "$ROOT/scripts/old_aion.sh"
 CHAIN=upg-height
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/upg_height.XXXXXX")"
 PIDS=()
@@ -53,15 +54,16 @@ fail() {
 [[ -x "$AIONC" ]] || fail "no aionc at $AIONC"
 
 prepare_tree() {  # dir, "old"|"new"
-    local dir="$1" src="$2"
+    local dir="$1" src="$2" aion="$AION_ABS"
     mkdir -p "$dir"
     if [[ "$src" == "old" ]]; then
         git -C "$ROOT" archive "$OLD_REV" | tar -x -C "$dir"
         python3 "$ROOT/scripts/patch_old_rev_v01.py" "$dir"
+        aion="$OLD_AION"
     else
         tar -cf - aion.mod apps packages | tar -x -C "$dir"
     fi
-    sed "s#^replace aion/llm => .*#replace aion/llm => $AION_ABS/packages/llm#" "$dir/aion.mod" >"$dir/aion.mod.new"
+    sed "s#^replace aion/llm => .*#replace aion/llm => $aion/packages/llm#" "$dir/aion.mod" >"$dir/aion.mod.new"
     mv "$dir/aion.mod.new" "$dir/aion.mod"
 }
 patch_const() {  # dir, name, value
@@ -70,8 +72,8 @@ patch_const() {  # dir, name, value
     mv "$f.new" "$f"
     grep -q "^const $2 i64 = $3\$" "$f" || fail "patching $2=$3 in $f"
 }
-build_tree() {
-    (cd "$1" && "$AIONC" build --c-src apps/gnoland/net_sigpipe.c -o "$1/gnoland" apps/gnoland/main.ao) >"$1.build.log" 2>&1
+build_tree() {  # dir, compiler (default: AIONC)
+    (cd "$1" && "${2:-$AIONC}" build --c-src apps/gnoland/net_sigpipe.c -o "$1/gnoland" apps/gnoland/main.ao) >"$1.build.log" 2>&1
 }
 
 gk() {
@@ -239,11 +241,13 @@ GNO
 sed 's/^package ctr_a$/package ctr_b/' "$TMP/ctr_a.gno" >"$TMP/ctr_b.gno"
 
 echo "[0/6] build binary A ($OLD_REV, MAX_RULES=1) and B-without-v1 (this tree, MIN_RULES=2)"
+OLD_AION="$TMP/old_aion"
+build_old_aion "$AION_ABS" "$OLD_AION" >"$TMP/old_aion.log" 2>&1 || { LOG="$TMP/old_aion.log"; fail "build aion $OLD_AION_REV"; }
 prepare_tree "$TMP/binA" old
 patch_const "$TMP/binA" MAX_RULES 1
 prepare_tree "$TMP/binB_min2" new
 patch_const "$TMP/binB_min2" MIN_RULES 2
-build_tree "$TMP/binA" & BA=$!
+build_tree "$TMP/binA" "$OLD_AION/bin/aionc" & BA=$!
 build_tree "$TMP/binB_min2" & BM=$!
 wait "$BA" || { LOG="$TMP/binA.build.log"; fail "binary A ($OLD_REV) build"; }
 wait "$BM" || { LOG="$TMP/binB_min2.build.log"; fail "MIN_RULES=2 build"; }

@@ -11,26 +11,26 @@ import "./ugnot"
 // Each test runs the same history on app A (never snapshotted) and app B (restored).
 
 func snap_test_key(name str) PrivKeyEd25519 {
-    return crypto.ed25519_gen_privkey_from_secret(str_to_bytes("snap-" + name))
+    return crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("snap-" + name))
 }
 
 func snap_test_addr(name str) Address {
-    return crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(snap_test_key(name)))
+    return crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(snap_test_key(name)))
 }
 
 func snap_test_opts(moniker str, halt i64) AppOptions {
-    var o AppOptions = default_app_options(moniker)
-    o.halt_height = halt
+    var o AppOptions = DefaultAppOptions(moniker)
+    o.HaltHeight = halt
     return o
 }
 
 // Genesis: alice (account 0) and bob (account 1) funded.
 func snap_test_app(opts AppOptions) Ref[GnoLandApp] {
-    var gs GnoGenesisState = default_genesis_state("snap-1")
-    push(mut gs.balances, GenesisBalance{address: snap_test_addr("alice"), amount: vm.ugnot_coins(50000000), lock_until_height: 0})
-    push(mut gs.balances, GenesisBalance{address: snap_test_addr("bob"), amount: vm.ugnot_coins(20000000), lock_until_height: 0})
-    var app Ref[GnoLandApp] = new_gnoland_app(opts)
-    _, err := gnoland_init_chain(mut app, gs)
+    var gs GnoGenesisState = DefaultGenesisState("snap-1")
+    push(mut gs.Balances, GenesisBalance{Address: snap_test_addr("alice"), Amount: vm.UgnotCoins(50000000), LockUntilHeight: 0})
+    push(mut gs.Balances, GenesisBalance{Address: snap_test_addr("bob"), Amount: vm.UgnotCoins(20000000), LockUntilHeight: 0})
+    var app Ref[GnoLandApp] = NewGnoLandApp(opts)
+    _, err := GnolandInitChain(mut app, gs)
     assert(err == "", "genesis: " + err)
     return app
 }
@@ -38,33 +38,33 @@ func snap_test_app(opts AppOptions) Ref[GnoLandApp] {
 func snap_test_send(from str, acc_num i64, seq i64, to str, amt i64) Bytes {
     pv := snap_test_key(from)
     var cs []Coin = make([]Coin, 0)
-    push(mut cs, Coin{denom: ugnot.DENOM, amount: amt})
+    push(mut cs, Coin{Denom: ugnot.DENOM, Amount: amt})
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, sdk.make_msg_send_data(MsgSend{from_address: snap_test_addr(from), to_address: snap_test_addr(to), amount: cs}))
-    fee := Fee{gas_wanted: 3000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
-    sdoc := sdk.tx_sign_doc_bytes("snap-1", acc_num, seq, fee, msgs, "")
-    sig, _ := crypto.ed25519_privkey_sign(pv, sdoc)
+    push(mut msgs, sdk.MakeMsgSendData(MsgSend{FromAddress: snap_test_addr(from), ToAddress: snap_test_addr(to), Amount: cs}))
+    fee := Fee{GasWanted: 3000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    sdoc := sdk.TxSignDocBytes("snap-1", acc_num, seq, fee, msgs, "")
+    sig, _ := crypto.Ed25519PrivkeySign(pv, sdoc)
     var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{pub_key: crypto.ed25519_privkey_pubkey(pv), signature: sig})
-    return Bytes{data: sdk.encode_tx(Tx{msgs: msgs, fee: fee, signatures: sigs, memo: ""})}
+    push(mut sigs, Signature{PubKey: crypto.Ed25519PrivkeyPubkey(pv), Signature: sig})
+    return Bytes{Data: sdk.EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: ""})}
 }
 
 // Runs one block; returns the gas used by each tx followed by the commit hash as hex.
 func snap_test_block(mut app Ref[GnoLandApp], height i64, txs []Bytes) ([]i64, str) {
-    hdr := ABCIHeader{chain_id: "snap-1", height: height, time_sec: 1700000000 + height * 5, num_txs: len(txs), total_txs: 0, app_hash: app.app_hash, proposer_address: crypto.zero_address()}
-    bb := gnoland_begin_block(mut app, RequestBeginBlock{hash: make([]u8, 0), header: hdr})
-    assert(bb.base.code == 0, "begin block " + i64_to_str(height) + ": " + bb.base.log)
+    hdr := ABCIHeader{ChainID: "snap-1", Height: height, TimeSec: 1700000000 + height * 5, NumTxs: len(txs), TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}
+    bb := GnolandBeginBlock(mut app, RequestBeginBlock{Hash: make([]u8, 0), Header: hdr})
+    assert(bb.Base.Code == 0, "begin block " + i64_to_str(height) + ": " + bb.Base.Log)
     var gas []i64 = make([]i64, 0)
     var i i64 = 0
     for i < len(txs) {
-        d := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: txs[i].data})
-        assert(d.base.code == 0, "deliver: " + d.base.log)
-        push(mut gas, d.gas_used)
+        d := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: txs[i].Data})
+        assert(d.Base.Code == 0, "deliver: " + d.Base.Log)
+        push(mut gas, d.GasUsed)
         i++
     }
-    _ = gnoland_end_block(mut app, RequestEndBlock{height: height})
-    c := gnoland_commit(mut app)
-    return gas, bytes_to_hex(c.data)
+    _ = GnolandEndBlock(mut app, RequestEndBlock{Height: height})
+    c := GnolandCommit(mut app)
+    return gas, BytesToHex(c.Data)
 }
 
 // Blocks 1..n: alice pays bob `amt + h` in block h, and bob pays alice back from block 2.
@@ -86,32 +86,32 @@ func snap_test_txs(h i64, amt i64) []Bytes {
 }
 
 func snap_test_query(mut app Ref[GnoLandApp], path str) str {
-    q := gnoland_query(mut app, RequestQuery{path: path, data: make([]u8, 0), height: 0, prove: false})
-    return i64_to_str(q.base.code) + ":" + bytes_to_str(q.value)
+    q := GnolandQuery(mut app, RequestQuery{Path: path, Data: make([]u8, 0), Height: 0, Prove: false})
+    return i64_to_str(q.Base.Code) + ":" + bytes_to_str(q.Value)
 }
 
 func snap_test_same_trees(a Ref[GnoLandApp], b Ref[GnoLandApp]) {
-    assert(len(a.base.rms.stores) == len(b.base.rms.stores), "store count")
+    assert(len(a.Base.Rms.Stores) == len(b.Base.Rms.Stores), "store count")
     var i i64 = 0
-    for i < len(a.base.rms.stores) {
-        ta := a.base.rms.stores[i].tree
-        tb := b.base.rms.stores[i].tree
-        assert(a.base.rms.stores[i].name == b.base.rms.stores[i].name, "store name")
-        assert(ta.version == tb.version, "tree version")
+    for i < len(a.Base.Rms.Stores) {
+        ta := a.Base.Rms.Stores[i].Tree
+        tb := b.Base.Rms.Stores[i].Tree
+        assert(a.Base.Rms.Stores[i].Name == b.Base.Rms.Stores[i].Name, "store name")
+        assert(ta.Version == tb.Version, "tree version")
         var v i64 = 0
-        for v <= ta.version {
-            ha, _ := iavl.tree_hash_versioned(ta, v)
-            hb, _ := iavl.tree_hash_versioned(tb, v)
-            assert(bytes_to_hex(ha) == bytes_to_hex(hb), "version hash of " + a.base.rms.stores[i].name + " v" + i64_to_str(v))
+        for v <= ta.Version {
+            ha, _ := iavl.TreeHashVersioned(ta, v)
+            hb, _ := iavl.TreeHashVersioned(tb, v)
+            assert(BytesToHex(ha) == BytesToHex(hb), "version hash of " + a.Base.Rms.Stores[i].Name + " v" + i64_to_str(v))
             v++
         }
-        assert(bytes_to_hex(iavl.tree_working_hash(ta)) == bytes_to_hex(iavl.tree_working_hash(tb)), "working hash")
-        ka, va := iavl.tree_range(ta, make([]u8, 0), make([]u8, 0), false)
-        kb, vb := iavl.tree_range(tb, make([]u8, 0), make([]u8, 0), false)
+        assert(BytesToHex(iavl.TreeWorkingHash(ta)) == BytesToHex(iavl.TreeWorkingHash(tb)), "working hash")
+        ka, va := iavl.TreeRange(ta, make([]u8, 0), make([]u8, 0), false)
+        kb, vb := iavl.TreeRange(tb, make([]u8, 0), make([]u8, 0), false)
         assert(len(ka) == len(kb) && len(va) == len(vb), "store sizes")
         var k i64 = 0
         for k < len(ka) {
-            assert(bytes_to_hex(ka[k].data) == bytes_to_hex(kb[k].data) && bytes_to_hex(va[k].data) == bytes_to_hex(vb[k].data), "store values")
+            assert(BytesToHex(ka[k].Data) == BytesToHex(kb[k].Data) && BytesToHex(va[k].Data) == BytesToHex(vb[k].Data), "store values")
             k++
         }
         i++
@@ -120,33 +120,33 @@ func snap_test_same_trees(a Ref[GnoLandApp], b Ref[GnoLandApp]) {
 
 // Chain state that EndBlock, governance or the keeper can change, set away from a new app's defaults.
 func snap_test_set_chain_state(mut a Ref[GnoLandApp]) {
-    a.min_gas_price_amt = 17
-    a.min_gas_price_gas = 2500
-    a.block_gas_used = 123456
-    gnoland_record_evidence_slash(mut a, 3)
-    gnoland_queue_validator_update(mut a, ValidatorUpdate{address: snap_test_addr("val"), pub_key: crypto.ed25519_privkey_pubkey(snap_test_key("val")), power: 42})
-    var vk Ref[VMKeeper] = a.vmk
-    var p VMParams = vk.params
-    p.storage_price = 77
-    p.chain_domain = "snap.land"
-    p.inert_mode_enabled = true
-    vk.params = p
+    a.MinGasPriceAmt = 17
+    a.MinGasPriceGas = 2500
+    a.BlockGasUsed = 123456
+    GnolandRecordEvidenceSlash(mut a, 3)
+    GnolandQueueValidatorUpdate(mut a, ValidatorUpdate{Address: snap_test_addr("val"), PubKey: crypto.Ed25519PrivkeyPubkey(snap_test_key("val")), Power: 42})
+    var vk Ref[VMKeeper] = a.Vmk
+    var p VMParams = vk.Params
+    p.StoragePrice = 77
+    p.ChainDomain = "snap.land"
+    p.InertModeEnabled = true
+    vk.Params = p
     var px []str = make([]str, 0)
     push(mut px, "gno.land/r/snap/")
     push(mut px, "gno.land/p/snap/")
-    vm.vm_set_allow_prefixes(mut vk, px)
-    vk.deposit_addr = snap_test_addr("deposit")
+    vm.VMSetAllowPrefixes(mut vk, px)
+    vk.DepositAddr = snap_test_addr("deposit")
 }
 
 func snap_test_check_chain_state(b Ref[GnoLandApp]) {
-    assert(b.min_gas_price_amt == 17 && b.min_gas_price_gas == 2500 && b.block_gas_used == 123456, "gas price state restored")
-    assert(b.evidence_slashed == 3, "evidence_slashed restored")
-    assert(len(b.pending_val_updates) == 1 && b.pending_val_updates[0].power == 42 &&
-        bytes_to_hex(b.pending_val_updates[0].address.data) == bytes_to_hex(snap_test_addr("val").data) &&
-        bytes_to_hex(b.pending_val_updates[0].pub_key.data) == bytes_to_hex(crypto.ed25519_privkey_pubkey(snap_test_key("val")).data), "pending validator updates restored")
-    assert(b.vmk.params.storage_price == 77 && b.vmk.params.chain_domain == "snap.land" && b.vmk.params.inert_mode_enabled, "vm params restored")
-    assert(len(b.vmk.allow_prefixes) == 2 && b.vmk.allow_prefixes[0] == "gno.land/r/snap/" && b.vmk.allow_prefixes[1] == "gno.land/p/snap/", "allow prefixes restored")
-    assert(bytes_to_hex(b.vmk.deposit_addr.data) == bytes_to_hex(snap_test_addr("deposit").data), "deposit addr restored")
+    assert(b.MinGasPriceAmt == 17 && b.MinGasPriceGas == 2500 && b.BlockGasUsed == 123456, "gas price state restored")
+    assert(b.EvidenceSlashed == 3, "evidence_slashed restored")
+    assert(len(b.PendingValUpdates) == 1 && b.PendingValUpdates[0].Power == 42 &&
+        BytesToHex(b.PendingValUpdates[0].Address.Data) == BytesToHex(snap_test_addr("val").Data) &&
+        BytesToHex(b.PendingValUpdates[0].PubKey.Data) == BytesToHex(crypto.Ed25519PrivkeyPubkey(snap_test_key("val")).Data), "pending validator updates restored")
+    assert(b.Vmk.Params.StoragePrice == 77 && b.Vmk.Params.ChainDomain == "snap.land" && b.Vmk.Params.InertModeEnabled, "vm params restored")
+    assert(len(b.Vmk.AllowPrefixes) == 2 && b.Vmk.AllowPrefixes[0] == "gno.land/r/snap/" && b.Vmk.AllowPrefixes[1] == "gno.land/p/snap/", "allow prefixes restored")
+    assert(BytesToHex(b.Vmk.DepositAddr.Data) == BytesToHex(snap_test_addr("deposit").Data), "deposit addr restored")
 }
 
 func test_snapshot_non_vm_round_trip() {
@@ -154,34 +154,34 @@ func test_snapshot_non_vm_round_trip() {
     var a Ref[GnoLandApp] = snap_test_app(opts)
     snap_test_history(mut a, 1, 3, 100)
     snap_test_set_chain_state(mut a)
-    bz := encode_non_vm(a)
-    var b Ref[GnoLandApp] = new_gnoland_app(opts)
-    var bb Ref[BaseApp] = b.base
-    bb.deliver_cms = store.rms_cache_multi_store(bb.rms)
-    bb.check_cms = store.rms_cache_multi_store(bb.rms)
-    err := decode_non_vm(bz, opts, mut b)
+    bz := EncodeNonVM(a)
+    var b Ref[GnoLandApp] = NewGnoLandApp(opts)
+    var bb Ref[BaseApp] = b.Base
+    bb.DeliverCms = store.RmsCacheMultiStore(bb.Rms)
+    bb.CheckCms = store.RmsCacheMultiStore(bb.Rms)
+    err := DecodeNonVM(bz, opts, mut b)
     assert(err == "", "decode: " + err)
     snap_test_check_chain_state(b)
-    assert(is_nil(b.base.deliver_cms) && is_nil(b.base.check_cms), "uncommitted caches are cleared")
+    assert(is_nil(b.Base.DeliverCms) && is_nil(b.Base.CheckCms), "uncommitted caches are cleared")
 
     snap_test_same_trees(a, b)
-    assert(b.height == 3 && b.height == a.height, "height")
-    assert(bytes_to_hex(b.app_hash) == bytes_to_hex(a.app_hash), "app hash")
-    assert(b.base.rms.last_commit_id.version == a.base.rms.last_commit_id.version, "commit version")
-    assert(bytes_to_hex(b.base.rms.last_commit_id.hash) == bytes_to_hex(a.app_hash), "commit hash")
-    assert(b.block_gas_used == a.block_gas_used && b.min_gas_price_amt == a.min_gas_price_amt && b.min_gas_price_gas == a.min_gas_price_gas, "block gas state")
-    assert(b.rules_version == 1 && a.rules_version == 1, "rules_version")
-    assert(b.base.chain_id == "snap-1" && b.base.deliver_height == a.base.deliver_height && b.base.deliver_time == a.base.deliver_time, "base fields")
-    assert(bytes_to_hex(b.vmk.deposit_addr.data) == bytes_to_hex(a.vmk.deposit_addr.data), "deposit addr")
-    assert(b.vmk.params.chain_domain == a.vmk.params.chain_domain && b.vmk.params.storage_price == a.vmk.params.storage_price, "vm params")
-    assert(len(b.vmk.pkg_metas) == len(a.vmk.pkg_metas) && len(b.vmk.allow_prefixes) == len(a.vmk.allow_prefixes), "keeper lists")
-    assert(b.vmk.machine.store.global_stamp == a.vmk.machine.store.global_stamp, "gno store stamp")
+    assert(b.Height == 3 && b.Height == a.Height, "height")
+    assert(BytesToHex(b.AppHash) == BytesToHex(a.AppHash), "app hash")
+    assert(b.Base.Rms.LastCommitID.Version == a.Base.Rms.LastCommitID.Version, "commit version")
+    assert(BytesToHex(b.Base.Rms.LastCommitID.Hash) == BytesToHex(a.AppHash), "commit hash")
+    assert(b.BlockGasUsed == a.BlockGasUsed && b.MinGasPriceAmt == a.MinGasPriceAmt && b.MinGasPriceGas == a.MinGasPriceGas, "block gas state")
+    assert(b.RulesVersion == 1 && a.RulesVersion == 1, "rules_version")
+    assert(b.Base.ChainID == "snap-1" && b.Base.DeliverHeight == a.Base.DeliverHeight && b.Base.DeliverTime == a.Base.DeliverTime, "base fields")
+    assert(BytesToHex(b.Vmk.DepositAddr.Data) == BytesToHex(a.Vmk.DepositAddr.Data), "deposit addr")
+    assert(b.Vmk.Params.ChainDomain == a.Vmk.Params.ChainDomain && b.Vmk.Params.StoragePrice == a.Vmk.Params.StoragePrice, "vm params")
+    assert(len(b.Vmk.PkgMetas) == len(a.Vmk.PkgMetas) && len(b.Vmk.AllowPrefixes) == len(a.Vmk.AllowPrefixes), "keeper lists")
+    assert(b.Vmk.Machine.Store.GlobalStamp == a.Vmk.Machine.Store.GlobalStamp, "gno store stamp")
     var who []str = make([]str, 0)
     push(mut who, "alice")
     push(mut who, "bob")
     var i i64 = 0
     for i < len(who) {
-        b32 := crypto.address_to_bech32(snap_test_addr(who[i]))
+        b32 := crypto.AddressToBech32(snap_test_addr(who[i]))
         assert(snap_test_query(mut a, "bank/balances/" + b32) == snap_test_query(mut b, "bank/balances/" + b32), "balance of " + who[i])
         assert(snap_test_query(mut a, "auth/accounts/" + b32) == snap_test_query(mut b, "auth/accounts/" + b32), "account of " + who[i])
         i++
@@ -194,13 +194,13 @@ func test_snapshot_bytes_identical() {
     var a2 Ref[GnoLandApp] = snap_test_app(opts)
     snap_test_history(mut a1, 1, 4, 100)
     snap_test_history(mut a2, 1, 4, 100)
-    bz1 := encode_non_vm(a1)
-    bz2 := encode_non_vm(a2)
+    bz1 := EncodeNonVM(a1)
+    bz2 := EncodeNonVM(a2)
     assert(len(bz1) > 0 && bytes_to_str(bz1) == bytes_to_str(bz2), "same history gives the same bytes")
-    var b Ref[GnoLandApp] = new_gnoland_app(opts)
-    err := decode_non_vm(bz1, opts, mut b)
+    var b Ref[GnoLandApp] = NewGnoLandApp(opts)
+    err := DecodeNonVM(bz1, opts, mut b)
     assert(err == "", "decode: " + err)
-    assert(bytes_to_str(encode_non_vm(b)) == bytes_to_str(bz1), "re-encode after decode gives the same bytes")
+    assert(bytes_to_str(EncodeNonVM(b)) == bytes_to_str(bz1), "re-encode after decode gives the same bytes")
 }
 
 func test_snapshot_keeps_operator_settings_out() {
@@ -208,26 +208,26 @@ func test_snapshot_keeps_operator_settings_out() {
     var c Ref[GnoLandApp] = snap_test_app(snap_test_opts("op-c", 0))
     snap_test_history(mut a, 1, 5, 100)
     snap_test_history(mut c, 1, 5, 100)
-    bz := encode_non_vm(a)
-    assert(bytes_to_str(bz) == bytes_to_str(encode_non_vm(c)), "moniker and halt height are not in the snapshot")
+    bz := EncodeNonVM(a)
+    assert(bytes_to_str(bz) == bytes_to_str(EncodeNonVM(c)), "moniker and halt height are not in the snapshot")
 
     bopts := snap_test_opts("op-b", 0)
-    var b Ref[GnoLandApp] = new_gnoland_app(bopts)
-    err := decode_non_vm(bz, bopts, mut b)
+    var b Ref[GnoLandApp] = NewGnoLandApp(bopts)
+    err := DecodeNonVM(bz, bopts, mut b)
     assert(err == "", "decode: " + err)
-    assert(b.opts.halt_height == 0 && b.upgrade_halt_height == 0 && b.base.name == "op-b", "settings come from opts")
+    assert(b.Opts.HaltHeight == 0 && b.UpgradeHaltHeight == 0 && b.Base.Name == "op-b", "settings come from opts")
     snap_test_history(mut a, 6, 7, 100)
     snap_test_history(mut b, 6, 7, 100)
-    assert(bytes_to_hex(a.app_hash) == bytes_to_hex(b.app_hash), "same hash at 7")
-    hdr := ABCIHeader{chain_id: "snap-1", height: 8, time_sec: 1700000040, num_txs: 0, total_txs: 0, app_hash: a.app_hash, proposer_address: crypto.zero_address()}
-    ra := gnoland_begin_block(mut a, RequestBeginBlock{hash: make([]u8, 0), header: hdr})
-    assert(ra.base.code == 99, "A halts after 7")
+    assert(BytesToHex(a.AppHash) == BytesToHex(b.AppHash), "same hash at 7")
+    hdr := ABCIHeader{ChainID: "snap-1", Height: 8, TimeSec: 1700000040, NumTxs: 0, TotalTxs: 0, AppHash: a.AppHash, ProposerAddress: crypto.ZeroAddress()}
+    ra := GnolandBeginBlock(mut a, RequestBeginBlock{Hash: make([]u8, 0), Header: hdr})
+    assert(ra.Base.Code == 99, "A halts after 7")
     _, h8 := snap_test_block(mut b, 8, snap_test_txs(8, 100))
-    assert(len(h8) > 0 && b.height == 8, "B accepts block 8")
+    assert(len(h8) > 0 && b.Height == 8, "B accepts block 8")
 }
 
 func snap_test_join(hdr str, body_of []u8) []u8 {
-    _, at := snap_split_header(body_of)
+    _, at := SnapSplitHeader(body_of)
     var out []u8 = str_to_bytes(hdr)
     var i i64 = at
     for i < len(body_of) {
@@ -238,12 +238,12 @@ func snap_test_join(hdr str, body_of []u8) []u8 {
 }
 
 func snap_test_hdr(bz []u8) str {
-    _, at := snap_split_header(bz)
+    _, at := SnapSplitHeader(bz)
     return bytes_to_str(bz[0:at])
 }
 
 func snap_test_sha(bz []u8) str {
-    _, at := snap_split_header(bz)
+    _, at := SnapSplitHeader(bz)
     return sha256_hex(bytes_to_str(bz[at:len(bz)]))
 }
 
@@ -253,27 +253,27 @@ func test_snapshot_refuses_unknown_version_and_tampering() {
     var o Ref[GnoLandApp] = snap_test_app(opts)
     snap_test_history(mut a, 1, 3, 100)
     snap_test_history(mut o, 1, 3, 200)
-    bz := encode_non_vm(a)
-    other := encode_non_vm(o)
-    fv, rv, hh, hx := snapshot_header(bz)
-    assert(fv == SNAP_FORMAT_VERSION && rv == 1 && hh == 3 && hx == bytes_to_hex(a.app_hash), "header fields")
-    var b Ref[GnoLandApp] = new_gnoland_app(opts)
+    bz := EncodeNonVM(a)
+    other := EncodeNonVM(o)
+    fv, rv, hh, hx := SnapshotHeader(bz)
+    assert(fv == SNAP_FORMAT_VERSION && rv == 1 && hh == 3 && hx == BytesToHex(a.AppHash), "header fields")
+    var b Ref[GnoLandApp] = NewGnoLandApp(opts)
 
-    e1 := decode_non_vm(snap_test_join("AIONSNAP 9 1 3 " + hx + "\n", bz), opts, mut b)
+    e1 := DecodeNonVM(snap_test_join("AIONSNAP 9 1 3 " + hx + "\n", bz), opts, mut b)
     assert(str_find(e1, "format_version 9") >= 0 && str_find(e1, "reads 1 to 2") >= 0, "unknown version names both: " + e1)
-    e2 := decode_non_vm(snap_test_join(snap_test_hdr(bz), other), opts, mut b)
+    e2 := DecodeNonVM(snap_test_join(snap_test_hdr(bz), other), opts, mut b)
     assert(str_find(e2, "sha256") >= 0, "another body under this header: " + e2)
-    e2b := decode_non_vm(snap_test_join("AIONSNAP 2 1 3 " + hx + " " + snap_test_sha(other) + "\n", other), opts, mut b)
+    e2b := DecodeNonVM(snap_test_join("AIONSNAP 2 1 3 " + hx + " " + snap_test_sha(other) + "\n", other), opts, mut b)
     assert(str_find(e2b, "app hash mismatch") >= 0, "another body, its own sha, this app hash: " + e2b)
     var bad_hx str = "00" + str_slice(hx, 2, len(hx))
     if bad_hx == hx { bad_hx = "11" + str_slice(hx, 2, len(hx)) }
-    e3 := decode_non_vm(snap_test_join("AIONSNAP 2 1 3 " + bad_hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e3 := DecodeNonVM(snap_test_join("AIONSNAP 2 1 3 " + bad_hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(str_find(e3, "app hash mismatch") >= 0, "edited header hash: " + e3)
-    e6 := decode_non_vm(snap_test_join("AIONSNAP 2 3 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e6 := DecodeNonVM(snap_test_join("AIONSNAP 2 3 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(str_find(e6, "header rules_version 3 differs from the state's rules_version 1") >= 0, "header vs state names both: " + e6)
-    e7 := decode_non_vm(snap_test_join("AIONSNAP 2 999 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e7 := DecodeNonVM(snap_test_join("AIONSNAP 2 999 3 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(str_find(e7, "rules_version 999") >= 0, "rules_version 999: " + e7)
-    e8 := decode_non_vm(snap_test_join("AIONSNAP 02 01 03 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
+    e8 := DecodeNonVM(snap_test_join("AIONSNAP 02 01 03 " + hx + " " + snap_test_sha(bz) + "\n", bz), opts, mut b)
     assert(e8 != "", "numbers must be in their one written form")
     var cut []u8 = make([]u8, 0)
     var i i64 = 0
@@ -281,12 +281,12 @@ func test_snapshot_refuses_unknown_version_and_tampering() {
         push(mut cut, bz[i])
         i++
     }
-    e4 := decode_non_vm(cut, opts, mut b)
+    e4 := DecodeNonVM(cut, opts, mut b)
     assert(e4 != "", "truncated body")
-    e5 := decode_non_vm(str_to_bytes("hello"), opts, mut b)
+    e5 := DecodeNonVM(str_to_bytes("hello"), opts, mut b)
     assert(e5 != "", "not a snapshot")
-    assert(b.height == 0 && len(b.app_hash) == 0, "a refused snapshot changes nothing")
-    assert(decode_non_vm(bz, opts, mut b) == "", "the original still decodes")
+    assert(b.Height == 0 && len(b.AppHash) == 0, "a refused snapshot changes nothing")
+    assert(DecodeNonVM(bz, opts, mut b) == "", "the original still decodes")
 }
 
 func snap_test_k(i i64) []u8 {
@@ -294,39 +294,39 @@ func snap_test_k(i i64) []u8 {
 }
 
 func test_snapshot_iavl_keeps_versions() {
-    var t Ref[Tree] = iavl.new_tree()
+    var t Ref[Tree] = iavl.NewTree()
     var i i64 = 0
     for i < 12 {
-        _ = iavl.tree_set(mut t, snap_test_k(i), str_to_bytes("v1-" + i64_to_str(i)))
+        _ = iavl.TreeSet(mut t, snap_test_k(i), str_to_bytes("v1-" + i64_to_str(i)))
         i++
     }
-    _, _, _ = iavl.tree_save_version(mut t)
-    _, _ = iavl.tree_remove(mut t, snap_test_k(3))
-    _, _ = iavl.tree_remove(mut t, snap_test_k(7))
-    _, _, _ = iavl.tree_save_version(mut t)
-    _ = iavl.tree_set(mut t, snap_test_k(5), str_to_bytes("v3-5"))
-    _ = iavl.tree_set(mut t, snap_test_k(20), str_to_bytes("v3-20"))
-    _, _, _ = iavl.tree_save_version(mut t)
-    _, _ = iavl.tree_remove(mut t, snap_test_k(0))
-    _, _ = iavl.tree_remove(mut t, snap_test_k(11))
-    _ = iavl.tree_set(mut t, snap_test_k(3), str_to_bytes("v4-3"))
-    _, _, _ = iavl.tree_save_version(mut t)
+    _, _, _ = iavl.TreeSaveVersion(mut t)
+    _, _ = iavl.TreeRemove(mut t, snap_test_k(3))
+    _, _ = iavl.TreeRemove(mut t, snap_test_k(7))
+    _, _, _ = iavl.TreeSaveVersion(mut t)
+    _ = iavl.TreeSet(mut t, snap_test_k(5), str_to_bytes("v3-5"))
+    _ = iavl.TreeSet(mut t, snap_test_k(20), str_to_bytes("v3-20"))
+    _, _, _ = iavl.TreeSaveVersion(mut t)
+    _, _ = iavl.TreeRemove(mut t, snap_test_k(0))
+    _, _ = iavl.TreeRemove(mut t, snap_test_k(11))
+    _ = iavl.TreeSet(mut t, snap_test_k(3), str_to_bytes("v4-3"))
+    _, _, _ = iavl.TreeSaveVersion(mut t)
 
     var bz []u8 = make([]u8, 0)
-    snap_encode_iavl(mut bz, t)
+    SnapEncodeIavl(mut bz, t)
     var r Ref[SnapRd] = new(SnapRd{bz: bz, pos: 0, err: ""})
-    var t2 Ref[Tree] = snap_decode_iavl(mut r)
+    var t2 Ref[Tree] = SnapDecodeIavl(mut r)
     assert(r.err == "" && r.pos == len(bz), "decode tree: " + r.err)
-    assert(t2.version == 4 && t.version == 4, "version")
+    assert(t2.Version == 4 && t.Version == 4, "version")
     var v i64 = 0
     for v <= 4 {
-        ha, _ := iavl.tree_hash_versioned(t, v)
-        hb, _ := iavl.tree_hash_versioned(t2, v)
-        assert(bytes_to_hex(ha) == bytes_to_hex(hb), "hash of version " + i64_to_str(v))
+        ha, _ := iavl.TreeHashVersioned(t, v)
+        hb, _ := iavl.TreeHashVersioned(t2, v)
+        assert(BytesToHex(ha) == BytesToHex(hb), "hash of version " + i64_to_str(v))
         var k i64 = 0
         for k < 22 {
-            va, fa := iavl.tree_get_versioned(t, snap_test_k(k), v)
-            vb, fb := iavl.tree_get_versioned(t2, snap_test_k(k), v)
+            va, fa := iavl.TreeGetVersioned(t, snap_test_k(k), v)
+            vb, fb := iavl.TreeGetVersioned(t2, snap_test_k(k), v)
             assert(fa == fb && bytes_to_str(va) == bytes_to_str(vb), "value of key " + i64_to_str(k) + " at version " + i64_to_str(v))
             k++
         }
@@ -334,21 +334,21 @@ func test_snapshot_iavl_keeps_versions() {
     }
     // Shared nodes are written once: v4 changed few nodes, so 4 versions cost far less than 4 trees.
     var one []u8 = make([]u8, 0)
-    var t1 Ref[Tree] = iavl.new_tree()
+    var t1 Ref[Tree] = iavl.NewTree()
     i = 0
     for i < 12 {
-        _ = iavl.tree_set(mut t1, snap_test_k(i), str_to_bytes("v1-" + i64_to_str(i)))
+        _ = iavl.TreeSet(mut t1, snap_test_k(i), str_to_bytes("v1-" + i64_to_str(i)))
         i++
     }
-    _, _, _ = iavl.tree_save_version(mut t1)
-    snap_encode_iavl(mut one, t1)
+    _, _, _ = iavl.TreeSaveVersion(mut t1)
+    SnapEncodeIavl(mut one, t1)
     assert(len(bz) < len(one) * 3, "nodes shared across versions are written once")
     // Both trees keep going the same way.
-    _ = iavl.tree_set(mut t, snap_test_k(30), str_to_bytes("v5"))
-    _ = iavl.tree_set(mut t2, snap_test_k(30), str_to_bytes("v5"))
-    h5a, _, _ := iavl.tree_save_version(mut t)
-    h5b, _, _ := iavl.tree_save_version(mut t2)
-    assert(bytes_to_hex(h5a) == bytes_to_hex(h5b), "version 5 hash")
+    _ = iavl.TreeSet(mut t, snap_test_k(30), str_to_bytes("v5"))
+    _ = iavl.TreeSet(mut t2, snap_test_k(30), str_to_bytes("v5"))
+    h5a, _, _ := iavl.TreeSaveVersion(mut t)
+    h5b, _, _ := iavl.TreeSaveVersion(mut t2)
+    assert(BytesToHex(h5a) == BytesToHex(h5b), "version 5 hash")
 }
 
 func test_snapshot_non_vm_continues() {
@@ -357,8 +357,8 @@ func test_snapshot_non_vm_continues() {
     var b Ref[GnoLandApp] = snap_test_app(opts)
     snap_test_history(mut a, 1, 3, 100)
     snap_test_history(mut b, 1, 3, 100)
-    bz := encode_non_vm(a)
-    err := decode_non_vm(bz, opts, mut b)
+    bz := EncodeNonVM(a)
+    err := DecodeNonVM(bz, opts, mut b)
     assert(err == "", "decode: " + err)
     var h i64 = 4
     for h <= 6 {
@@ -373,7 +373,7 @@ func test_snapshot_non_vm_continues() {
         }
         h++
     }
-    assert(bytes_to_str(encode_non_vm(a)) == bytes_to_str(encode_non_vm(b)), "same snapshot after 3 more blocks")
+    assert(bytes_to_str(EncodeNonVM(a)) == bytes_to_str(EncodeNonVM(b)), "same snapshot after 3 more blocks")
 }
 
 func snap_test_honest() Ref[GnoLandApp] {
@@ -385,51 +385,51 @@ func snap_test_honest() Ref[GnoLandApp] {
 func snap_test_refused(bz []u8, want str, what str) {
     opts := snap_test_opts("snap-a", 0)
     var b Ref[GnoLandApp] = snap_test_honest()
-    before := encode_non_vm(b)
-    err := decode_non_vm(bz, opts, mut b)
+    before := EncodeNonVM(b)
+    err := DecodeNonVM(bz, opts, mut b)
     assert(err != "" && str_find(err, want) >= 0, what + " must be refused with '" + want + "', got: '" + err + "'")
-    assert(bytes_to_str(encode_non_vm(b)) == bytes_to_str(before), what + ": a refused snapshot changes nothing")
+    assert(bytes_to_str(EncodeNonVM(b)) == bytes_to_str(before), what + ": a refused snapshot changes nothing")
 }
 
 // Any body byte changed under the honest header is refused by the body sha256.
 func test_snapshot_refuses_body_edits() {
     var a Ref[GnoLandApp] = snap_test_honest()
-    honest := encode_non_vm(a)
+    honest := EncodeNonVM(a)
     hdr := snap_test_hdr(honest)
     var t Ref[GnoLandApp] = snap_test_honest()
-    t.min_gas_price_amt = 777
-    snap_test_refused(snap_test_join(hdr, encode_non_vm(t)), "sha256", "edited min_gas_price_amt")
+    t.MinGasPriceAmt = 777
+    snap_test_refused(snap_test_join(hdr, EncodeNonVM(t)), "sha256", "edited min_gas_price_amt")
     t = snap_test_honest()
-    t.block_gas_used = 99000000
-    snap_test_refused(snap_test_join(hdr, encode_non_vm(t)), "sha256", "edited block_gas_used")
+    t.BlockGasUsed = 99000000
+    snap_test_refused(snap_test_join(hdr, EncodeNonVM(t)), "sha256", "edited block_gas_used")
     t = snap_test_honest()
-    var vk Ref[VMKeeper] = t.vmk
-    var p VMParams = vk.params
-    p.storage_price = 1
-    vk.params = p
-    snap_test_refused(snap_test_join(hdr, encode_non_vm(t)), "sha256", "edited vm params")
+    var vk Ref[VMKeeper] = t.Vmk
+    var p VMParams = vk.Params
+    p.StoragePrice = 1
+    vk.Params = p
+    snap_test_refused(snap_test_join(hdr, EncodeNonVM(t)), "sha256", "edited vm params")
     t = snap_test_honest()
-    var rms Ref[RootMultiStore] = t.base.rms
-    rms.last_commit_id = CommitID{version: rms.last_commit_id.version + 5, hash: rms.last_commit_id.hash}
-    var tbz []u8 = encode_non_vm(t)
+    var rms Ref[RootMultiStore] = t.Base.Rms
+    rms.LastCommitID = CommitID{Version: rms.LastCommitID.Version + 5, Hash: rms.LastCommitID.Hash}
+    var tbz []u8 = EncodeNonVM(t)
     snap_test_refused(snap_test_join(hdr, tbz), "sha256", "edited commit version")
     snap_test_refused(tbz, "commit version is", "commit version not matching the trees")
     t = snap_test_honest()
-    t.height = 300
-    tbz = encode_non_vm(t)
+    t.Height = 300
+    tbz = EncodeNonVM(t)
     snap_test_refused(snap_test_join(hdr, tbz), "sha256", "edited height")
     t = snap_test_honest()
-    t.app_hash = str_to_bytes("garbage")
-    snap_test_refused(encode_non_vm(t), "body app_hash", "body app_hash not the rebuilt one")
+    t.AppHash = str_to_bytes("garbage")
+    snap_test_refused(EncodeNonVM(t), "body app_hash", "body app_hash not the rebuilt one")
     // One state has one byte form: a body number with a leading zero is refused.
-    _, at0 := snap_split_header(honest)
+    _, at0 := SnapSplitHeader(honest)
     var padded []u8 = str_to_bytes("0")
     var pi i64 = at0
     for pi < len(honest) {
         push(mut padded, honest[pi])
         pi++
     }
-    hx := bytes_to_hex(a.app_hash)
+    hx := BytesToHex(a.AppHash)
     var whole []u8 = str_to_bytes("AIONSNAP 2 1 3 " + hx + " " + sha256_hex(bytes_to_str(padded)) + "\n")
     pi = 0
     for pi < len(padded) {
@@ -438,8 +438,8 @@ func test_snapshot_refuses_body_edits() {
     }
     snap_test_refused(whole, "bad number", "body number with a leading zero")
 
-    _, at := snap_split_header(honest)
-    var fresh Ref[GnoLandApp] = new_gnoland_app(snap_test_opts("snap-a", 0))
+    _, at := SnapSplitHeader(honest)
+    var fresh Ref[GnoLandApp] = NewGnoLandApp(snap_test_opts("snap-a", 0))
     var k i64 = 0
     for k < 24 {
         var flip []u8 = make([]u8, 0)
@@ -449,7 +449,7 @@ func test_snapshot_refuses_body_edits() {
             if i == pos { push(mut flip, u8((i64(honest[i]) + 1) % 256)) } else { push(mut flip, honest[i]) }
             i++
         }
-        ef := decode_non_vm(flip, snap_test_opts("snap-a", 0), mut fresh)
+        ef := DecodeNonVM(flip, snap_test_opts("snap-a", 0), mut fresh)
         assert(str_find(ef, "sha256") >= 0, "byte " + i64_to_str(pos) + " changed must be refused, got: '" + ef + "'")
         k++
     }
@@ -458,8 +458,8 @@ func test_snapshot_refuses_body_edits() {
 func snap_test_big_tree(a Ref[GnoLandApp]) Ref[Tree] {
     var best Ref[Tree] = nil
     var i i64 = 0
-    for i < len(a.base.rms.stores) {
-        if is_nil(best) || iavl.tree_size(a.base.rms.stores[i].tree) > iavl.tree_size(best) { best = a.base.rms.stores[i].tree }
+    for i < len(a.Base.Rms.Stores) {
+        if is_nil(best) || iavl.TreeSize(a.Base.Rms.Stores[i].Tree) > iavl.TreeSize(best) { best = a.Base.Rms.Stores[i].Tree }
         i++
     }
     return best
@@ -469,53 +469,53 @@ func snap_test_big_tree(a Ref[GnoLandApp]) Ref[Tree] {
 func test_snapshot_refuses_bad_iavl_shape() {
     var a Ref[GnoLandApp] = snap_test_honest()
     var t Ref[Tree] = snap_test_big_tree(a)
-    assert(iavl.tree_size(t) >= 3 && t.root.height > 0, "a tree with inner nodes")
-    t.root = t.versions[1].root
-    snap_test_refused(encode_non_vm(a), "working root", "working root at an old version")
+    assert(iavl.TreeSize(t) >= 3 && t.Root.Height > 0, "a tree with inner nodes")
+    t.Root = t.Versions[1].Root
+    snap_test_refused(EncodeNonVM(a), "working root", "working root at an old version")
 
     a = snap_test_honest()
     t = snap_test_big_tree(a)
-    var vs []VersionRoot = t.versions
-    push(mut vs, VersionRoot{root: t.root})
-    t.versions = vs
-    t.version = t.version + 1
-    snap_test_refused(encode_non_vm(a), "commit version is", "extra copy of the last version")
+    var vs []VersionRoot = t.Versions
+    push(mut vs, VersionRoot{Root: t.Root})
+    t.Versions = vs
+    t.Version = t.Version + 1
+    snap_test_refused(EncodeNonVM(a), "commit version is", "extra copy of the last version")
 
     a = snap_test_honest()
     t = snap_test_big_tree(a)
-    var n Ref[Node] = t.root
-    n.key = make([]u8, 0)
-    snap_test_refused(encode_non_vm(a), "key out of order", "inner node key changed")
+    var n Ref[Node] = t.Root
+    n.Key = make([]u8, 0)
+    snap_test_refused(EncodeNonVM(a), "key out of order", "inner node key changed")
 
     a = snap_test_honest()
     t = snap_test_big_tree(a)
-    var vs2 []VersionRoot = t.versions
-    vs2[1] = VersionRoot{root: t.root}
-    t.versions = vs2
-    snap_test_refused(encode_non_vm(a), "newer than its version", "version 1 root replaced by the latest root")
+    var vs2 []VersionRoot = t.Versions
+    vs2[1] = VersionRoot{Root: t.Root}
+    t.Versions = vs2
+    snap_test_refused(EncodeNonVM(a), "newer than its version", "version 1 root replaced by the latest root")
 }
 
 func snap_test_round(a Ref[GnoLandApp], opts AppOptions, what str) {
-    bz := encode_non_vm(a)
-    var b Ref[GnoLandApp] = new_gnoland_app(opts)
-    err := decode_non_vm(bz, opts, mut b)
+    bz := EncodeNonVM(a)
+    var b Ref[GnoLandApp] = NewGnoLandApp(opts)
+    err := DecodeNonVM(bz, opts, mut b)
     assert(err == "", what + " must decode: " + err)
-    assert(bytes_to_str(encode_non_vm(b)) == bytes_to_str(bz), what + ": same bytes after decode")
+    assert(bytes_to_str(EncodeNonVM(b)) == bytes_to_str(bz), what + ": same bytes after decode")
 }
 
 // Honest histories on every commit path still decode and re-encode to the same bytes.
 func test_snapshot_decodes_every_commit_path() {
     opts := snap_test_opts("snap-a", 0)
-    snap_test_round(new_gnoland_app(opts), opts, "pre-genesis")
+    snap_test_round(NewGnoLandApp(opts), opts, "pre-genesis")
     var g Ref[GnoLandApp] = snap_test_app(opts)
-    assert(g.base.rms.last_commit_id.version == 1, "genesis is one commit")
+    assert(g.Base.Rms.LastCommitID.Version == 1, "genesis is one commit")
     snap_test_round(g, opts, "genesis only")
     var c Ref[GnoLandApp] = snap_test_app(opts)
-    sheet := crypto.address_to_bech32(snap_test_addr("carol")) + "=5000ugnot\n"
-    _, cerr := gnoland_credit_genesis_balances(mut c, sheet)
+    sheet := crypto.AddressToBech32(snap_test_addr("carol")) + "=5000ugnot\n"
+    _, cerr := GnolandCreditGenesisBalances(mut c, sheet)
     assert(cerr == "", "credit genesis balances: " + cerr)
     snap_test_history(mut c, 1, 2, 100)
-    assert(c.base.rms.last_commit_id.version == 4, "commit version 4 at height 2")
+    assert(c.Base.Rms.LastCommitID.Version == 4, "commit version 4 at height 2")
     snap_test_round(c, opts, "genesis with credited balances, then 2 blocks")
     var e Ref[GnoLandApp] = snap_test_app(opts)
     var no_txs []Bytes = make([]Bytes, 0)
@@ -525,45 +525,45 @@ func test_snapshot_decodes_every_commit_path() {
     hopts := snap_test_opts("snap-h", 2)
     var h Ref[GnoLandApp] = snap_test_app(hopts)
     snap_test_history(mut h, 1, 2, 100)
-    hdr := ABCIHeader{chain_id: "snap-1", height: 3, time_sec: 1700000015, num_txs: 0, total_txs: 0, app_hash: h.app_hash, proposer_address: crypto.zero_address()}
-    rb := gnoland_begin_block(mut h, RequestBeginBlock{hash: make([]u8, 0), header: hdr})
-    assert(rb.base.code != 0, "begin block 3 refused at halt height 2")
+    hdr := ABCIHeader{ChainID: "snap-1", Height: 3, TimeSec: 1700000015, NumTxs: 0, TotalTxs: 0, AppHash: h.AppHash, ProposerAddress: crypto.ZeroAddress()}
+    rb := GnolandBeginBlock(mut h, RequestBeginBlock{Hash: make([]u8, 0), Header: hdr})
+    assert(rb.Base.Code != 0, "begin block 3 refused at halt height 2")
     snap_test_round(h, hopts, "after a refused begin block")
     // apps/gnoland/main.ao ignores a refused begin block and still ends and commits.
-    _ = gnoland_end_block(mut h, RequestEndBlock{height: 3})
-    _ = gnoland_commit(mut h)
-    assert(h.base.rms.last_commit_id.version == 4 && h.height == 2, "halted node commits without a block")
+    _ = GnolandEndBlock(mut h, RequestEndBlock{Height: 3})
+    _ = GnolandCommit(mut h)
+    assert(h.Base.Rms.LastCommitID.Version == 4 && h.Height == 2, "halted node commits without a block")
     snap_test_round(h, hopts, "end and commit after a refused begin block")
 
     // Genesis txs replayed without a block, then committed (apps/gnoland/main.ao genesis path).
     var r Ref[GnoLandApp] = snap_test_app(opts)
-    _ = gnoland_deliver_tx_ex(mut r, snap_test_send("alice", 0, 0, "bob", 55).data, true)
-    _ = gnoland_commit(mut r)
+    _ = GnolandDeliverTxEx(mut r, snap_test_send("alice", 0, 0, "bob", 55).Data, true)
+    _ = GnolandCommit(mut r)
     snap_test_history(mut r, 1, 2, 100)
     snap_test_round(r, opts, "genesis txs replay then 2 blocks")
 
     // Disk restore skips empty block 2: versions jump without new roots (cluster.ao).
     var f Ref[GnoLandApp] = snap_test_app(opts)
     _, _ = snap_test_block(mut f, 1, snap_test_txs(1, 100))
-    base_ver := f.base.rms.last_commit_id.version - 1
-    var frms Ref[RootMultiStore] = f.base.rms
-    fast_forward_rms_version(mut frms, base_ver + 2, f.app_hash)
+    base_ver := f.Base.Rms.LastCommitID.Version - 1
+    var frms Ref[RootMultiStore] = f.Base.Rms
+    FastForwardRmsVersion(mut frms, base_ver + 2, f.AppHash)
     _, _ = snap_test_block(mut f, 3, snap_test_txs(2, 100))
     snap_test_round(f, opts, "fast-forwarded trees after a disk restore")
-    var g2 Ref[GnoLandApp] = new_gnoland_app(opts)
-    assert(decode_non_vm(encode_non_vm(f), opts, mut g2) == "", "decode the fast-forwarded app")
+    var g2 Ref[GnoLandApp] = NewGnoLandApp(opts)
+    assert(DecodeNonVM(EncodeNonVM(f), opts, mut g2) == "", "decode the fast-forwarded app")
     _, hf := snap_test_block(mut f, 4, snap_test_txs(3, 100))
     _, hg := snap_test_block(mut g2, 4, snap_test_txs(3, 100))
     assert(hf == hg, "restored node commits block 4 like the original")
     // Restore tip after empty blocks: version and app height jump, deliver height does not.
-    tip_v := f.base.rms.last_commit_id.version + 2
-    tip_hash := f.app_hash
-    var frms2 Ref[RootMultiStore] = f.base.rms
-    fast_forward_rms_version(mut frms2, tip_v, tip_hash)
-    f.height = 6
+    tip_v := f.Base.Rms.LastCommitID.Version + 2
+    tip_hash := f.AppHash
+    var frms2 Ref[RootMultiStore] = f.Base.Rms
+    FastForwardRmsVersion(mut frms2, tip_v, tip_hash)
+    f.Height = 6
     snap_test_round(f, opts, "restore tip after 2 empty blocks")
-    var g3 Ref[GnoLandApp] = new_gnoland_app(opts)
-    assert(decode_non_vm(encode_non_vm(f), opts, mut g3) == "", "decode the restore tip")
+    var g3 Ref[GnoLandApp] = NewGnoLandApp(opts)
+    assert(DecodeNonVM(EncodeNonVM(f), opts, mut g3) == "", "decode the restore tip")
     _, hf7 := snap_test_block(mut f, 7, snap_test_txs(4, 100))
     _, hg7 := snap_test_block(mut g3, 7, snap_test_txs(4, 100))
     assert(hf7 == hg7, "restored tip commits block 7 like the original")
@@ -587,29 +587,29 @@ func snap_vm_deploy(h i64, who str, path str, src str) SnapStep {
         if str_byte(path, i) == 47 { name = str_slice(path, i + 1, len(path)) }
         i++
     }
-    push(mut files, MemFile{name: name + ".gno", body: src})
-    m := vm.make_msg_add_package_data(VMMsgAddPackage{creator: snap_test_addr(who),
-        pkg: MemPackage{name: name, path: path, files: files}, send: make([]Coin, 0), max_deposit: vm.ugnot_coins(5000000)})
+    push(mut files, MemFile{Name: name + ".gno", Body: src})
+    m := vm.MakeMsgAddPackageData(VMMsgAddPackage{Creator: snap_test_addr(who),
+        Pkg: MemPackage{Name: name, Path: path, Files: files}, Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)})
     return SnapStep{h: h, who: who, msg: m}
 }
 
 func snap_vm_call(h i64, who str, path str, fname str, arg str) SnapStep {
     var args []str = make([]str, 0)
     if arg != "" { push(mut args, arg) }
-    m := vm.make_msg_call_data(VMMsgCall{caller: snap_test_addr(who), send: make([]Coin, 0), max_deposit: make([]Coin, 0),
-        pkg_path: path, func_name: fname, args: args})
+    m := vm.MakeMsgCallData(VMMsgCall{Caller: snap_test_addr(who), Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+        PkgPath: path, FuncName: fname, Args: args})
     return SnapStep{h: h, who: who, msg: m}
 }
 
 func snap_vm_send(h i64, who str, to str, amt i64) SnapStep {
     var cs []Coin = make([]Coin, 0)
-    push(mut cs, Coin{denom: ugnot.DENOM, amount: amt})
-    return SnapStep{h: h, who: who, msg: sdk.make_msg_send_data(MsgSend{from_address: snap_test_addr(who), to_address: snap_test_addr(to), amount: cs})}
+    push(mut cs, Coin{Denom: ugnot.DENOM, Amount: amt})
+    return SnapStep{h: h, who: who, msg: sdk.MakeMsgSendData(MsgSend{FromAddress: snap_test_addr(who), ToAddress: snap_test_addr(to), Amount: cs})}
 }
 
 // A pseudo step run before the txs of block h: "!inert_on" / "!inert_off" (bob approves).
 func snap_vm_hook(h i64, what str) SnapStep {
-    return SnapStep{h: h, who: what, msg: sdk.make_msg_send_data(MsgSend{from_address: snap_test_addr("alice"), to_address: snap_test_addr("bob"), amount: make([]Coin, 0)})}
+    return SnapStep{h: h, who: what, msg: sdk.MakeMsgSendData(MsgSend{FromAddress: snap_test_addr("alice"), ToAddress: snap_test_addr("bob"), Amount: make([]Coin, 0)})}
 }
 
 func snap_vm_tx(who str, seq i64, msg MsgData) Bytes {
@@ -618,26 +618,26 @@ func snap_vm_tx(who str, seq i64, msg MsgData) Bytes {
     if who == "bob" { acc = 1 }
     var msgs []MsgData = make([]MsgData, 0)
     push(mut msgs, msg)
-    fee := Fee{gas_wanted: 50000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
-    sdoc := sdk.tx_sign_doc_bytes("snap-1", acc, seq, fee, msgs, "")
-    sig, _ := crypto.ed25519_privkey_sign(pv, sdoc)
+    fee := Fee{GasWanted: 50000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    sdoc := sdk.TxSignDocBytes("snap-1", acc, seq, fee, msgs, "")
+    sig, _ := crypto.Ed25519PrivkeySign(pv, sdoc)
     var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{pub_key: crypto.ed25519_privkey_pubkey(pv), signature: sig})
-    return Bytes{data: sdk.encode_tx(Tx{msgs: msgs, fee: fee, signatures: sigs, memo: ""})}
+    push(mut sigs, Signature{PubKey: crypto.Ed25519PrivkeyPubkey(pv), Signature: sig})
+    return Bytes{Data: sdk.EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: ""})}
 }
 
 // Runs block h; returns "code|gas|data" per tx, then the commit hash.
 func snap_vm_block(mut app Ref[GnoLandApp], h i64, steps []SnapStep) []str {
-    var vk Ref[VMKeeper] = app.vmk
+    var vk Ref[VMKeeper] = app.Vmk
     var i i64 = 0
     for i < len(steps) {
-        if steps[i].h == h && steps[i].who == "!inert_on" { vm.vm_set_inert_mode(mut vk, true, snap_test_addr("bob")) }
-        if steps[i].h == h && steps[i].who == "!inert_off" { vm.vm_set_inert_mode(mut vk, false, snap_test_addr("bob")) }
+        if steps[i].h == h && steps[i].who == "!inert_on" { vm.VMSetInertMode(mut vk, true, snap_test_addr("bob")) }
+        if steps[i].h == h && steps[i].who == "!inert_off" { vm.VMSetInertMode(mut vk, false, snap_test_addr("bob")) }
         i++
     }
-    hdr := ABCIHeader{chain_id: "snap-1", height: h, time_sec: 1700000000 + h * 5, num_txs: 0, total_txs: 0, app_hash: app.app_hash, proposer_address: crypto.zero_address()}
-    bb := gnoland_begin_block(mut app, RequestBeginBlock{hash: make([]u8, 0), header: hdr})
-    assert(bb.base.code == 0, "begin block " + i64_to_str(h) + ": " + bb.base.log)
+    hdr := ABCIHeader{ChainID: "snap-1", Height: h, TimeSec: 1700000000 + h * 5, NumTxs: 0, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}
+    bb := GnolandBeginBlock(mut app, RequestBeginBlock{Hash: make([]u8, 0), Header: hdr})
+    assert(bb.Base.Code == 0, "begin block " + i64_to_str(h) + ": " + bb.Base.Log)
     var out []str = make([]str, 0)
     i = 0
     for i < len(steps) {
@@ -649,14 +649,14 @@ func snap_vm_block(mut app Ref[GnoLandApp], h i64, steps []SnapStep) []str {
                 if steps[j].who == st.who { seq++ }
                 j++
             }
-            d := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: snap_vm_tx(st.who, seq, st.msg).data})
-            push(mut out, i64_to_str(d.base.code) + "|" + i64_to_str(d.gas_used) + "|" + bytes_to_str(d.base.data) + "|" + d.base.log)
+            d := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: snap_vm_tx(st.who, seq, st.msg).Data})
+            push(mut out, i64_to_str(d.Base.Code) + "|" + i64_to_str(d.GasUsed) + "|" + bytes_to_str(d.Base.Data) + "|" + d.Base.Log)
         }
         i++
     }
-    _ = gnoland_end_block(mut app, RequestEndBlock{height: h})
-    c := gnoland_commit(mut app)
-    push(mut out, bytes_to_hex(c.data))
+    _ = GnolandEndBlock(mut app, RequestEndBlock{Height: h})
+    c := GnolandCommit(mut app)
+    push(mut out, BytesToHex(c.Data))
     return out
 }
 
@@ -687,21 +687,21 @@ func snap_vm_same_out(a []str, b []str, what str) {
 func snap_vm_same_prog1(pa Ref[BcProgram], pb Ref[BcProgram], what str) {
     assert(is_nil(pa) == is_nil(pb), what + ": program presence")
     if is_nil(pa) { return }
-    assert(len(pa.funcs) == len(pb.funcs), what + ": len(prog.funcs) " + i64_to_str(len(pa.funcs)) + " vs " + i64_to_str(len(pb.funcs)))
-    assert(len(pa.code) == len(pb.code), what + ": len(prog.code)")
-    ka := map_keys(pa.func_by_key)
-    kb := map_keys(pb.func_by_key)
+    assert(len(pa.Funcs) == len(pb.Funcs), what + ": len(prog.funcs) " + i64_to_str(len(pa.Funcs)) + " vs " + i64_to_str(len(pb.Funcs)))
+    assert(len(pa.Code) == len(pb.Code), what + ": len(prog.code)")
+    ka := map_keys(pa.FuncByKey)
+    kb := map_keys(pb.FuncByKey)
     assert(len(ka) == len(kb), what + ": func_by_key size")
     var i i64 = 0
     for i < len(ka) {
-        assert(ka[i] == kb[i] && map_get(pa.func_by_key, ka[i]) == map_get(pb.func_by_key, kb[i]), what + ": func_by_key " + ka[i])
+        assert(ka[i] == kb[i] && map_get(pa.FuncByKey, ka[i]) == map_get(pb.FuncByKey, kb[i]), what + ": func_by_key " + ka[i])
         i++
     }
 }
 
 func snap_vm_same_prog(a Ref[GnoLandApp], b Ref[GnoLandApp]) {
-    snap_vm_same_prog1(a.vmk.machine.bc_prog, b.vmk.machine.bc_prog, "keeper machine")
-    snap_vm_same_prog1(a.base.vm.bc_prog, b.base.vm.bc_prog, "base machine")
+    snap_vm_same_prog1(a.Vmk.Machine.BcProg, b.Vmk.Machine.BcProg, "keeper machine")
+    snap_vm_same_prog1(a.Base.VM.BcProg, b.Base.VM.BcProg, "base machine")
 }
 
 // A and S run blocks 1..k; B is a fresh app decoded from S's snapshot. Returns (A, B, snapshot).
@@ -712,12 +712,12 @@ func snap_vm_setup(steps []SnapStep, k i64) (Ref[GnoLandApp], Ref[GnoLandApp], [
     oa := snap_vm_run(mut a, 1, k, steps)
     os := snap_vm_run(mut s, 1, k, steps)
     snap_vm_same_out(oa, os, "history")
-    bz := encode_non_vm(s)
-    var b Ref[GnoLandApp] = new_gnoland_app(opts)
-    err := decode_non_vm(bz, opts, mut b)
+    bz := EncodeNonVM(s)
+    var b Ref[GnoLandApp] = NewGnoLandApp(opts)
+    err := DecodeNonVM(bz, opts, mut b)
     assert(err == "", "decode: " + err)
-    assert(bytes_to_str(encode_non_vm(b)) == bytes_to_str(bz), "B re-encodes to the same bytes")
-    assert(bytes_to_hex(a.app_hash) == bytes_to_hex(b.app_hash), "app hash at k")
+    assert(bytes_to_str(EncodeNonVM(b)) == bytes_to_str(bz), "B re-encodes to the same bytes")
+    assert(BytesToHex(a.AppHash) == BytesToHex(b.AppHash), "app hash at k")
     snap_vm_same_prog(a, b)
     return a, b, bz
 }
@@ -743,9 +743,9 @@ func snap_vm_ok(out []str, what str) {
 
 // The value a package-level variable names, through env and heap.
 func snap_vm_global(m Ref[GnoMachine], path str, name str) Ref[GnoVal] {
-    p := map_get(m.pkgs, path)
-    e := m.envs[p.env_id]
-    return m.heap[map_get(e.vars, name)]
+    p := map_get(m.Pkgs, path)
+    e := m.Envs[p.EnvID]
+    return m.Heap[map_get(e.Vars, name)]
 }
 
 const SNAP_CNT_SRC str = "package cnt\n\nvar n int\n\nfunc Inc(d string) string {\n\tn = n + len(d)\n\treturn Get()\n}\n\nfunc Get() string {\n\treturn \"n=\" + itoa(n)\n}\n\nfunc itoa(x int) string {\n\tif x == 0 {\n\t\treturn \"0\"\n\t}\n\ts := \"\"\n\tfor x > 0 {\n\t\ts = string(rune(48+x%10)) + s\n\t\tx = x / 10\n\t}\n\treturn s\n}\n"
@@ -763,16 +763,16 @@ func test_snapshot_round_trip_same_app_hash() {
     a0, b0, _ := snap_vm_setup(steps, 5)
     var a Ref[GnoLandApp] = a0
     var b Ref[GnoLandApp] = b0
-    qe := gnoland_query(mut a, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/snap/cnt.Get()"), height: 0, prove: false})
-    qb := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/snap/cnt.Get()"), height: 0, prove: false})
-    assert(qe.base.code == 0 && str_find(bytes_to_str(qe.value), "n=9") >= 0, "qeval on A: " + bytes_to_str(qe.value) + qe.base.log)
-    assert(bytes_to_str(qe.value) == bytes_to_str(qb.value), "qeval A vs B")
+    qe := GnolandQuery(mut a, RequestQuery{Path: "vm/qeval", Data: str_to_bytes("gno.land/r/snap/cnt.Get()"), Height: 0, Prove: false})
+    qb := GnolandQuery(mut b, RequestQuery{Path: "vm/qeval", Data: str_to_bytes("gno.land/r/snap/cnt.Get()"), Height: 0, Prove: false})
+    assert(qe.Base.Code == 0 && str_find(bytes_to_str(qe.Value), "n=9") >= 0, "qeval on A: " + bytes_to_str(qe.Value) + qe.Base.Log)
+    assert(bytes_to_str(qe.Value) == bytes_to_str(qb.Value), "qeval A vs B")
     var who []str = make([]str, 0)
     push(mut who, "alice")
     push(mut who, "bob")
     var i i64 = 0
     for i < len(who) {
-        b32 := crypto.address_to_bech32(snap_test_addr(who[i]))
+        b32 := crypto.AddressToBech32(snap_test_addr(who[i]))
         assert(snap_test_query(mut a, "bank/balances/" + b32) == snap_test_query(mut b, "bank/balances/" + b32), "balance of " + who[i])
         i++
     }
@@ -807,10 +807,10 @@ func snap_vm_churn_steps() []SnapStep {
 }
 
 func snap_vm_free_str(m Ref[GnoMachine]) str {
-    var s str = i64_to_str(len(m.heap)) + "/" + i64_to_str(m.gc_live) + ":"
+    var s str = i64_to_str(len(m.Heap)) + "/" + i64_to_str(m.GcLive) + ":"
     var i i64 = 0
-    for i < len(m.free_cells) {
-        s = s + i64_to_str(m.free_cells[i]) + ","
+    for i < len(m.FreeCells) {
+        s = s + i64_to_str(m.FreeCells[i]) + ","
         i++
     }
     return s
@@ -821,27 +821,27 @@ func test_snapshot_preserves_vm_internals() {
     a0, b0, _ := snap_vm_setup(steps, 4)
     var a Ref[GnoLandApp] = a0
     var b Ref[GnoLandApp] = b0
-    assert(len(a.vmk.machine.free_cells) > 0 && a.vmk.machine.gc_live > 0, "GC ran before the snapshot")
-    assert(snap_vm_free_str(a.vmk.machine) == snap_vm_free_str(b.vmk.machine), "free list and counters restored")
-    assert(a.vmk.machine.next_fn_id == b.vmk.machine.next_fn_id && a.vmk.machine.next_alloc_gen == b.vmk.machine.next_alloc_gen, "id counters")
-    before := snap_vm_free_str(a.vmk.machine)
+    assert(len(a.Vmk.Machine.FreeCells) > 0 && a.Vmk.Machine.GcLive > 0, "GC ran before the snapshot")
+    assert(snap_vm_free_str(a.Vmk.Machine) == snap_vm_free_str(b.Vmk.Machine), "free list and counters restored")
+    assert(a.Vmk.Machine.NextFnID == b.Vmk.Machine.NextFnID && a.Vmk.Machine.NextAllocGen == b.Vmk.Machine.NextAllocGen, "id counters")
+    before := snap_vm_free_str(a.Vmk.Machine)
     out := snap_vm_continue(mut a, mut b, steps, 4, 7)
     snap_vm_ok(out, "vm internals")
     assert(str_find(out[0], "|0x") >= 0, "a new object's pointer is printed: " + out[0])
-    assert(snap_vm_free_str(a.vmk.machine) != before && len(a.vmk.machine.free_cells) > 0, "GC ran again after the snapshot")
-    assert(snap_vm_free_str(a.vmk.machine) == snap_vm_free_str(b.vmk.machine), "same free list after more GC")
+    assert(snap_vm_free_str(a.Vmk.Machine) != before && len(a.Vmk.Machine.FreeCells) > 0, "GC ran again after the snapshot")
+    assert(snap_vm_free_str(a.Vmk.Machine) == snap_vm_free_str(b.Vmk.Machine), "same free list after more GC")
 }
 
 func snap_vm_same_fn(a Ref[GnoLandApp], b Ref[GnoLandApp], name str) {
-    va := snap_vm_global(a.vmk.machine, "gno.land/r/snap/st", name)
-    vb := snap_vm_global(b.vmk.machine, "gno.land/r/snap/st", name)
-    assert(va.kind == vb.kind && va.bc_fn_id == vb.bc_fn_id && va.fn_id == vb.fn_id && va.env_id == vb.env_id && va.bound_recv == vb.bound_recv, name + ": func value fields")
-    assert(is_nil(va.fn_decl) == is_nil(vb.fn_decl) && is_nil(va.fn_lit) == is_nil(vb.fn_lit), name + ": decl presence")
-    if !is_nil(va.fn_decl) { assert(va.fn_decl.name == vb.fn_decl.name && va.fn_decl.line == vb.fn_decl.line, name + ": decl " + va.fn_decl.name) }
-    if !is_nil(va.fn_lit) { assert(va.fn_lit.line == vb.fn_lit.line, name + ": literal") }
-    pb := b.vmk.machine.bc_prog
-    if va.bc_fn_id >= 0 && va.bc_fn_id < len(pb.funcs) && !is_nil(vb.fn_decl) && !is_nil(pb.funcs[vb.bc_fn_id].fn_decl) {
-        assert(pb.funcs[vb.bc_fn_id].fn_decl == vb.fn_decl, name + ": B's BcFunc and func value name one decl")
+    va := snap_vm_global(a.Vmk.Machine, "gno.land/r/snap/st", name)
+    vb := snap_vm_global(b.Vmk.Machine, "gno.land/r/snap/st", name)
+    assert(va.Kind == vb.Kind && va.BcFnID == vb.BcFnID && va.FnID == vb.FnID && va.EnvID == vb.EnvID && va.BoundRecv == vb.BoundRecv, name + ": func value fields")
+    assert(is_nil(va.FnDecl) == is_nil(vb.FnDecl) && is_nil(va.FnLit) == is_nil(vb.FnLit), name + ": decl presence")
+    if !is_nil(va.FnDecl) { assert(va.FnDecl.Name == vb.FnDecl.Name && va.FnDecl.Line == vb.FnDecl.Line, name + ": decl " + va.FnDecl.Name) }
+    if !is_nil(va.FnLit) { assert(va.FnLit.Line == vb.FnLit.Line, name + ": literal") }
+    pb := b.Vmk.Machine.BcProg
+    if va.BcFnID >= 0 && va.BcFnID < len(pb.Funcs) && !is_nil(vb.FnDecl) && !is_nil(pb.Funcs[vb.BcFnID].FnDecl) {
+        assert(pb.Funcs[vb.BcFnID].FnDecl == vb.FnDecl, name + ": B's BcFunc and func value name one decl")
     }
 }
 
@@ -858,9 +858,9 @@ func test_snapshot_closures_and_methods() {
     snap_vm_same_fn(a, b, "clo")
     snap_vm_same_fn(a, b, "meth")
     snap_vm_same_fn(a, b, "ext")
-    ext := snap_vm_global(b.vmk.machine, "gno.land/r/snap/st", "ext")
-    if !is_nil(ext.fn_decl) {
-        assert(ext.fn_decl == map_get(map_get(b.vmk.machine.pkgs, "gno.land/r/snap/lib").funcs, "Double"), "imported func value names lib's decl in B")
+    ext := snap_vm_global(b.Vmk.Machine, "gno.land/r/snap/st", "ext")
+    if !is_nil(ext.FnDecl) {
+        assert(ext.FnDecl == map_get(map_get(b.Vmk.Machine.Pkgs, "gno.land/r/snap/lib").Funcs, "Double"), "imported func value names lib's decl in B")
     }
     out := snap_vm_continue(mut a, mut b, steps, 3, 5)
     snap_vm_ok(out, "closures")
@@ -871,7 +871,7 @@ func test_snapshot_compile_history() {
     var steps []SnapStep = make([]SnapStep, 0)
     push(mut steps, snap_vm_hook(1, "!inert_on"))
     push(mut steps, snap_vm_deploy(1, "alice", "gno.land/p/snap/inert", SNAP_INERT_SRC))
-    push(mut steps, SnapStep{h: 2, who: "bob", msg: vm.make_msg_enable_package_data(MsgEnablePackage{caller: snap_test_addr("bob"), pkg_path: "gno.land/p/snap/inert", pkg_hash: ""})})
+    push(mut steps, SnapStep{h: 2, who: "bob", msg: vm.MakeMsgEnablePackageData(MsgEnablePackage{Caller: snap_test_addr("bob"), PkgPath: "gno.land/p/snap/inert", PkgHash: ""})})
     push(mut steps, snap_vm_hook(3, "!inert_off"))
     push(mut steps, snap_vm_deploy(3, "alice", "gno.land/r/snap/bad", SNAP_BAD1_SRC))
     push(mut steps, snap_vm_deploy(4, "alice", "gno.land/r/snap/bad", SNAP_BAD2_SRC))
@@ -895,14 +895,14 @@ func test_snapshot_compile_history() {
 }
 
 func snap_vm_sh_paths(app Ref[GnoLandApp]) (Ref[GnoFuncDecl], Ref[GnoFuncDecl], Ref[GnoFuncDecl]) {
-    m := app.vmk.machine
-    d1 := map_get(map_get(m.pkgs, "gno.land/r/snap/sh").funcs, "UniqSharedDeclQz")
-    d2 := snap_vm_global(m, "gno.land/r/snap/sh", "f").fn_decl
+    m := app.Vmk.Machine
+    d1 := map_get(map_get(m.Pkgs, "gno.land/r/snap/sh").Funcs, "UniqSharedDeclQz")
+    d2 := snap_vm_global(m, "gno.land/r/snap/sh", "f").FnDecl
     var d3 Ref[GnoFuncDecl] = nil
-    ks := map_keys(m.bc_prog.func_by_key)
+    ks := map_keys(m.BcProg.FuncByKey)
     var i i64 = 0
     for i < len(ks) {
-        if ks[i] == "gno.land/r/snap/sh::UniqSharedDeclQz" { d3 = m.bc_prog.funcs[map_get(m.bc_prog.func_by_key, ks[i])].fn_decl }
+        if ks[i] == "gno.land/r/snap/sh::UniqSharedDeclQz" { d3 = m.BcProg.Funcs[map_get(m.BcProg.FuncByKey, ks[i])].FnDecl }
         i++
     }
     return d1, d2, d3
@@ -919,24 +919,24 @@ func test_snapshot_shared_nodes_written_once() {
     var b Ref[GnoLandApp] = b0
     a1, a2, a3 := snap_vm_sh_paths(a)
     assert(!is_nil(a1) && a1 == a2 && a1 == a3, "A: pkg.funcs, heap func value and BcFunc.fn_decl name one decl")
-    assert(gnovm.vm_snapshot_fdecl_records(snap_machines(a), "UniqSharedDeclQz") == 1, "the shared decl is written once")
-    assert(gnovm.vm_snapshot_object_count(snap_machines(a)) == gnovm.vm_snapshot_object_count(snap_machines(b)), "same object count in A and B")
+    assert(gnovm.VMSnapshotFdeclRecords(SnapMachines(a), "UniqSharedDeclQz") == 1, "the shared decl is written once")
+    assert(gnovm.VMSnapshotObjectCount(SnapMachines(a)) == gnovm.VMSnapshotObjectCount(SnapMachines(b)), "same object count in A and B")
     b1, b2, b3 := snap_vm_sh_paths(b)
     assert(!is_nil(b1) && b1 == b2 && b1 == b3, "B: the three paths name one restored decl")
     var bd Ref[GnoFuncDecl] = b1
-    old := bd.end_line
-    bd.end_line = 99999
-    assert(b2.end_line == 99999 && b3.end_line == 99999, "a change through one path is seen through the others")
-    bd.end_line = old
+    old := bd.EndLine
+    bd.EndLine = 99999
+    assert(b2.EndLine == 99999 && b3.EndLine == 99999, "a change through one path is seen through the others")
+    bd.EndLine = old
     out := snap_vm_continue(mut a, mut b, steps, 2, 4)
     snap_vm_ok(out, "shared nodes")
     a4, a5, a6 := snap_vm_sh_paths(a)
     b4, b5, b6 := snap_vm_sh_paths(b)
     assert(b4 == b5 && b4 == b6, "B: still one decl after a later deploy")
-    assert(len(a4.nonesc_params) == len(b6.nonesc_params), "flags set by the later deploy")
+    assert(len(a4.NonescParams) == len(b6.NonescParams), "flags set by the later deploy")
     var i i64 = 0
-    for i < len(a4.nonesc_params) {
-        assert(a4.nonesc_params[i] == b6.nonesc_params[i], "nonesc flag seen through BcFunc.fn_decl")
+    for i < len(a4.NonescParams) {
+        assert(a4.NonescParams[i] == b6.NonescParams[i], "nonesc flag seen through BcFunc.fn_decl")
         i++
     }
     assert(a5 == a4 && a6 == a4, "A: still one decl")
@@ -964,16 +964,16 @@ func test_snapshot_bytes_identical_with_realms() {
     var s2 Ref[GnoLandApp] = snap_test_app(opts)
     _ = snap_vm_run(mut s1, 1, 3, steps)
     _ = snap_vm_run(mut s2, 1, 3, steps)
-    bz1 := encode_non_vm(s1)
-    bz2 := encode_non_vm(s2)
+    bz1 := EncodeNonVM(s1)
+    bz2 := EncodeNonVM(s2)
     assert(len(bz1) > 0 && bytes_to_str(bz1) == bytes_to_str(bz2), "two apps with the same realm history give the same bytes")
-    var b Ref[GnoLandApp] = new_gnoland_app(opts)
-    err := decode_non_vm(bz1, opts, mut b)
+    var b Ref[GnoLandApp] = NewGnoLandApp(opts)
+    err := DecodeNonVM(bz1, opts, mut b)
     assert(err == "", "decode: " + err)
-    assert(bytes_to_str(encode_non_vm(b)) == bytes_to_str(bz1), "B re-encodes to the original bytes")
+    assert(bytes_to_str(EncodeNonVM(b)) == bytes_to_str(bz1), "B re-encodes to the original bytes")
     // A VM section cut short or naming a later record is refused even under a matching sha.
-    _, at := snap_split_header(bz1)
-    hx := bytes_to_hex(s1.app_hash)
+    _, at := SnapSplitHeader(bz1)
+    hx := BytesToHex(s1.AppHash)
     var cut []u8 = bz1[at:len(bz1) - 3]
     snap_test_refused(snap_vm_with_hdr("AIONSNAP 2 1 3 " + hx + " " + sha256_hex(bytes_to_str(cut)) + "\n", cut), "snapshot body: ", "truncated vm section")
     var tail []u8 = make([]u8, 0)
@@ -994,13 +994,13 @@ func test_snapshot_heap_sharing() {
     a0, b0, _ := snap_vm_setup(steps, 4)
     var a Ref[GnoLandApp] = a0
     var b Ref[GnoLandApp] = b0
-    pa := gnovm.vm_heap_shared_pairs(a.vmk.machine)
-    pb := gnovm.vm_heap_shared_pairs(b.vmk.machine)
+    pa := gnovm.VMHeapSharedPairs(a.Vmk.Machine)
+    pb := gnovm.VMHeapSharedPairs(b.Vmk.Machine)
     assert(len(pa) >= 2 && len(pa) == len(pb), "shared cells in A " + i64_to_str(len(pa)) + ", B " + i64_to_str(len(pb)))
     var free Map[i64, i64] = make(Map[i64, i64])
     var i i64 = 0
-    for i < len(a.vmk.machine.free_cells) {
-        map_set(mut free, a.vmk.machine.free_cells[i], 1)
+    for i < len(a.Vmk.Machine.FreeCells) {
+        map_set(mut free, a.Vmk.Machine.FreeCells[i], 1)
         i++
     }
     var freed_pairs i64 = 0
@@ -1014,13 +1014,13 @@ func test_snapshot_heap_sharing() {
         i++
     }
     assert(freed_pairs > 0, "freed cells share the empty value")
-    var mb Ref[GnoMachine] = b.vmk.machine
-    var v Ref[GnoVal] = mb.heap[pb[0]]
-    old := v.sval
-    v.sval = "changed-through-one-cell"
-    assert(mb.heap[pb[1]].sval == "changed-through-one-cell", "a change through one cell is seen through the other")
-    v.sval = old
-    assert(mb.heap[pb[len(pb) - 2]] == mb.heap[pb[len(pb) - 1]], "last pair is one object")
+    var mb Ref[GnoMachine] = b.Vmk.Machine
+    var v Ref[GnoVal] = mb.Heap[pb[0]]
+    old := v.Sval
+    v.Sval = "changed-through-one-cell"
+    assert(mb.Heap[pb[1]].Sval == "changed-through-one-cell", "a change through one cell is seen through the other")
+    v.Sval = old
+    assert(mb.Heap[pb[len(pb) - 2]] == mb.Heap[pb[len(pb) - 1]], "last pair is one object")
     _ = live_pairs
     out := snap_vm_continue(mut a, mut b, steps, 4, 7)
     snap_vm_ok(out, "heap sharing")
@@ -1029,16 +1029,16 @@ func test_snapshot_heap_sharing() {
 // A47 + T19: MinInt64 & uint64(1<<63) round-trip through snapshots; out-of-range / non-canonical integers refused;
 // snapshot load lazily rebuilds the reverse index and multi-msg tx rollback restores Msg #1 with empty tx_stack.
 func test_snapshot_a47_min_int64_and_lazy_reindex() {
-    // 1. Direct codec boundary checks on both snap_r_i64 and gnovm.vs_r_i64.
+    // 1. Direct codec boundary checks on both SnapRI64 and gnovm.VsRI64.
     var r_min Ref[SnapRd] = new(SnapRd{bz: str_to_bytes("-9223372036854775808;"), pos: 0, err: ""})
-    assert(snap_r_i64(mut r_min) == -9223372036854775807 - 1 && r_min.err == "", "snap_r_i64 MinInt64: " + r_min.err)
+    assert(SnapRI64(mut r_min) == -9223372036854775807 - 1 && r_min.err == "", "snap_r_i64 MinInt64: " + r_min.err)
     var r_max Ref[SnapRd] = new(SnapRd{bz: str_to_bytes("9223372036854775807;"), pos: 0, err: ""})
-    assert(snap_r_i64(mut r_max) == 9223372036854775807 && r_max.err == "", "snap_r_i64 MaxInt64: " + r_max.err)
+    assert(SnapRI64(mut r_max) == 9223372036854775807 && r_max.err == "", "snap_r_i64 MaxInt64: " + r_max.err)
 
-    var vr_min Ref[VsRd] = new(VsRd{bz: str_to_bytes("-9223372036854775808;"), pos: 0, err: ""})
-    assert(gnovm.vs_r_i64(mut vr_min) == -9223372036854775807 - 1 && vr_min.err == "", "vs_r_i64 MinInt64: " + vr_min.err)
-    var vr_max Ref[VsRd] = new(VsRd{bz: str_to_bytes("9223372036854775807;"), pos: 0, err: ""})
-    assert(gnovm.vs_r_i64(mut vr_max) == 9223372036854775807 && vr_max.err == "", "vs_r_i64 MaxInt64: " + vr_max.err)
+    var vr_min Ref[VsRd] = new(VsRd{Bz: str_to_bytes("-9223372036854775808;"), Pos: 0, Err: ""})
+    assert(gnovm.VsRI64(mut vr_min) == -9223372036854775807 - 1 && vr_min.Err == "", "vs_r_i64 MinInt64: " + vr_min.Err)
+    var vr_max Ref[VsRd] = new(VsRd{Bz: str_to_bytes("9223372036854775807;"), Pos: 0, Err: ""})
+    assert(gnovm.VsRI64(mut vr_max) == 9223372036854775807 && vr_max.Err == "", "vs_r_i64 MaxInt64: " + vr_max.Err)
 
     var bad_nums []str = make([]str, 0)
     push(mut bad_nums, "-9223372036854775809;")
@@ -1052,11 +1052,11 @@ func test_snapshot_a47_min_int64_and_lazy_reindex() {
     var bi i64 = 0
     for bi < len(bad_nums) {
         var sr Ref[SnapRd] = new(SnapRd{bz: str_to_bytes(bad_nums[bi]), pos: 0, err: ""})
-        _ = snap_r_i64(mut sr)
+        _ = SnapRI64(mut sr)
         assert(sr.err != "", "snap_r_i64 must refuse " + bad_nums[bi])
-        var vr Ref[VsRd] = new(VsRd{bz: str_to_bytes(bad_nums[bi]), pos: 0, err: ""})
-        _ = gnovm.vs_r_i64(mut vr)
-        assert(vr.err != "", "vs_r_i64 must refuse " + bad_nums[bi])
+        var vr Ref[VsRd] = new(VsRd{Bz: str_to_bytes(bad_nums[bi]), Pos: 0, Err: ""})
+        _ = gnovm.VsRI64(mut vr)
+        assert(vr.Err != "", "vs_r_i64 must refuse " + bad_nums[bi])
         bi++
     }
 
@@ -1076,140 +1076,140 @@ func test_snapshot_a47_min_int64_and_lazy_reindex() {
     a0, b0, _ := snap_vm_setup(steps, 2)
     var a Ref[GnoLandApp] = a0
     var b Ref[GnoLandApp] = b0
-    assert(len(b.vmk.machine.tx_stack) == 0, "decoded app tx_stack empty")
+    assert(len(b.Vmk.Machine.TxStack) == 0, "decoded app tx_stack empty")
 
     // Verify MinInt64 and uint64(1<<63) survived decode.
-    qmin := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadMin()"), height: 2, prove: false})
-    assert(qmin.base.code == 0 && str_find(bytes_to_str(qmin.value), "-9223372036854775808") >= 0, "MinI: " + bytes_to_str(qmin.value))
-    qhi := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadHigh()"), height: 2, prove: false})
-    assert(qhi.base.code == 0 && str_find(bytes_to_str(qhi.value), "9223372036854775808") >= 0, "HighU: " + bytes_to_str(qhi.value))
+    qmin := GnolandQuery(mut b, RequestQuery{Path: "vm/qeval", Data: str_to_bytes("gno.land/r/a47/ext.ReadMin()"), Height: 2, Prove: false})
+    assert(qmin.Base.Code == 0 && str_find(bytes_to_str(qmin.Value), "-9223372036854775808") >= 0, "MinI: " + bytes_to_str(qmin.Value))
+    qhi := GnolandQuery(mut b, RequestQuery{Path: "vm/qeval", Data: str_to_bytes("gno.land/r/a47/ext.ReadHigh()"), Height: 2, Prove: false})
+    assert(qhi.Base.Code == 0 && str_find(bytes_to_str(qhi.Value), "9223372036854775808") >= 0, "HighU: " + bytes_to_str(qhi.Value))
 
     // Continue block 3 on both A and B: B lazily rebuilds index and re-encodes ONLY ext's 3 vars (not the 10 idle realms!).
     out := snap_vm_continue(mut a, mut b, steps, 2, 3)
     snap_vm_ok(out, "a47 continue")
-    assert(b.vmk.machine.last_reencoded == 3, "expected 3 re-encoded vars on decoded B, got " + i64_to_str(b.vmk.machine.last_reencoded))
-    assert(len(b.vmk.machine.tx_stack) == 0, "tx_stack empty after block 3")
+    assert(b.Vmk.Machine.LastReencoded == 3, "expected 3 re-encoded vars on decoded B, got " + i64_to_str(b.Vmk.Machine.LastReencoded))
+    assert(len(b.Vmk.Machine.TxStack) == 0, "tx_stack empty after block 3")
 
     // 3. Real multi-msg tx [MsgCall(Inc), MsgCall(Boom)] on B rolls back Msg #1 completely and leaves tx_stack empty!
     var mmsgs []MsgData = make([]MsgData, 0)
-    push(mut mmsgs, vm.make_msg_call_data(VMMsgCall{
-        caller: snap_test_addr("alice"), send: make([]Coin, 0), max_deposit: make([]Coin, 0),
-        pkg_path: "gno.land/r/a47/ext", func_name: "Inc", args: make([]str, 0),
+    push(mut mmsgs, vm.MakeMsgCallData(VMMsgCall{
+        Caller: snap_test_addr("alice"), Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+        PkgPath: "gno.land/r/a47/ext", FuncName: "Inc", Args: make([]str, 0),
     }))
-    push(mut mmsgs, vm.make_msg_call_data(VMMsgCall{
-        caller: snap_test_addr("alice"), send: make([]Coin, 0), max_deposit: make([]Coin, 0),
-        pkg_path: "gno.land/r/a47/ext", func_name: "Boom", args: make([]str, 0),
+    push(mut mmsgs, vm.MakeMsgCallData(VMMsgCall{
+        Caller: snap_test_addr("alice"), Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+        PkgPath: "gno.land/r/a47/ext", FuncName: "Boom", Args: make([]str, 0),
     }))
-    fee := Fee{gas_wanted: 50000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
-    sdoc := sdk.tx_sign_doc_bytes("snap-1", 0, 12, fee, mmsgs, "")
-    sig, _ := crypto.ed25519_privkey_sign(snap_test_key("alice"), sdoc)
+    fee := Fee{GasWanted: 50000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    sdoc := sdk.TxSignDocBytes("snap-1", 0, 12, fee, mmsgs, "")
+    sig, _ := crypto.Ed25519PrivkeySign(snap_test_key("alice"), sdoc)
     var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{pub_key: crypto.ed25519_privkey_pubkey(snap_test_key("alice")), signature: sig})
-    multi_tx := sdk.encode_tx(Tx{msgs: mmsgs, fee: fee, signatures: sigs, memo: ""})
+    push(mut sigs, Signature{PubKey: crypto.Ed25519PrivkeyPubkey(snap_test_key("alice")), Signature: sig})
+    multi_tx := sdk.EncodeTx(Tx{Msgs: mmsgs, Fee: fee, Signatures: sigs, Memo: ""})
 
-    hdr4 := ABCIHeader{chain_id: "snap-1", height: 4, time_sec: 1700000020, num_txs: 1, total_txs: 13, app_hash: b.app_hash, proposer_address: crypto.zero_address()}
-    _ = gnoland_begin_block(mut b, RequestBeginBlock{hash: make([]u8, 0), header: hdr4})
-    dr := gnoland_deliver_tx(mut b, RequestDeliverTx{tx: multi_tx})
-    assert(dr.base.code != 0 && str_find(dr.base.log, "boom-multi") >= 0, "multi-msg must fail: " + dr.base.log)
-    _ = gnoland_end_block(mut b, RequestEndBlock{height: 4})
-    _ = gnoland_commit(mut b)
-    assert(len(b.vmk.machine.tx_stack) == 0, "tx_stack empty after failed multi-msg tx")
-    qcnt := gnoland_query(mut b, RequestQuery{path: "vm/qeval", data: str_to_bytes("gno.land/r/a47/ext.ReadCnt()"), height: 4, prove: false})
-    assert(qcnt.base.code == 0 && bytes_to_str(qcnt.value) == "2", "Msg #1 Inc rolled back, got: " + bytes_to_str(qcnt.value))
+    hdr4 := ABCIHeader{ChainID: "snap-1", Height: 4, TimeSec: 1700000020, NumTxs: 1, TotalTxs: 13, AppHash: b.AppHash, ProposerAddress: crypto.ZeroAddress()}
+    _ = GnolandBeginBlock(mut b, RequestBeginBlock{Hash: make([]u8, 0), Header: hdr4})
+    dr := GnolandDeliverTx(mut b, RequestDeliverTx{Tx: multi_tx})
+    assert(dr.Base.Code != 0 && str_find(dr.Base.Log, "boom-multi") >= 0, "multi-msg must fail: " + dr.Base.Log)
+    _ = GnolandEndBlock(mut b, RequestEndBlock{Height: 4})
+    _ = GnolandCommit(mut b)
+    assert(len(b.Vmk.Machine.TxStack) == 0, "tx_stack empty after failed multi-msg tx")
+    qcnt := GnolandQuery(mut b, RequestQuery{Path: "vm/qeval", Data: str_to_bytes("gno.land/r/a47/ext.ReadCnt()"), Height: 4, Prove: false})
+    assert(qcnt.Base.Code == 0 && bytes_to_str(qcnt.Value) == "2", "Msg #1 Inc rolled back, got: " + bytes_to_str(qcnt.Value))
 }
 
 func test_snapshot_d12_app_and_node_range_checks() {
-    // 1. App snapshot D12 range checks: pkg_idx OOB, nil store, negative VMParams, invalid pending_val_updates
+    // 1. App snapshot D12 range checks: pkg_idx OOB, nil store, negative VMParams, invalid PendingValUpdates
     var a1 Ref[GnoLandApp] = snap_test_honest()
-    var vk1 Ref[VMKeeper] = a1.vmk
-    map_set(mut vk1.pkg_idx, "gno.land/r/bad", 9999)
-    snap_test_refused(encode_non_vm(a1), "pkg_idx out of range", "pkg_idx OOB")
+    var vk1 Ref[VMKeeper] = a1.Vmk
+    map_set(mut vk1.PkgIdx, "gno.land/r/bad", 9999)
+    snap_test_refused(EncodeNonVM(a1), "pkg_idx out of range", "pkg_idx OOB")
 
     var a2 Ref[GnoLandApp] = snap_test_honest()
-    var vm2 Ref[GnoMachine] = a2.vmk.machine
-    vm2.store = nil
-    snap_test_refused(encode_non_vm(a2), "nil store", "nil machine store")
+    var vm2 Ref[GnoMachine] = a2.Vmk.Machine
+    vm2.Store = nil
+    snap_test_refused(EncodeNonVM(a2), "nil store", "nil machine store")
 
     var a3 Ref[GnoLandApp] = snap_test_honest()
-    var vk3 Ref[VMKeeper] = a3.vmk
-    var p3 VMParams = vk3.params
-    p3.storage_price = -1
-    vk3.params = p3
-    snap_test_refused(encode_non_vm(a3), "vm_params scalar out of range", "negative storage_price")
+    var vk3 Ref[VMKeeper] = a3.Vmk
+    var p3 VMParams = vk3.Params
+    p3.StoragePrice = -1
+    vk3.Params = p3
+    snap_test_refused(EncodeNonVM(a3), "vm_params scalar out of range", "negative storage_price")
 
     var a4 Ref[GnoLandApp] = snap_test_honest()
     var vus4 []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut vus4, ValidatorUpdate{address: Address{data: make([]u8, 5)}, pub_key: PubKeyEd25519{data: make([]u8, 32)}, power: 10})
-    a4.pending_val_updates = vus4
-    snap_test_refused(encode_non_vm(a4), "pending_val_update invalid", "short validator address")
+    push(mut vus4, ValidatorUpdate{Address: Address{Data: make([]u8, 5)}, PubKey: PubKeyEd25519{Data: make([]u8, 32)}, Power: 10})
+    a4.PendingValUpdates = vus4
+    snap_test_refused(EncodeNonVM(a4), "pending_val_update invalid", "short validator address")
 
-    // 2. Node snapshot D12 range checks: bad proposer_idx, bad total_voting_power, nil last_vals
-    nd0, _, nerr := new_testchain_node("d12-node-snap", 0, 1, 26656)
+    // 2. Node snapshot D12 range checks: bad proposer_idx, bad total_voting_power, nil LastVals
+    nd0, _, nerr := NewTestchainNode("d12-node-snap", 0, 1, 26656)
     assert(nerr == "")
     var nd Ref[GnoLandNode] = nd0
-    _, _, cerr := gnoland_node_produce_block(mut nd, 1700000001)
+    _, _, cerr := GnoLandNodeProduceBlock(mut nd, 1700000001)
     assert(cerr == "")
 
-    var cs1 Ref[ConsensusState] = nd.cs
-    var vs_ok Ref[ValidatorSet] = cs1.state.validators
-    vs_ok.proposer_idx = 5
-    _, e_pidx, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    var cs1 Ref[ConsensusState] = nd.Cs
+    var vs_ok Ref[ValidatorSet] = cs1.State.Validators
+    vs_ok.ProposerIdx = 5
+    _, e_pidx, _ := NodeSnapshotDecode(NodeSnapshotEncode(nd))
     assert(e_pidx != "" && str_find(e_pidx, "proposer_idx") >= 0, "bad proposer_idx: " + e_pidx)
-    vs_ok.proposer_idx = 0
+    vs_ok.ProposerIdx = 0
 
-    vs_ok.total_voting_power = vs_ok.total_voting_power + 1
-    _, e_tp, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    vs_ok.TotalVotingPower = vs_ok.TotalVotingPower + 1
+    _, e_tp, _ := NodeSnapshotDecode(NodeSnapshotEncode(nd))
     assert(e_tp != "" && str_find(e_tp, "total_voting_power") >= 0, "bad total_voting_power: " + e_tp)
-    vs_ok.total_voting_power = vs_ok.total_voting_power - 1
+    vs_ok.TotalVotingPower = vs_ok.TotalVotingPower - 1
 
-    var st_nil State = cs1.state
-    st_nil.last_validators = nil
-    cs1.state = st_nil
-    _, e_lv, _ := node_snapshot_decode(node_snapshot_encode(nd))
+    var st_nil State = cs1.State
+    st_nil.LastValidators = nil
+    cs1.State = st_nil
+    _, e_lv, _ := NodeSnapshotDecode(NodeSnapshotEncode(nd))
     assert(e_lv != "" && str_find(e_lv, "last_vals") >= 0, "nil last_vals: " + e_lv)
 
     // 3. A82: duplicate validator address, address != derived pubkey, > MAX_TOTAL_VOTING_POWER, negative parts/vals_changed
-    nd1, _, _ := new_testchain_node("d12-node-snap2", 0, 1, 26656)
+    nd1, _, _ := NewTestchainNode("d12-node-snap2", 0, 1, 26656)
     var nda Ref[GnoLandNode] = nd1
-    _, _, _ = gnoland_node_produce_block(mut nda, 1700000001)
-    var csa Ref[ConsensusState] = nda.cs
-    var vsa Ref[ValidatorSet] = csa.state.validators
-    orig_vals := vsa.validators
-    orig_tp := vsa.total_voting_power
+    _, _, _ = GnoLandNodeProduceBlock(mut nda, 1700000001)
+    var csa Ref[ConsensusState] = nda.Cs
+    var vsa Ref[ValidatorSet] = csa.State.Validators
+    orig_vals := vsa.Validators
+    orig_tp := vsa.TotalVotingPower
 
     var dup_vals []Validator = make([]Validator, 0)
     push(mut dup_vals, orig_vals[0])
     push(mut dup_vals, orig_vals[0])
-    vsa.validators = dup_vals
-    vsa.total_voting_power = orig_vals[0].voting_power * 2
-    _, e_dup, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    vsa.Validators = dup_vals
+    vsa.TotalVotingPower = orig_vals[0].VotingPower * 2
+    _, e_dup, _ := NodeSnapshotDecode(NodeSnapshotEncode(nda))
     assert(e_dup != "" && str_find(e_dup, "duplicate validator") >= 0, "dup val: " + e_dup)
 
     var bad_addr_v Validator = orig_vals[0]
     var ba_d []u8 = make([]u8, 20)
     ba_d[0] = u8(99)
-    bad_addr_v.address = Address{data: ba_d}
+    bad_addr_v.Address = Address{Data: ba_d}
     var bad_addr_vs []Validator = make([]Validator, 0)
     push(mut bad_addr_vs, bad_addr_v)
-    vsa.validators = bad_addr_vs
-    vsa.total_voting_power = bad_addr_v.voting_power
-    _, e_addr, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    vsa.Validators = bad_addr_vs
+    vsa.TotalVotingPower = bad_addr_v.VotingPower
+    _, e_addr, _ := NodeSnapshotDecode(NodeSnapshotEncode(nda))
     assert(e_addr != "" && str_find(e_addr, "does not match pubkey") >= 0, "bad addr: " + e_addr)
 
     var huge_v Validator = orig_vals[0]
-    huge_v.voting_power = types.MAX_TOTAL_VOTING_POWER + 1
+    huge_v.VotingPower = types.MAX_TOTAL_VOTING_POWER + 1
     var huge_vs []Validator = make([]Validator, 0)
     push(mut huge_vs, huge_v)
-    vsa.validators = huge_vs
-    vsa.total_voting_power = huge_v.voting_power
-    _, e_huge, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    vsa.Validators = huge_vs
+    vsa.TotalVotingPower = huge_v.VotingPower
+    _, e_huge, _ := NodeSnapshotDecode(NodeSnapshotEncode(nda))
     assert(e_huge != "" && str_find(e_huge, "MAX_TOTAL_VOTING_POWER") >= 0, "over max vp: " + e_huge)
 
-    vsa.validators = orig_vals
-    vsa.total_voting_power = orig_tp
-    var stb State = csa.state
-    stb.last_block_id = BlockID{hash: stb.last_block_id.hash, parts_header: PartSetHeader{total: -1, hash: make([]u8, 32)}}
-    csa.state = stb
-    _, e_parts, _ := node_snapshot_decode(node_snapshot_encode(nda))
+    vsa.Validators = orig_vals
+    vsa.TotalVotingPower = orig_tp
+    var stb State = csa.State
+    stb.LastBlockID = BlockID{Hash: stb.LastBlockID.Hash, PartsHeader: PartSetHeader{Total: -1, Hash: make([]u8, 32)}}
+    csa.State = stb
+    _, e_parts, _ := NodeSnapshotDecode(NodeSnapshotEncode(nda))
     assert(e_parts != "" && str_find(e_parts, "parts total negative") >= 0, "neg parts: " + e_parts)
 }

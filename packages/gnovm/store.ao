@@ -7,27 +7,27 @@ import "std/avl"
 // with O(1) persistent Merkle AVL snapshot & atomic rollback on Out-Of-Gas or unhandled panic.
 
 type ObjMeta struct {
-    object_id      str
-    pkg_id         str
-    owner_id       str
-    is_readonly    i64
-    is_dirty       i64
-    crossing_stamp i64
+    ObjectID      str
+    PkgID         str
+    OwnerID       str
+    IsReadonly    i64
+    IsDirty       i64
+    CrossingStamp i64
 }
 
 type GnoStore struct {
-    root         Ref[AvlNode]
-    pkg_seq      Map[str, i64]
-    pkg_meta     Map[str, Ref[ObjMeta]]
-    global_stamp i64
+    Root        Ref[AvlNode]
+    PkgSeq      Map[str, i64]
+    PkgMeta     Map[str, Ref[ObjMeta]]
+    GlobalStamp i64
 }
 
 func new_store() Ref[GnoStore] {
     return new(GnoStore{
-        root: nil,
-        pkg_seq: make(Map[str, i64]),
-        pkg_meta: make(Map[str, Ref[ObjMeta]]),
-        global_stamp: 0,
+        Root: nil,
+        PkgSeq: make(Map[str, i64]),
+        PkgMeta: make(Map[str, Ref[ObjMeta]]),
+        GlobalStamp: 0,
     })
 }
 
@@ -55,7 +55,7 @@ func store_next_stamp_safe(cur_stamp i64) i64
 }
 
 // Verified persistent-store package sequence allocator:
-// Proves allocating an object in `pkgpath` advances `seqs[pkgpath]` monotonically
+// Proves allocating an object in `Pkgpath` advances `seqs[pkgpath]` monotonically
 // in `[1, BC_MAX_I64]` without signed-i64 overflow.
 func store_pkg_seq_bump(mut seqs Map[str, i64], pkgpath str) i64
     ensures result >= 1
@@ -77,60 +77,60 @@ func store_pkg_seq_bump(mut seqs Map[str, i64], pkgpath str) i64
 }
 
 func store_next_stamp(mut st Ref[GnoStore]) i64 {
-    var cur i64 = st.global_stamp
+    var cur i64 = st.GlobalStamp
     if cur < 0 { cur = 0 }
-    st.global_stamp = store_next_stamp_safe(cur)
-    return st.global_stamp
+    st.GlobalStamp = store_next_stamp_safe(cur)
+    return st.GlobalStamp
 }
 
 func store_alloc_meta(mut st Ref[GnoStore], pkgpath str, owner_id str) Ref[ObjMeta] {
-    seq := store_pkg_seq_bump(mut st.pkg_seq, pkgpath)
+    seq := store_pkg_seq_bump(mut st.PkgSeq, pkgpath)
     pid := store_pkg_id(pkgpath)
     oid := pid + ":" + i64_to_str(seq)
     stamp := store_next_stamp(mut st)
     var meta Ref[ObjMeta] = new(ObjMeta{
-        object_id: oid,
-        pkg_id: pid,
-        owner_id: owner_id,
-        is_readonly: 0,
-        is_dirty: 1,
-        crossing_stamp: stamp,
+        ObjectID: oid,
+        PkgID: pid,
+        OwnerID: owner_id,
+        IsReadonly: 0,
+        IsDirty: 1,
+        CrossingStamp: stamp,
     })
-    if map_has(st.pkg_meta, pkgpath) == 0 {
-        map_set(mut st.pkg_meta, pkgpath, meta)
+    if map_has(st.PkgMeta, pkgpath) == 0 {
+        map_set(mut st.PkgMeta, pkgpath, meta)
     }
     return meta
 }
 
 func store_put(mut st Ref[GnoStore], key str, val str) i64 {
-    st.root = avl.set(st.root, key, val)
+    st.Root = avl.Set(st.Root, key, val)
     return 0
 }
 
-func store_get(st Ref[GnoStore], key str) (str, i64) {
-    return avl.get(st.root, key)
+func StoreGet(st Ref[GnoStore], key str) (str, i64) {
+    return avl.Get(st.Root, key)
 }
 
-func store_root_hash(st Ref[GnoStore]) str {
+func StoreRootHash(st Ref[GnoStore]) str {
     if is_nil(st) {
         return ""
     }
-    return avl.tree_hash(st.root)
+    return avl.TreeHash(st.Root)
 }
 
-func store_pkg_meta(st Ref[GnoStore], pkgpath str) (str, str, i64) {
-    if is_nil(st) || map_has(st.pkg_meta, pkgpath) == 0 {
+func StorePkgMeta(st Ref[GnoStore], pkgpath str) (str, str, i64) {
+    if is_nil(st) || map_has(st.PkgMeta, pkgpath) == 0 {
         return "", "", 0
     }
-    meta := map_get(st.pkg_meta, pkgpath)
-    return meta.object_id, meta.owner_id, meta.crossing_stamp
+    meta := map_get(st.PkgMeta, pkgpath)
+    return meta.ObjectID, meta.OwnerID, meta.CrossingStamp
 }
 
-func store_snapshot(st Ref[GnoStore]) Ref[AvlNode] {
-    return st.root
+func StoreSnapshot(st Ref[GnoStore]) Ref[AvlNode] {
+    return st.Root
 }
 
-func store_rollback(mut st Ref[GnoStore], saved Ref[AvlNode]) i64 {
-    st.root = saved
+func StoreRollback(mut st Ref[GnoStore], saved Ref[AvlNode]) i64 {
+    st.Root = saved
     return 0
 }

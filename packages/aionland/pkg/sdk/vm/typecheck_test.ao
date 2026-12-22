@@ -26,7 +26,7 @@ func test_deploy_refuses_ill_typed_packages() {
         nm := "bad" + i64_to_str(i)
         err := tc_deploy(mut tc, nm, "gno.land/r/demo/" + nm, "package " + nm + "\n" + bodies[i])
         assert(str_find(err, "typecheck error: ") == 0 && str_find(err, wants[i]) > 0, nm + ": " + err)
-        assert(!vm_has_meta(tc.vmk, "gno.land/r/demo/" + nm))
+        assert(!VMHasMeta(tc.vmk, "gno.land/r/demo/" + nm))
         _, rerr := tc_run(mut tc, "package main\n" + bodies[i] + "func main() {}\n")
         assert(str_find(rerr, "typecheck error: ") == 0, nm + " run: " + rerr)
         i++
@@ -37,16 +37,16 @@ func test_deploy_refuses_ill_typed_packages() {
 func test_deploy_checks_the_whole_package() {
     var tc Ref[TestChain] = tc_new("typecheck-whole")
     var mp MemPackage = tc_pkg("two", "gno.land/r/demo/two", "package two\n\nimport \"strings\"\n\ntype Item struct{ Name string }\n\nfunc Up(s string) string { return strings.ToUpper(s) }\n")
-    push(mut mp.files, MemFile{name: "b.gno", body: "package two\n\nimport \"strings\"\n\nvar last Item\n\nfunc Set(cur realm, admin address, names ...string) string {\n\tif admin == \"\" || !admin.IsValid() {\n\t\tlast = Item{Name: strings.Join(names, \",\")}\n\t}\n\treturn Up(last.Name)\n}\n"})
-    _, err := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
-        creator: tc.alice, pkg: mp, send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    push(mut mp.Files, MemFile{Name: "b.gno", Body: "package two\n\nimport \"strings\"\n\nvar last Item\n\nfunc Set(cur realm, admin address, names ...string) string {\n\tif admin == \"\" || !admin.IsValid() {\n\t\tlast = Item{Name: strings.Join(names, \",\")}\n\t}\n\treturn Up(last.Name)\n}\n"})
+    _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: tc.alice, Pkg: mp, Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     assert(err == "", err)
 
     var bad MemPackage = tc_pkg("two2", "gno.land/r/demo/two2", "package two2\n\nfunc Up(s string) string { return s }\n")
-    push(mut bad.files, MemFile{name: "b.gno", body: "package two2\n\nfunc Set(cur realm) string { return Up(1, 2) }\n"})
-    _, berr := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
-        creator: tc.alice, pkg: bad, send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    push(mut bad.Files, MemFile{Name: "b.gno", Body: "package two2\n\nfunc Set(cur realm) string { return Up(1, 2) }\n"})
+    _, berr := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: tc.alice, Pkg: bad, Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     assert(str_find(berr, "typecheck error: ") == 0, berr)
 
@@ -62,11 +62,11 @@ func test_typecheck_gas_is_charged() {
         body = body + "func F" + i64_to_str(i) + "(a int) int { return a + " + i64_to_str(i) + " }\n"
         i++
     }
-    _, err := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
-        creator: tc.alice, pkg: tc_pkg("big", "gno.land/r/demo/big", body), send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: tc.alice, Pkg: tc_pkg("big", "gno.land/r/demo/big", body), Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 9000)
     assert(str_find(err, "out of gas") >= 0 || str_find(err, "insufficient gas") >= 0, err)
-    assert(!vm_has_meta(tc.vmk, "gno.land/r/demo/big"))
+    assert(!VMHasMeta(tc.vmk, "gno.land/r/demo/big"))
 }
 
 // The checker and compiler recurse on the syntax tree, so source too deep for the stack is an error.
@@ -81,7 +81,7 @@ func test_deeply_nested_source_is_refused() {
     body := "var a int = 1\n\nfunc F() int { return " + sum + " }\n"
     err := tc_deploy(mut tc, "deep", "gno.land/r/demo/deep", "package deep\n\n" + body)
     assert(str_find(err, "nesting depth exceeds limit") >= 0, err)
-    assert(!vm_has_meta(tc.vmk, "gno.land/r/demo/deep"))
+    assert(!VMHasMeta(tc.vmk, "gno.land/r/demo/deep"))
     _, rerr := tc_run(mut tc, "package main\n\n" + body + "\nfunc main() {}\n")
     assert(str_find(rerr, "nesting depth exceeds limit") >= 0, rerr)
     assert(tc_deploy(mut tc, "flat", "gno.land/r/demo/flat", "package flat\n\nfunc F(a int) int { return a + a + a + a + a + a + a + a + a + a }\n") == "")
@@ -92,18 +92,18 @@ func test_one_conditional_file_withholds_the_package_badge() {
     cond := "package p\n\n// @requires a > 0\n// @ensures result > 0\nfunc Pos(a int) int { return a }\n"
     var srcs []str = make([]str, 0)
     push(mut srcs, proven)
-    h1, n1, e1 := vm_check_and_prove_sources(srcs)
+    h1, n1, e1 := VMCheckAndProveSources(srcs)
     assert(len(h1) > 0 && n1 > 0 && e1 == "", e1)
     push(mut srcs, cond)
-    h2, n2, e2 := vm_check_and_prove_sources(srcs)
+    h2, n2, e2 := VMCheckAndProveSources(srcs)
     assert(h2 == "" && n2 == 0 && e2 == "", h2 + e2)
 }
 
 func tc_deploy_two(mut tc Ref[TestChain], name str, body_a str, body_b str) str {
     var mp MemPackage = tc_pkg(name, "gno.land/r/demo/" + name, body_a)
-    push(mut mp.files, MemFile{name: "b.gno", body: body_b})
-    _, err := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
-        creator: tc.alice, pkg: mp, send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    push(mut mp.Files, MemFile{Name: "b.gno", Body: body_b})
+    _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: tc.alice, Pkg: mp, Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     return err
 }
@@ -332,42 +332,42 @@ func test_gnoprove_deploy_gate_rejects_failed_and_tampered_certs() {
     bad_src := "package badproof\n\n// @ensures result > a\nfunc Bad(a int) int { return a }\n"
     err := tc_deploy(mut tc, "badproof", "gno.land/r/demo/badproof", bad_src)
     assert(str_find(err, "Bad") >= 0 && str_find(err, "unproven ensures") >= 0, "failed proof diag preserved: " + err)
-    assert(!vm_has_meta(tc.vmk, "gno.land/r/demo/badproof"))
+    assert(!VMHasMeta(tc.vmk, "gno.land/r/demo/badproof"))
 
     good_src := "package goodproof\n\n// @ensures result == a\nfunc Id(a int) int { return a }\n"
-    f, perrs := gnovm.parse_gno_file(good_src)
+    f, perrs := gnovm.ParseGnoFile(good_src)
     assert(len(perrs) == 0)
-    pcert := gnovm.prove_gno_contract(f, good_src)
-    assert(pcert.status == "proven")
-    assert(gnovm.verify_gno_proof_cert(pcert, good_src) == 1)
+    pcert := gnovm.ProveGnoContract(f, good_src)
+    assert(pcert.Status == "proven")
+    assert(gnovm.VerifyGnoProofCert(pcert, good_src) == 1)
 
     // Source mismatch must be rejected as tampered.
-    assert(gnovm.verify_gno_proof_cert(pcert, good_src + "\n") == 0)
+    assert(gnovm.VerifyGnoProofCert(pcert, good_src + "\n") == 0)
 
-    // Forged cert_hash or status tampering must be rejected.
+    // Forged CertHash or status tampering must be rejected.
     var bad_hash Ref[GnoProofCert] = new(GnoProofCert{
-        pkgpath: pcert.pkgpath, source_hash: pcert.source_hash, status: pcert.status,
-        proven_count: pcert.proven_count, failed_count: 0, assumed_count: 0,
-        cert_hash: "sha256:0000", diagnostics: make([]str, 0),
+        Pkgpath: pcert.Pkgpath, SourceHash: pcert.SourceHash, Status: pcert.Status,
+        ProvenCount: pcert.ProvenCount, FailedCount: 0, AssumedCount: 0,
+        CertHash: "sha256:0000", Diagnostics: make([]str, 0),
     })
-    assert(gnovm.verify_gno_proof_cert(bad_hash, good_src) == 0)
+    assert(gnovm.VerifyGnoProofCert(bad_hash, good_src) == 0)
 
     var forged_fail Ref[GnoProofCert] = new(GnoProofCert{
-        pkgpath: pcert.pkgpath, source_hash: pcert.source_hash, status: "failed",
-        proven_count: pcert.proven_count, failed_count: 1, assumed_count: 0,
-        cert_hash: pcert.cert_hash, diagnostics: make([]str, 0),
+        Pkgpath: pcert.Pkgpath, SourceHash: pcert.SourceHash, Status: "failed",
+        ProvenCount: pcert.ProvenCount, FailedCount: 1, AssumedCount: 0,
+        CertHash: pcert.CertHash, Diagnostics: make([]str, 0),
     })
-    assert(gnovm.verify_gno_proof_cert(forged_fail, good_src) == 0)
+    assert(gnovm.VerifyGnoProofCert(forged_fail, good_src) == 0)
 
     // Conditional contract passes deploy gate but receives no cert badge.
     cond_src := "package condproof\n\n// @requires a > 0\n// @ensures result > 0\nfunc Pos(a int) int { return a }\n"
-    fc, perrsc := gnovm.parse_gno_file(cond_src)
+    fc, perrsc := gnovm.ParseGnoFile(cond_src)
     assert(len(perrsc) == 0)
-    ccert := gnovm.prove_gno_contract(fc, cond_src)
-    assert(ccert.status == "conditional")
-    assert(gnovm.verify_gno_proof_cert(ccert, cond_src) == 1)
+    ccert := gnovm.ProveGnoContract(fc, cond_src)
+    assert(ccert.Status == "conditional")
+    assert(gnovm.VerifyGnoProofCert(ccert, cond_src) == 1)
     var csrcs []str = make([]str, 0)
     push(mut csrcs, cond_src)
-    ch, cn, ce := vm_check_and_prove_sources(csrcs)
+    ch, cn, ce := VMCheckAndProveSources(csrcs)
     assert(ch == "" && cn == 0 && ce == "", "conditional unbadged: " + ch + ce)
 }

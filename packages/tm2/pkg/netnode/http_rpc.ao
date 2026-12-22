@@ -7,7 +7,7 @@ import "../storage"
 // Real HTTP/1.1 + JSON-RPC 2.0 server parser & responder for TM2 RPC (:26657).
 // Supports both GET /<method>?k=v query URLs and POST / JSON-RPC 2.0 bodies.
 
-func http_find_substr(s str, pat str) i64 {
+func HTTPFindSubstr(s str, pat str) i64 {
     if len(pat) == 0 || len(pat) > len(s) {
         return -1
     }
@@ -104,7 +104,7 @@ func http_json_find_i64(doc str, key str) (i64, bool) {
             j++
         }
         if j > st {
-            v, ok := storage.parse_i64_dec(str_slice(doc, st, j))
+            v, ok := storage.ParseI64Dec(str_slice(doc, st, j))
             if ok {
                 return v, true
             }
@@ -116,19 +116,19 @@ func http_json_find_i64(doc str, key str) (i64, bool) {
 
 func http_empty_rpc_req() RPCRequest {
     return RPCRequest{
-        jsonrpc: "2.0",
-        id: "1",
-        method: "",
-        height: 0,
-        min_height: 0,
-        max_height: 0,
-        page: 1,
-        per_page: 30,
-        path: "",
-        data: make([]u8, 0),
-        tx_bytes: make([]u8, 0),
-        hash_hex: "",
-        prove: true,
+        Jsonrpc: "2.0",
+        ID: "1",
+        Method: "",
+        Height: 0,
+        MinHeight: 0,
+        MaxHeight: 0,
+        Page: 1,
+        PerPage: 30,
+        Path: "",
+        Data: make([]u8, 0),
+        TxBytes: make([]u8, 0),
+        HashHex: "",
+        Prove: true,
     }
 }
 
@@ -150,8 +150,8 @@ func http_url_decode(s str) str {
     for i < len(s) {
         c := str_byte(s, i)
         if c == 37 && i + 2 < len(s) { // '%'
-            hi := crypto.hex_nibble(str_byte(s, i + 1))
-            lo := crypto.hex_nibble(str_byte(s, i + 2))
+            hi := crypto.HexNibble(str_byte(s, i + 1))
+            lo := crypto.HexNibble(str_byte(s, i + 2))
             if hi >= 0 && lo >= 0 {
                 push(mut out, u8((hi << 4) | lo))
                 i = i + 3
@@ -173,37 +173,37 @@ func parse_query_params(qs str, req RPCRequest) RPCRequest {
     if len(qs) == 0 {
         return out
     }
-    pairs := storage.split_char(qs, 38) // '&'
+    pairs := storage.SplitChar(qs, 38) // '&'
     var i i64 = 0
     for i < len(pairs) {
-        eq := http_find_substr(pairs[i], "=")
+        eq := HTTPFindSubstr(pairs[i], "=")
         if eq > 0 {
             k := str_slice(pairs[i], 0, eq)
             raw_v := http_url_decode(str_slice(pairs[i], eq + 1, len(pairs[i])))
             v := strip_quotes_and_0x(raw_v)
             if k == "height" {
-                n, ok := storage.parse_i64_dec(v)
-                if ok { out.height = n }
+                n, ok := storage.ParseI64Dec(v)
+                if ok { out.Height = n }
             } else if k == "minHeight" {
-                n, ok := storage.parse_i64_dec(v)
-                if ok { out.min_height = n }
+                n, ok := storage.ParseI64Dec(v)
+                if ok { out.MinHeight = n }
             } else if k == "maxHeight" {
-                n, ok := storage.parse_i64_dec(v)
-                if ok { out.max_height = n }
+                n, ok := storage.ParseI64Dec(v)
+                if ok { out.MaxHeight = n }
             } else if k == "page" {
-                n, ok := storage.parse_i64_dec(v)
-                if ok { out.page = n }
+                n, ok := storage.ParseI64Dec(v)
+                if ok { out.Page = n }
             } else if k == "per_page" {
-                n, ok := storage.parse_i64_dec(v)
-                if ok { out.per_page = n }
+                n, ok := storage.ParseI64Dec(v)
+                if ok { out.PerPage = n }
             } else if k == "path" || k == "query" {
-                out.path = v
+                out.Path = v
             } else if k == "data" {
-                out.data = crypto.hex_to_bytes(v)
+                out.Data = crypto.HexToBytes(v)
             } else if k == "tx" {
-                out.tx_bytes = crypto.hex_to_bytes(v)
+                out.TxBytes = crypto.HexToBytes(v)
             } else if k == "hash" {
-                out.hash_hex = v
+                out.HashHex = v
             }
         }
         i++
@@ -211,12 +211,12 @@ func parse_query_params(qs str, req RPCRequest) RPCRequest {
     return out
 }
 
-func parse_jsonrpc_body(body str) (RPCRequest, str) {
+func ParseJsonrpcBody(body str) (RPCRequest, str) {
     var req RPCRequest = http_empty_rpc_req()
     if len(body) == 0 {
         return req, "empty jsonrpc body"
     }
-    if !rpc.rpc_req_size_ok(len(body)) {
+    if !rpc.RPCReqSizeOK(len(body)) {
         return req, "jsonrpc body exceeds max limit"
     }
     // Strip outside-string whitespace in O(N) while preserving escaped quotes inside strings.
@@ -253,41 +253,41 @@ func parse_jsonrpc_body(body str) (RPCRequest, str) {
     if !mok || len(m) == 0 {
         return req, "missing jsonrpc method"
     }
-    req.method = m
+    req.Method = m
     id_s, id_ok := http_json_find_str(norm, "id")
     if id_ok {
-        req.id = id_s
+        req.ID = id_s
     } else {
         id_n, id_nok := http_json_find_i64(norm, "id")
         if id_nok {
-            req.id = i64_to_str(id_n)
+            req.ID = i64_to_str(id_n)
         }
     }
     h, hok := http_json_find_i64(norm, "height")
-    if hok { req.height = h }
+    if hok { req.Height = h }
     mh, mhok := http_json_find_i64(norm, "minHeight")
-    if mhok { req.min_height = mh }
+    if mhok { req.MinHeight = mh }
     xh, xhok := http_json_find_i64(norm, "maxHeight")
-    if xhok { req.max_height = xh }
+    if xhok { req.MaxHeight = xh }
     pg, pgok := http_json_find_i64(norm, "page")
-    if pgok { req.page = pg }
+    if pgok { req.Page = pg }
     pp, ppok := http_json_find_i64(norm, "per_page")
-    if ppok { req.per_page = pp }
+    if ppok { req.PerPage = pp }
     ps, psok := http_json_find_str(norm, "path")
-    if psok { req.path = ps }
+    if psok { req.Path = ps }
     qs, qsok := http_json_find_str(norm, "query")
-    if qsok { req.path = qs }
+    if qsok { req.Path = qs }
     ds, dsok := http_json_find_str(norm, "data")
-    if dsok { req.data = crypto.hex_to_bytes(strip_quotes_and_0x(ds)) }
+    if dsok { req.Data = crypto.HexToBytes(strip_quotes_and_0x(ds)) }
     txs, txsok := http_json_find_str(norm, "tx")
-    if txsok { req.tx_bytes = crypto.hex_to_bytes(strip_quotes_and_0x(txs)) }
+    if txsok { req.TxBytes = crypto.HexToBytes(strip_quotes_and_0x(txs)) }
     hs, hsok := http_json_find_str(norm, "hash")
-    if hsok { req.hash_hex = strip_quotes_and_0x(hs) }
+    if hsok { req.HashHex = strip_quotes_and_0x(hs) }
     return req, ""
 }
 
 // Parses a raw HTTP/1.1 GET or POST request into a TM2 RPCRequest.
-func parse_http_rpc_request(raw str) (RPCRequest, str) {
+func ParseHTTPRPCRequest(raw str) (RPCRequest, str) {
     var req RPCRequest = http_empty_rpc_req()
     if len(raw) < 10 {
         return req, "empty http request"
@@ -295,15 +295,15 @@ func parse_http_rpc_request(raw str) (RPCRequest, str) {
     if len(raw) > rpc.RPC_MAX_BODY_BYTES + 65536 {
         return req, "http request exceeds max limit"
     }
-    var eol i64 = http_find_substr(raw, "\r\n")
+    var eol i64 = HTTPFindSubstr(raw, "\r\n")
     if eol < 0 {
-        eol = http_find_substr(raw, "\n")
+        eol = HTTPFindSubstr(raw, "\n")
     }
     if eol < 0 {
         return req, "malformed http request line"
     }
     first_line := str_slice(raw, 0, eol)
-    parts := storage.split_char(first_line, 32) // ' '
+    parts := storage.SplitChar(first_line, 32) // ' '
     if len(parts) < 2 {
         return req, "invalid http request line"
     }
@@ -313,7 +313,7 @@ func parse_http_rpc_request(raw str) (RPCRequest, str) {
     if http_method == "GET" {
         var path_part str = url_target
         var query_part str = ""
-        qidx := http_find_substr(url_target, "?")
+        qidx := HTTPFindSubstr(url_target, "?")
         if qidx >= 0 {
             path_part = str_slice(url_target, 0, qidx)
             query_part = str_slice(url_target, qidx + 1, len(url_target))
@@ -321,33 +321,33 @@ func parse_http_rpc_request(raw str) (RPCRequest, str) {
         if len(path_part) > 0 && str_byte(path_part, 0) == 47 { // '/'
             path_part = str_slice(path_part, 1, len(path_part))
         }
-        req.method = path_part
+        req.Method = path_part
         req = parse_query_params(query_part, req)
         return req, ""
     }
 
     if http_method == "POST" {
-        sep := http_find_substr(raw, "\r\n\r\n")
+        sep := HTTPFindSubstr(raw, "\r\n\r\n")
         var body str = ""
         if sep >= 0 {
             body = str_slice(raw, sep + 4, len(raw))
         } else {
-            sep2 := http_find_substr(raw, "\n\n")
+            sep2 := HTTPFindSubstr(raw, "\n\n")
             if sep2 >= 0 {
                 body = str_slice(raw, sep2 + 2, len(raw))
             }
         }
-        return parse_jsonrpc_body(body)
+        return ParseJsonrpcBody(body)
     }
 
     return req, "unsupported http method: " + http_method
 }
 
-func format_http_json_response(json_body str) str {
+func FormatHTTPJSONResponse(json_body str) str {
     return "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: " + i64_to_str(len(json_body)) + "\r\nConnection: close\r\n\r\n" + json_body
 }
 
 type HTTPRPCJob struct {
-    req      RPCRequest
-    reply_ch Chan[str]
+    Req     RPCRequest
+    ReplyCh Chan[str]
 }

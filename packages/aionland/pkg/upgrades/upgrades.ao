@@ -5,10 +5,10 @@ package upgrades
 // block-range computation, and UPGRADES.md Markdown table generation + sync verification.
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `upgrades_schema_valid`: enforces schema_version == 1
+// - `upgrades_schema_valid`: enforces SchemaVersion == 1
 // - `upgrades_halt_strictly_increasing`: proves next_halt > prev_halt && next_halt >= 1
 // - `upgrades_semver_cmp`: proves strict antisymmetric lexicographic ordering on (major, minor, patch)
-// - `upgrades_height_in_range`: proves block height h lies in [from_h, to_h] (or [from_h, +inf) if open)
+// - `UpgradesHeightInRange`: proves block height h lies in [from_h, to_h] (or [from_h, +inf) if open)
 
 const LEDGER_FILE    str = "upgrades.json"
 const DOC_FILE       str = "UPGRADES.md"
@@ -28,25 +28,25 @@ type SemVer struct {
 }
 
 type UpgradeEntry struct {
-    kind             str
-    version          str
-    commit           str
-    has_halt_height  bool
-    halt_height      i64
-    halt_min_version str
-    has_proposal     bool
-    proposal         i64
-    image_ref        str
-    image_digest     str
-    release_url      str
+    Kind           str
+    Version        str
+    Commit         str
+    HasHaltHeight  bool
+    HaltHeight     i64
+    HaltMinVersion str
+    HasProposal    bool
+    Proposal       i64
+    ImageRef       str
+    ImageDigest    str
+    ReleaseURL     str
 }
 
 type Ledger struct {
-    schema_version i64
-    chain_id       str
-    genesis_sha256 str
-    genesis_time   str
-    entries        []UpgradeEntry
+    SchemaVersion i64
+    ChainID       str
+    GenesisSha256 str
+    GenesisTime   str
+    Entries       []UpgradeEntry
 }
 
 type BlockRange struct {
@@ -110,7 +110,7 @@ func upgrades_semver_cmp_core(a_maj i64, a_min i64, a_pat i64, b_maj i64, b_min 
     return 0
 }
 
-func upgrades_height_in_range(h i64, from_h i64, to_h i64) bool
+func UpgradesHeightInRange(h i64, from_h i64, to_h i64) bool
     nopanic
     ensures result ==> (from_h >= 1 && to_h >= 0 && h >= from_h)
     ensures (from_h < 1) ==> !result
@@ -266,74 +266,74 @@ func semver_cmp(a SemVer, b SemVer) i64 {
 // 3. Ledger Validation, Range Computation & Markdown Generation
 // =========================================================================
 
-func ledger_validate(l Ledger) str {
-    if !upgrades_schema_valid(l.schema_version) {
+func LedgerValidate(l Ledger) str {
+    if !upgrades_schema_valid(l.SchemaVersion) {
         return "invalid schema_version: expected 1"
     }
-    if l.chain_id == "" {
+    if l.ChainID == "" {
         return "chain_id is empty"
     }
-    if !is_lower_hex_len(l.genesis_sha256, 64) {
+    if !is_lower_hex_len(l.GenesisSha256, 64) {
         return "genesis_sha256 must be 64 lowercase hex chars"
     }
-    if l.genesis_time == "" {
+    if l.GenesisTime == "" {
         return "genesis_time is missing"
     }
-    if len(l.entries) == 0 {
+    if len(l.Entries) == 0 {
         return "ledger needs at least a genesis entry"
     }
     var prev_sv SemVer = SemVer{major: 0, minor: 0, patch: 0, pre: ""}
     var has_prev bool = false
     var prev_halt i64 = 0
     var i i64 = 0
-    for i < len(l.entries) {
-        e := l.entries[i]
-        sv, ok_sv := parse_semver(e.version)
+    for i < len(l.Entries) {
+        e := l.Entries[i]
+        sv, ok_sv := parse_semver(e.Version)
         if !ok_sv {
-            return "invalid semver: " + e.version
+            return "invalid semver: " + e.Version
         }
-        if !is_lower_hex_len(e.commit, 40) {
-            return "invalid 40-char commit hash for " + e.version
+        if !is_lower_hex_len(e.Commit, 40) {
+            return "invalid 40-char commit hash for " + e.Version
         }
         if has_prev && semver_cmp(sv, prev_sv) <= 0 {
-            return "version must strictly increase: " + e.version
+            return "version must strictly increase: " + e.Version
         }
-        if e.kind == KIND_GENESIS {
+        if e.Kind == KIND_GENESIS {
             if i != 0 {
                 return "kind genesis is only valid at index 0"
             }
-            if e.has_halt_height {
+            if e.HasHaltHeight {
                 return "genesis entry must not have halt_height"
             }
-        } else if e.kind == KIND_UPGRADE {
+        } else if e.Kind == KIND_UPGRADE {
             if i == 0 {
                 return "first entry must be genesis"
             }
-            if !e.has_halt_height {
-                return "upgrade entry requires halt_height: " + e.version
+            if !e.HasHaltHeight {
+                return "upgrade entry requires halt_height: " + e.Version
             }
             ph := prev_halt
             if ph < 0 {
                 return "invalid previous halt height"
             }
-            if !upgrades_halt_strictly_increasing(ph, e.halt_height) {
-                return "halt_height must strictly increase: " + e.version
+            if !upgrades_halt_strictly_increasing(ph, e.HaltHeight) {
+                return "halt_height must strictly increase: " + e.Version
             }
-            prev_halt = e.halt_height
-        } else if e.kind == KIND_ROLLING {
+            prev_halt = e.HaltHeight
+        } else if e.Kind == KIND_ROLLING {
             if i == 0 {
                 return "first entry must be genesis"
             }
-            if e.has_halt_height {
-                return "rolling entry must not set halt_height: " + e.version
+            if e.HasHaltHeight {
+                return "rolling entry must not set halt_height: " + e.Version
             }
         } else {
-            return "unknown upgrade kind: " + e.kind
+            return "unknown upgrade kind: " + e.Kind
         }
-        if e.halt_min_version != "" {
-            _, ok_mv := parse_semver(e.halt_min_version)
+        if e.HaltMinVersion != "" {
+            _, ok_mv := parse_semver(e.HaltMinVersion)
             if !ok_mv {
-                return "invalid halt_min_version: " + e.halt_min_version
+                return "invalid halt_min_version: " + e.HaltMinVersion
             }
         }
         prev_sv = sv
@@ -344,26 +344,26 @@ func ledger_validate(l Ledger) str {
 }
 
 // Computes block height ranges covered by each genesis/upgrade entry plus attached rolling patches.
-func ledger_ranges(l Ledger) []BlockRange {
+func LedgerRanges(l Ledger) []BlockRange {
     var ranges []BlockRange = make([]BlockRange, 0)
     var i i64 = 0
-    for i < len(l.entries) {
-        e := l.entries[i]
-        if e.kind == KIND_GENESIS {
-            push(mut ranges, BlockRange{version: e.version, from_h: 1, to_h: 0, rolling: make([]str, 0)})
-        } else if e.kind == KIND_UPGRADE {
+    for i < len(l.Entries) {
+        e := l.Entries[i]
+        if e.Kind == KIND_GENESIS {
+            push(mut ranges, BlockRange{version: e.Version, from_h: 1, to_h: 0, rolling: make([]str, 0)})
+        } else if e.Kind == KIND_UPGRADE {
             if len(ranges) > 0 {
                 idx := len(ranges) - 1
                 var prev_r BlockRange = ranges[idx]
-                prev_r.to_h = e.halt_height
+                prev_r.to_h = e.HaltHeight
                 ranges[idx] = prev_r
             }
-            push(mut ranges, BlockRange{version: e.version, from_h: e.halt_height + 1, to_h: 0, rolling: make([]str, 0)})
-        } else if e.kind == KIND_ROLLING {
+            push(mut ranges, BlockRange{version: e.Version, from_h: e.HaltHeight + 1, to_h: 0, rolling: make([]str, 0)})
+        } else if e.Kind == KIND_ROLLING {
             if len(ranges) > 0 {
                 idx := len(ranges) - 1
                 var prev_r BlockRange = ranges[idx]
-                push(mut prev_r.rolling, e.version)
+                push(mut prev_r.rolling, e.Version)
                 ranges[idx] = prev_r
             }
         }
@@ -373,11 +373,11 @@ func ledger_ranges(l Ledger) []BlockRange {
 }
 
 // Resolves which version is responsible for producing/replaying block `height`.
-func ledger_version_for_height(l Ledger, height i64) (str, bool) {
+func LedgerVersionForHeight(l Ledger, height i64) (str, bool) {
     if height < 1 {
         return "", false
     }
-    ranges := ledger_ranges(l)
+    ranges := LedgerRanges(l)
     var i i64 = 0
     for i < len(ranges) {
         r := ranges[i]
@@ -391,7 +391,7 @@ func ledger_version_for_height(l Ledger, height i64) (str, bool) {
             i++
             continue
         }
-        if upgrades_height_in_range(height, fh, th) {
+        if UpgradesHeightInRange(height, fh, th) {
             return r.version, true
         }
         i++
@@ -400,26 +400,26 @@ func ledger_version_for_height(l Ledger, height i64) (str, bool) {
 }
 
 // Renders the UPGRADES.md Markdown table block between BEGIN_MARKER and END_MARKER.
-func ledger_render_markdown(l Ledger) str {
+func LedgerRenderMarkdown(l Ledger) str {
     var out str = BEGIN_MARKER + "\n"
     out = out + "| Kind | Version | Halt Height | Commit | Proposal |\n"
     out = out + "| --- | --- | --- | --- | --- |\n"
     var i i64 = 0
-    for i < len(l.entries) {
-        e := l.entries[i]
+    for i < len(l.Entries) {
+        e := l.Entries[i]
         var hh str = "-"
-        if e.has_halt_height {
-            hh = i64_to_str(e.halt_height)
+        if e.HasHaltHeight {
+            hh = i64_to_str(e.HaltHeight)
         }
         var prop str = "-"
-        if e.has_proposal {
-            prop = "#" + i64_to_str(e.proposal)
+        if e.HasProposal {
+            prop = "#" + i64_to_str(e.Proposal)
         }
-        var short_commit str = e.commit
+        var short_commit str = e.Commit
         if len(short_commit) > 10 {
             short_commit = str_slice(short_commit, 0, 10)
         }
-        out = out + "| " + e.kind + " | `" + e.version + "` | " + hh + " | `" + short_commit + "` | " + prop + " |\n"
+        out = out + "| " + e.Kind + " | `" + e.Version + "` | " + hh + " | `" + short_commit + "` | " + prop + " |\n"
         i++
     }
     out = out + END_MARKER + "\n"
@@ -427,8 +427,8 @@ func ledger_render_markdown(l Ledger) str {
 }
 
 // Checks whether an existing UPGRADES.md document matches the generated ledger table.
-func ledger_check_markdown_sync(l Ledger, doc str) bool {
-    expected := ledger_render_markdown(l)
+func LedgerCheckMarkdownSync(l Ledger, doc str) bool {
+    expected := LedgerRenderMarkdown(l)
     bidx := str_find(doc, BEGIN_MARKER)
     eidx := str_find(doc, END_MARKER)
     if bidx < 0 || eidx < bidx {

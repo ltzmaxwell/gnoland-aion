@@ -3,38 +3,38 @@ package tm2
 import "std/crypto"
 
 // Certified Tendermint2 (TM2) core blockchain engine in pure Aion:
-// - Ed25519-signed transactions (`sign_tx`, `verify_tx` -> `aion1...` caller)
-// - Nonce replay protection & mempool (`submit_tx`)
-// - Structural `ABCIApp` interface (`deliver_tx`, `app_hash`)
-// - Chained BFT2 blocks with validator Ed25519 commit signatures (`commit_block`, `verify_chain`)
+// - Ed25519-signed transactions (`SignTx`, `verify_tx` -> `aion1...` caller)
+// - Nonce replay protection & mempool (`SubmitTx`)
+// - Structural `ABCIApp` interface (`DeliverTx`, `AppHash`)
+// - Chained BFT2 blocks with validator Ed25519 commit signatures (`CommitBlock`, `VerifyChain`)
 
 type Tx struct {
-    chain_id   str
-    nonce      i64
-    gas_wanted i64
-    gas_fee    i64
-    pkg_path   str
-    func_name  str
-    args       str
-    pub_hex    str
-    sig_hex    str
+    ChainID   str
+    Nonce     i64
+    GasWanted i64
+    GasFee    i64
+    PkgPath   str
+    FuncName  str
+    Args      str
+    PubHex    str
+    SigHex    str
 }
 
 type TxResult struct {
-    ok       i64
-    gas_used i64
-    output   str
-    err      str
-    tx_hash  str
+    OK      i64
+    GasUsed i64
+    Output  str
+    Err     str
+    TxHash  str
 }
 
 type BlockHeader struct {
-    chain_id  str
-    height    i64
-    prev_hash str
-    tx_root   str
-    app_hash  str
-    proposer  str
+    ChainID  str
+    Height   i64
+    PrevHash str
+    TxRoot   str
+    AppHash  str
+    Proposer str
 }
 
 type CommitSig struct {
@@ -43,69 +43,69 @@ type CommitSig struct {
 }
 
 type Block struct {
-    header     BlockHeader
-    txs        []Tx
-    block_hash str
-    commit     CommitSig
+    Header    BlockHeader
+    Txs       []Tx
+    BlockHash str
+    Commit    CommitSig
 }
 
 type ABCIApp interface {
-    deliver_tx(tx Tx, caller str, gas_limit i64) TxResult
-    app_hash() str
+    DeliverTx(tx Tx, caller str, gas_limit i64) TxResult
+    AppHash() str
 }
 
 type Chain struct {
-    chain_id  str
-    height    i64
-    last_hash str
-    val_seed  str
-    val_pub   str
-    val_addr  str
-    nonces    Map[str, i64]
-    mempool   []Tx
-    blocks    []Block
+    ChainID  str
+    Height   i64
+    LastHash str
+    ValSeed  str
+    ValPub   str
+    ValAddr  str
+    Nonces   Map[str, i64]
+    Mempool  []Tx
+    Blocks   []Block
 }
 
 func tx_sign_bytes(chain_id, pkg_path, func_name, args str, nonce, gas_wanted, gas_fee i64) str {
     return "tm2.tx|" + chain_id + "|" + i64_to_str(nonce) + "|" + i64_to_str(gas_wanted) + "|" + i64_to_str(gas_fee) + "|" + pkg_path + "|" + func_name + "|" + args
 }
 
-func sign_tx(seed_hex, chain_id, pkg_path, func_name, args str, nonce, gas_wanted, gas_fee i64) Tx {
-    pub := crypto.derive_pubkey(seed_hex)
+func SignTx(seed_hex, chain_id, pkg_path, func_name, args str, nonce, gas_wanted, gas_fee i64) Tx {
+    pub := crypto.DerivePubkey(seed_hex)
     payload := tx_sign_bytes(chain_id, pkg_path, func_name, args, nonce, gas_wanted, gas_fee)
-    sig := crypto.sign_msg(seed_hex, payload)
+    sig := crypto.SignMsg(seed_hex, payload)
     return Tx{
-        chain_id: chain_id,
-        nonce: nonce,
-        gas_wanted: gas_wanted,
-        gas_fee: gas_fee,
-        pkg_path: pkg_path,
-        func_name: func_name,
-        args: args,
-        pub_hex: pub,
-        sig_hex: sig,
+        ChainID: chain_id,
+        Nonce: nonce,
+        GasWanted: gas_wanted,
+        GasFee: gas_fee,
+        PkgPath: pkg_path,
+        FuncName: func_name,
+        Args: args,
+        PubHex: pub,
+        SigHex: sig,
     }
 }
 
 func verify_tx(tx Tx, expected_chain str) (str, str) {
-    if tx.chain_id != expected_chain {
+    if tx.ChainID != expected_chain {
         return "", "chain_id mismatch"
     }
-    if tx.gas_wanted <= 0 {
+    if tx.GasWanted <= 0 {
         return "", "gas_wanted must be > 0"
     }
-    if tx.nonce <= 0 {
+    if tx.Nonce <= 0 {
         return "", "nonce must be > 0"
     }
-    payload := tx_sign_bytes(tx.chain_id, tx.pkg_path, tx.func_name, tx.args, tx.nonce, tx.gas_wanted, tx.gas_fee)
-    if crypto.verify_sig(tx.pub_hex, payload, tx.sig_hex) != 1 {
+    payload := tx_sign_bytes(tx.ChainID, tx.PkgPath, tx.FuncName, tx.Args, tx.Nonce, tx.GasWanted, tx.GasFee)
+    if crypto.VerifySig(tx.PubHex, payload, tx.SigHex) != 1 {
         return "", "invalid ed25519 signature"
     }
-    return crypto.pubkey_to_addr(tx.pub_hex), ""
+    return crypto.PubkeyToAddr(tx.PubHex), ""
 }
 
 func header_hash(h BlockHeader) str {
-    return sha256_hex("tm2.hdr|" + h.chain_id + "|" + i64_to_str(h.height) + "|" + h.prev_hash + "|" + h.tx_root + "|" + h.app_hash + "|" + h.proposer)
+    return sha256_hex("tm2.hdr|" + h.ChainID + "|" + i64_to_str(h.Height) + "|" + h.PrevHash + "|" + h.TxRoot + "|" + h.AppHash + "|" + h.Proposer)
 }
 
 func compute_tx_root(txs []Tx) str {
@@ -113,54 +113,54 @@ func compute_tx_root(txs []Tx) str {
     var i i64 = 0
     for i < len(txs) {
         t := txs[i]
-        acc = acc + "|" + sha256_hex(t.pub_hex + "|" + t.sig_hex + "|" + i64_to_str(t.nonce) + "|" + t.pkg_path + "|" + t.func_name + "|" + t.args)
+        acc = acc + "|" + sha256_hex(t.PubHex + "|" + t.SigHex + "|" + i64_to_str(t.Nonce) + "|" + t.PkgPath + "|" + t.FuncName + "|" + t.Args)
         i++
     }
     return sha256_hex(acc)
 }
 
-func new_chain(chain_id, val_seed str) Ref[Chain] {
-    vpub := crypto.derive_pubkey(val_seed)
-    vaddr := crypto.pubkey_to_addr(vpub)
+func NewChain(chain_id, val_seed str) Ref[Chain] {
+    vpub := crypto.DerivePubkey(val_seed)
+    vaddr := crypto.PubkeyToAddr(vpub)
     genesis_hash := sha256_hex("tm2.genesis|" + chain_id + "|" + vaddr)
     return new(Chain{
-        chain_id: chain_id,
-        height: 0,
-        last_hash: genesis_hash,
-        val_seed: val_seed,
-        val_pub: vpub,
-        val_addr: vaddr,
-        nonces: make(Map[str, i64]),
-        mempool: make([]Tx, 0),
-        blocks: make([]Block, 0),
+        ChainID: chain_id,
+        Height: 0,
+        LastHash: genesis_hash,
+        ValSeed: val_seed,
+        ValPub: vpub,
+        ValAddr: vaddr,
+        Nonces: make(Map[str, i64]),
+        Mempool: make([]Tx, 0),
+        Blocks: make([]Block, 0),
     })
 }
 
-func submit_tx(mut c Ref[Chain], tx Tx) str {
-    caller, err := verify_tx(tx, c.chain_id)
+func SubmitTx(mut c Ref[Chain], tx Tx) str {
+    caller, err := verify_tx(tx, c.ChainID)
     if len(err) > 0 {
         return err
     }
-    last_nonce := map_get(c.nonces, caller)
-    if tx.nonce <= last_nonce {
+    last_nonce := map_get(c.Nonces, caller)
+    if tx.Nonce <= last_nonce {
         return "nonce replay: expected > " + i64_to_str(last_nonce)
     }
     // Check mempool for duplicate nonce from same signer
     var i i64 = 0
-    for i < len(c.mempool) {
-        mt := c.mempool[i]
-        if mt.pub_hex == tx.pub_hex && mt.nonce == tx.nonce {
+    for i < len(c.Mempool) {
+        mt := c.Mempool[i]
+        if mt.PubHex == tx.PubHex && mt.Nonce == tx.Nonce {
             return "duplicate nonce in mempool"
         }
         i++
     }
-    push(mut c.mempool, tx)
+    push(mut c.Mempool, tx)
     return ""
 }
 
-func commit_block(mut c Ref[Chain], app ABCIApp) (Block, []TxResult) {
-    var pending []Tx = c.mempool
-    c.mempool = make([]Tx, 0)
+func CommitBlock(mut c Ref[Chain], app ABCIApp) (Block, []TxResult) {
+    var pending []Tx = c.Mempool
+    c.Mempool = make([]Tx, 0)
 
     var included []Tx = make([]Tx, 0)
     var results []TxResult = make([]TxResult, 0)
@@ -168,52 +168,52 @@ func commit_block(mut c Ref[Chain], app ABCIApp) (Block, []TxResult) {
     var i i64 = 0
     for i < len(pending) {
         tx := pending[i]
-        caller, verr := verify_tx(tx, c.chain_id)
+        caller, verr := verify_tx(tx, c.ChainID)
         if len(verr) > 0 {
-            push(mut results, TxResult{ok: 0, gas_used: 0, output: "", err: verr, tx_hash: ""})
+            push(mut results, TxResult{OK: 0, GasUsed: 0, Output: "", Err: verr, TxHash: ""})
             i++
             continue
         }
-        last_n := map_get(c.nonces, caller)
-        if tx.nonce <= last_n {
-            push(mut results, TxResult{ok: 0, gas_used: 0, output: "", err: "nonce replay", tx_hash: ""})
+        last_n := map_get(c.Nonces, caller)
+        if tx.Nonce <= last_n {
+            push(mut results, TxResult{OK: 0, GasUsed: 0, Output: "", Err: "nonce replay", TxHash: ""})
             i++
             continue
         }
-        res := app.deliver_tx(tx, caller, tx.gas_wanted)
+        res := app.DeliverTx(tx, caller, tx.GasWanted)
         // Always advance account nonce once tx is included in block (prevents replay even on OOG)
-        map_set(mut c.nonces, caller, tx.nonce)
+        map_set(mut c.Nonces, caller, tx.Nonce)
         push(mut included, tx)
         push(mut results, res)
         i++
     }
 
-    next_h := c.height + 1
+    next_h := c.Height + 1
     tx_root := compute_tx_root(included)
-    ah := app.app_hash()
+    ah := app.AppHash()
     hdr := BlockHeader{
-        chain_id: c.chain_id,
-        height: next_h,
-        prev_hash: c.last_hash,
-        tx_root: tx_root,
-        app_hash: ah,
-        proposer: c.val_addr,
+        ChainID: c.ChainID,
+        Height: next_h,
+        PrevHash: c.LastHash,
+        TxRoot: tx_root,
+        AppHash: ah,
+        Proposer: c.ValAddr,
     }
     bh := header_hash(hdr)
-    csig := crypto.sign_msg(c.val_seed, "tm2.commit|" + bh)
+    csig := crypto.SignMsg(c.ValSeed, "tm2.commit|" + bh)
     blk := Block{
-        header: hdr,
-        txs: included,
-        block_hash: bh,
-        commit: CommitSig{validator_pub: c.val_pub, sig_hex: csig},
+        Header: hdr,
+        Txs: included,
+        BlockHash: bh,
+        Commit: CommitSig{validator_pub: c.ValPub, sig_hex: csig},
     }
-    c.height = next_h
-    c.last_hash = bh
-    push(mut c.blocks, blk)
+    c.Height = next_h
+    c.LastHash = bh
+    push(mut c.Blocks, blk)
     return blk, results
 }
 
-func verify_chain(blocks []Block, expected_val_pub str) i64 {
+func VerifyChain(blocks []Block, expected_val_pub str) i64 {
     if len(blocks) == 0 {
         return 1
     }
@@ -221,25 +221,25 @@ func verify_chain(blocks []Block, expected_val_pub str) i64 {
     var i i64 = 0
     for i < len(blocks) {
         b := blocks[i]
-        if b.header.height != i + 1 {
+        if b.Header.Height != i + 1 {
             return 0
         }
-        if i > 0 && b.header.prev_hash != prev {
+        if i > 0 && b.Header.PrevHash != prev {
             return 0
         }
-        if b.header.tx_root != compute_tx_root(b.txs) {
+        if b.Header.TxRoot != compute_tx_root(b.Txs) {
             return 0
         }
-        if b.block_hash != header_hash(b.header) {
+        if b.BlockHash != header_hash(b.Header) {
             return 0
         }
-        if b.commit.validator_pub != expected_val_pub {
+        if b.Commit.validator_pub != expected_val_pub {
             return 0
         }
-        if crypto.verify_sig(expected_val_pub, "tm2.commit|" + b.block_hash, b.commit.sig_hex) != 1 {
+        if crypto.VerifySig(expected_val_pub, "tm2.commit|" + b.BlockHash, b.Commit.sig_hex) != 1 {
             return 0
         }
-        prev = b.block_hash
+        prev = b.BlockHash
         i++
     }
     return 1

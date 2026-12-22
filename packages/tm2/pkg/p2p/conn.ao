@@ -16,18 +16,18 @@ const TYPE_URL_P2P_PONG str = "/p2p.Pong"
 const TYPE_URL_P2P_MSG  str = "/p2p.Msg"
 
 type SecretConnection struct {
-    recv_key   []u8 // 32B ChaCha20-Poly1305 key
-    send_key   []u8 // 32B ChaCha20-Poly1305 key
-    challenge  []u8 // 32B STS challenge
-    rem_pubkey PubKeyEd25519
-    recv_nonce i64
-    send_nonce i64
+    RecvKey   []u8 // 32B ChaCha20-Poly1305 key
+    SendKey   []u8 // 32B ChaCha20-Poly1305 key
+    Challenge []u8 // 32B STS challenge
+    RemPubkey PubKeyEd25519
+    RecvNonce i64
+    SendNonce i64
 }
 
 type PacketMsg struct {
-    channel_id u8
-    eof        bool
-    bytes      []u8
+    ChannelID u8
+    EOF       bool
+    Bytes     []u8
 }
 
 type ChannelState struct {
@@ -89,31 +89,31 @@ func concat_bytes(a []u8, b []u8) []u8 {
 
 // Initializes an unauthenticated SecretConnection from local ephemeral private key and remote ephemeral public key.
 // Used by live TCP SecretConnection handshake BEFORE exchanging AuthSigMessage over frame 0.
-func secret_connection_init_dh(loc_eph_priv []u8, loc_eph_pub []u8, rem_eph_pub []u8) (Ref[SecretConnection], str) {
+func SecretConnectionInitDh(loc_eph_priv []u8, loc_eph_pub []u8, rem_eph_pub []u8) (Ref[SecretConnection], str) {
     if !x25519_key_len_ok(len(loc_eph_priv)) || !x25519_key_len_ok(len(loc_eph_pub)) || !x25519_key_len_ok(len(rem_eph_pub)) {
         return nil, "ephemeral keys must be 32 bytes"
     }
     if x25519_has_small_order(rem_eph_pub) {
         return nil, "detected low order point from remote peer"
     }
-    dh_secret, derr := x25519_scalar_mult(loc_eph_priv, rem_eph_pub)
+    dh_secret, derr := X25519ScalarMult(loc_eph_priv, rem_eph_pub)
     if derr != "" {
         return nil, derr
     }
     loc_is_least := bytes_lt_lex(loc_eph_pub, rem_eph_pub)
-    recv_k, send_k, ch := sts_hkdf_derive(dh_secret, loc_is_least)
+    recv_k, send_k, ch := StsHkdfDerive(dh_secret, loc_is_least)
     return new(SecretConnection{
-        recv_key: recv_k,
-        send_key: send_k,
-        challenge: ch,
-        rem_pubkey: PubKeyEd25519{data: make([]u8, 0)},
-        recv_nonce: 0,
-        send_nonce: 0,
+        RecvKey: recv_k,
+        SendKey: send_k,
+        Challenge: ch,
+        RemPubkey: PubKeyEd25519{Data: make([]u8, 0)},
+        RecvNonce: 0,
+        SendNonce: 0,
     }), ""
 }
 
 // Verifies remote Ed25519 AuthSigMessage against sc.challenge and finalizes authentication.
-func secret_connection_finish_auth(mut sc Ref[SecretConnection], auth_wire []u8) str {
+func SecretConnectionFinishAuth(mut sc Ref[SecretConnection], auth_wire []u8) str {
     if is_nil(sc) {
         return "nil SecretConnection"
     }
@@ -121,20 +121,20 @@ func secret_connection_finish_auth(mut sc Ref[SecretConnection], auth_wire []u8)
     if derr != "" {
         return derr
     }
-    if crypto.ed25519_is_small_order(rem_pk_bytes) {
+    if crypto.Ed25519IsSmallOrder(rem_pk_bytes) {
         return "small-order remote Ed25519 public key"
     }
-    rem_pk := PubKeyEd25519{data: rem_pk_bytes}
-    if !crypto.ed25519_pubkey_verify(rem_pk, sc.challenge, rem_sig) {
+    rem_pk := PubKeyEd25519{Data: rem_pk_bytes}
+    if !crypto.Ed25519PubkeyVerify(rem_pk, sc.Challenge, rem_sig) {
         return "STS challenge verification failed"
     }
-    sc.rem_pubkey = rem_pk
+    sc.RemPubkey = rem_pk
     return ""
 }
 
 // Full in-memory STS handshake between two NodeKeys using REAL X25519 + HKDF-SHA256 + ChaCha20-Poly1305
 // AND real encrypted frame-0 AuthSigMessage exchange!
-func secret_connection_handshake_pair(
+func SecretConnectionHandshakePair(
     nk_a NodeKey,
     eph_priv_a []u8,
     nk_b NodeKey,
@@ -147,44 +147,44 @@ func secret_connection_handshake_pair(
     if x25519_has_small_order(eph_priv_a) || x25519_has_small_order(eph_priv_b) {
         return nil, nil, "detected low order point from remote peer"
     }
-    eph_pub_a, ea := x25519_base_mult(eph_priv_a)
+    eph_pub_a, ea := X25519BaseMult(eph_priv_a)
     if ea != "" { return nil, nil, ea }
-    eph_pub_b, eb := x25519_base_mult(eph_priv_b)
+    eph_pub_b, eb := X25519BaseMult(eph_priv_b)
     if eb != "" { return nil, nil, eb }
 
-    ca0, e1 := secret_connection_init_dh(eph_priv_a, eph_pub_a, eph_pub_b)
+    ca0, e1 := SecretConnectionInitDh(eph_priv_a, eph_pub_a, eph_pub_b)
     if e1 != "" { return nil, nil, e1 }
-    cb0, e2 := secret_connection_init_dh(eph_priv_b, eph_pub_b, eph_pub_a)
+    cb0, e2 := SecretConnectionInitDh(eph_priv_b, eph_pub_b, eph_pub_a)
     if e2 != "" { return nil, nil, e2 }
     var ca Ref[SecretConnection] = ca0
     var cb Ref[SecretConnection] = cb0
 
     // Sign challenge and exchange AuthSigMessage inside encrypted 1044-byte frame 0 (exact 1:1 TM2!)
-    pk_a := node_key_pubkey(nk_a)
-    pk_b := node_key_pubkey(nk_b)
-    sig_a, sae := crypto.ed25519_privkey_sign(nk_a.priv_key, ca.challenge)
+    pk_a := NodeKeyPubkey(nk_a)
+    pk_b := NodeKeyPubkey(nk_b)
+    sig_a, sae := crypto.Ed25519PrivkeySign(nk_a.PrivKey, ca.Challenge)
     if sae != "" { return nil, nil, sae }
-    sig_b, sbe := crypto.ed25519_privkey_sign(nk_b.priv_key, cb.challenge)
+    sig_b, sbe := crypto.Ed25519PrivkeySign(nk_b.PrivKey, cb.Challenge)
     if sbe != "" { return nil, nil, sbe }
 
-    aw_a, eaa := sts_encode_auth_sig_msg(pk_a.data, sig_a)
+    aw_a, eaa := StsEncodeAuthSigMsg(pk_a.Data, sig_a)
     if eaa != "" { return nil, nil, eaa }
-    aw_b, eab := sts_encode_auth_sig_msg(pk_b.data, sig_b)
+    aw_b, eab := StsEncodeAuthSigMsg(pk_b.Data, sig_b)
     if eab != "" { return nil, nil, eab }
 
-    f_a, sfa := secret_seal_chunk(mut ca, aw_a)
+    f_a, sfa := SecretSealChunk(mut ca, aw_a)
     if sfa != "" { return nil, nil, sfa }
-    f_b, sfb := secret_seal_chunk(mut cb, aw_b)
+    f_b, sfb := SecretSealChunk(mut cb, aw_b)
     if sfb != "" { return nil, nil, sfb }
 
-    got_b, ofa := secret_open_chunk(mut ca, f_b)
+    got_b, ofa := SecretOpenChunk(mut ca, f_b)
     if ofa != "" { return nil, nil, ofa }
-    got_a, ofb := secret_open_chunk(mut cb, f_a)
+    got_a, ofb := SecretOpenChunk(mut cb, f_a)
     if ofb != "" { return nil, nil, ofb }
 
-    faa := secret_connection_finish_auth(mut ca, got_b)
+    faa := SecretConnectionFinishAuth(mut ca, got_b)
     if faa != "" { return nil, nil, faa }
-    fab := secret_connection_finish_auth(mut cb, got_a)
+    fab := SecretConnectionFinishAuth(mut cb, got_a)
     if fab != "" { return nil, nil, fab }
 
     return ca, cb, ""
@@ -192,8 +192,8 @@ func secret_connection_handshake_pair(
 
 // Seals a plaintext chunk (<= 1024B) into an EXACT 1044-byte ChaCha20-Poly1305 TM2 STS frame:
 // plain_frame (1028B) = u32_le(len(chunk)) || chunk || zero_pad(1024 - len(chunk))
-// sealed      (1044B) = ChaCha20-Poly1305.Seal(send_key, [0,0,0,0,u64_le(send_nonce)], plain_frame, "")
-func secret_seal_chunk(mut sc Ref[SecretConnection], chunk []u8) ([]u8, str) {
+// sealed      (1044B) = ChaCha20-Poly1305.Seal(SendKey, [0,0,0,0,u64_le(SendNonce)], plain_frame, "")
+func SecretSealChunk(mut sc Ref[SecretConnection], chunk []u8) ([]u8, str) {
     if is_nil(sc) {
         return make([]u8, 0), "nil SecretConnection"
     }
@@ -205,7 +205,7 @@ func secret_seal_chunk(mut sc Ref[SecretConnection], chunk []u8) ([]u8, str) {
         return make([]u8, 0), "chunk exceeds 1024-byte STS limit"
     }
     _ = secret_frame_len(clen)
-    nonce_val := sc.send_nonce
+    nonce_val := sc.SendNonce
     if !sts_nonce_can_increment(nonce_val) {
         return make([]u8, 0), "send nonce exhausted"
     }
@@ -221,32 +221,32 @@ func secret_seal_chunk(mut sc Ref[SecretConnection], chunk []u8) ([]u8, str) {
         i++
     }
     nonce := sts_make_nonce(nonce_val)
-    sealed, serr := aead_chacha20poly1305_seal(sc.send_key, nonce, plain_frame, make([]u8, 0))
+    sealed, serr := AeadChacha20poly1305Seal(sc.SendKey, nonce, plain_frame, make([]u8, 0))
     if serr != "" {
         return make([]u8, 0), serr
     }
-    sc.send_nonce = nonce_val + 1
+    sc.SendNonce = nonce_val + 1
     return sealed, ""
 }
 
 // Opens an EXACT 1044-byte sealed TM2 STS frame using ChaCha20-Poly1305 and monotonic 12-byte nonce.
-func secret_open_chunk(mut sc Ref[SecretConnection], frame []u8) ([]u8, str) {
+func SecretOpenChunk(mut sc Ref[SecretConnection], frame []u8) ([]u8, str) {
     if is_nil(sc) {
         return make([]u8, 0), "nil SecretConnection"
     }
     if len(frame) != SECRET_MAX_WIRE_FRAME {
         return make([]u8, 0), "sealed STS frame must be exactly 1044 bytes"
     }
-    nonce_val := sc.recv_nonce
+    nonce_val := sc.RecvNonce
     if !sts_nonce_can_increment(nonce_val) {
         return make([]u8, 0), "recv nonce exhausted"
     }
     nonce := sts_make_nonce(nonce_val)
-    plain, oerr := aead_chacha20poly1305_open(sc.recv_key, nonce, frame, make([]u8, 0))
+    plain, oerr := AeadChacha20poly1305Open(sc.RecvKey, nonce, frame, make([]u8, 0))
     if oerr != "" {
         return make([]u8, 0), oerr
     }
-    sc.recv_nonce = nonce_val + 1
+    sc.RecvNonce = nonce_val + 1
     if len(plain) != SECRET_TOTAL_FRAME_SIZE {
         return make([]u8, 0), "decrypted frame size mismatch"
     }
@@ -267,49 +267,49 @@ func secret_open_chunk(mut sc Ref[SecretConnection], frame []u8) ([]u8, str) {
 // 2. MConnection Packet Codec (1:1 conn.proto) & Multiplexed Reassembly
 // =========================================================================
 
-func encode_packet_msg(pm PacketMsg) []u8 {
+func EncodePacketMsg(pm PacketMsg) []u8 {
     var buf []u8 = make([]u8, 0)
-    if pm.channel_id != 0 {
-        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_VARINT)
-        amino.encode_uvarint(mut buf, u64(pm.channel_id))
+    if pm.ChannelID != 0 {
+        _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_VARINT)
+        amino.EncodeUvarint(mut buf, u64(pm.ChannelID))
     }
-    if pm.eof {
-        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_VARINT)
-        amino.encode_uvarint(mut buf, 1)
+    if pm.EOF {
+        _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_VARINT)
+        amino.EncodeUvarint(mut buf, 1)
     }
-    if len(pm.bytes) > 0 {
-        _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, pm.bytes)
+    if len(pm.Bytes) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, pm.Bytes)
     }
     return buf
 }
 
 func decode_packet_msg(buf []u8) (PacketMsg, str) {
-    empty := PacketMsg{channel_id: 0, eof: false, bytes: make([]u8, 0)}
+    empty := PacketMsg{ChannelID: 0, EOF: false, Bytes: make([]u8, 0)}
     var pm PacketMsg = empty
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, hlen, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" {
             return empty, err
         }
         off = off + hlen
         if fnum == 1 && typ == amino.TYP3_VARINT {
-            uv, n, e := amino.decode_uvarint_at(buf, off)
+            uv, n, e := amino.DecodeUvarintAt(buf, off)
             if e != "" { return empty, e }
             v := i64(uv)
             if !mconn_channel_id_valid(v) { return empty, "invalid channel_id" }
-            pm.channel_id = u8(v)
+            pm.ChannelID = u8(v)
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_VARINT {
-            uv, n, e := amino.decode_uvarint_at(buf, off)
+            uv, n, e := amino.DecodeUvarintAt(buf, off)
             if e != "" { return empty, e }
-            pm.eof = uv != 0
+            pm.EOF = uv != 0
             off = off + n
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            bs, n, e := amino.decode_byte_slice_at(buf, off)
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
-            pm.bytes = bs
+            pm.Bytes = bs
             off = off + n
         } else {
             return empty, "unexpected field in PacketMsg"
@@ -319,25 +319,25 @@ func decode_packet_msg(buf []u8) (PacketMsg, str) {
 }
 
 // 1:1 upstream gnolang/gno/tm2/pkg/p2p/conn MConnection amino.MarshalAnySized wire packets!
-func encode_mconn_ping() []u8 {
-    return amino.marshal_sized(amino.marshal_any(TYPE_URL_P2P_PING, make([]u8, 0)))
+func EncodeMconnPing() []u8 {
+    return amino.MarshalSized(amino.MarshalAny(TYPE_URL_P2P_PING, make([]u8, 0)))
 }
 
-func encode_mconn_pong() []u8 {
-    return amino.marshal_sized(amino.marshal_any(TYPE_URL_P2P_PONG, make([]u8, 0)))
+func EncodeMconnPong() []u8 {
+    return amino.MarshalSized(amino.MarshalAny(TYPE_URL_P2P_PONG, make([]u8, 0)))
 }
 
-func encode_mconn_msg(pm PacketMsg) []u8 {
-    return amino.marshal_sized(amino.marshal_any(TYPE_URL_P2P_MSG, encode_packet_msg(pm)))
+func EncodeMconnMsg(pm PacketMsg) []u8 {
+    return amino.MarshalSized(amino.MarshalAny(TYPE_URL_P2P_MSG, EncodePacketMsg(pm)))
 }
 
 // Decodes one length-prefixed Amino Any MConnection packet at `off`, returning (kind, pm, bytes_consumed, err).
-func decode_mconn_packet_at(buf []u8, off i64) (i64, PacketMsg, i64, str) {
-    empty := PacketMsg{channel_id: 0, eof: false, bytes: make([]u8, 0)}
+func DecodeMconnPacketAt(buf []u8, off i64) (i64, PacketMsg, i64, str) {
+    empty := PacketMsg{ChannelID: 0, EOF: false, Bytes: make([]u8, 0)}
     if off < 0 || off >= len(buf) {
         return 0, empty, 0, "mconn packet offset out of bounds"
     }
-    plen_u, n_len, err := amino.decode_uvarint_at(buf, off)
+    plen_u, n_len, err := amino.DecodeUvarintAt(buf, off)
     if err != "" {
         return 0, empty, 0, err
     }
@@ -351,28 +351,28 @@ func decode_mconn_packet_at(buf []u8, off i64) (i64, PacketMsg, i64, str) {
         body[i] = buf[off + n_len + i]
         i++
     }
-    env, aerr := amino.unmarshal_any(body, 0)
+    env, aerr := amino.UnmarshalAny(body, 0)
     if aerr != "" {
         return 0, empty, 0, aerr
     }
     consumed := n_len + plen
-    if env.type_url == TYPE_URL_P2P_PING {
+    if env.TypeURL == TYPE_URL_P2P_PING {
         return PACKET_KIND_PING, empty, consumed, ""
     }
-    if env.type_url == TYPE_URL_P2P_PONG {
+    if env.TypeURL == TYPE_URL_P2P_PONG {
         return PACKET_KIND_PONG, empty, consumed, ""
     }
-    if env.type_url == TYPE_URL_P2P_MSG {
-        pm, derr := decode_packet_msg(env.value)
+    if env.TypeURL == TYPE_URL_P2P_MSG {
+        pm, derr := decode_packet_msg(env.Value)
         if derr != "" {
             return 0, empty, 0, derr
         }
         return PACKET_KIND_MSG, pm, consumed, ""
     }
-    return 0, empty, 0, "unknown MConnection packet type_url: " + env.type_url
+    return 0, empty, 0, "unknown MConnection packet type_url: " + env.TypeURL
 }
 
-func new_mconnection(sc Ref[SecretConnection], descs []ChannelDescriptor, max_pkt i64, rate_cap i64) Ref[MConnection] {
+func NewMConnection(sc Ref[SecretConnection], descs []ChannelDescriptor, max_pkt i64, rate_cap i64) Ref[MConnection] {
     var chs []ChannelState = make([]ChannelState, 0)
     var i i64 = 0
     for i < len(descs) {
@@ -453,8 +453,8 @@ func mconn_send_msg(mut mc Ref[MConnection], ch_id u8, msg []u8) ([]SealedFrame,
         }
         off = off + chunk_len
         is_eof := off >= len(msg)
-        pm_bytes := encode_packet_msg(PacketMsg{channel_id: ch_id, eof: is_eof, bytes: chunk})
-        sealed, serr := secret_seal_chunk(mut sc, pm_bytes)
+        pm_bytes := EncodePacketMsg(PacketMsg{ChannelID: ch_id, EOF: is_eof, Bytes: chunk})
+        sealed, serr := SecretSealChunk(mut sc, pm_bytes)
         if serr != "" {
             return frames, serr
         }
@@ -466,12 +466,12 @@ func mconn_send_msg(mut mc Ref[MConnection], ch_id u8, msg []u8) ([]SealedFrame,
     return frames, ""
 }
 
-func mconn_recv_frame(mut mc Ref[MConnection], frame []u8) (u8, []u8, bool, str) {
+func MconnRecvFrame(mut mc Ref[MConnection], frame []u8) (u8, []u8, bool, str) {
     if is_nil(mc) {
         return 0, make([]u8, 0), false, "nil MConnection"
     }
     var sc Ref[SecretConnection] = mc.secret
-    plain, oerr := secret_open_chunk(mut sc, frame)
+    plain, oerr := SecretOpenChunk(mut sc, frame)
     if oerr != "" {
         return 0, make([]u8, 0), false, oerr
     }
@@ -479,16 +479,16 @@ func mconn_recv_frame(mut mc Ref[MConnection], frame []u8) (u8, []u8, bool, str)
     if derr != "" {
         return 0, make([]u8, 0), false, derr
     }
-    if !pm.eof && len(pm.bytes) == 0 {
+    if !pm.EOF && len(pm.Bytes) == 0 {
         return 0, make([]u8, 0), false, "invalid empty non-eof MConnection chunk"
     }
-    idx := mconn_find_channel(mc.channels, pm.channel_id)
+    idx := mconn_find_channel(mc.channels, pm.ChannelID)
     if idx < 0 {
         return 0, make([]u8, 0), false, "received packet for unknown channel"
     }
     var rl_tok i64 = mc.recv_limiter.tokens
     var rl_cap i64 = mc.recv_limiter.capacity
-    var plen i64 = len(pm.bytes)
+    var plen i64 = len(pm.Bytes)
     if rl_cap < 0 { return 0, make([]u8, 0), false, "invalid recv cap" }
     if rl_tok < 0 { return 0, make([]u8, 0), false, "invalid recv tokens" }
     if rl_tok > rl_cap { return 0, make([]u8, 0), false, "invalid recv tokens > cap" }
@@ -510,20 +510,20 @@ func mconn_recv_frame(mut mc Ref[MConnection], frame []u8) (u8, []u8, bool, str)
     if !mconn_recv_buf_can_append(cur_len, plen, max_cap) {
         return 0, make([]u8, 0), false, "channel recv_msg_cap exceeded (OOM DoS protection)"
     }
-    cs.recv_buf = concat_bytes(cs.recv_buf, pm.bytes)
-    if pm.eof {
+    cs.recv_buf = concat_bytes(cs.recv_buf, pm.Bytes)
+    if pm.EOF {
         full_msg := cs.recv_buf
         cs.recv_buf = make([]u8, 0)
         chs[idx] = cs
         mc.channels = chs
-        return pm.channel_id, full_msg, true, ""
+        return pm.ChannelID, full_msg, true, ""
     }
     chs[idx] = cs
     mc.channels = chs
-    return pm.channel_id, make([]u8, 0), false, ""
+    return pm.ChannelID, make([]u8, 0), false, ""
 }
 
-func mconn_refill_limiters(mut mc Ref[MConnection], amount i64) {
+func MconnRefillLimiters(mut mc Ref[MConnection], amount i64) {
     if !is_nil(mc) {
         if amount >= 0 {
             var sl FlowRateLimiter = mc.send_limiter

@@ -3,31 +3,31 @@ package tm2
 import "std/avl"
 
 // Production multi-version persistent Merkle IAVL store backed by certified `std/avl` + crash-safe `WalDB`.
-// Supports historical version queries (`iavl_get_versioned`), verifiable Merkle inclusion proofs (`iavl_prove`),
-// durable `fsync` version commits (`iavl_save_version`), and full cold-restart crash recovery.
+// Supports historical version queries (`IavlGetVersioned`), verifiable Merkle inclusion proofs (`iavl_prove`),
+// durable `fsync` version commits (`IavlSaveVersion`), and full cold-restart crash recovery.
 
 type IavlStore struct {
-    wal            Ref[WalDB]
-    root           Ref[AvlNode]
-    version        i64
-    versions       []Ref[AvlNode]
-    version_hashes []str
-    pending        []WalOp
+    Wal           Ref[WalDB]
+    Root          Ref[AvlNode]
+    Version       i64
+    Versions      []Ref[AvlNode]
+    VersionHashes []str
+    Pending       []WalOp
 }
 
-func iavl_open(wal_path str, truncate i64) Ref[IavlStore] {
+func IavlOpen(wal_path str, truncate i64) Ref[IavlStore] {
     wdb := wal_open(wal_path, truncate)
     var st Ref[IavlStore] = new(IavlStore{
-        wal: wdb,
-        root: nil,
-        version: 0,
-        versions: make([]Ref[AvlNode], 0),
-        version_hashes: make([]str, 0),
-        pending: make([]WalOp, 0),
+        Wal: wdb,
+        Root: nil,
+        Version: 0,
+        Versions: make([]Ref[AvlNode], 0),
+        VersionHashes: make([]str, 0),
+        Pending: make([]WalOp, 0),
     })
     // Version 0 = empty tree
-    push(mut st.versions, nil)
-    push(mut st.version_hashes, avl.tree_hash(nil))
+    push(mut st.Versions, nil)
+    push(mut st.VersionHashes, avl.TreeHash(nil))
 
     // Replay committed batches from binary WAL
     var cur_root Ref[AvlNode] = nil
@@ -36,45 +36,45 @@ func iavl_open(wal_path str, truncate i64) Ref[IavlStore] {
     for i < len(wdb.ops) {
         o := wdb.ops[i]
         if o.op == 1 {
-            staged = avl.set(staged, o.key, o.val)
+            staged = avl.Set(staged, o.key, o.val)
         } else if o.op == 2 {
-            staged = avl.remove(staged, o.key)
+            staged = avl.Remove(staged, o.key)
         } else if o.op == 3 {
             cur_root = staged
-            st.version = st.version + 1
-            push(mut st.versions, cur_root)
-            push(mut st.version_hashes, avl.tree_hash(cur_root))
+            st.Version = st.Version + 1
+            push(mut st.Versions, cur_root)
+            push(mut st.VersionHashes, avl.TreeHash(cur_root))
         }
         i++
     }
-    st.root = cur_root
+    st.Root = cur_root
     return st
 }
 
-func iavl_set(mut st Ref[IavlStore], k str, v str) i64 {
-    st.root = avl.set(st.root, k, v)
-    push(mut st.pending, WalOp{op: 1, key: k, val: v})
+func IavlSet(mut st Ref[IavlStore], k str, v str) i64 {
+    st.Root = avl.Set(st.Root, k, v)
+    push(mut st.Pending, WalOp{op: 1, key: k, val: v})
     return 0
 }
 
-func iavl_del(mut st Ref[IavlStore], k str) i64 {
-    st.root = avl.remove(st.root, k)
-    push(mut st.pending, WalOp{op: 2, key: k, val: ""})
+func IavlDel(mut st Ref[IavlStore], k str) i64 {
+    st.Root = avl.Remove(st.Root, k)
+    push(mut st.Pending, WalOp{op: 2, key: k, val: ""})
     return 0
 }
 
-func iavl_get(st Ref[IavlStore], k str) (str, i64) {
+func IavlGet(st Ref[IavlStore], k str) (str, i64) {
     if is_nil(st) {
         return "", 0
     }
-    return avl.get(st.root, k)
+    return avl.Get(st.Root, k)
 }
 
-func iavl_get_versioned(st Ref[IavlStore], k str, ver i64) (str, i64) {
-    if is_nil(st) || ver < 0 || ver >= len(st.versions) {
+func IavlGetVersioned(st Ref[IavlStore], k str, ver i64) (str, i64) {
+    if is_nil(st) || ver < 0 || ver >= len(st.Versions) {
         return "", 0
     }
-    return avl.get(st.versions[ver], k)
+    return avl.Get(st.Versions[ver], k)
 }
 
 // Formally verified IAVL version monotonicity invariant (overflow-safe, nopanic).
@@ -90,45 +90,45 @@ func iavl_next_version(cur_ver i64) i64
     return nv
 }
 
-func iavl_save_version(mut st Ref[IavlStore]) (i64, str) {
+func IavlSaveVersion(mut st Ref[IavlStore]) (i64, str) {
     var i i64 = 0
-    for i < len(st.pending) {
-        o := st.pending[i]
-        _ = wal_append(mut st.wal, o.op, o.key, o.val)
+    for i < len(st.Pending) {
+        o := st.Pending[i]
+        _ = wal_append(mut st.Wal, o.op, o.key, o.val)
         i++
     }
-    st.pending = make([]WalOp, 0)
-    cur_v := st.version
+    st.Pending = make([]WalOp, 0)
+    cur_v := st.Version
     if cur_v >= 0 && cur_v < TM2_MAX_I64 {
-        st.version = iavl_next_version(cur_v)
+        st.Version = iavl_next_version(cur_v)
     } else if cur_v < TM2_MAX_I64 {
-        st.version = cur_v + 1
+        st.Version = cur_v + 1
     }
-    rh := avl.tree_hash(st.root)
-    _ = wal_append(mut st.wal, 3, i64_to_str(st.version), rh)
-    _ = wal_sync(mut st.wal)
-    push(mut st.versions, st.root)
-    push(mut st.version_hashes, rh)
-    return st.version, rh
+    rh := avl.TreeHash(st.Root)
+    _ = wal_append(mut st.Wal, 3, i64_to_str(st.Version), rh)
+    _ = wal_sync(mut st.Wal)
+    push(mut st.Versions, st.Root)
+    push(mut st.VersionHashes, rh)
+    return st.Version, rh
 }
 
-func iavl_root_hash(st Ref[IavlStore]) str {
+func IavlRootHash(st Ref[IavlStore]) str {
     if is_nil(st) {
         return ""
     }
-    return avl.tree_hash(st.root)
+    return avl.TreeHash(st.Root)
 }
 
 func iavl_prove(st Ref[IavlStore], k str) ([]AvlProofStep, i64) {
     if is_nil(st) {
         return make([]AvlProofStep, 0), 0
     }
-    return avl.prove(st.root, k)
+    return avl.Prove(st.Root, k)
 }
 
-func iavl_close(mut st Ref[IavlStore]) i64 {
+func IavlClose(mut st Ref[IavlStore]) i64 {
     if is_nil(st) {
         return 0
     }
-    return wal_close(mut st.wal)
+    return wal_close(mut st.Wal)
 }

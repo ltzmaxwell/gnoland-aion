@@ -10,10 +10,10 @@ import "./tmhash"
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `address_len_valid`: enforces exact 20-byte TM2 address size
-// - `ed25519_pubkey_len_valid` / `ed25519_sig_len_valid` / `ed25519_privkey_len_valid`
-// - `secp256k1_pubkey_len_valid`: enforces exact 33-byte compressed secp256k1 pubkey
+// - `Ed25519PubkeyLenValid` / `Ed25519SigLenValid` / `ed25519_privkey_len_valid`
+// - `Secp256k1PubkeyLenValid`: enforces exact 33-byte compressed secp256k1 pubkey
 // - `multisig_threshold_valid`: enforces 1 <= k <= n_keys <= MAX_MULTISIG_KEYS
-// - `multisig_quorum_met`: proves verified_sigs >= k && 1 <= k <= n_keys
+// - `MultisigQuorumMet`: proves verified_sigs >= k && 1 <= k <= n_keys
 
 const ADDRESS_SIZE            i64 = 20
 const PUBKEY_ED25519_SIZE     i64 = 32
@@ -32,20 +32,20 @@ const TYPE_URL_PUBKEY_SECP256K1 str = "/tm.PubKeySecp256k1"
 const TYPE_URL_PUBKEY_MULTISIG  str = "/tm.PubKeyMultisig"
 
 type Address struct {
-    data []u8
+    Data []u8
 }
 
 type PubKeyEd25519 struct {
-    data []u8
+    Data []u8
 }
 
 type PrivKeyEd25519 struct {
-    seed []u8 // 32-byte seed
-    pub  []u8 // 32-byte compressed Ed25519 public key
+    Seed []u8 // 32-byte seed
+    Pub  []u8 // 32-byte compressed Ed25519 public key
 }
 
 type PubKeySecp256k1 struct {
-    data []u8
+    Data []u8
 }
 
 // =========================================================================
@@ -63,7 +63,7 @@ func address_len_valid(n i64) bool
     return false
 }
 
-func ed25519_pubkey_len_valid(n i64) bool
+func Ed25519PubkeyLenValid(n i64) bool
     nopanic
     ensures result ==> (n == PUBKEY_ED25519_SIZE)
     ensures (n != PUBKEY_ED25519_SIZE) ==> !result
@@ -74,7 +74,7 @@ func ed25519_pubkey_len_valid(n i64) bool
     return false
 }
 
-func ed25519_sig_len_valid(n i64) bool
+func Ed25519SigLenValid(n i64) bool
     nopanic
     ensures result ==> (n == SIGNATURE_ED25519_SIZE)
     ensures (n != SIGNATURE_ED25519_SIZE) ==> !result
@@ -85,7 +85,7 @@ func ed25519_sig_len_valid(n i64) bool
     return false
 }
 
-func secp256k1_pubkey_len_valid(n i64) bool
+func Secp256k1PubkeyLenValid(n i64) bool
     nopanic
     ensures result ==> (n == PUBKEY_SECP256K1_SIZE)
     ensures (n != PUBKEY_SECP256K1_SIZE) ==> !result
@@ -117,7 +117,7 @@ func multisig_threshold_valid(k i64, n_keys i64) bool
 }
 
 // Proves multisig signature verification quorum: valid_sigs >= k && valid threshold.
-func multisig_quorum_met(valid_sigs i64, k i64, n_keys i64) bool
+func MultisigQuorumMet(valid_sigs i64, k i64, n_keys i64) bool
     nopanic
     ensures result ==> (valid_sigs >= k && k >= 1 && k <= n_keys && n_keys <= MAX_MULTISIG_KEYS)
     ensures (valid_sigs < k) ==> !result
@@ -141,7 +141,7 @@ func multisig_quorum_met(valid_sigs i64, k i64, n_keys i64) bool
 // 2. Hex & Constant-Time Byte Helpers
 // =========================================================================
 
-func hex_nibble(ch i64) i64 {
+func HexNibble(ch i64) i64 {
     if ch >= 48 && ch <= 57 {
         return ch - 48
     }
@@ -154,7 +154,7 @@ func hex_nibble(ch i64) i64 {
     return -1
 }
 
-func hex_to_bytes(hx str) []u8 {
+func HexToBytes(hx str) []u8 {
     n := len(hx)
     if n % 2 != 0 {
         return make([]u8, 0)
@@ -162,8 +162,8 @@ func hex_to_bytes(hx str) []u8 {
     var out []u8 = make([]u8, 0)
     var i i64 = 0
     for i < n / 2 {
-        hi := hex_nibble(str_byte(hx, 2 * i))
-        lo := hex_nibble(str_byte(hx, 2 * i + 1))
+        hi := HexNibble(str_byte(hx, 2 * i))
+        lo := HexNibble(str_byte(hx, 2 * i + 1))
         if hi < 0 || lo < 0 {
             return make([]u8, 0)
         }
@@ -173,7 +173,7 @@ func hex_to_bytes(hx str) []u8 {
     return out
 }
 
-func bytes_to_hex(bs []u8) str {
+func BytesToHex(bs []u8) str {
     digits := "0123456789abcdef"
     var out []u8 = make([]u8, 0)
     var i i64 = 0
@@ -186,7 +186,7 @@ func bytes_to_hex(bs []u8) str {
     return bytes_to_str(out)
 }
 
-func bytes_eq_ct(a []u8, b []u8) bool {
+func BytesEqCt(a []u8, b []u8) bool {
     if len(a) != len(b) {
         return false
     }
@@ -199,7 +199,7 @@ func bytes_eq_ct(a []u8, b []u8) bool {
     return diff == 0
 }
 
-func bytes_cmp(a []u8, b []u8) i64 {
+func BytesCmp(a []u8, b []u8) i64 {
     var n i64 = len(a)
     if len(b) < n {
         n = len(b)
@@ -229,19 +229,19 @@ func bytes_cmp(a []u8, b []u8) i64 {
 // 3. TM2 Address & Bech32 Codec (1:1 crypto.go + bech32.go Parity)
 // =========================================================================
 
-func zero_address() Address {
+func ZeroAddress() Address {
     var bs []u8 = make([]u8, 0)
     var i i64 = 0
     for i < ADDRESS_SIZE {
         push(mut bs, u8(0))
         i++
     }
-    return Address{data: bs}
+    return Address{Data: bs}
 }
 
-func address_from_bytes(bz []u8) (Address, str) {
+func AddressFromBytes(bz []u8) (Address, str) {
     if !address_len_valid(len(bz)) {
-        return zero_address(), "unexpected address byte length"
+        return ZeroAddress(), "unexpected address byte length"
     }
     var out []u8 = make([]u8, 0)
     var i i64 = 0
@@ -249,22 +249,22 @@ func address_from_bytes(bz []u8) (Address, str) {
         push(mut out, bz[i])
         i++
     }
-    return Address{data: out}, ""
+    return Address{Data: out}, ""
 }
 
-func address_from_preimage(bz []u8) Address {
-    h := tmhash.sum_truncated(bz)
-    a, _ := address_from_bytes(h)
+func AddressFromPreimage(bz []u8) Address {
+    h := tmhash.SumTruncated(bz)
+    a, _ := AddressFromBytes(h)
     return a
 }
 
-func address_is_zero(addr Address) bool {
-    if len(addr.data) != ADDRESS_SIZE {
-        return len(addr.data) == 0
+func AddressIsZero(addr Address) bool {
+    if len(addr.Data) != ADDRESS_SIZE {
+        return len(addr.Data) == 0
     }
     var i i64 = 0
     for i < ADDRESS_SIZE {
-        if i64(addr.data[i]) != 0 {
+        if i64(addr.Data[i]) != 0 {
             return false
         }
         i++
@@ -272,28 +272,28 @@ func address_is_zero(addr Address) bool {
     return true
 }
 
-func address_compare(a Address, b Address) i64 {
-    return bytes_cmp(a.data, b.data)
+func AddressCompare(a Address, b Address) i64 {
+    return BytesCmp(a.Data, b.Data)
 }
 
-func address_equals(a Address, b Address) bool {
-    return bytes_eq_ct(a.data, b.data)
+func AddressEquals(a Address, b Address) bool {
+    return BytesEqCt(a.Data, b.Data)
 }
 
-func address_to_bech32_with_prefix(addr Address, prefix str) str {
-    s, _ := bech32.encode(prefix, addr.data)
+func AddressToBech32WithPrefix(addr Address, prefix str) str {
+    s, _ := bech32.Encode(prefix, addr.Data)
     return s
 }
 
-func address_to_bech32(addr Address) str {
-    return address_to_bech32_with_prefix(addr, BECH32_ADDR_PREFIX)
+func AddressToBech32(addr Address) str {
+    return AddressToBech32WithPrefix(addr, BECH32_ADDR_PREFIX)
 }
 
 func get_from_bech32(bech32str str, expected_prefix str) ([]u8, str) {
     if len(bech32str) == 0 {
         return make([]u8, 0), "decoding Bech32 failed: must provide a valid bech32 string"
     }
-    hrp, bz, err := bech32.decode_and_convert(bech32str)
+    hrp, bz, err := bech32.DecodeAndConvert(bech32str)
     if err != "" {
         return make([]u8, 0), err
     }
@@ -309,12 +309,12 @@ func get_from_bech32(bech32str str, expected_prefix str) ([]u8, str) {
 func address_from_bech32_with_prefix(bech32str str, prefix str) (Address, str) {
     bz, err := get_from_bech32(bech32str, prefix)
     if err != "" {
-        return zero_address(), err
+        return ZeroAddress(), err
     }
-    return address_from_bytes(bz)
+    return AddressFromBytes(bz)
 }
 
-func address_from_bech32(bech32str str) (Address, str) {
+func AddressFromBech32(bech32str str) (Address, str) {
     return address_from_bech32_with_prefix(bech32str, BECH32_ADDR_PREFIX)
 }
 
@@ -324,8 +324,8 @@ func address_from_bech32(bech32str str) (Address, str) {
 
 // Checks all 7 libsodium small-order edwards25519 encodings (order 1, 2, 4, 8)
 // with the top x-sign bit cleared (matches tm2/pkg/crypto/ed25519 IsSmallOrder).
-func ed25519_is_small_order(pk []u8) bool {
-    if !ed25519_pubkey_len_valid(len(pk)) {
+func Ed25519IsSmallOrder(pk []u8) bool {
+    if !Ed25519PubkeyLenValid(len(pk)) {
         return true
     }
     var k []u8 = make([]u8, 0)
@@ -335,7 +335,7 @@ func ed25519_is_small_order(pk []u8) bool {
         i++
     }
     push(mut k, u8(i64(pk[31]) & 127))
-    kh := bytes_to_hex(k)
+    kh := BytesToHex(k)
     if kh == "0000000000000000000000000000000000000000000000000000000000000000" {
         return true
     }
@@ -360,67 +360,67 @@ func ed25519_is_small_order(pk []u8) bool {
     return false
 }
 
-func ed25519_gen_privkey_from_seed(seed32 []u8) (PrivKeyEd25519, str) {
+func Ed25519GenPrivkeyFromSeed(seed32 []u8) (PrivKeyEd25519, str) {
     if len(seed32) != 32 {
-        return PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)}, "ed25519 seed must be 32 bytes"
+        return PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}, "ed25519 seed must be 32 bytes"
     }
-    pub_hex := ed25519_pubkey(bytes_to_hex(seed32))
-    pub := hex_to_bytes(pub_hex)
-    if !ed25519_pubkey_len_valid(len(pub)) {
-        return PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)}, "failed deriving ed25519 pubkey"
+    pub_hex := ed25519_pubkey(BytesToHex(seed32))
+    pub := HexToBytes(pub_hex)
+    if !Ed25519PubkeyLenValid(len(pub)) {
+        return PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}, "failed deriving ed25519 pubkey"
     }
-    return PrivKeyEd25519{seed: seed32, pub: pub}, ""
+    return PrivKeyEd25519{Seed: seed32, Pub: pub}, ""
 }
 
-func ed25519_gen_privkey_from_secret(secret []u8) PrivKeyEd25519 {
-    seed := tmhash.sum(secret)
-    pv, _ := ed25519_gen_privkey_from_seed(seed)
+func Ed25519GenPrivkeyFromSecret(secret []u8) PrivKeyEd25519 {
+    seed := tmhash.Sum(secret)
+    pv, _ := Ed25519GenPrivkeyFromSeed(seed)
     return pv
 }
 
-func ed25519_privkey_pubkey(pv PrivKeyEd25519) PubKeyEd25519 {
-    return PubKeyEd25519{data: pv.pub}
+func Ed25519PrivkeyPubkey(pv PrivKeyEd25519) PubKeyEd25519 {
+    return PubKeyEd25519{Data: pv.Pub}
 }
 
-func ed25519_privkey_sign(pv PrivKeyEd25519, msg []u8) ([]u8, str) {
-    if len(pv.seed) != 32 {
+func Ed25519PrivkeySign(pv PrivKeyEd25519, msg []u8) ([]u8, str) {
+    if len(pv.Seed) != 32 {
         return make([]u8, 0), "invalid ed25519 private key seed"
     }
-    sig_hex := ed25519_sign(bytes_to_hex(pv.seed), bytes_to_str(msg))
-    sig := hex_to_bytes(sig_hex)
-    if !ed25519_sig_len_valid(len(sig)) {
+    sig_hex := ed25519_sign(BytesToHex(pv.Seed), bytes_to_str(msg))
+    sig := HexToBytes(sig_hex)
+    if !Ed25519SigLenValid(len(sig)) {
         return make([]u8, 0), "ed25519 sign produced invalid signature length"
     }
     return sig, ""
 }
 
-func ed25519_pubkey_address(pk PubKeyEd25519) Address {
-    return address_from_preimage(pk.data)
+func Ed25519PubkeyAddress(pk PubKeyEd25519) Address {
+    return AddressFromPreimage(pk.Data)
 }
 
-func ed25519_pubkey_verify(pk PubKeyEd25519, msg []u8, sig []u8) bool {
-    if !ed25519_pubkey_len_valid(len(pk.data)) {
+func Ed25519PubkeyVerify(pk PubKeyEd25519, msg []u8, sig []u8) bool {
+    if !Ed25519PubkeyLenValid(len(pk.Data)) {
         return false
     }
-    if !ed25519_sig_len_valid(len(sig)) {
+    if !Ed25519SigLenValid(len(sig)) {
         return false
     }
-    if ed25519_is_small_order(pk.data) {
+    if Ed25519IsSmallOrder(pk.Data) {
         return false
     }
-    return ed25519_verify(bytes_to_hex(pk.data), bytes_to_str(msg), bytes_to_hex(sig)) == 1
+    return ed25519_verify(BytesToHex(pk.Data), bytes_to_str(msg), BytesToHex(sig)) == 1
 }
 
 // Amino Proto3 Any encoding for PubKeyEd25519: Any{ "/tm.PubKeyEd25519", field1(raw32) }
-func ed25519_pubkey_amino_bytes(pk PubKeyEd25519) []u8 {
+func Ed25519PubkeyAminoBytes(pk PubKeyEd25519) []u8 {
     var inner []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut inner, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut inner, pk.data)
-    return amino.marshal_any(TYPE_URL_PUBKEY_ED25519, inner)
+    _ = amino.EncodeFieldKey(mut inner, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut inner, pk.Data)
+    return amino.MarshalAny(TYPE_URL_PUBKEY_ED25519, inner)
 }
 
-func ed25519_pubkey_to_bech32(pk PubKeyEd25519) str {
-    s, _ := bech32.encode(BECH32_PUBKEY_PREFIX, ed25519_pubkey_amino_bytes(pk))
+func Ed25519PubkeyToBech32(pk PubKeyEd25519) str {
+    s, _ := bech32.Encode(BECH32_PUBKEY_PREFIX, Ed25519PubkeyAminoBytes(pk))
     return s
 }
 
@@ -430,12 +430,12 @@ func ed25519_pubkey_to_bech32(pk PubKeyEd25519) str {
 
 func secp256k1_pubkey_amino_bytes(pk PubKeySecp256k1) []u8 {
     var inner []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut inner, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut inner, pk.data)
-    return amino.marshal_any(TYPE_URL_PUBKEY_SECP256K1, inner)
+    _ = amino.EncodeFieldKey(mut inner, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut inner, pk.Data)
+    return amino.MarshalAny(TYPE_URL_PUBKEY_SECP256K1, inner)
 }
 
-func secp256k1_pubkey_to_bech32(pk PubKeySecp256k1) str {
-    s, _ := bech32.encode(BECH32_PUBKEY_PREFIX, secp256k1_pubkey_amino_bytes(pk))
+func Secp256k1PubkeyToBech32(pk PubKeySecp256k1) str {
+    s, _ := bech32.Encode(BECH32_PUBKEY_PREFIX, secp256k1_pubkey_amino_bytes(pk))
     return s
 }

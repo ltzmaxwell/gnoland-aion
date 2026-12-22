@@ -6,10 +6,10 @@ import "../p2p"
 
 func test_live_tcp_secret_connection_and_http_rpc() {
     // 1. Live Loopback TCP X25519 + HKDF-SHA256 + ChaCha20-Poly1305 SecretConnection + MConnection!
-    nk_srv := p2p.node_key_from_seed(str_to_bytes("srv-tcp-sts-seed-123456789012345"))
-    nk_cli := p2p.node_key_from_seed(str_to_bytes("cli-tcp-sts-seed-123456789012345"))
-    id_srv := p2p.node_key_id(nk_srv)
-    id_cli := p2p.node_key_id(nk_cli)
+    nk_srv := p2p.NodeKeyFromSeed(str_to_bytes("srv-tcp-sts-seed-123456789012345"))
+    nk_cli := p2p.NodeKeyFromSeed(str_to_bytes("cli-tcp-sts-seed-123456789012345"))
+    id_srv := p2p.NodeKeyID(nk_srv)
+    id_cli := p2p.NodeKeyID(nk_cli)
 
     lfd := tcp_listen(0)
     assert(lfd >= 0)
@@ -24,26 +24,26 @@ func test_live_tcp_secret_connection_and_http_rpc() {
             return 0
         }
         _ = tcp_set_timeout(cfd, 3000)
-        sc0, herr := tcp_make_secret_connection(cfd, nk_srv)
+        sc0, herr := TCPMakeSecretConnection(cfd, nk_srv)
         if herr != "" {
             _ = tcp_close(cfd)
             _ = chan_send(srv_res, "srv handshake: " + herr)
             return 0
         }
         var sc Ref[SecretConnection] = sc0
-        rem_id := crypto.address_to_bech32(crypto.ed25519_pubkey_address(sc.rem_pubkey))
+        rem_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc.RemPubkey))
         if rem_id != id_cli {
             _ = tcp_close(cfd)
             _ = chan_send(srv_res, "rem_id mismatch")
             return 0
         }
-        ch_id, msg, rerr := tcp_mconn_recv_msg(cfd, mut sc)
+        ch_id, msg, rerr := TCPMconnRecvMsg(cfd, mut sc)
         if rerr != "" || ch_id != p2p.CH_BLOCKCHAIN || len(msg) != 2500 {
             _ = tcp_close(cfd)
             _ = chan_send(srv_res, "srv recv failed: " + rerr)
             return 0
         }
-        werr := tcp_mconn_send_msg(cfd, mut sc, p2p.CH_CONS_VOTE, str_to_bytes("ack-2500-ok"))
+        werr := TCPMconnSendMsg(cfd, mut sc, p2p.CH_CONS_VOTE, str_to_bytes("ack-2500-ok"))
         _ = tcp_close(cfd)
         if werr != "" {
             _ = chan_send(srv_res, "srv send failed: " + werr)
@@ -56,10 +56,10 @@ func test_live_tcp_secret_connection_and_http_rpc() {
     cfd := tcp_connect("127.0.0.1", port)
     assert(cfd >= 0)
     _ = tcp_set_timeout(cfd, 3000)
-    sc_cli0, cherr := tcp_make_secret_connection(cfd, nk_cli)
+    sc_cli0, cherr := TCPMakeSecretConnection(cfd, nk_cli)
     assert(cherr == "")
     var sc_cli Ref[SecretConnection] = sc_cli0
-    assert(crypto.address_to_bech32(crypto.ed25519_pubkey_address(sc_cli.rem_pubkey)) == id_srv)
+    assert(crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc_cli.RemPubkey)) == id_srv)
 
     var payload []u8 = make([]u8, 2500)
     var i i64 = 0
@@ -67,8 +67,8 @@ func test_live_tcp_secret_connection_and_http_rpc() {
         payload[i] = u8((i * 13 + 7) % 251)
         i++
     }
-    assert(tcp_mconn_send_msg(cfd, mut sc_cli, p2p.CH_BLOCKCHAIN, payload) == "")
-    ack_ch, ack_msg, aerr := tcp_mconn_recv_msg(cfd, mut sc_cli)
+    assert(TCPMconnSendMsg(cfd, mut sc_cli, p2p.CH_BLOCKCHAIN, payload) == "")
+    ack_ch, ack_msg, aerr := TCPMconnRecvMsg(cfd, mut sc_cli)
     assert(aerr == "" && ack_ch == p2p.CH_CONS_VOTE && bytes_to_str(ack_msg) == "ack-2500-ok")
     _ = tcp_close(cfd)
     _ = thread_join(t_srv)
@@ -77,10 +77,10 @@ func test_live_tcp_secret_connection_and_http_rpc() {
     assert(sok && s_status == "OK")
 
     // 2. Live HTTP/1.1 JSON-RPC 2.0 server test (GET + POST)
-    req_g, ge := parse_http_rpc_request("GET /block?height=7 HTTP/1.1\r\nHost: localhost\r\n\r\n")
-    assert(ge == "" && req_g.method == "block" && req_g.height == 7)
-    req_p, pe := parse_http_rpc_request("POST / HTTP/1.1\r\nContent-Length: 74\r\n\r\n{\"jsonrpc\": \"2.0\", \"id\": \"42\", \"method\": \"abci_query\", \"params\": {\"path\": \"auth\", \"data\": \"6162\"}}")
-    assert(pe == "" && req_p.method == "abci_query" && req_p.id == "42" && req_p.path == "auth" && bytes_to_str(req_p.data) == "ab")
+    req_g, ge := ParseHTTPRPCRequest("GET /block?height=7 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    assert(ge == "" && req_g.Method == "block" && req_g.Height == 7)
+    req_p, pe := ParseHTTPRPCRequest("POST / HTTP/1.1\r\nContent-Length: 74\r\n\r\n{\"jsonrpc\": \"2.0\", \"id\": \"42\", \"method\": \"abci_query\", \"params\": {\"path\": \"auth\", \"data\": \"6162\"}}")
+    assert(pe == "" && req_p.Method == "abci_query" && req_p.ID == "42" && req_p.Path == "auth" && bytes_to_str(req_p.Data) == "ab")
 
     rpc_lfd := tcp_listen(0)
     assert(rpc_lfd >= 0)
@@ -96,11 +96,11 @@ func test_live_tcp_secret_connection_and_http_rpc() {
             _ = tcp_set_timeout(cfd2, 2000)
             raw := tcp_read(cfd2, 65536)
             if len(raw) > 0 {
-                req, _ := parse_http_rpc_request(raw)
+                req, _ := ParseHTTPRPCRequest(raw)
                 reply_ch := make(Chan[str], 1)
-                _ = chan_send(rpc_ch, HTTPRPCJob{req: req, reply_ch: reply_ch})
+                _ = chan_send(rpc_ch, HTTPRPCJob{Req: req, ReplyCh: reply_ch})
                 body, _ := chan_recv_timeout(reply_ch, 2000)
-                _ = tcp_write(cfd2, format_http_json_response(body))
+                _ = tcp_write(cfd2, FormatHTTPJSONResponse(body))
             }
             _ = tcp_close(cfd2)
         }
@@ -114,13 +114,13 @@ func test_live_tcp_secret_connection_and_http_rpc() {
         _ = tcp_write(fd, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
         resp := tcp_read(fd, 4096)
         _ = tcp_close(fd)
-        if http_find_substr(resp, "\"result\":{}") < 0 { return 2 }
+        if HTTPFindSubstr(resp, "\"result\":{}") < 0 { return 2 }
         return 0
     })
 
     job, jok := chan_recv_timeout(rpc_ch, 2000)
-    assert(jok && job.req.method == "health")
-    _ = chan_send(job.reply_ch, rpc.rpc_response_to_json(rpc.rpc_health(job.req.id)))
+    assert(jok && job.Req.Method == "health")
+    _ = chan_send(job.ReplyCh, rpc.RPCResponseToJSON(rpc.RPCHealth(job.Req.ID)))
 
     assert(thread_join(t_client) == 0)
     _ = chan_send(rpc_stop, 1)
@@ -128,22 +128,22 @@ func test_live_tcp_secret_connection_and_http_rpc() {
     _ = tcp_close(rpc_lfd)
 
     // 3. RFC 6455 WebSocket SHA-1 + Base64 handshake golden vector & masked frame roundtrip
-    assert(ws_compute_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    assert(WsComputeAcceptKey("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
     ws_hdr := "GET /websocket HTTP/1.1\r\nHost: 127.0.0.1:26657\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
-    ws_key, is_ws := ws_is_upgrade_request(ws_hdr)
+    ws_key, is_ws := WsIsUpgradeRequest(ws_hdr)
     assert(is_ws && ws_key == "dGhlIHNhbXBsZSBub25jZQ==")
-    ws_resp := ws_format_handshake_response(ws_key)
-    assert(http_find_substr(ws_resp, "101 Switching Protocols") >= 0)
-    assert(http_find_substr(ws_resp, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") >= 0)
+    ws_resp := WsFormatHandshakeResponse(ws_key)
+    assert(HTTPFindSubstr(ws_resp, "101 Switching Protocols") >= 0)
+    assert(HTTPFindSubstr(ws_resp, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") >= 0)
 
-    tf := ws_encode_text_frame("{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}")
-    op, dec_pay, cons, ferr := ws_decode_frame(tf)
+    tf := WsEncodeTextFrame("{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}")
+    op, dec_pay, cons, ferr := WsDecodeFrame(tf)
     assert(ferr == "" && op == WS_OP_TEXT && cons == len(tf))
     assert(bytes_to_str(dec_pay) == "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}")
 
     // Test tx_search query parsing (GET & JSON-RPC)
-    q_ts, q_tse := parse_http_rpc_request("GET /tx_search?query=tx.height%3D5&page=1&per_page=10 HTTP/1.1\r\nHost: localhost\r\n\r\n")
-    assert(q_tse == "" && q_ts.method == "tx_search" && q_ts.path == "tx.height=5" && q_ts.page == 1 && q_ts.per_page == 10)
+    q_ts, q_tse := ParseHTTPRPCRequest("GET /tx_search?query=tx.height%3D5&page=1&per_page=10 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    assert(q_tse == "" && q_ts.Method == "tx_search" && q_ts.Path == "tx.height=5" && q_ts.Page == 1 && q_ts.PerPage == 10)
 }
 
 func test_rpc_dos_bounds_and_large_json_parsing() {
@@ -157,27 +157,27 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
     big_val := bytes_to_str(big_bz)
     big_body := "{\"jsonrpc\":\"2.0\",\"id\":\"big1\",\"method\":\"abci_query\",\"params\":{\"path\":\"" + big_val + "\",\"height\":12}}"
     t0 := time_ms()
-    req_big, e_big := parse_jsonrpc_body(big_body)
+    req_big, e_big := ParseJsonrpcBody(big_body)
     elapsed := time_ms() - t0
     assert(e_big == "", "256 KiB JSON-RPC body must parse cleanly")
-    assert(req_big.method == "abci_query" && req_big.id == "big1" && req_big.height == 12)
-    assert(len(req_big.path) == 262144)
+    assert(req_big.Method == "abci_query" && req_big.ID == "big1" && req_big.Height == 12)
+    assert(len(req_big.Path) == 262144)
     assert(elapsed < 2000, "256 KiB JSON-RPC parse must remain O(N)")
 
     // 2. Escaped quotes & backslashes inside JSON-RPC string values
-    req_esc, e_esc := parse_jsonrpc_body("{\"jsonrpc\": \"2.0\", \"id\": \"e1\", \"method\": \"abci_query\", \"params\": {\"path\": \"a\\\"b\\\\c\"}}")
-    assert(e_esc == "" && req_esc.method == "abci_query" && req_esc.path == "a\"b\\c")
+    req_esc, e_esc := ParseJsonrpcBody("{\"jsonrpc\": \"2.0\", \"id\": \"e1\", \"method\": \"abci_query\", \"params\": {\"path\": \"a\\\"b\\\\c\"}}")
+    assert(e_esc == "" && req_esc.Method == "abci_query" && req_esc.Path == "a\"b\\c")
 
     // 3. Malformed, unterminated, and oversized JSON/HTTP requests are rejected cleanly
-    _, e_unterm := parse_jsonrpc_body("{\"jsonrpc\":\"2.0\",\"method\":\"health")
+    _, e_unterm := ParseJsonrpcBody("{\"jsonrpc\":\"2.0\",\"method\":\"health")
     assert(e_unterm != "")
-    _, e_nometh := parse_jsonrpc_body("{\"jsonrpc\":\"2.0\",\"id\":\"1\"}")
+    _, e_nometh := ParseJsonrpcBody("{\"jsonrpc\":\"2.0\",\"id\":\"1\"}")
     assert(e_nometh != "")
-    _, e_empty := parse_http_rpc_request("")
+    _, e_empty := ParseHTTPRPCRequest("")
     assert(e_empty != "")
-    _, e_badline := parse_http_rpc_request("GARBAGE_NO_CRLF_AT_ALL_0123456789")
+    _, e_badline := ParseHTTPRPCRequest("GARBAGE_NO_CRLF_AT_ALL_0123456789")
     assert(e_badline != "")
-    _, e_badmeth := parse_http_rpc_request("DELETE /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    _, e_badmeth := ParseHTTPRPCRequest("DELETE /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
     assert(e_badmeth != "")
 
     var over_bz []u8 = make([]u8, rpc.RPC_MAX_BODY_BYTES + 16)
@@ -186,7 +186,7 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
         over_bz[i] = u8(97)
         i++
     }
-    _, e_over := parse_jsonrpc_body(bytes_to_str(over_bz))
+    _, e_over := ParseJsonrpcBody(bytes_to_str(over_bz))
     assert(e_over != "")
 
     // 4. Adversarial repeated-key JSON-RPC body stays O(N) (no suffix-slice quadratic blowup)
@@ -212,20 +212,20 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
     }
     rep_body := bytes_to_str(rep_bz)
     t_rep := time_ms()
-    req_rep, e_rep := parse_jsonrpc_body(rep_body)
+    req_rep, e_rep := ParseJsonrpcBody(rep_body)
     rep_ms := time_ms() - t_rep
-    assert(e_rep == "" && req_rep.method == "health" && req_rep.id == "0")
+    assert(e_rep == "" && req_rep.Method == "health" && req_rep.ID == "0")
     assert(rep_ms < 1000, "repeated-key JSON-RPC scan must remain O(N)")
 
-    // 5. tcp_read_exact_deadline rejects invalid fd and invalid lengths immediately
-    _, e_fd := tcp_read_exact_deadline(-1, 35, 100)
+    // 5. TCPReadExactDeadline rejects invalid fd and invalid lengths immediately
+    _, e_fd := TCPReadExactDeadline(-1, 35, 100)
     assert(e_fd != "")
-    _, e_zero := tcp_read_exact_deadline(0, 0, 100)
+    _, e_zero := TCPReadExactDeadline(0, 0, 100)
     assert(e_zero != "")
-    _, e_max := tcp_read_exact_deadline(0, MAX_P2P_MSG_BYTES + 1, 100)
+    _, e_max := TCPReadExactDeadline(0, MAX_P2P_MSG_BYTES + 1, 100)
     assert(e_max != "")
 
-    // 6. tcp_read_exact_deadline honors full 1500ms budget (no 500ms premature timeout) and enforces tight slow-drip deadline
+    // 6. TCPReadExactDeadline honors full 1500ms budget (no 500ms premature timeout) and enforces tight slow-drip deadline
     dl_lfd := tcp_listen(0)
     assert(dl_lfd >= 0)
     dl_port := tcp_port(dl_lfd)
@@ -239,7 +239,7 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
     })
     dl_cfd := tcp_connect("127.0.0.1", dl_port)
     assert(dl_cfd >= 0)
-    got_dl, e_dl := tcp_read_exact_deadline(dl_cfd, 3, 1500)
+    got_dl, e_dl := TCPReadExactDeadline(dl_cfd, 3, 1500)
     _ = tcp_close(dl_cfd)
     assert(thread_join(t_delay) == 0)
     assert(e_dl == "" && bytes_to_str(got_dl) == "abc")
@@ -259,7 +259,7 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
     drip_cfd := tcp_connect("127.0.0.1", dl_port)
     assert(drip_cfd >= 0)
     t_drip0 := time_ms()
-    _, e_drip := tcp_read_exact_deadline(drip_cfd, 35, 300)
+    _, e_drip := TCPReadExactDeadline(drip_cfd, 35, 300)
     drip_dt := time_ms() - t_drip0
     _ = tcp_close(drip_cfd)
     _ = thread_join(t_drip)
@@ -269,43 +269,43 @@ func test_rpc_dos_bounds_and_large_json_parsing() {
 
 func test_peer_conn_closed_send_and_concurrent_disconnect() {
     // 1. Direct red->green: close PeerConn then send must return error, never abort process
-    assert(tcp_write_all(0, str_to_bytes("x")) != "")
+    assert(TCPWriteAll(0, str_to_bytes("x")) != "")
     lfd := tcp_listen(0)
     assert(lfd > 0)
     port := tcp_port(lfd)
-    srv_nk := p2p.node_key_from_seed(str_to_bytes("peer-conn-srv-t27"))
-    cli_nk := p2p.node_key_from_seed(str_to_bytes("peer-conn-cli-t27"))
+    srv_nk := p2p.NodeKeyFromSeed(str_to_bytes("peer-conn-srv-t27"))
+    cli_nk := p2p.NodeKeyFromSeed(str_to_bytes("peer-conn-cli-t27"))
 
     t_srv := thread_spawn(func() i64 {
         sfd := tcp_accept_timeout(lfd, 3000)
         if sfd <= 0 { return 1 }
-        _, herr := tcp_make_secret_connection(sfd, srv_nk)
+        _, herr := TCPMakeSecretConnection(sfd, srv_nk)
         _ = tcp_close(sfd)
         if herr != "" { return 2 }
         return 0
     })
     cfd := tcp_connect("127.0.0.1", port)
     assert(cfd > 0)
-    sc0, cerr := tcp_make_secret_connection(cfd, cli_nk)
+    sc0, cerr := TCPMakeSecretConnection(cfd, cli_nk)
     assert(cerr == "")
     var sc Ref[SecretConnection] = sc0
     assert(thread_join(t_srv) == 0)
 
-    pc := new_peer_conn(cfd)
-    peer_conn_close(pc)
-    peer_conn_close(pc) // idempotent second close must not trap
-    assert(peer_conn_is_closed(pc))
-    assert(peer_conn_write_all(pc, str_to_bytes("after-close")) != "")
-    assert(peer_conn_mconn_send_pong(pc, mut sc) != "")
-    assert(peer_conn_mconn_send_msg(pc, mut sc, p2p.CH_CONS_VOTE, str_to_bytes("after-close")) != "")
+    pc := NewPeerConn(cfd)
+    PeerConnClose(pc)
+    PeerConnClose(pc) // idempotent second close must not trap
+    assert(PeerConnIsClosed(pc))
+    assert(PeerConnWriteAll(pc, str_to_bytes("after-close")) != "")
+    assert(PeerConnMconnSendPong(pc, mut sc) != "")
+    assert(PeerConnMconnSendMsg(pc, mut sc, p2p.CH_CONS_VOTE, str_to_bytes("after-close")) != "")
 
-    // 2. Concurrent TX + RX disconnect race stress (20 cycles: TX floods send_ch while RX closes on peer hangup)
+    // 2. Concurrent TX + RX disconnect race stress (20 cycles: TX floods SendCh while RX closes on peer hangup)
     var iter i64 = 0
     for iter < 20 {
         t_s2 := thread_spawn(func() i64 {
             sfd := tcp_accept_timeout(lfd, 3000)
             if sfd <= 0 { return 1 }
-            _, herr := tcp_make_secret_connection(sfd, srv_nk)
+            _, herr := TCPMakeSecretConnection(sfd, srv_nk)
             sleep_ms(5)
             _ = tcp_close(sfd)
             if herr != "" { return 2 }
@@ -313,31 +313,31 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
         })
         c2 := tcp_connect("127.0.0.1", port)
         assert(c2 > 0)
-        sc2_0, e2 := tcp_make_secret_connection(c2, cli_nk)
+        sc2_0, e2 := TCPMakeSecretConnection(c2, cli_nk)
         assert(e2 == "")
         sc_rx_v := SecretConnection{
-            recv_key: sc2_0.recv_key, send_key: make([]u8, 0), challenge: sc2_0.challenge,
-            rem_pubkey: sc2_0.rem_pubkey, recv_nonce: sc2_0.recv_nonce, send_nonce: 0,
+            RecvKey: sc2_0.RecvKey, SendKey: make([]u8, 0), Challenge: sc2_0.Challenge,
+            RemPubkey: sc2_0.RemPubkey, RecvNonce: sc2_0.RecvNonce, SendNonce: 0,
         }
         sc_tx_v := SecretConnection{
-            recv_key: make([]u8, 0), send_key: sc2_0.send_key, challenge: sc2_0.challenge,
-            rem_pubkey: sc2_0.rem_pubkey, recv_nonce: 0, send_nonce: sc2_0.send_nonce,
+            RecvKey: make([]u8, 0), SendKey: sc2_0.SendKey, Challenge: sc2_0.Challenge,
+            RemPubkey: sc2_0.RemPubkey, RecvNonce: 0, SendNonce: sc2_0.SendNonce,
         }
-        pc2 := new_peer_conn(c2)
+        pc2 := NewPeerConn(c2)
         send_ch := make(Chan[OutboundP2PMsg], 64)
         var k i64 = 0
         for k < 16 {
-            _ = chan_try_send(send_ch, OutboundP2PMsg{ch_id: p2p.CH_CONS_VOTE, payload: str_to_bytes("race-msg-payload")})
+            _ = chan_try_send(send_ch, OutboundP2PMsg{ChID: p2p.CH_CONS_VOTE, Payload: str_to_bytes("race-msg-payload")})
             k++
         }
         tx_tid := thread_spawn(func() i64 {
             var sc_t Ref[SecretConnection] = new(sc_tx_v)
             for true {
-                if peer_conn_is_closed(pc2) { break }
+                if PeerConnIsClosed(pc2) { break }
                 m, ok := chan_recv(send_ch)
-                if !ok || peer_conn_is_closed(pc2) { break }
-                if peer_conn_mconn_send_msg(pc2, mut sc_t, m.ch_id, m.payload) != "" {
-                    peer_conn_mark_closed(pc2)
+                if !ok || PeerConnIsClosed(pc2) { break }
+                if PeerConnMconnSendMsg(pc2, mut sc_t, m.ChID, m.Payload) != "" {
+                    PeerConnMarkClosed(pc2)
                     break
                 }
             }
@@ -347,25 +347,25 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
             var sc_r Ref[SecretConnection] = new(sc_rx_v)
             var rx_buf []u8 = make([]u8, 0)
             for true {
-                if peer_conn_is_closed(pc2) { break }
-                _, _, _, rerr := tcp_mconn_recv_packet_stream_timeout(c2, mut sc_r, mut rx_buf, 1000)
+                if PeerConnIsClosed(pc2) { break }
+                _, _, _, rerr := TCPMconnRecvPacketStreamTimeout(c2, mut sc_r, mut rx_buf, 1000)
                 if rerr != "" { break }
             }
-            peer_conn_mark_closed(pc2)
+            PeerConnMarkClosed(pc2)
             _ = chan_close(send_ch)
             _ = thread_join(tx_tid)
-            peer_conn_close(pc2)
+            PeerConnClose(pc2)
             return 0
         })
         assert(thread_join(t_s2) == 0)
         assert(thread_join(rx_tid) == 0)
-        assert(peer_conn_is_closed(pc2))
+        assert(PeerConnIsClosed(pc2))
         iter++
     }
     _ = tcp_close(lfd)
-    _, err_hs0 := tcp_make_secret_connection_timeout(0, cli_nk, 500)
+    _, err_hs0 := TCPMakeSecretConnectionTimeout(0, cli_nk, 500)
     assert(err_hs0 != "")
     var zbuf []u8 = make([]u8, 0)
-    _, err_rd0 := tcp_secret_read_chunk_buffered_deadline(0, mut sc, mut zbuf, time_ms() + 500)
+    _, err_rd0 := TCPSecretReadChunkBufferedDeadline(0, mut sc, mut zbuf, time_ms() + 500)
     assert(err_rd0 != "")
 }

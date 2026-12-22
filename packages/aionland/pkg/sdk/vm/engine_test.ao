@@ -13,44 +13,44 @@ type TestChain struct {
 }
 
 func tc_new(seed str) Ref[TestChain] {
-    var rms Ref[RootMultiStore] = store.new_root_multi_store()
-    _ = store.rms_mount_store(mut rms, "main")
-    _ = store.rms_mount_store(mut rms, "auth")
-    _ = store.rms_mount_store(mut rms, "bank")
-    _ = store.rms_mount_store(mut rms, "params")
-    _ = store.rms_mount_store(mut rms, "vm")
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes(seed))
-    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv))
+    var rms Ref[RootMultiStore] = store.NewRootMultiStore()
+    _ = store.RmsMountStore(mut rms, "main")
+    _ = store.RmsMountStore(mut rms, "auth")
+    _ = store.RmsMountStore(mut rms, "bank")
+    _ = store.RmsMountStore(mut rms, "params")
+    _ = store.RmsMountStore(mut rms, "vm")
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(seed))
+    alice := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv))
     var ctx Ref[Context] = make_test_ctx(mut rms, 1, 5000000)
-    assert(sdk.bank_add_coins(mut ctx, alice, ugnot_coins(100000000)) == "")
-    store.cms_write(mut ctx.cms)
-    return new(TestChain{rms: rms, vmk: new_vm_keeper(default_vm_params()), alice: alice})
+    assert(sdk.BankAddCoins(mut ctx, alice, UgnotCoins(100000000)) == "")
+    store.CmsWrite(mut ctx.Cms)
+    return new(TestChain{rms: rms, vmk: NewVMKeeper(DefaultVMParams()), alice: alice})
 }
 
 // Processes one message as its own tx: its store writes are kept only on success.
 func tc_msg(mut tc Ref[TestChain], md MsgData, gas i64) (str, str) {
     var ctx Ref[Context] = make_test_ctx(mut tc.rms, 2, gas)
-    out, err := vm_process_msg(mut tc.vmk, mut ctx, md)
-    if err == "" { store.cms_write(mut ctx.cms) }
+    out, err := VMProcessMsg(mut tc.vmk, mut ctx, md)
+    if err == "" { store.CmsWrite(mut ctx.Cms) }
     return out, err
 }
 
 func tc_pkg(name str, path str, body str) MemPackage {
     var files []MemFile = make([]MemFile, 0)
-    push(mut files, MemFile{name: name + ".gno", body: body})
-    return MemPackage{name: name, path: path, files: files}
+    push(mut files, MemFile{Name: name + ".gno", Body: body})
+    return MemPackage{Name: name, Path: path, Files: files}
 }
 
 func tc_deploy(mut tc Ref[TestChain], name str, path str, body str) str {
-    _, err := tc_msg(mut tc, make_msg_add_package_data(VMMsgAddPackage{
-        creator: tc.alice, pkg: tc_pkg(name, path, body), send: make([]Coin, 0), max_deposit: ugnot_coins(5000000),
+    _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: tc.alice, Pkg: tc_pkg(name, path, body), Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     return err
 }
 
 func tc_call_args(mut tc Ref[TestChain], path str, fn_name str, args []str, send []Coin, gas i64) (str, str) {
-    return tc_msg(mut tc, make_msg_call_data(VMMsgCall{
-        caller: tc.alice, send: send, max_deposit: make([]Coin, 0), pkg_path: path, func_name: fn_name, args: args,
+    return tc_msg(mut tc, MakeMsgCallData(VMMsgCall{
+        Caller: tc.alice, Send: send, MaxDeposit: make([]Coin, 0), PkgPath: path, FuncName: fn_name, Args: args,
     }), gas)
 }
 
@@ -59,15 +59,15 @@ func tc_call(mut tc Ref[TestChain], path str, fn_name str) (str, str) {
 }
 
 func tc_run(mut tc Ref[TestChain], body str) (str, str) {
-    return tc_msg(mut tc, make_msg_run_data(VMMsgRun{
-        caller: tc.alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg: tc_pkg("main", "", body),
+    return tc_msg(mut tc, MakeMsgRunData(VMMsgRun{
+        Caller: tc.alice, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0), Pkg: tc_pkg("main", "", body),
     }), 5000000)
 }
 
 func tc_qeval(mut tc Ref[TestChain], path str, expr str) str {
-    q := vm_query(mut tc.vmk, RequestQuery{path: "vm/qeval", data: str_to_bytes(path + "." + expr), height: 2, prove: false})
-    if q.base.code != 0 { return "query failed" }
-    return bytes_to_str(q.value)
+    q := VMQuery(mut tc.vmk, RequestQuery{Path: "vm/qeval", Data: str_to_bytes(path + "." + expr), Height: 2, Prove: false})
+    if q.Base.Code != 0 { return "query failed" }
+    return bytes_to_str(q.Value)
 }
 
 func test_call_refuses_stale_cur_capture() {
@@ -161,7 +161,7 @@ func test_address_methods_in_calls() {
         "package addr\nvar owner address = \"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\"\n" +
         "func Check(cur realm, a address) string {\n\tif a.IsValid() && owner.IsValid() { return a.String() }\n\treturn \"invalid\"\n}\n") == "")
     var args []str = make([]str, 0)
-    push(mut args, crypto.address_to_bech32(tc.alice))
+    push(mut args, crypto.AddressToBech32(tc.alice))
     out, err := tc_call_args(mut tc, "gno.land/r/demo/addr", "Check", args, make([]Coin, 0), 5000000)
     assert(err == "" && out == args[0], out + err)
     args[0] = "g1nope"

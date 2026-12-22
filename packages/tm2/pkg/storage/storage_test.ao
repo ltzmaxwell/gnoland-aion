@@ -11,199 +11,199 @@ import "../p2p"
 
 func test_disk_persistence_crash_recovery_and_double_sign_reload() {
     base := "/tmp/tm2_storage_test_dir"
-    assert(init_home_dirs(base) == "")
+    assert(InitHomeDirs(base) == "")
     _ = file_remove(base + "/data/kv.wal")
     _ = file_remove(base + "/data/cs.wal")
     _ = file_remove(base + "/data/blockstore.wal")
     _ = file_remove(base + "/data/priv_validator_state.json")
 
     // 1. DiskKV set/delete + simulated torn crash tail -> reopen recovers intact records!
-    dkv0, e1 := disk_kv_open(base + "/data/kv.wal")
+    dkv0, e1 := DiskKVOpen(base + "/data/kv.wal")
     assert(e1 == "")
     var dkv Ref[DiskKV] = dkv0
-    assert(disk_kv_set(mut dkv, str_to_bytes("alice"), str_to_bytes("1000ugnot")) == "")
-    assert(disk_kv_set(mut dkv, str_to_bytes("bob"), str_to_bytes("500ugnot")) == "")
-    assert(disk_kv_delete(mut dkv, str_to_bytes("bob")) == "")
+    assert(DiskKVSet(mut dkv, str_to_bytes("alice"), str_to_bytes("1000ugnot")) == "")
+    assert(DiskKVSet(mut dkv, str_to_bytes("bob"), str_to_bytes("500ugnot")) == "")
+    assert(DiskKVDelete(mut dkv, str_to_bytes("bob")) == "")
     // Append torn crash garbage at the end of kv.wal
-    _ = file_pwrite(dkv.fd, dkv.write_off, str_to_bytes("TORN_CRASH_TAIL"))
-    disk_kv_close(mut dkv)
+    _ = file_pwrite(dkv.Fd, dkv.WriteOff, str_to_bytes("TORN_CRASH_TAIL"))
+    DiskKVClose(mut dkv)
 
-    dkv2, e2 := disk_kv_open(base + "/data/kv.wal")
+    dkv2, e2 := DiskKVOpen(base + "/data/kv.wal")
     assert(e2 == "")
     var dkv_re Ref[DiskKV] = dkv2
-    va, oka := disk_kv_get(dkv_re, str_to_bytes("alice"))
+    va, oka := DiskKVGet(dkv_re, str_to_bytes("alice"))
     assert(oka && bytes_to_str(va) == "1000ugnot")
-    _, okb := disk_kv_get(dkv_re, str_to_bytes("bob"))
+    _, okb := DiskKVGet(dkv_re, str_to_bytes("bob"))
     assert(!okb)
-    disk_kv_close(mut dkv_re)
+    DiskKVClose(mut dkv_re)
 
     // 2. DiskFilePV atomic persistence: sign at (H=5, R=0, Prevote) -> reboot -> double-sign REJECTED!
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("disk-pv-seed-1234567890123456789"))
-    assert(save_priv_validator_key(base + "/config/priv_validator_key.json", pv) == "")
-    pv_loaded, lerr := load_priv_validator_key(base + "/config/priv_validator_key.json")
-    assert(lerr == "" && crypto.bytes_eq_ct(pv_loaded.seed, pv.seed))
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("disk-pv-seed-1234567890123456789"))
+    assert(SavePrivValidatorKey(base + "/config/priv_validator_key.json", pv) == "")
+    pv_loaded, lerr := LoadPrivValidatorKey(base + "/config/priv_validator_key.json")
+    assert(lerr == "" && crypto.BytesEqCt(pv_loaded.Seed, pv.Seed))
 
-    fpv0, ferr := load_priv_validator_state(base + "/data/priv_validator_state.json", pv_loaded)
+    fpv0, ferr := LoadPrivValidatorState(base + "/data/priv_validator_state.json", pv_loaded)
     assert(ferr == "")
     var fpv Ref[FilePV] = fpv0
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.ed25519_pubkey_address(pk)
-    var bid_a BlockID = types.zero_block_id()
-    bid_a.hash = str_to_bytes("01234567890123456789012345678901")
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
+    var bid_a BlockID = types.ZeroBlockID()
+    bid_a.Hash = str_to_bytes("01234567890123456789012345678901")
     v1 := Vote{
-        vote_type: types.PREVOTE_TYPE,
-        height: 5,
-        round: 0,
-        block_id: bid_a,
-        timestamp_sec: 1700000005,
-        validator_address: addr,
-        validator_index: 0,
-        signature: make([]u8, 0),
+        VoteType: types.PREVOTE_TYPE,
+        Height: 5,
+        Round: 0,
+        BlockID: bid_a,
+        TimestampSec: 1700000005,
+        ValidatorAddress: addr,
+        ValidatorIndex: 0,
+        Signature: make([]u8, 0),
     }
-    sv1, s1e := disk_pv_sign_vote(mut fpv, base + "/data/priv_validator_state.json", "gnoland-disk", v1)
-    assert(s1e == "" && len(sv1.signature) == 64)
+    sv1, s1e := DiskPvSignVote(mut fpv, base + "/data/priv_validator_state.json", "gnoland-disk", v1)
+    assert(s1e == "" && len(sv1.Signature) == 64)
 
     // Simulate process restart: reload FilePV from priv_validator_state.json!
-    fpv_re0, fre := load_priv_validator_state(base + "/data/priv_validator_state.json", pv_loaded)
+    fpv_re0, fre := LoadPrivValidatorState(base + "/data/priv_validator_state.json", pv_loaded)
     assert(fre == "")
     var fpv_re Ref[FilePV] = fpv_re0
-    assert(fpv_re.state.height == 5 && fpv_re.state.round == 0)
+    assert(fpv_re.State.Height == 5 && fpv_re.State.Round == 0)
 
     // Attempting to sign a DIFFERENT block at same (H=5, R=0, Prevote) MUST FAIL after restart!
-    var bid_b BlockID = types.zero_block_id()
-    bid_b.hash = str_to_bytes("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX")
+    var bid_b BlockID = types.ZeroBlockID()
+    bid_b.Hash = str_to_bytes("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX")
     v_evil := Vote{
-        vote_type: types.PREVOTE_TYPE,
-        height: 5,
-        round: 0,
-        block_id: bid_b,
-        timestamp_sec: 1700000005,
-        validator_address: addr,
-        validator_index: 0,
-        signature: make([]u8, 0),
+        VoteType: types.PREVOTE_TYPE,
+        Height: 5,
+        Round: 0,
+        BlockID: bid_b,
+        TimestampSec: 1700000005,
+        ValidatorAddress: addr,
+        ValidatorIndex: 0,
+        Signature: make([]u8, 0),
     }
-    _, evil_err := disk_pv_sign_vote(mut fpv_re, base + "/data/priv_validator_state.json", "gnoland-disk", v_evil)
+    _, evil_err := DiskPvSignVote(mut fpv_re, base + "/data/priv_validator_state.json", "gnoland-disk", v_evil)
     assert(evil_err != "")
 
     // 3. DiskWAL write + EndHeight(1) + height-2 record + torn crash tail -> reload & replay!
-    dw0, we := disk_wal_open(base + "/data/cs.wal")
+    dw0, we := DiskWALOpen(base + "/data/cs.wal")
     assert(we == "")
     var dw Ref[DiskWAL] = dw0
-    assert(disk_wal_write(mut dw, wal.WAL_MSG_PROPOSAL, 1, str_to_bytes("prop1")) == "")
-    assert(disk_wal_write_end_height(mut dw, 1) == "")
-    assert(disk_wal_write(mut dw, wal.WAL_MSG_PROPOSAL, 2, str_to_bytes("prop2")) == "")
-    _ = file_pwrite(dw.fd, dw.write_off, str_to_bytes("TORN_WAL_TAIL"))
-    disk_wal_close(mut dw)
+    assert(DiskWALWrite(mut dw, wal.WAL_MSG_PROPOSAL, 1, str_to_bytes("prop1")) == "")
+    assert(DiskWALWriteEndHeight(mut dw, 1) == "")
+    assert(DiskWALWrite(mut dw, wal.WAL_MSG_PROPOSAL, 2, str_to_bytes("prop2")) == "")
+    _ = file_pwrite(dw.Fd, dw.WriteOff, str_to_bytes("TORN_WAL_TAIL"))
+    DiskWALClose(mut dw)
 
-    dw2, we2 := disk_wal_open(base + "/data/cs.wal")
+    dw2, we2 := DiskWALOpen(base + "/data/cs.wal")
     assert(we2 == "")
     var dw_re Ref[DiskWAL] = dw2
-    recs, found := wal.wal_search_for_end_height(dw_re.cwal, 1)
-    assert(found && len(recs) == 1 && bytes_to_str(recs[0].payload) == "prop2")
-    disk_wal_close(mut dw_re)
+    recs, found := wal.WalSearchForEndHeight(dw_re.Cwal, 1)
+    assert(found && len(recs) == 1 && bytes_to_str(recs[0].Payload) == "prop2")
+    DiskWALClose(mut dw_re)
 
     // 4. DiskBlockStore save + drop + reload + NodeKey + GenesisBundle round-trip
-    nk := p2p.node_key_from_seed(str_to_bytes("disk-nodekey-seed-12345678901234"))
-    assert(save_node_key(base + "/config/node_key.json", nk) == "")
-    nk_re, nke := load_node_key(base + "/config/node_key.json")
-    assert(nke == "" && p2p.node_key_id(nk_re) == p2p.node_key_id(nk))
+    nk := p2p.NodeKeyFromSeed(str_to_bytes("disk-nodekey-seed-12345678901234"))
+    assert(SaveNodeKey(base + "/config/node_key.json", nk) == "")
+    nk_re, nke := LoadNodeKey(base + "/config/node_key.json")
+    assert(nke == "" && p2p.NodeKeyID(nk_re) == p2p.NodeKeyID(nk))
 
     var vals []Validator = make([]Validator, 0)
-    push(mut vals, types.new_validator(pk, 10))
+    push(mut vals, types.NewValidator(pk, 10))
     var accs []GenesisAccount = make([]GenesisAccount, 0)
-    push(mut accs, GenesisAccount{address: addr, coins: "1000000ugnot"})
+    push(mut accs, GenesisAccount{Address: addr, Coins: "1000000ugnot"})
     gb := GenesisBundle{
-        doc: GenesisDoc{
-            genesis_time_sec: 1700000000,
-            chain_id: "gnoland-disk",
-            initial_height: 1,
-            consensus_params: abci.default_consensus_params(),
-            validators: vals,
-            app_hash: make([]u8, 0),
-            app_state_json: "{}",
+        Doc: GenesisDoc{
+            GenesisTimeSec: 1700000000,
+            ChainID: "gnoland-disk",
+            InitialHeight: 1,
+            ConsensusParams: abci.DefaultConsensusParams(),
+            Validators: vals,
+            AppHash: make([]u8, 0),
+            AppStateJSON: "{}",
         },
-        accounts: accs,
+        Accounts: accs,
     }
-    assert(save_genesis_bundle(base + "/config/genesis.cfg", gb) == "")
-    gb_re, gbe := load_genesis_bundle(base + "/config/genesis.cfg")
-    assert(gbe == "" && gb_re.doc.chain_id == "gnoland-disk" && len(gb_re.doc.validators) == 1 && len(gb_re.accounts) == 1)
+    assert(SaveGenesisBundle(base + "/config/genesis.cfg", gb) == "")
+    gb_re, gbe := LoadGenesisBundle(base + "/config/genesis.cfg")
+    assert(gbe == "" && gb_re.Doc.ChainID == "gnoland-disk" && len(gb_re.Doc.Validators) == 1 && len(gb_re.Accounts) == 1)
 
-    st, ste := state.make_genesis_state(gb_re.doc)
+    st, ste := state.MakeGenesisState(gb_re.Doc)
     assert(ste == "")
     var txs []Bytes = make([]Bytes, 0)
-    push(mut txs, Bytes{data: str_to_bytes("persisted-tx-1")})
-    blk1 := state.state_make_block(st, 1, txs, types.empty_commit(), addr, 1700000001)
-    parts1 := types.new_part_set_from_data(types.block_hash(blk1), types.BLOCK_PART_SIZE_BYTES)
+    push(mut txs, Bytes{Data: str_to_bytes("persisted-tx-1")})
+    blk1 := state.StateMakeBlock(st, 1, txs, types.EmptyCommit(), addr, 1700000001)
+    parts1 := types.NewPartSetFromData(types.BlockHash(blk1), types.BLOCK_PART_SIZE_BYTES)
 
-    dbs0, bse := disk_bs_open(base + "/data/blockstore.wal")
+    dbs0, bse := DiskBsOpen(base + "/data/blockstore.wal")
     assert(bse == "")
     var dbs Ref[DiskBlockStore] = dbs0
-    assert(disk_bs_save_block(mut dbs, blk1, parts1, types.empty_commit()) == "")
-    disk_bs_close(mut dbs)
+    assert(DiskBsSaveBlock(mut dbs, blk1, parts1, types.EmptyCommit()) == "")
+    DiskBsClose(mut dbs)
 
-    dbs2, bse2 := disk_bs_open(base + "/data/blockstore.wal")
+    dbs2, bse2 := DiskBsOpen(base + "/data/blockstore.wal")
     assert(bse2 == "")
     var dbs_re Ref[DiskBlockStore] = dbs2
-    assert(blockstore.bs_height(dbs_re.bs) == 1)
-    blk_re, bok := blockstore.bs_load_block(dbs_re.bs, 1)
-    assert(bok && blk_re.header.height == 1 && len(blk_re.txs) == 1 && bytes_to_str(blk_re.txs[0].data) == "persisted-tx-1")
-    disk_bs_close(mut dbs_re)
+    assert(blockstore.BsHeight(dbs_re.Bs) == 1)
+    blk_re, bok := blockstore.BsLoadBlock(dbs_re.Bs, 1)
+    assert(bok && blk_re.Header.Height == 1 && len(blk_re.Txs) == 1 && bytes_to_str(blk_re.Txs[0].Data) == "persisted-tx-1")
+    DiskBsClose(mut dbs_re)
 }
 
 func test_disk_kv_compaction_and_config_toml_and_genesis_json() {
     base := "/tmp/tm2_storage_compact_test"
-    assert(init_home_dirs(base) == "")
+    assert(InitHomeDirs(base) == "")
     _ = file_remove(base + "/data/c.wal")
 
-    dkv0, e1 := disk_kv_open(base + "/data/c.wal")
+    dkv0, e1 := DiskKVOpen(base + "/data/c.wal")
     assert(e1 == "")
     var dkv Ref[DiskKV] = dkv0
     // Write 10 overwrites + deletes, then compact and confirm WAL shrinks & stays intact on reload!
     var i i64 = 0
     for i < 10 {
-        assert(disk_kv_set(mut dkv, str_to_bytes("k_keep"), str_to_bytes("val_" + i64_to_str(i))) == "")
-        assert(disk_kv_set(mut dkv, str_to_bytes("k_del"), str_to_bytes("garbage_" + i64_to_str(i))) == "")
+        assert(DiskKVSet(mut dkv, str_to_bytes("k_keep"), str_to_bytes("val_" + i64_to_str(i))) == "")
+        assert(DiskKVSet(mut dkv, str_to_bytes("k_del"), str_to_bytes("garbage_" + i64_to_str(i))) == "")
         i++
     }
-    assert(disk_kv_delete(mut dkv, str_to_bytes("k_del")) == "")
-    before_sz := dkv.write_off
-    assert(disk_kv_compact(mut dkv) == "")
-    after_sz := dkv.write_off
+    assert(DiskKVDelete(mut dkv, str_to_bytes("k_del")) == "")
+    before_sz := dkv.WriteOff
+    assert(DiskKVCompact(mut dkv) == "")
+    after_sz := dkv.WriteOff
     assert(after_sz < before_sz)
-    disk_kv_close(mut dkv)
+    DiskKVClose(mut dkv)
 
-    dkv2, e2 := disk_kv_open(base + "/data/c.wal")
+    dkv2, e2 := DiskKVOpen(base + "/data/c.wal")
     assert(e2 == "")
     var dkv_re Ref[DiskKV] = dkv2
-    v, ok := disk_kv_get(dkv_re, str_to_bytes("k_keep"))
+    v, ok := DiskKVGet(dkv_re, str_to_bytes("k_keep"))
     assert(ok && bytes_to_str(v) == "val_9")
-    _, okd := disk_kv_get(dkv_re, str_to_bytes("k_del"))
+    _, okd := DiskKVGet(dkv_re, str_to_bytes("k_del"))
     assert(!okd)
-    disk_kv_close(mut dkv_re)
+    DiskKVClose(mut dkv_re)
 
     // Standard config.toml save & reload
-    cfg := default_tm2_config("val-toml", 26656, 26657, "127.0.0.1:26657,127.0.0.1:26658")
-    assert(save_config_toml(base + "/config/config.toml", cfg) == "")
-    cfg_re, ce := load_config_toml(base + "/config/config.toml")
+    cfg := DefaultTM2Config("val-toml", 26656, 26657, "127.0.0.1:26657,127.0.0.1:26658")
+    assert(SaveConfigToml(base + "/config/config.toml", cfg) == "")
+    cfg_re, ce := LoadConfigToml(base + "/config/config.toml")
     assert(ce == "" && cfg_re.moniker == "val-toml" && cfg_re.p2p_laddr == "tcp://127.0.0.1:26656" && cfg_re.persistent_peers == "127.0.0.1:26657,127.0.0.1:26658" && cfg_re.timeout_propose_ms == 800)
 
     // Standard genesis.json emission
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("genjson-seed-1234567890123456789"))
-    pk := crypto.ed25519_privkey_pubkey(pv)
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("genjson-seed-1234567890123456789"))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
     var vals []Validator = make([]Validator, 0)
-    push(mut vals, types.new_validator(pk, 10))
+    push(mut vals, types.NewValidator(pk, 10))
     var accs []GenesisAccount = make([]GenesisAccount, 0)
-    push(mut accs, GenesisAccount{address: crypto.ed25519_pubkey_address(pk), coins: "500ugnot"})
+    push(mut accs, GenesisAccount{Address: crypto.Ed25519PubkeyAddress(pk), Coins: "500ugnot"})
     gb := GenesisBundle{
-        doc: GenesisDoc{
-            genesis_time_sec: 1700000000, chain_id: "gnoland-json", initial_height: 1,
-            consensus_params: abci.default_consensus_params(), validators: vals,
-            app_hash: make([]u8, 0), app_state_json: "{}",
+        Doc: GenesisDoc{
+            GenesisTimeSec: 1700000000, ChainID: "gnoland-json", InitialHeight: 1,
+            ConsensusParams: abci.DefaultConsensusParams(), Validators: vals,
+            AppHash: make([]u8, 0), AppStateJSON: "{}",
         },
-        accounts: accs,
+        Accounts: accs,
     }
-    assert(save_genesis_json(base + "/config/genesis.json", gb) == "")
-    jbz, je := read_file_all(base + "/config/genesis.json")
+    assert(SaveGenesisJSON(base + "/config/genesis.json", gb) == "")
+    jbz, je := ReadFileAll(base + "/config/genesis.json")
     assert(je == "" && len(jbz) > 80)
 }
 
@@ -211,30 +211,30 @@ func test_encrypted_gnokey_keystore_bip39_secp256k1() {
     base := "/tmp/tm2_storage_keystore_test"
     _ = dir_mkdir_all(base)
     mnemonic := "source bonus chronic canvas draft south burst lottery vacant surface solve popular case indicate oppose farm nothing bullet exhibit title speed wink action roast"
-    ki, err := keystore_add_key(base, "test1", mnemonic, "", "s3cr3t-pass!")
+    ki, err := KeystoreAddKey(base, "test1", mnemonic, "", "s3cr3t-pass!")
     assert(err == "")
-    assert(ki.name == "test1" && ki.algo == "secp256k1")
-    assert(ki.address == "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
+    assert(ki.Name == "test1" && ki.Algo == "secp256k1")
+    assert(ki.Address == "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
 
     // Wrong password MUST be rejected by constant-time MAC check!
-    _, _, bad_err := keystore_load_privkey(base, "test1", "wrong-password")
+    _, _, bad_err := KeystoreLoadPrivkey(base, "test1", "wrong-password")
     assert(bad_err != "")
 
     // Correct password recovers the exact BIP-32 m/44'/118'/0'/0/0 secp256k1 private key!
-    priv, ki2, ok_err := keystore_load_privkey(base, "test1", "s3cr3t-pass!")
-    assert(ok_err == "" && ki2.address == "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
-    assert(crypto.bytes_to_hex(priv) == "ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
+    priv, ki2, ok_err := KeystoreLoadPrivkey(base, "test1", "s3cr3t-pass!")
+    assert(ok_err == "" && ki2.Address == "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
+    assert(crypto.BytesToHex(priv) == "ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
 
     // List & show work cleanly
-    shown, se := keystore_show_key(base, "test1")
-    assert(se == "" && shown.address == ki.address)
-    ks, le := keystore_list_keys(base)
+    shown, se := KeystoreShowKey(base, "test1")
+    assert(se == "" && shown.Address == ki.Address)
+    ks, le := KeystoreListKeys(base)
     assert(le == "" && len(ks) >= 1)
 }
 
 func test_disk_bs_o1_index_and_auto_compacting_kv() {
     base := "/tmp/tm2_storage_idx_autocompact_test"
-    assert(init_home_dirs(base) == "")
+    assert(InitHomeDirs(base) == "")
     kv_path := base + "/data/auto.db"
     bs_path := base + "/data/blocks_idx.db"
     _ = file_remove(kv_path)
@@ -242,89 +242,89 @@ func test_disk_bs_o1_index_and_auto_compacting_kv() {
     _ = file_remove(bs_path + ".idx")
 
     // 1. Automatic atomic WAL compaction when overwrites exceed threshold!
-    dkv0, e1 := disk_kv_open(kv_path)
+    dkv0, e1 := DiskKVOpen(kv_path)
     assert(e1 == "")
     var dkv Ref[DiskKV] = dkv0
-    disk_kv_set_auto_compact(mut dkv, 64, 3)
+    DiskKVSetAutoCompact(mut dkv, 64, 3)
     var r i64 = 0
     for r < 20 {
         var k i64 = 0
         for k < 10 {
-            assert(disk_kv_set_nosync(mut dkv, str_to_bytes("acc/" + i64_to_str(k)), str_to_bytes("bal_" + i64_to_str(r * 10 + k))) == "")
+            assert(DiskKVSetNosync(mut dkv, str_to_bytes("acc/" + i64_to_str(k)), str_to_bytes("bal_" + i64_to_str(r * 10 + k))) == "")
             k++
         }
-        assert(disk_kv_flush(mut dkv) == "")
+        assert(DiskKVFlush(mut dkv) == "")
         r++
     }
-    assert(dkv.compactions >= 1)
-    assert(dkv.live_keys == 10)
-    // File must remain bounded O(live_keys), NOT O(200 writes)
-    assert(dkv.write_off < 1200)
-    disk_kv_close(mut dkv)
+    assert(dkv.Compactions >= 1)
+    assert(dkv.LiveKeys == 10)
+    // File must remain bounded O(LiveKeys), NOT O(200 writes)
+    assert(dkv.WriteOff < 1200)
+    DiskKVClose(mut dkv)
 
-    dkv_re0, e2 := disk_kv_open(kv_path)
+    dkv_re0, e2 := DiskKVOpen(kv_path)
     assert(e2 == "")
     var dkv_re Ref[DiskKV] = dkv_re0
-    assert(dkv_re.live_keys == 10)
-    v9, ok9 := disk_kv_get(dkv_re, str_to_bytes("acc/9"))
+    assert(dkv_re.LiveKeys == 10)
+    v9, ok9 := DiskKVGet(dkv_re, str_to_bytes("acc/9"))
     assert(ok9 && bytes_to_str(v9) == "bal_199")
-    disk_kv_close(mut dkv_re)
+    DiskKVClose(mut dkv_re)
 
     // 2. DiskBlockStore binary blocks.idx O(1) height seeks + fast cold open + crash-rebuild!
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("idx-bs-seed-12345678901234567890"))
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.ed25519_pubkey_address(pk)
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("idx-bs-seed-12345678901234567890"))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
     var vals []Validator = make([]Validator, 0)
-    push(mut vals, types.new_validator(pk, 10))
+    push(mut vals, types.NewValidator(pk, 10))
     gdoc := GenesisDoc{
-        genesis_time_sec: 1700000000, chain_id: "idx-chain", initial_height: 1,
-        consensus_params: abci.default_consensus_params(), validators: vals,
-        app_hash: make([]u8, 0), app_state_json: "{}",
+        GenesisTimeSec: 1700000000, ChainID: "idx-chain", InitialHeight: 1,
+        ConsensusParams: abci.DefaultConsensusParams(), Validators: vals,
+        AppHash: make([]u8, 0), AppStateJSON: "{}",
     }
-    st, ste := state.make_genesis_state(gdoc)
+    st, ste := state.MakeGenesisState(gdoc)
     assert(ste == "")
 
-    dbs0, bse := disk_bs_open_indexed(bs_path)
+    dbs0, bse := DiskBsOpenIndexed(bs_path)
     assert(bse == "")
     var dbs Ref[DiskBlockStore] = dbs0
     var h i64 = 1
     for h <= 50 {
         var txs []Bytes = make([]Bytes, 0)
-        push(mut txs, Bytes{data: str_to_bytes("tx_at_height_" + i64_to_str(h))})
-        blk := state.state_make_block(st, h, txs, types.empty_commit(), addr, 1700000000 + h)
-        assert(disk_bs_save_block_indexed_only(mut dbs, blk, types.empty_commit(), h == 50) == "")
+        push(mut txs, Bytes{Data: str_to_bytes("tx_at_height_" + i64_to_str(h))})
+        blk := state.StateMakeBlock(st, h, txs, types.EmptyCommit(), addr, 1700000000 + h)
+        assert(DiskBsSaveBlockIndexedOnly(mut dbs, blk, types.EmptyCommit(), h == 50) == "")
         h++
     }
-    assert(dbs.indexed_height == 50)
-    disk_bs_close(mut dbs)
+    assert(dbs.IndexedHeight == 50)
+    DiskBsClose(mut dbs)
 
     // Fast O(1) indexed reopen + O(1) random-access pread at heights 1, 25, 50!
-    dbs2_0, bse2 := disk_bs_open_indexed(bs_path)
+    dbs2_0, bse2 := DiskBsOpenIndexed(bs_path)
     assert(bse2 == "")
     var dbs2 Ref[DiskBlockStore] = dbs2_0
-    assert(dbs2.indexed_height == 50)
-    b1, _, err1 := disk_bs_load_block_indexed(dbs2, 1)
-    assert(err1 == "" && b1.header.height == 1 && bytes_to_str(b1.txs[0].data) == "tx_at_height_1")
-    b25, _, err25 := disk_bs_load_block_indexed(dbs2, 25)
-    assert(err25 == "" && b25.header.height == 25 && bytes_to_str(b25.txs[0].data) == "tx_at_height_25")
-    b50, _, err50 := disk_bs_load_block_indexed(dbs2, 50)
-    assert(err50 == "" && b50.header.height == 50 && bytes_to_str(b50.txs[0].data) == "tx_at_height_50")
-    disk_bs_close(mut dbs2)
+    assert(dbs2.IndexedHeight == 50)
+    b1, _, err1 := DiskBsLoadBlockIndexed(dbs2, 1)
+    assert(err1 == "" && b1.Header.Height == 1 && bytes_to_str(b1.Txs[0].Data) == "tx_at_height_1")
+    b25, _, err25 := DiskBsLoadBlockIndexed(dbs2, 25)
+    assert(err25 == "" && b25.Header.Height == 25 && bytes_to_str(b25.Txs[0].Data) == "tx_at_height_25")
+    b50, _, err50 := DiskBsLoadBlockIndexed(dbs2, 50)
+    assert(err50 == "" && b50.Header.Height == 50 && bytes_to_str(b50.Txs[0].Data) == "tx_at_height_50")
+    DiskBsClose(mut dbs2)
 
-    // Simulate lost/corrupt blocks.idx -> disk_bs_open_indexed MUST automatically rebuild it!
+    // Simulate lost/corrupt blocks.idx -> DiskBsOpenIndexed MUST automatically rebuild it!
     _ = file_remove(bs_path + ".idx")
-    dbs3_0, bse3 := disk_bs_open_indexed(bs_path)
+    dbs3_0, bse3 := DiskBsOpenIndexed(bs_path)
     assert(bse3 == "")
     var dbs3 Ref[DiskBlockStore] = dbs3_0
-    assert(dbs3.indexed_height == 50)
-    b37, _, err37 := disk_bs_load_block_indexed(dbs3, 37)
-    assert(err37 == "" && b37.header.height == 37 && bytes_to_str(b37.txs[0].data) == "tx_at_height_37")
-    disk_bs_close(mut dbs3)
+    assert(dbs3.IndexedHeight == 50)
+    b37, _, err37 := DiskBsLoadBlockIndexed(dbs3, 37)
+    assert(err37 == "" && b37.Header.Height == 37 && bytes_to_str(b37.Txs[0].Data) == "tx_at_height_37")
+    DiskBsClose(mut dbs3)
 }
 
 func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     base := "/tmp/tm2_storage_hardening_v2"
-    assert(init_home_dirs(base) == "")
+    assert(InitHomeDirs(base) == "")
     kv_path := base + "/data/crash_tail.db"
     bs_path := base + "/data/crash_bs.db"
     _ = file_remove(kv_path)
@@ -332,154 +332,154 @@ func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     _ = file_remove(bs_path + ".idx")
 
     // B-C2: Crash tail after torn frame MUST be physically truncated so phantom Frame 3 never resurrects!
-    dkv0, e0 := disk_kv_open(kv_path)
+    dkv0, e0 := DiskKVOpen(kv_path)
     assert(e0 == "")
     var dkv Ref[DiskKV] = dkv0
-    assert(disk_kv_set(mut dkv, str_to_bytes("f1"), str_to_bytes("ok1")) == "")
-    off1 := dkv.write_off
-    assert(disk_kv_set(mut dkv, str_to_bytes("f2"), str_to_bytes("torn_middle_payload_1234567890")) == "")
-    assert(disk_kv_set(mut dkv, str_to_bytes("f3_phantom"), str_to_bytes("must_not_resurrect")) == "")
-    disk_kv_close(mut dkv)
+    assert(DiskKVSet(mut dkv, str_to_bytes("f1"), str_to_bytes("ok1")) == "")
+    off1 := dkv.WriteOff
+    assert(DiskKVSet(mut dkv, str_to_bytes("f2"), str_to_bytes("torn_middle_payload_1234567890")) == "")
+    assert(DiskKVSet(mut dkv, str_to_bytes("f3_phantom"), str_to_bytes("must_not_resurrect")) == "")
+    DiskKVClose(mut dkv)
 
     // Corrupt byte inside Frame 2 header (leaving Frame 3 intact at the end of file)
-    raw0, re0 := read_file_all(kv_path)
+    raw0, re0 := ReadFileAll(kv_path)
     assert(re0 == "" && len(raw0) > off1 + 8)
     var raw_m []u8 = raw0
     raw_m[off1] = u8(0)
-    assert(write_file_atomic(kv_path, raw_m) == "")
+    assert(WriteFileAtomic(kv_path, raw_m) == "")
 
     // Reopen -> MUST stop at off1 AND truncate file on disk to off1!
-    dkv1, e1 := disk_kv_open(kv_path)
+    dkv1, e1 := DiskKVOpen(kv_path)
     assert(e1 == "")
     var dkv_a Ref[DiskKV] = dkv1
-    assert(dkv_a.write_off == off1)
-    assert(file_size(dkv_a.fd) == off1, "crash tail MUST be truncated on disk")
-    _, has_ph := disk_kv_get(dkv_a, str_to_bytes("f3_phantom"))
+    assert(dkv_a.WriteOff == off1)
+    assert(file_size(dkv_a.Fd) == off1, "crash tail MUST be truncated on disk")
+    _, has_ph := DiskKVGet(dkv_a, str_to_bytes("f3_phantom"))
     assert(!has_ph, "phantom frame 3 must not exist")
     // Write new bytes of same length as old Frame 2, reopen -> Frame 3 must STILL NOT resurrect!
-    assert(disk_kv_set(mut dkv_a, str_to_bytes("f2"), str_to_bytes("new_middle_payload_12345678901")) == "")
-    disk_kv_close(mut dkv_a)
+    assert(DiskKVSet(mut dkv_a, str_to_bytes("f2"), str_to_bytes("new_middle_payload_12345678901")) == "")
+    DiskKVClose(mut dkv_a)
 
-    dkv2, e2 := disk_kv_open(kv_path)
+    dkv2, e2 := DiskKVOpen(kv_path)
     assert(e2 == "")
     var dkv_b Ref[DiskKV] = dkv2
-    _, has_ph2 := disk_kv_get(dkv_b, str_to_bytes("f3_phantom"))
+    _, has_ph2 := DiskKVGet(dkv_b, str_to_bytes("f3_phantom"))
     assert(!has_ph2, "phantom frame 3 MUST NEVER resurrect after overwrite!")
-    disk_kv_close(mut dkv_b)
+    DiskKVClose(mut dkv_b)
 
-    // B-C3 & B-C4: disk_bs_save_block_indexed_only rejects height gaps before writing; unindexed tail recovered!
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("hard-bs-seed-123456789012345678"))
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.ed25519_pubkey_address(pk)
+    // B-C3 & B-C4: DiskBsSaveBlockIndexedOnly rejects height gaps before writing; unindexed tail recovered!
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("hard-bs-seed-123456789012345678"))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
     var vals []Validator = make([]Validator, 0)
-    push(mut vals, types.new_validator(pk, 10))
-    st, _ := state.make_genesis_state(GenesisDoc{
-        genesis_time_sec: 1700000000, chain_id: "h-chain", initial_height: 1,
-        consensus_params: abci.default_consensus_params(), validators: vals,
-        app_hash: make([]u8, 0), app_state_json: "{}",
+    push(mut vals, types.NewValidator(pk, 10))
+    st, _ := state.MakeGenesisState(GenesisDoc{
+        GenesisTimeSec: 1700000000, ChainID: "h-chain", InitialHeight: 1,
+        ConsensusParams: abci.DefaultConsensusParams(), Validators: vals,
+        AppHash: make([]u8, 0), AppStateJSON: "{}",
     })
-    dbs0, bse0 := disk_bs_open_indexed(bs_path)
+    dbs0, bse0 := DiskBsOpenIndexed(bs_path)
     assert(bse0 == "")
     var dbs Ref[DiskBlockStore] = dbs0
-    b1 := state.state_make_block(st, 1, make([]Bytes, 0), types.empty_commit(), addr, 1700000001)
-    assert(disk_bs_save_block_indexed_only(mut dbs, b1, types.empty_commit(), true) == "")
+    b1 := state.StateMakeBlock(st, 1, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000001)
+    assert(DiskBsSaveBlockIndexedOnly(mut dbs, b1, types.EmptyCommit(), true) == "")
     // Height gap (height 3 when tip is 1) MUST be rejected BEFORE writing!
-    b3_gap := state.state_make_block(st, 3, make([]Bytes, 0), types.empty_commit(), addr, 1700000003)
-    assert(disk_bs_save_block_indexed_only(mut dbs, b3_gap, types.empty_commit(), true) != "", "height gap rejected")
-    assert(dbs.indexed_height == 1)
-    b2 := state.state_make_block(st, 2, make([]Bytes, 0), types.empty_commit(), addr, 1700000002)
-    assert(disk_bs_save_block_indexed_only(mut dbs, b2, types.empty_commit(), true) == "")
-    disk_bs_close(mut dbs)
+    b3_gap := state.StateMakeBlock(st, 3, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000003)
+    assert(DiskBsSaveBlockIndexedOnly(mut dbs, b3_gap, types.EmptyCommit(), true) != "", "height gap rejected")
+    assert(dbs.IndexedHeight == 1)
+    b2 := state.StateMakeBlock(st, 2, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000002)
+    assert(DiskBsSaveBlockIndexedOnly(mut dbs, b2, types.EmptyCommit(), true) == "")
+    DiskBsClose(mut dbs)
 
-    // Simulate crash window where blocks.idx is 1 entry behind blockstore.db -> disk_bs_open_indexed MUST recover height 2!
-    idx_raw, ire := read_file_all(bs_path + ".idx")
+    // Simulate crash window where blocks.idx is 1 entry behind blockstore.db -> DiskBsOpenIndexed MUST recover height 2!
+    idx_raw, ire := ReadFileAll(bs_path + ".idx")
     assert(ire == "" && len(idx_raw) == 48)
-    assert(write_file_atomic(bs_path + ".idx", slice_sub(idx_raw, 0, 24)) == "")
-    dbs_rec0, brec := disk_bs_open_indexed(bs_path)
+    assert(WriteFileAtomic(bs_path + ".idx", SliceSub(idx_raw, 0, 24)) == "")
+    dbs_rec0, brec := DiskBsOpenIndexed(bs_path)
     assert(brec == "")
     var dbs_rec Ref[DiskBlockStore] = dbs_rec0
-    assert(dbs_rec.indexed_height == 2, "unindexed committed block 2 MUST be recovered, not dropped!")
-    assert(blockstore.bs_height(dbs_rec.bs) == 0, "indexed open recovery must not pin blocks in dbs.bs RAM")
-    disk_bs_close(mut dbs_rec)
+    assert(dbs_rec.IndexedHeight == 2, "unindexed committed block 2 MUST be recovered, not dropped!")
+    assert(blockstore.BsHeight(dbs_rec.Bs) == 0, "indexed open recovery must not pin blocks in dbs.bs RAM")
+    DiskBsClose(mut dbs_rec)
 
-    // B-M3: load_priv_validator_state accepts BOTH quoted string ints (gnoland secrets init) & unquoted ints!
+    // B-M3: LoadPrivValidatorState accepts BOTH quoted string ints (gnoland secrets init) & unquoted ints!
     pvs_path := base + "/data/pv_quoted.json"
-    assert(write_file_atomic(pvs_path, str_to_bytes("{\"height\": \"42\", \"round\": \"2\", \"step\": 3, \"signbytes_hex\": \"aabb\", \"sig_hex\": \"ccdd\"}\n")) == "")
-    fpv_q, lerr_q := load_priv_validator_state(pvs_path, pv)
-    assert(lerr_q == "" && fpv_q.state.height == 42 && fpv_q.state.round == 2 && fpv_q.state.step == 3)
+    assert(WriteFileAtomic(pvs_path, str_to_bytes("{\"height\": \"42\", \"round\": \"2\", \"step\": 3, \"signbytes_hex\": \"aabb\", \"sig_hex\": \"ccdd\"}\n")) == "")
+    fpv_q, lerr_q := LoadPrivValidatorState(pvs_path, pv)
+    assert(lerr_q == "" && fpv_q.State.Height == 42 && fpv_q.State.Round == 2 && fpv_q.State.Step == 3)
 
-    // T24: base_height > 1 DiskBlockStore (for peer-snapshot-joined nodes) open/save/load/reopen/crash-tail!
+    // T24: BaseHeight > 1 DiskBlockStore (for peer-snapshot-joined nodes) open/save/load/reopen/crash-tail!
     bs_base_path := base + "/data/blockstore_base10.db"
     _ = file_remove(bs_base_path)
     _ = file_remove(bs_base_path + ".idx")
     _ = file_remove(bs_base_path + ".base")
-    db0, dbe0 := disk_bs_open_indexed(bs_base_path)
+    db0, dbe0 := DiskBsOpenIndexed(bs_base_path)
     assert(dbe0 == "")
     var db Ref[DiskBlockStore] = db0
-    assert(db.base_height == 1 && db.indexed_height == 0)
-    assert(disk_bs_set_base_height(mut db, 10) == "")
-    assert(db.base_height == 10 && file_exists(bs_base_path + ".base"))
-    // T28: setting base_height back to 1 on empty store must delete stale .base file
-    assert(disk_bs_set_base_height(mut db, 1) == "")
-    assert(db.base_height == 1 && !file_exists(bs_base_path + ".base"), "stale .base must be deleted when setting base_h=1")
-    assert(disk_bs_set_base_height(mut db, 10) == "")
-    assert(db.base_height == 10)
-    // Saving height 9 (< base_height) or 11 (!= base_height when empty) must fail
-    b9 := state.state_make_block(st, 9, make([]Bytes, 0), types.empty_commit(), addr, 1700000009)
-    assert(disk_bs_save_block_indexed_only(mut db, b9, types.empty_commit(), true) != "")
-    b11 := state.state_make_block(st, 11, make([]Bytes, 0), types.empty_commit(), addr, 1700000011)
-    assert(disk_bs_save_block_indexed_only(mut db, b11, types.empty_commit(), true) != "")
+    assert(db.BaseHeight == 1 && db.IndexedHeight == 0)
+    assert(DiskBsSetBaseHeight(mut db, 10) == "")
+    assert(db.BaseHeight == 10 && file_exists(bs_base_path + ".base"))
+    // T28: setting BaseHeight back to 1 on empty store must delete stale .base file
+    assert(DiskBsSetBaseHeight(mut db, 1) == "")
+    assert(db.BaseHeight == 1 && !file_exists(bs_base_path + ".base"), "stale .base must be deleted when setting base_h=1")
+    assert(DiskBsSetBaseHeight(mut db, 10) == "")
+    assert(db.BaseHeight == 10)
+    // Saving height 9 (< BaseHeight) or 11 (!= BaseHeight when empty) must fail
+    b9 := state.StateMakeBlock(st, 9, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000009)
+    assert(DiskBsSaveBlockIndexedOnly(mut db, b9, types.EmptyCommit(), true) != "")
+    b11 := state.StateMakeBlock(st, 11, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000011)
+    assert(DiskBsSaveBlockIndexedOnly(mut db, b11, types.EmptyCommit(), true) != "")
     // Saving contiguous 10, 11, 12 succeeds
-    b10 := state.state_make_block(st, 10, make([]Bytes, 0), types.empty_commit(), addr, 1700000010)
-    b12 := state.state_make_block(st, 12, make([]Bytes, 0), types.empty_commit(), addr, 1700000012)
-    assert(disk_bs_save_block_indexed_only(mut db, b10, types.empty_commit(), true) == "")
-    assert(disk_bs_save_block_indexed_only(mut db, b11, types.empty_commit(), true) == "")
-    assert(disk_bs_save_block_indexed_only(mut db, b12, types.empty_commit(), true) == "")
-    assert(db.indexed_height == 12)
-    // Cannot change base_height on non-empty store
-    assert(disk_bs_set_base_height(mut db, 5) != "")
-    disk_bs_close(mut db)
+    b10 := state.StateMakeBlock(st, 10, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000010)
+    b12 := state.StateMakeBlock(st, 12, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000012)
+    assert(DiskBsSaveBlockIndexedOnly(mut db, b10, types.EmptyCommit(), true) == "")
+    assert(DiskBsSaveBlockIndexedOnly(mut db, b11, types.EmptyCommit(), true) == "")
+    assert(DiskBsSaveBlockIndexedOnly(mut db, b12, types.EmptyCommit(), true) == "")
+    assert(db.IndexedHeight == 12)
+    // Cannot change BaseHeight on non-empty store
+    assert(DiskBsSetBaseHeight(mut db, 5) != "")
+    DiskBsClose(mut db)
 
-    // O(1) reopen preserves base_height=10, loads 10..12, rejects 9 and 13
-    db_re0, dre0 := disk_bs_open_indexed(bs_base_path)
+    // O(1) reopen preserves BaseHeight=10, loads 10..12, rejects 9 and 13
+    db_re0, dre0 := DiskBsOpenIndexed(bs_base_path)
     assert(dre0 == "")
     var db_re Ref[DiskBlockStore] = db_re0
-    assert(db_re.base_height == 10 && db_re.indexed_height == 12)
-    _, _, e_lo := disk_bs_load_block_indexed(db_re, 9)
+    assert(db_re.BaseHeight == 10 && db_re.IndexedHeight == 12)
+    _, _, e_lo := DiskBsLoadBlockIndexed(db_re, 9)
     assert(e_lo != "")
-    lb10, _, e10 := disk_bs_load_block_indexed(db_re, 10)
-    assert(e10 == "" && lb10.header.height == 10)
-    lb12, _, e12 := disk_bs_load_block_indexed(db_re, 12)
-    assert(e12 == "" && lb12.header.height == 12)
-    disk_bs_close(mut db_re)
+    lb10, _, e10 := DiskBsLoadBlockIndexed(db_re, 10)
+    assert(e10 == "" && lb10.Header.Height == 10)
+    lb12, _, e12 := DiskBsLoadBlockIndexed(db_re, 12)
+    assert(e12 == "" && lb12.Header.Height == 12)
+    DiskBsClose(mut db_re)
 
-    // Crash-tail index rebuild with base_height=10 (truncate .idx to 1 entry -> recovers 10..12!)
-    idx10_raw, i10e := read_file_all(bs_base_path + ".idx")
+    // Crash-tail index rebuild with BaseHeight=10 (truncate .idx to 1 entry -> recovers 10..12!)
+    idx10_raw, i10e := ReadFileAll(bs_base_path + ".idx")
     assert(i10e == "" && len(idx10_raw) == 72)
-    assert(write_file_atomic(bs_base_path + ".idx", slice_sub(idx10_raw, 0, 24)) == "")
-    db_rec0, drec := disk_bs_open_indexed(bs_base_path)
+    assert(WriteFileAtomic(bs_base_path + ".idx", SliceSub(idx10_raw, 0, 24)) == "")
+    db_rec0, drec := DiskBsOpenIndexed(bs_base_path)
     assert(drec == "")
     var db_rec Ref[DiskBlockStore] = db_rec0
-    assert(db_rec.base_height == 10 && db_rec.indexed_height == 12)
-    lb11, _, e11 := disk_bs_load_block_indexed(db_rec, 11)
-    assert(e11 == "" && lb11.header.height == 11)
-    disk_bs_close(mut db_rec)
+    assert(db_rec.BaseHeight == 10 && db_rec.IndexedHeight == 12)
+    lb11, _, e11 := DiskBsLoadBlockIndexed(db_rec, 11)
+    assert(e11 == "" && lb11.Header.Height == 11)
+    DiskBsClose(mut db_rec)
 
     // A83: wrong .base MUST return error without wiping blockstore.db; corrupt .base returns error; missing .base fails without fabricating .base
-    raw_before, rbe := read_file_all(bs_base_path)
+    raw_before, rbe := ReadFileAll(bs_base_path)
     assert(rbe == "" && len(raw_before) > 0)
-    assert(write_file_atomic(bs_base_path + ".base", str_to_bytes("20\n")) == "")
-    _, e_wrong_base := disk_bs_open_indexed(bs_base_path)
+    assert(WriteFileAtomic(bs_base_path + ".base", str_to_bytes("20\n")) == "")
+    _, e_wrong_base := DiskBsOpenIndexed(bs_base_path)
     assert(e_wrong_base != "", "wrong .base must fail")
-    raw_after, rae := read_file_all(bs_base_path)
+    raw_after, rae := ReadFileAll(bs_base_path)
     assert(rae == "" && len(raw_after) == len(raw_before), "wrong .base must not truncate blockstore.db")
 
-    assert(write_file_atomic(bs_base_path + ".base", str_to_bytes("garbage\n")) == "")
-    _, e_corrupt_base := disk_bs_open_indexed(bs_base_path)
+    assert(WriteFileAtomic(bs_base_path + ".base", str_to_bytes("garbage\n")) == "")
+    _, e_corrupt_base := DiskBsOpenIndexed(bs_base_path)
     assert(e_corrupt_base != "", "corrupt .base must fail")
 
     _ = file_remove(bs_base_path + ".base")
-    _, e_missing_base := disk_bs_open_indexed(bs_base_path)
+    _, e_missing_base := DiskBsOpenIndexed(bs_base_path)
     assert(e_missing_base != "", "missing .base on base_height=10 store must fail")
     assert(!file_exists(bs_base_path + ".base"), "must not fabricate missing .base")
 }

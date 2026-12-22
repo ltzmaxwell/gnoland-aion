@@ -7,13 +7,13 @@ import "../sdk/vm"
 import "./ugnot"
 
 // 1:1 pure-Aion implementation of gnolang/gno/gno.land/pkg/gnoland
-// (Genesis balances, allow_paths policy, GnoGenesisState, ReplayReport, NodeConfig).
+// (Genesis balances, AllowPaths policy, GnoGenesisState, ReplayReport, NodeConfig).
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `genesis_supply_add_safe`: overflow-safe genesis supply accumulation
-// - `replay_counts_consistent`: proves ok_cnt + fail_cnt == total_cnt
+// - `ReplayCountsConsistent`: proves ok_cnt + fail_cnt == total_cnt
 // - `allow_path_segments_valid`: enforces bounded allow-path segment count [1, 64]
-// - `node_port_valid`: enforces valid TCP port range [1, 65535]
+// - `NodePortValid`: enforces valid TCP port range [1, 65535]
 
 const GNOLAND_MAX_I64      i64 = 9223372036854775807
 const MAX_ALLOW_SEGMENTS   i64 = 64
@@ -37,7 +37,7 @@ func genesis_supply_add_safe(cur_supply i64, amt i64) (i64, bool)
     return ns, true
 }
 
-func replay_counts_consistent(total_cnt i64, ok_cnt i64, fail_cnt i64) bool
+func ReplayCountsConsistent(total_cnt i64, ok_cnt i64, fail_cnt i64) bool
     nopanic
     ensures result ==> (total_cnt >= 0 && ok_cnt >= 0 && fail_cnt >= 0 && ok_cnt + fail_cnt == total_cnt)
     ensures (total_cnt < 0) ==> !result
@@ -65,7 +65,7 @@ func allow_path_segments_valid(seg_count i64) bool
     return true
 }
 
-func node_port_valid(port i64) bool
+func NodePortValid(port i64) bool
     nopanic
     ensures result ==> (port >= MIN_TCP_PORT && port <= MAX_TCP_PORT)
     ensures (port < MIN_TCP_PORT) ==> !result
@@ -81,9 +81,9 @@ func node_port_valid(port i64) bool
 // =========================================================================
 
 type GenesisBalance struct {
-    address           Address
-    amount            []Coin
-    lock_until_height i64
+    Address         Address
+    Amount          []Coin
+    LockUntilHeight i64
 }
 
 type AllowPathEntry struct {
@@ -92,45 +92,45 @@ type AllowPathEntry struct {
 }
 
 type GnoGenesisState struct {
-    chain_id           str
-    balances           []GenesisBalance
-    genesis_txs        []Bytes
-    vm_params          VMParams
-    allow_paths        []AllowPathEntry
-    unrestricted_addrs []Address
-    past_chain_ids     []str
+    ChainID           str
+    Balances          []GenesisBalance
+    GenesisTxs        []Bytes
+    VMParams          VMParams
+    AllowPaths        []AllowPathEntry
+    UnrestrictedAddrs []Address
+    PastChainIDs      []str
 }
 
 type ReplayReport struct {
-    txs_total  i64
-    txs_ok     i64
-    txs_failed i64
-    first_err  str
+    TxsTotal  i64
+    TxsOK     i64
+    TxsFailed i64
+    FirstErr  str
 }
 
-func default_genesis_state(chain_id str) GnoGenesisState {
+func DefaultGenesisState(chain_id str) GnoGenesisState {
     return GnoGenesisState{
-        chain_id: chain_id,
-        balances: make([]GenesisBalance, 0),
-        genesis_txs: make([]Bytes, 0),
-        vm_params: vm.default_vm_params(),
-        allow_paths: make([]AllowPathEntry, 0),
-        unrestricted_addrs: make([]Address, 0),
-        past_chain_ids: make([]str, 0),
+        ChainID: chain_id,
+        Balances: make([]GenesisBalance, 0),
+        GenesisTxs: make([]Bytes, 0),
+        VMParams: vm.DefaultVMParams(),
+        AllowPaths: make([]AllowPathEntry, 0),
+        UnrestrictedAddrs: make([]Address, 0),
+        PastChainIDs: make([]str, 0),
     }
 }
 
 // Parses a single genesis balance sheet line: "<bech32_addr>=<coins>[;lock=<h>][ # comment]"
 // (1:1 compatible with upstream gno.land/genesis/genesis_balances.txt!).
 func parse_balance_entry(line str) (GenesisBalance, str) {
-    empty := GenesisBalance{address: crypto.zero_address(), amount: make([]Coin, 0), lock_until_height: 0}
+    empty := GenesisBalance{Address: crypto.ZeroAddress(), Amount: make([]Coin, 0), LockUntilHeight: 0}
     // Strip inline '#' comments
     var raw str = line
     hash_i := str_find(raw, "#")
     if hash_i >= 0 {
         raw = str_slice(raw, 0, hash_i)
     }
-    s := std.trim_ascii_space(raw)
+    s := std.TrimASCIISpace(raw)
     if s == "" {
         return empty, "skip"
     }
@@ -138,30 +138,30 @@ func parse_balance_entry(line str) (GenesisBalance, str) {
     if eq <= 0 {
         return empty, "invalid balance entry (missing '='): " + s
     }
-    addr_s := std.trim_ascii_space(str_slice(s, 0, eq))
-    var rhs str = std.trim_ascii_space(str_slice(s, eq + 1, len(s)))
+    addr_s := std.TrimASCIISpace(str_slice(s, 0, eq))
+    var rhs str = std.TrimASCIISpace(str_slice(s, eq + 1, len(s)))
     var lock_h i64 = 0
     semi := str_find(rhs, ";")
     if semi >= 0 {
-        extra := std.trim_ascii_space(str_slice(rhs, semi + 1, len(rhs)))
-        rhs = std.trim_ascii_space(str_slice(rhs, 0, semi))
-        if vm.has_prefix_str(extra, "lock=") {
+        extra := std.TrimASCIISpace(str_slice(rhs, semi + 1, len(rhs)))
+        rhs = std.TrimASCIISpace(str_slice(rhs, 0, semi))
+        if vm.HasPrefixStr(extra, "lock=") {
             lock_h = str_to_i64(str_slice(extra, 5, len(extra)))
         }
     }
-    addr, aerr := crypto.address_from_bech32(addr_s)
+    addr, aerr := crypto.AddressFromBech32(addr_s)
     if aerr != "" {
         return empty, "invalid bech32 address: " + aerr
     }
-    cs, cerr := std.parse_coins(rhs)
+    cs, cerr := std.ParseCoins(rhs)
     if cerr != "" {
         return empty, "invalid coins: " + cerr
     }
-    return GenesisBalance{address: addr, amount: cs, lock_until_height: lock_h}, ""
+    return GenesisBalance{Address: addr, Amount: cs, LockUntilHeight: lock_h}, ""
 }
 
 // Parses a newline-separated genesis balance sheet.
-func parse_balance_sheet(sheet str) ([]GenesisBalance, str) {
+func ParseBalanceSheet(sheet str) ([]GenesisBalance, str) {
     var out []GenesisBalance = make([]GenesisBalance, 0)
     n := len(sheet)
     var pos i64 = 0
@@ -186,10 +186,10 @@ func parse_balance_sheet(sheet str) ([]GenesisBalance, str) {
     return out, ""
 }
 
-// Parses an allow_paths entry of the form "<pkg_prefix>" or "<pkg_prefix>:<func_name>".
-func parse_allow_path_entry(raw str) (AllowPathEntry, str) {
+// Parses an AllowPaths entry of the form "<pkg_prefix>" or "<pkg_prefix>:<func_name>".
+func ParseAllowPathEntry(raw str) (AllowPathEntry, str) {
     empty := AllowPathEntry{pkg_prefix: "", func_name: ""}
-    s := std.trim_ascii_space(raw)
+    s := std.TrimASCIISpace(raw)
     if s == "" {
         return empty, "empty allow_path entry"
     }
@@ -216,8 +216,8 @@ func parse_allow_path_entry(raw str) (AllowPathEntry, str) {
     return AllowPathEntry{pkg_prefix: pre, func_name: fn}, ""
 }
 
-func allow_path_matches(e AllowPathEntry, pkg_path str, func_name str) bool {
-    if !vm.has_prefix_str(pkg_path, e.pkg_prefix) {
+func AllowPathMatches(e AllowPathEntry, pkg_path str, func_name str) bool {
+    if !vm.HasPrefixStr(pkg_path, e.pkg_prefix) {
         return false
     }
     if e.func_name == "*" || e.func_name == "" {
@@ -227,21 +227,21 @@ func allow_path_matches(e AllowPathEntry, pkg_path str, func_name str) bool {
 }
 
 func validate_genesis_state(gs GnoGenesisState) str {
-    if gs.chain_id == "" {
+    if gs.ChainID == "" {
         return "genesis chain_id is empty"
     }
     var supply i64 = 0
     var i i64 = 0
-    for i < len(gs.balances) {
-        b := gs.balances[i]
-        if crypto.address_is_zero(b.address) {
+    for i < len(gs.Balances) {
+        b := gs.Balances[i]
+        if crypto.AddressIsZero(b.Address) {
             return "genesis balance has zero address"
         }
-        cerr := std.coins_validate(b.amount)
+        cerr := std.CoinsValidate(b.Amount)
         if cerr != "" {
             return "invalid genesis coins: " + cerr
         }
-        amt := std.coins_amount_of(b.amount, ugnot.DENOM)
+        amt := std.CoinsAmountOf(b.Amount, ugnot.DENOM)
         if amt < 0 {
             return "negative genesis balance"
         }

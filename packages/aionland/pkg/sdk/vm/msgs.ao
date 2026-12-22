@@ -9,11 +9,11 @@ import "../../gnoland/ugnot"
 // MemPackage hashing/validation, and formally verified accounting/state-machine kernels.
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `vm_storage_deposit_calc`: overflow-safe storage fee/refund arithmetic
-// - `vm_storage_deposit_lock_conserves`: enforces max_deposit cap and non-negative locked deposit
+// - `VMStorageDepositCalc`: overflow-safe storage fee/refund arithmetic
+// - `VMStorageDepositLockConserves`: enforces MaxDeposit cap and non-negative locked deposit
 // - `vm_query_output_within_cap`: proves DoS query output size cap
-// - `vm_gas_budget_valid`: proves positive bounded gas budget
-// - `vm_inert_transition_valid`: proves inert package governance state machine (no resurrection)
+// - `VMGasBudgetValid`: proves positive bounded gas budget
+// - `VMInertTransitionValid`: proves inert package governance state machine (no resurrection)
 
 const MODULE_NAME str = "vm"
 const ROUTER_KEY  str = "vm"
@@ -43,7 +43,7 @@ const PKG_STATUS_REJECTED i64 = 3
 // =========================================================================
 
 // Overflow-safe storage fee calculation: bytes * price_per_byte.
-func vm_storage_deposit_calc(n_bytes i64, price_per_byte i64) (i64, bool)
+func VMStorageDepositCalc(n_bytes i64, price_per_byte i64) (i64, bool)
     nopanic
     ensures r1 ==> (n_bytes >= 0 && n_bytes <= MAX_STORAGE_BYTES && price_per_byte >= 0 && price_per_byte <= 10000000 && r0 >= 0)
     ensures (n_bytes < 0) ==> !r1
@@ -71,8 +71,8 @@ func vm_storage_deposit_calc(n_bytes i64, price_per_byte i64) (i64, bool)
     return fee, true
 }
 
-// Proves locking additional storage deposit respects max_deposit (if > 0) and preserves non-negativity.
-func vm_storage_deposit_lock_conserves(deposit_before i64, add_fee i64, max_deposit i64) (i64, bool)
+// Proves locking additional storage deposit respects MaxDeposit (if > 0) and preserves non-negativity.
+func VMStorageDepositLockConserves(deposit_before i64, add_fee i64, max_deposit i64) (i64, bool)
     nopanic
     requires deposit_before >= 0
     requires add_fee >= 0
@@ -128,7 +128,7 @@ func vm_query_output_within_cap(out_len i64, max_bytes i64) bool
 }
 
 // Proves gas budget is strictly positive and bounded by max_gas.
-func vm_gas_budget_valid(gas_wanted i64, max_gas i64) bool
+func VMGasBudgetValid(gas_wanted i64, max_gas i64) bool
     nopanic
     requires max_gas >= 1
     ensures result ==> (gas_wanted >= 1 && gas_wanted <= max_gas)
@@ -146,7 +146,7 @@ func vm_gas_budget_valid(gas_wanted i64, max_gas i64) bool
 
 // Proves inert package governance state transitions:
 // NONE (0) -> INERT (1) or ACTIVE (2); INERT (1) -> ACTIVE (2) or REJECTED (3); ACTIVE (2) and REJECTED (3) are terminal.
-func vm_inert_transition_valid(cur_state i64, next_state i64) bool
+func VMInertTransitionValid(cur_state i64, next_state i64) bool
     nopanic
     ensures result ==> (cur_state >= PKG_STATUS_NONE && cur_state <= PKG_STATUS_INERT && next_state >= PKG_STATUS_INERT && next_state <= PKG_STATUS_REJECTED)
     ensures (cur_state >= PKG_STATUS_ACTIVE) ==> !result
@@ -184,49 +184,49 @@ func vm_inert_transition_valid(cur_state i64, next_state i64) bool
 // =========================================================================
 
 type MemFile struct {
-    name str
-    body str
+    Name str
+    Body str
 }
 
 type MemPackage struct {
-    name  str
-    path  str
-    files []MemFile
+    Name  str
+    Path  str
+    Files []MemFile
 }
 
 type VMMsgAddPackage struct {
-    creator     Address
-    pkg         MemPackage
-    send        []Coin
-    max_deposit []Coin
+    Creator    Address
+    Pkg        MemPackage
+    Send       []Coin
+    MaxDeposit []Coin
 }
 
 type VMMsgCall struct {
-    caller      Address
-    send        []Coin
-    max_deposit []Coin
-    pkg_path    str
-    func_name   str
-    args        []str
+    Caller     Address
+    Send       []Coin
+    MaxDeposit []Coin
+    PkgPath    str
+    FuncName   str
+    Args       []str
 }
 
 type VMMsgRun struct {
-    caller      Address
-    send        []Coin
-    max_deposit []Coin
-    pkg         MemPackage
+    Caller     Address
+    Send       []Coin
+    MaxDeposit []Coin
+    Pkg        MemPackage
 }
 
 type MsgEnablePackage struct {
-    caller   Address
-    pkg_path str
-    pkg_hash str
+    Caller  Address
+    PkgPath str
+    PkgHash str
 }
 
 type MsgRejectPackage struct {
-    caller   Address
-    pkg_path str
-    reason   str
+    Caller  Address
+    PkgPath str
+    Reason  str
 }
 
 func str_lex_gt(a str, b str) bool {
@@ -249,42 +249,42 @@ func str_lex_gt(a str, b str) bool {
 func mem_package_hash(mp MemPackage) str {
     var sorted []MemFile = make([]MemFile, 0)
     var si i64 = 0
-    for si < len(mp.files) {
-        push(mut sorted, mp.files[si])
+    for si < len(mp.Files) {
+        push(mut sorted, mp.Files[si])
         si++
     }
     var i i64 = 1
     for i < len(sorted) {
         cur := sorted[i]
         var j i64 = i - 1
-        for j >= 0 && str_lex_gt(sorted[j].name, cur.name) {
+        for j >= 0 && str_lex_gt(sorted[j].Name, cur.Name) {
             sorted[j + 1] = sorted[j]
             j--
         }
         sorted[j + 1] = cur
         i++
     }
-    var acc str = mp.path + "\n" + mp.name + "\n"
+    var acc str = mp.Path + "\n" + mp.Name + "\n"
     i = 0
     for i < len(sorted) {
         f := sorted[i]
-        acc = acc + f.name + "\n" + i64_to_str(len(f.body)) + "\n" + f.body + "\n"
+        acc = acc + f.Name + "\n" + i64_to_str(len(f.Body)) + "\n" + f.Body + "\n"
         i++
     }
     return sha256_hex(acc)
 }
 
 func mem_package_total_bytes(mp MemPackage) i64 {
-    var total i64 = len(mp.path) + len(mp.name)
+    var total i64 = len(mp.Path) + len(mp.Name)
     var i i64 = 0
-    for i < len(mp.files) {
-        total = total + len(mp.files[i].name) + len(mp.files[i].body)
+    for i < len(mp.Files) {
+        total = total + len(mp.Files[i].Name) + len(mp.Files[i].Body)
         i++
     }
     return total
 }
 
-func has_suffix_str(s str, suf str) bool {
+func HasSuffixStr(s str, suf str) bool {
     ns := len(s)
     nf := len(suf)
     if ns < nf {
@@ -293,7 +293,7 @@ func has_suffix_str(s str, suf str) bool {
     return str_slice(s, ns - nf, ns) == suf
 }
 
-func has_prefix_str(s str, pre str) bool {
+func HasPrefixStr(s str, pre str) bool {
     ns := len(s)
     np := len(pre)
     if ns < np {
@@ -312,40 +312,40 @@ func validate_pkg_path(pkg_path str, chain_domain str) str {
     if chain_domain != "" {
         r_pre := chain_domain + "/r/"
         p_pre := chain_domain + "/p/"
-        if !has_prefix_str(pkg_path, r_pre) && !has_prefix_str(pkg_path, p_pre) {
+        if !HasPrefixStr(pkg_path, r_pre) && !HasPrefixStr(pkg_path, p_pre) {
             return "invalid package path: must start with " + r_pre + " or " + p_pre
         }
     }
     return ""
 }
 
-func is_realm_path(pkg_path str) bool {
+func IsRealmPath(pkg_path str) bool {
     return str_find(pkg_path, "/r/") >= 0
 }
 
 func validate_mem_package(mp MemPackage, require_path bool) str {
-    if mp.name == "" {
+    if mp.Name == "" {
         return "missing package name"
     }
-    if require_path && mp.path == "" {
+    if require_path && mp.Path == "" {
         return "missing package path"
     }
-    if len(mp.files) == 0 {
+    if len(mp.Files) == 0 {
         return "package contains no files"
     }
     var has_gno bool = false
     var seen Map[str, i64] = make(Map[str, i64])
     var i i64 = 0
-    for i < len(mp.files) {
-        f := mp.files[i]
-        if f.name == "" || str_find(f.name, "/") >= 0 || str_find(f.name, "..") >= 0 {
-            return "invalid memfile name: " + f.name
+    for i < len(mp.Files) {
+        f := mp.Files[i]
+        if f.Name == "" || str_find(f.Name, "/") >= 0 || str_find(f.Name, "..") >= 0 {
+            return "invalid memfile name: " + f.Name
         }
-        if map_has(seen, f.name) {
-            return "duplicate memfile name: " + f.name
+        if map_has(seen, f.Name) {
+            return "duplicate memfile name: " + f.Name
         }
-        map_set(mut seen, f.name, 1)
-        if has_suffix_str(f.name, ".gno") {
+        map_set(mut seen, f.Name, 1)
+        if HasSuffixStr(f.Name, ".gno") {
             has_gno = true
         }
         i++
@@ -356,22 +356,22 @@ func validate_mem_package(mp MemPackage, require_path bool) str {
     return ""
 }
 
-func msg_add_package_validate(m VMMsgAddPackage) str {
-    if crypto.address_is_zero(m.creator) {
+func MsgAddPackageValidate(m VMMsgAddPackage) str {
+    if crypto.AddressIsZero(m.Creator) {
         return "missing creator address"
     }
-    perr := validate_mem_package(m.pkg, true)
+    perr := validate_mem_package(m.Pkg, true)
     if perr != "" {
         return perr
     }
-    if len(m.send) > 0 {
-        serr := std.coins_validate(m.send)
+    if len(m.Send) > 0 {
+        serr := std.CoinsValidate(m.Send)
         if serr != "" {
             return "invalid send coins: " + serr
         }
     }
-    if len(m.max_deposit) > 0 {
-        derr := std.coins_validate(m.max_deposit)
+    if len(m.MaxDeposit) > 0 {
+        derr := std.CoinsValidate(m.MaxDeposit)
         if derr != "" {
             return "invalid max_deposit coins: " + derr
         }
@@ -379,24 +379,24 @@ func msg_add_package_validate(m VMMsgAddPackage) str {
     return ""
 }
 
-func msg_call_validate(m VMMsgCall) str {
-    if crypto.address_is_zero(m.caller) {
+func MsgCallValidate(m VMMsgCall) str {
+    if crypto.AddressIsZero(m.Caller) {
         return "missing caller address"
     }
-    if m.pkg_path == "" {
+    if m.PkgPath == "" {
         return "missing pkg_path"
     }
-    if m.func_name == "" {
+    if m.FuncName == "" {
         return "missing func_name"
     }
-    if len(m.send) > 0 {
-        serr := std.coins_validate(m.send)
+    if len(m.Send) > 0 {
+        serr := std.CoinsValidate(m.Send)
         if serr != "" {
             return "invalid send coins: " + serr
         }
     }
-    if len(m.max_deposit) > 0 {
-        derr := std.coins_validate(m.max_deposit)
+    if len(m.MaxDeposit) > 0 {
+        derr := std.CoinsValidate(m.MaxDeposit)
         if derr != "" {
             return "invalid max_deposit coins: " + derr
         }
@@ -404,25 +404,25 @@ func msg_call_validate(m VMMsgCall) str {
     return ""
 }
 
-func msg_run_validate(m VMMsgRun) str {
-    if crypto.address_is_zero(m.caller) {
+func MsgRunValidate(m VMMsgRun) str {
+    if crypto.AddressIsZero(m.Caller) {
         return "missing caller address"
     }
-    perr := validate_mem_package(m.pkg, false)
+    perr := validate_mem_package(m.Pkg, false)
     if perr != "" {
         return perr
     }
-    if m.pkg.name != "main" {
+    if m.Pkg.Name != "main" {
         return "MsgRun package name must be main"
     }
-    if len(m.send) > 0 {
-        serr := std.coins_validate(m.send)
+    if len(m.Send) > 0 {
+        serr := std.CoinsValidate(m.Send)
         if serr != "" {
             return "invalid send coins: " + serr
         }
     }
-    if len(m.max_deposit) > 0 {
-        derr := std.coins_validate(m.max_deposit)
+    if len(m.MaxDeposit) > 0 {
+        derr := std.CoinsValidate(m.MaxDeposit)
         if derr != "" {
             return "invalid max_deposit coins: " + derr
         }
@@ -430,21 +430,21 @@ func msg_run_validate(m VMMsgRun) str {
     return ""
 }
 
-func msg_enable_package_validate(m MsgEnablePackage) str {
-    if crypto.address_is_zero(m.caller) {
+func MsgEnablePackageValidate(m MsgEnablePackage) str {
+    if crypto.AddressIsZero(m.Caller) {
         return "missing caller address"
     }
-    if m.pkg_path == "" {
+    if m.PkgPath == "" {
         return "missing pkg_path"
     }
     return ""
 }
 
-func msg_reject_package_validate(m MsgRejectPackage) str {
-    if crypto.address_is_zero(m.caller) {
+func MsgRejectPackageValidate(m MsgRejectPackage) str {
+    if crypto.AddressIsZero(m.Caller) {
         return "missing caller address"
     }
-    if m.pkg_path == "" {
+    if m.PkgPath == "" {
         return "missing pkg_path"
     }
     return ""
@@ -456,32 +456,32 @@ func msg_reject_package_validate(m MsgRejectPackage) str {
 
 func enc_str_field(mut out []u8, fnum i64, s str) {
     if len(s) > 0 {
-        _ = amino.encode_field_key(mut out, fnum, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut out, s)
+        _ = amino.EncodeFieldKey(mut out, fnum, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut out, s)
     }
 }
 
 func enc_rep_str_field(mut out []u8, fnum i64, s str) {
-    _ = amino.encode_field_key(mut out, fnum, amino.TYP3_BYTE_LENGTH)
-    amino.encode_string(mut out, s)
+    _ = amino.EncodeFieldKey(mut out, fnum, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeString(mut out, s)
 }
 
 func enc_bytes_field(mut out []u8, fnum i64, b []u8) {
     if len(b) > 0 {
-        _ = amino.encode_field_key(mut out, fnum, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut out, b)
+        _ = amino.EncodeFieldKey(mut out, fnum, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut out, b)
     }
 }
 
 func encode_mem_package(mp MemPackage) []u8 {
     var out []u8 = make([]u8, 0)
-    enc_str_field(mut out, 1, mp.name)
-    enc_str_field(mut out, 2, mp.path)
+    enc_str_field(mut out, 1, mp.Name)
+    enc_str_field(mut out, 2, mp.Path)
     var i i64 = 0
-    for i < len(mp.files) {
+    for i < len(mp.Files) {
         var fb []u8 = make([]u8, 0)
-        enc_str_field(mut fb, 1, mp.files[i].name)
-        enc_str_field(mut fb, 2, mp.files[i].body)
+        enc_str_field(mut fb, 1, mp.Files[i].Name)
+        enc_str_field(mut fb, 2, mp.Files[i].Body)
         enc_bytes_field(mut out, 3, fb)
         i++
     }
@@ -489,52 +489,52 @@ func encode_mem_package(mp MemPackage) []u8 {
 }
 
 func decode_mem_package(buf []u8) (MemPackage, str) {
-    var mp MemPackage = MemPackage{name: "", path: "", files: make([]MemFile, 0)}
+    var mp MemPackage = MemPackage{Name: "", Path: "", Files: make([]MemFile, 0)}
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, n1, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, n1, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" {
             return mp, err
         }
         off = off + n1
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return mp, e2 }
-            mp.name = s
+            mp.Name = s
             off = off + n2
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return mp, e2 }
-            mp.path = s
+            mp.Path = s
             off = off + n2
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            fb, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            fb, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return mp, e2 }
             off = off + n2
-            var mf MemFile = MemFile{name: "", body: ""}
+            var mf MemFile = MemFile{Name: "", Body: ""}
             var fo i64 = 0
             for fo < len(fb) {
-                ff, ft, fn1, fe1 := amino.decode_field_key_at(fb, fo)
+                ff, ft, fn1, fe1 := amino.DecodeFieldKeyAt(fb, fo)
                 if fe1 != "" { return mp, fe1 }
                 fo = fo + fn1
                 if ff == 1 && ft == amino.TYP3_BYTE_LENGTH {
-                    fs, fn2, fe2 := amino.decode_string_at(fb, fo)
+                    fs, fn2, fe2 := amino.DecodeStringAt(fb, fo)
                     if fe2 != "" { return mp, fe2 }
-                    mf.name = fs
+                    mf.Name = fs
                     fo = fo + fn2
                 } else if ff == 2 && ft == amino.TYP3_BYTE_LENGTH {
-                    fs, fn2, fe2 := amino.decode_string_at(fb, fo)
+                    fs, fn2, fe2 := amino.DecodeStringAt(fb, fo)
                     if fe2 != "" { return mp, fe2 }
-                    mf.body = fs
+                    mf.Body = fs
                     fo = fo + fn2
                 } else {
                     return mp, "unexpected field in MemFile"
                 }
             }
-            push(mut mp.files, mf)
+            push(mut mp.Files, mf)
         } else if (fnum == 4 || fnum == 5) && typ == amino.TYP3_BYTE_LENGTH {
             // Optional upstream MemPackage.type (4) / MemPackage.info (5) Any fields
-            _, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            _, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return mp, e2 }
             off = off + n2
         } else {
@@ -547,62 +547,62 @@ func decode_mem_package(buf []u8) (MemPackage, str) {
 // Decodes either upstream Bech32 ("g1...") or legacy 20-byte raw address.
 func decode_vm_addr_flex(b []u8) (Address, str) {
     if len(b) == 20 {
-        return crypto.address_from_bytes(b)
+        return crypto.AddressFromBytes(b)
     }
-    return crypto.address_from_bech32(bytes_to_str(b))
+    return crypto.AddressFromBech32(bytes_to_str(b))
 }
 
-func encode_msg_add_package(m VMMsgAddPackage) []u8 {
+func EncodeMsgAddPackage(m VMMsgAddPackage) []u8 {
     var out []u8 = make([]u8, 0)
-    enc_str_field(mut out, 1, crypto.address_to_bech32(m.creator))
-    enc_bytes_field(mut out, 2, encode_mem_package(m.pkg))
-    enc_str_field(mut out, 3, std.coins_to_string(m.send))
-    enc_str_field(mut out, 4, std.coins_to_string(m.max_deposit))
+    enc_str_field(mut out, 1, crypto.AddressToBech32(m.Creator))
+    enc_bytes_field(mut out, 2, encode_mem_package(m.Pkg))
+    enc_str_field(mut out, 3, std.CoinsToString(m.Send))
+    enc_str_field(mut out, 4, std.CoinsToString(m.MaxDeposit))
     return out
 }
 
-func decode_msg_add_package(buf []u8) (VMMsgAddPackage, str) {
+func DecodeMsgAddPackage(buf []u8) (VMMsgAddPackage, str) {
     var m VMMsgAddPackage = VMMsgAddPackage{
-        creator: crypto.zero_address(),
-        pkg: MemPackage{name: "", path: "", files: make([]MemFile, 0)},
-        send: make([]Coin, 0),
-        max_deposit: make([]Coin, 0),
+        Creator: crypto.ZeroAddress(),
+        Pkg: MemPackage{Name: "", Path: "", Files: make([]MemFile, 0)},
+        Send: make([]Coin, 0),
+        MaxDeposit: make([]Coin, 0),
     }
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, n1, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, n1, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" { return m, err }
         off = off + n1
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            b, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            b, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return m, e2 }
             addr, ae := decode_vm_addr_flex(b)
             if ae != "" { return m, ae }
-            m.creator = addr
+            m.Creator = addr
             off = off + n2
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            pb, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            pb, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return m, e2 }
             mp, pe := decode_mem_package(pb)
             if pe != "" { return m, pe }
-            m.pkg = mp
+            m.Pkg = mp
             off = off + n2
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            cs, n2, e2 := amino.decode_string_at(buf, off)
+            cs, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
             if cs != "" {
-                coins, ce := std.parse_coins(cs)
+                coins, ce := std.ParseCoins(cs)
                 if ce != "" { return m, ce }
-                m.send = coins
+                m.Send = coins
             }
             off = off + n2
         } else if fnum == 4 && typ == amino.TYP3_BYTE_LENGTH {
-            cs, n2, e2 := amino.decode_string_at(buf, off)
+            cs, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
             if cs != "" {
-                coins, ce := std.parse_coins(cs)
+                coins, ce := std.ParseCoins(cs)
                 if ce != "" { return m, ce }
-                m.max_deposit = coins
+                m.MaxDeposit = coins
             }
             off = off + n2
         } else {
@@ -612,85 +612,85 @@ func decode_msg_add_package(buf []u8) (VMMsgAddPackage, str) {
     return m, ""
 }
 
-func make_msg_add_package_data(m VMMsgAddPackage) MsgData {
+func MakeMsgAddPackageData(m VMMsgAddPackage) MsgData {
     var signers []Address = make([]Address, 0)
-    push(mut signers, m.creator)
+    push(mut signers, m.Creator)
     return MsgData{
-        type_url: TYPE_URL_MSG_ADDPKG,
-        signers: signers,
-        payload: encode_msg_add_package(m),
+        TypeURL: TYPE_URL_MSG_ADDPKG,
+        Signers: signers,
+        Payload: EncodeMsgAddPackage(m),
     }
 }
 
-// 1:1 upstream vm.proto m_call: 1=caller(bech32), 2=send, 3=max_deposit, 4=pkg_path, 5=func, 6=repeated args.
-func encode_msg_call(m VMMsgCall) []u8 {
+// 1:1 upstream vm.proto m_call: 1=caller(bech32), 2=send, 3=MaxDeposit, 4=PkgPath, 5=func, 6=repeated args.
+func EncodeMsgCall(m VMMsgCall) []u8 {
     var out []u8 = make([]u8, 0)
-    enc_str_field(mut out, 1, crypto.address_to_bech32(m.caller))
-    enc_str_field(mut out, 2, std.coins_to_string(m.send))
-    enc_str_field(mut out, 3, std.coins_to_string(m.max_deposit))
-    enc_str_field(mut out, 4, m.pkg_path)
-    enc_str_field(mut out, 5, m.func_name)
+    enc_str_field(mut out, 1, crypto.AddressToBech32(m.Caller))
+    enc_str_field(mut out, 2, std.CoinsToString(m.Send))
+    enc_str_field(mut out, 3, std.CoinsToString(m.MaxDeposit))
+    enc_str_field(mut out, 4, m.PkgPath)
+    enc_str_field(mut out, 5, m.FuncName)
     var i i64 = 0
-    for i < len(m.args) {
-        enc_rep_str_field(mut out, 6, m.args[i])
+    for i < len(m.Args) {
+        enc_rep_str_field(mut out, 6, m.Args[i])
         i++
     }
     return out
 }
 
-func decode_msg_call(buf []u8) (VMMsgCall, str) {
+func DecodeMsgCall(buf []u8) (VMMsgCall, str) {
     var m VMMsgCall = VMMsgCall{
-        caller: crypto.zero_address(),
-        send: make([]Coin, 0),
-        max_deposit: make([]Coin, 0),
-        pkg_path: "",
-        func_name: "",
-        args: make([]str, 0),
+        Caller: crypto.ZeroAddress(),
+        Send: make([]Coin, 0),
+        MaxDeposit: make([]Coin, 0),
+        PkgPath: "",
+        FuncName: "",
+        Args: make([]str, 0),
     }
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, n1, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, n1, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" { return m, err }
         off = off + n1
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            b, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            b, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return m, e2 }
             addr, ae := decode_vm_addr_flex(b)
             if ae != "" { return m, ae }
-            m.caller = addr
+            m.Caller = addr
             off = off + n2
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            cs, n2, e2 := amino.decode_string_at(buf, off)
+            cs, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
             if cs != "" {
-                coins, ce := std.parse_coins(cs)
+                coins, ce := std.ParseCoins(cs)
                 if ce != "" { return m, ce }
-                m.send = coins
+                m.Send = coins
             }
             off = off + n2
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            cs, n2, e2 := amino.decode_string_at(buf, off)
+            cs, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
             if cs != "" {
-                coins, ce := std.parse_coins(cs)
+                coins, ce := std.ParseCoins(cs)
                 if ce != "" { return m, ce }
-                m.max_deposit = coins
+                m.MaxDeposit = coins
             }
             off = off + n2
         } else if fnum == 4 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
-            m.pkg_path = s
+            m.PkgPath = s
             off = off + n2
         } else if fnum == 5 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
-            m.func_name = s
+            m.FuncName = s
             off = off + n2
         } else if fnum == 6 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
-            push(mut m.args, s)
+            push(mut m.Args, s)
             off = off + n2
         } else {
             return m, "unexpected field in MsgCall"
@@ -699,73 +699,73 @@ func decode_msg_call(buf []u8) (VMMsgCall, str) {
     return m, ""
 }
 
-func make_msg_call_data(m VMMsgCall) MsgData {
+func MakeMsgCallData(m VMMsgCall) MsgData {
     var signers []Address = make([]Address, 0)
-    push(mut signers, m.caller)
+    push(mut signers, m.Caller)
     return MsgData{
-        type_url: TYPE_URL_MSG_CALL,
-        signers: signers,
-        payload: encode_msg_call(m),
+        TypeURL: TYPE_URL_MSG_CALL,
+        Signers: signers,
+        Payload: EncodeMsgCall(m),
     }
 }
 
-// 1:1 upstream vm.proto m_run: 1=caller(bech32), 2=send, 3=max_deposit, 4=package, 5=max_send.
-func encode_msg_run(m VMMsgRun) []u8 {
+// 1:1 upstream vm.proto m_run: 1=caller(bech32), 2=send, 3=MaxDeposit, 4=package, 5=max_send.
+func EncodeMsgRun(m VMMsgRun) []u8 {
     var out []u8 = make([]u8, 0)
-    enc_str_field(mut out, 1, crypto.address_to_bech32(m.caller))
-    enc_str_field(mut out, 2, std.coins_to_string(m.send))
-    enc_str_field(mut out, 3, std.coins_to_string(m.max_deposit))
-    enc_bytes_field(mut out, 4, encode_mem_package(m.pkg))
+    enc_str_field(mut out, 1, crypto.AddressToBech32(m.Caller))
+    enc_str_field(mut out, 2, std.CoinsToString(m.Send))
+    enc_str_field(mut out, 3, std.CoinsToString(m.MaxDeposit))
+    enc_bytes_field(mut out, 4, encode_mem_package(m.Pkg))
     return out
 }
 
-func decode_msg_run(buf []u8) (VMMsgRun, str) {
+func DecodeMsgRun(buf []u8) (VMMsgRun, str) {
     var m VMMsgRun = VMMsgRun{
-        caller: crypto.zero_address(),
-        send: make([]Coin, 0),
-        max_deposit: make([]Coin, 0),
-        pkg: MemPackage{name: "", path: "", files: make([]MemFile, 0)},
+        Caller: crypto.ZeroAddress(),
+        Send: make([]Coin, 0),
+        MaxDeposit: make([]Coin, 0),
+        Pkg: MemPackage{Name: "", Path: "", Files: make([]MemFile, 0)},
     }
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, n1, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, n1, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" { return m, err }
         off = off + n1
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            b, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            b, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return m, e2 }
             addr, ae := decode_vm_addr_flex(b)
             if ae != "" { return m, ae }
-            m.caller = addr
+            m.Caller = addr
             off = off + n2
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            cs, n2, e2 := amino.decode_string_at(buf, off)
+            cs, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
             if cs != "" {
-                coins, ce := std.parse_coins(cs)
+                coins, ce := std.ParseCoins(cs)
                 if ce != "" { return m, ce }
-                m.send = coins
+                m.Send = coins
             }
             off = off + n2
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            cs, n2, e2 := amino.decode_string_at(buf, off)
+            cs, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
             if cs != "" {
-                coins, ce := std.parse_coins(cs)
+                coins, ce := std.ParseCoins(cs)
                 if ce != "" { return m, ce }
-                m.max_deposit = coins
+                m.MaxDeposit = coins
             }
             off = off + n2
         } else if fnum == 4 && typ == amino.TYP3_BYTE_LENGTH {
-            pb, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            pb, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return m, e2 }
             mp, pe := decode_mem_package(pb)
             if pe != "" { return m, pe }
-            m.pkg = mp
+            m.Pkg = mp
             off = off + n2
         } else if fnum == 5 && typ == amino.TYP3_BYTE_LENGTH {
             // Optional upstream m_run.max_send
-            _, n2, e2 := amino.decode_string_at(buf, off)
+            _, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
             off = off + n2
         } else {
@@ -775,51 +775,51 @@ func decode_msg_run(buf []u8) (VMMsgRun, str) {
     return m, ""
 }
 
-func make_msg_run_data(m VMMsgRun) MsgData {
+func MakeMsgRunData(m VMMsgRun) MsgData {
     var signers []Address = make([]Address, 0)
-    push(mut signers, m.caller)
+    push(mut signers, m.Caller)
     return MsgData{
-        type_url: TYPE_URL_MSG_RUN,
-        signers: signers,
-        payload: encode_msg_run(m),
+        TypeURL: TYPE_URL_MSG_RUN,
+        Signers: signers,
+        Payload: EncodeMsgRun(m),
     }
 }
 
-func encode_msg_enable_package(m MsgEnablePackage) []u8 {
+func EncodeMsgEnablePackage(m MsgEnablePackage) []u8 {
     var out []u8 = make([]u8, 0)
-    enc_str_field(mut out, 1, crypto.address_to_bech32(m.caller))
-    enc_str_field(mut out, 2, m.pkg_path)
-    enc_str_field(mut out, 3, m.pkg_hash)
+    enc_str_field(mut out, 1, crypto.AddressToBech32(m.Caller))
+    enc_str_field(mut out, 2, m.PkgPath)
+    enc_str_field(mut out, 3, m.PkgHash)
     return out
 }
 
-func decode_msg_enable_package(buf []u8) (MsgEnablePackage, str) {
-    var m MsgEnablePackage = MsgEnablePackage{caller: crypto.zero_address(), pkg_path: "", pkg_hash: ""}
+func DecodeMsgEnablePackage(buf []u8) (MsgEnablePackage, str) {
+    var m MsgEnablePackage = MsgEnablePackage{Caller: crypto.ZeroAddress(), PkgPath: "", PkgHash: ""}
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, n1, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, n1, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" { return m, err }
         off = off + n1
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            b, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            b, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return m, e2 }
             addr, ae := decode_vm_addr_flex(b)
             if ae != "" { return m, ae }
-            m.caller = addr
+            m.Caller = addr
             off = off + n2
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
-            m.pkg_path = s
+            m.PkgPath = s
             off = off + n2
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
-            m.pkg_hash = s
+            m.PkgHash = s
             off = off + n2
         } else if fnum == 4 && typ == amino.TYP3_VARINT {
             // Optional upstream m_enable_pkg.pkg_height
-            _, n2, e2 := amino.decode_varint_at(buf, off)
+            _, n2, e2 := amino.DecodeVarintAt(buf, off)
             if e2 != "" { return m, e2 }
             off = off + n2
         } else {
@@ -829,47 +829,47 @@ func decode_msg_enable_package(buf []u8) (MsgEnablePackage, str) {
     return m, ""
 }
 
-func make_msg_enable_package_data(m MsgEnablePackage) MsgData {
+func MakeMsgEnablePackageData(m MsgEnablePackage) MsgData {
     var signers []Address = make([]Address, 0)
-    push(mut signers, m.caller)
+    push(mut signers, m.Caller)
     return MsgData{
-        type_url: TYPE_URL_MSG_ENABLEPKG,
-        signers: signers,
-        payload: encode_msg_enable_package(m),
+        TypeURL: TYPE_URL_MSG_ENABLEPKG,
+        Signers: signers,
+        Payload: EncodeMsgEnablePackage(m),
     }
 }
 
-func encode_msg_reject_package(m MsgRejectPackage) []u8 {
+func EncodeMsgRejectPackage(m MsgRejectPackage) []u8 {
     var out []u8 = make([]u8, 0)
-    enc_str_field(mut out, 1, crypto.address_to_bech32(m.caller))
-    enc_str_field(mut out, 2, m.pkg_path)
-    enc_str_field(mut out, 3, m.reason)
+    enc_str_field(mut out, 1, crypto.AddressToBech32(m.Caller))
+    enc_str_field(mut out, 2, m.PkgPath)
+    enc_str_field(mut out, 3, m.Reason)
     return out
 }
 
-func decode_msg_reject_package(buf []u8) (MsgRejectPackage, str) {
-    var m MsgRejectPackage = MsgRejectPackage{caller: crypto.zero_address(), pkg_path: "", reason: ""}
+func DecodeMsgRejectPackage(buf []u8) (MsgRejectPackage, str) {
+    var m MsgRejectPackage = MsgRejectPackage{Caller: crypto.ZeroAddress(), PkgPath: "", Reason: ""}
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, n1, err := amino.decode_field_key_at(buf, off)
+        fnum, typ, n1, err := amino.DecodeFieldKeyAt(buf, off)
         if err != "" { return m, err }
         off = off + n1
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
-            b, n2, e2 := amino.decode_byte_slice_at(buf, off)
+            b, n2, e2 := amino.DecodeByteSliceAt(buf, off)
             if e2 != "" { return m, e2 }
             addr, ae := decode_vm_addr_flex(b)
             if ae != "" { return m, ae }
-            m.caller = addr
+            m.Caller = addr
             off = off + n2
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
-            m.pkg_path = s
+            m.PkgPath = s
             off = off + n2
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
-            s, n2, e2 := amino.decode_string_at(buf, off)
+            s, n2, e2 := amino.DecodeStringAt(buf, off)
             if e2 != "" { return m, e2 }
-            m.reason = s
+            m.Reason = s
             off = off + n2
         } else {
             return m, "unexpected field in MsgRejectPackage"
@@ -878,21 +878,21 @@ func decode_msg_reject_package(buf []u8) (MsgRejectPackage, str) {
     return m, ""
 }
 
-func make_msg_reject_package_data(m MsgRejectPackage) MsgData {
+func MakeMsgRejectPackageData(m MsgRejectPackage) MsgData {
     var signers []Address = make([]Address, 0)
-    push(mut signers, m.caller)
+    push(mut signers, m.Caller)
     return MsgData{
-        type_url: TYPE_URL_MSG_REJECTPKG,
-        signers: signers,
-        payload: encode_msg_reject_package(m),
+        TypeURL: TYPE_URL_MSG_REJECTPKG,
+        Signers: signers,
+        Payload: EncodeMsgRejectPackage(m),
     }
 }
 
 // Helper to build a single-coin ugnot slice (using ugnot.DENOM).
-func ugnot_coins(amt i64) []Coin {
+func UgnotCoins(amt i64) []Coin {
     var cs []Coin = make([]Coin, 0)
     if amt > 0 {
-        push(mut cs, Coin{denom: ugnot.DENOM, amount: amt})
+        push(mut cs, Coin{Denom: ugnot.DENOM, Amount: amt})
     }
     return cs
 }

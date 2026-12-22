@@ -191,10 +191,10 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         }
         el := parse_type(mut p)
         ty = new(GnoType{
-            kind: 1, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: "", arr_len: 0,
-            elem: el, key_ty: nil,
-            params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0),
-            fields: make([]Ref[GnoField], 0),
+            Kind: 1, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: "", ArrLen: 0,
+            Elem: el, KeyTy: nil,
+            Params: make([]Ref[GnoType], 0), Rets: make([]Ref[GnoType], 0),
+            Fields: make([]Ref[GnoField], 0),
         })
         return ty
     }
@@ -204,10 +204,10 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         p_advance(mut p)
         el := parse_type(mut p)
         ty = new(GnoType{
-            kind: 8, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: "", arr_len: 0,
-            elem: el, key_ty: nil,
-            params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0),
-            fields: make([]Ref[GnoField], 0),
+            Kind: 8, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: "", ArrLen: 0,
+            Elem: el, KeyTy: nil,
+            Params: make([]Ref[GnoType], 0), Rets: make([]Ref[GnoType], 0),
+            Fields: make([]Ref[GnoField], 0),
         })
         return ty
     }
@@ -219,10 +219,10 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
             p_advance(mut p)
             el := parse_type(mut p)
             ty = new(GnoType{
-                kind: 2, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: "", arr_len: 0,
-                elem: el, key_ty: nil,
-                params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0),
-                fields: make([]Ref[GnoField], 0),
+                Kind: 2, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: "", ArrLen: 0,
+                Elem: el, KeyTy: nil,
+                Params: make([]Ref[GnoType], 0), Rets: make([]Ref[GnoType], 0),
+                Fields: make([]Ref[GnoField], 0),
             })
             return ty
         }
@@ -235,17 +235,17 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         } else {
             lexp := parse_expr(mut p)
             alen_expr = lexp
-            if lexp.kind == 2 {
-                alen = lexp.ival
-            } else if lexp.kind == 3 || lexp.kind == 5 || lexp.kind == 6 {
+            if lexp.Kind == 2 {
+                alen = lexp.Ival
+            } else if lexp.Kind == 3 || lexp.Kind == 5 || lexp.Kind == 6 {
                 alen = -3
-            } else if lexp.kind == 18 {
+            } else if lexp.Kind == 18 {
                 // Float literal as array bound: valid only if exact integer (no non-zero fraction)
                 var has_frac i64 = 0
                 var fi i64 = 0
                 var seen_dot i64 = 0
-                for fi < len(lexp.text) {
-                    fb := str_byte(lexp.text, fi)
+                for fi < len(lexp.Text) {
+                    fb := str_byte(lexp.Text, fi)
                     if fb == 46 {
                         seen_dot = 1
                     } else if fb == 101 || fb == 69 {
@@ -258,52 +258,52 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
                 if has_frac == 1 {
                     alen = -3
                 }
-            } else if lexp.kind == 7 && lexp.op == "-" && !is_nil(lexp.x) && lexp.x.kind == 2 {
-                if lexp.x.ival > 0 {
+            } else if lexp.Kind == 7 && lexp.Op == "-" && !is_nil(lexp.X) && lexp.X.Kind == 2 {
+                if lexp.X.Ival > 0 {
                     alen = -3
                 } else {
                     alen = 0
                 }
-            } else if lexp.kind == 8 && !is_nil(lexp.x) && lexp.x.kind == 2 && !is_nil(lexp.y) && lexp.y.kind == 2 {
-                if lexp.op == "+" {
-                    alen = lexp.x.ival + lexp.y.ival
-                } else if lexp.op == "-" {
-                    alen = lexp.x.ival - lexp.y.ival
+            } else if lexp.Kind == 8 && !is_nil(lexp.X) && lexp.X.Kind == 2 && !is_nil(lexp.Y) && lexp.Y.Kind == 2 {
+                if lexp.Op == "+" {
+                    alen = lexp.X.Ival + lexp.Y.Ival
+                } else if lexp.Op == "-" {
+                    alen = lexp.X.Ival - lexp.Y.Ival
                     if alen < 0 { alen = -3 }
-                } else if lexp.op == "*" {
-                    alen = lexp.x.ival * lexp.y.ival
-                } else if lexp.op == "<<" {
-                    if lexp.y.ival < 0 || lexp.y.ival >= 62 {
+                } else if lexp.Op == "*" {
+                    alen = lexp.X.Ival * lexp.Y.Ival
+                } else if lexp.Op == "<<" {
+                    if lexp.Y.Ival < 0 || lexp.Y.Ival >= 62 {
                         alen = -3
                     } else {
-                        alen = lexp.x.ival << lexp.y.ival
+                        alen = lexp.X.Ival << lexp.Y.Ival
                     }
                 }
-            } else if lexp.kind == 9 && !is_nil(lexp.x) && lexp.x.kind == 1 && lexp.x.name == "len" && len(lexp.args) == 1 && !is_nil(lexp.args[0]) {
-                if lexp.args[0].kind == 1 {
+            } else if lexp.Kind == 9 && !is_nil(lexp.X) && lexp.X.Kind == 1 && lexp.X.Name == "len" && len(lexp.Args) == 1 && !is_nil(lexp.Args[0]) {
+                if lexp.Args[0].Kind == 1 {
                     alen = -5
-                    alen_name = lexp.args[0].name
-                } else if lexp.args[0].kind == 13 {
+                    alen_name = lexp.Args[0].Name
+                } else if lexp.Args[0].Kind == 13 {
                     var li_a i64 = 0
-                    for li_a < len(lexp.args[0].args) {
-                        if !is_nil(lexp.args[0].args[li_a]) && lexp.args[0].args[li_a].kind == 9 {
+                    for li_a < len(lexp.Args[0].Args) {
+                        if !is_nil(lexp.Args[0].Args[li_a]) && lexp.Args[0].Args[li_a].Kind == 9 {
                             alen = -3
                         }
                         li_a++
                     }
                 }
-            } else if lexp.kind == 1 {
+            } else if lexp.Kind == 1 {
                 alen = -2
-                alen_name = lexp.name
+                alen_name = lexp.Name
             }
         }
         p_expect(mut p, 15, "']'")
         el := parse_type(mut p)
         ty = new(GnoType{
-            kind: 3, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: alen_name, arr_len: alen,
-            arr_len_expr: alen_expr, elem: el, key_ty: nil,
-            params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0),
-            fields: make([]Ref[GnoField], 0),
+            Kind: 3, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: alen_name, ArrLen: alen,
+            ArrLenExpr: alen_expr, Elem: el, KeyTy: nil,
+            Params: make([]Ref[GnoType], 0), Rets: make([]Ref[GnoType], 0),
+            Fields: make([]Ref[GnoField], 0),
         })
         return ty
     }
@@ -315,10 +315,10 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         p_expect(mut p, 15, "']'")
         vt := parse_type(mut p)
         ty = new(GnoType{
-            kind: 4, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: "", arr_len: 0,
-            elem: vt, key_ty: kt,
-            params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0),
-            fields: make([]Ref[GnoField], 0),
+            Kind: 4, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: "", ArrLen: 0,
+            Elem: vt, KeyTy: kt,
+            Params: make([]Ref[GnoType], 0), Rets: make([]Ref[GnoType], 0),
+            Fields: make([]Ref[GnoField], 0),
         })
         return ty
     }
@@ -330,21 +330,21 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         var ptys []Ref[GnoType] = make([]Ref[GnoType], 0)
         var i i64 = 0
         for i < len(ps) {
-            push(mut ptys, ps[i].ty)
+            push(mut ptys, ps[i].Ty)
             i++
         }
         var rtys []Ref[GnoType] = make([]Ref[GnoType], 0)
         var j i64 = 0
         for j < len(rs) {
-            push(mut rtys, rs[j].ty)
+            push(mut rtys, rs[j].Ty)
             j++
         }
         ty = new(GnoType{
-            kind: 5, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: "", arr_len: 0,
-            elem: nil, key_ty: nil,
-            params: ptys, rets: rtys,
-            fn_params: ps, fn_rets: rs,
-            fields: make([]Ref[GnoField], 0),
+            Kind: 5, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: "", ArrLen: 0,
+            Elem: nil, KeyTy: nil,
+            Params: ptys, Rets: rtys,
+            FnParams: ps, FnRets: rs,
+            Fields: make([]Ref[GnoField], 0),
         })
         return ty
     }
@@ -353,10 +353,10 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         p_advance(mut p)
         fs := parse_struct_fields(mut p)
         ty = new(GnoType{
-            kind: 6, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: "", arr_len: 0,
-            elem: nil, key_ty: nil,
-            params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0),
-            fields: fs,
+            Kind: 6, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: "", ArrLen: 0,
+            Elem: nil, KeyTy: nil,
+            Params: make([]Ref[GnoType], 0), Rets: make([]Ref[GnoType], 0),
+            Fields: fs,
         })
         return ty
     }
@@ -378,23 +378,23 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
                 var ptys []Ref[GnoType] = make([]Ref[GnoType], 0)
                 var pi i64 = 0
                 for pi < len(ps) {
-                    push(mut ptys, ps[pi].ty)
+                    push(mut ptys, ps[pi].Ty)
                     pi++
                 }
                 var rtys []Ref[GnoType] = make([]Ref[GnoType], 0)
                 var ri i64 = 0
                 for ri < len(rs) {
-                    push(mut rtys, rs[ri].ty)
+                    push(mut rtys, rs[ri].Ty)
                     ri++
                 }
                 mft := new(GnoType{
-                    kind: 5, is_mut: 0, is_scoped: 0, pkg: "", name: mname, arr_len: 0,
-                    elem: nil, key_ty: nil,
-                    params: ptys, rets: rtys,
-                    fn_params: ps, fn_rets: rs,
-                    fields: make([]Ref[GnoField], 0),
+                    Kind: 5, IsMut: 0, IsScoped: 0, Pkg: "", Name: mname, ArrLen: 0,
+                    Elem: nil, KeyTy: nil,
+                    Params: ptys, Rets: rtys,
+                    FnParams: ps, FnRets: rs,
+                    Fields: make([]Ref[GnoField], 0),
                 })
-                push(mut mfields, new(GnoField{name: mname, ty: mft, is_embedded: 0, line: mline}))
+                push(mut mfields, new(GnoField{Name: mname, Ty: mft, IsEmbedded: 0, Line: mline}))
             } else if p_cur(p).kind == 1 || p_cur(p).kind == 22 || p_cur(p).kind == 14 {
                 ety := parse_type(mut p)
                 if p_cur(p).kind == 16 {
@@ -408,7 +408,7 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
                         p_advance(mut p)
                     }
                 } else {
-                    push(mut mfields, new(GnoField{name: ety.name, ty: ety, is_embedded: 1, line: mline}))
+                    push(mut mfields, new(GnoField{Name: ety.Name, Ty: ety, IsEmbedded: 1, Line: mline}))
                 }
             } else {
                 p_advance(mut p)
@@ -417,10 +417,10 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         }
         p_expect(mut p, 13, "'}'")
         ty = new(GnoType{
-            kind: 7, is_mut: is_mut, is_scoped: is_scoped, pkg: "", name: "interface{}", arr_len: 0,
-            elem: nil, key_ty: nil,
-            params: make([]Ref[GnoType], 0), rets: make([]Ref[GnoType], 0),
-            fields: mfields,
+            Kind: 7, IsMut: is_mut, IsScoped: is_scoped, Pkg: "", Name: "interface{}", ArrLen: 0,
+            Elem: nil, KeyTy: nil,
+            Params: make([]Ref[GnoType], 0), Rets: make([]Ref[GnoType], 0),
+            Fields: mfields,
         })
         return ty
     }
@@ -430,9 +430,9 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         p_advance(mut p)
         et := parse_type(mut p)
         ty = new_type_named("", "chan")
-        ty.elem = et
-        ty.is_mut = is_mut
-        ty.is_scoped = is_scoped
+        ty.Elem = et
+        ty.IsMut = is_mut
+        ty.IsScoped = is_scoped
         return ty
     }
 
@@ -443,9 +443,9 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
         }
         et := parse_type(mut p)
         ty = new_type_named("", "chan")
-        ty.elem = et
-        ty.is_mut = is_mut
-        ty.is_scoped = is_scoped
+        ty.Elem = et
+        ty.IsMut = is_mut
+        ty.IsScoped = is_scoped
         return ty
     }
 
@@ -460,15 +460,15 @@ func parse_type_body(mut p Ref[GnoParser]) Ref[GnoType] {
             name = sel.text
         }
         ty = new_type_named(pkg, name)
-        ty.is_mut = is_mut
-        ty.is_scoped = is_scoped
+        ty.IsMut = is_mut
+        ty.IsScoped = is_scoped
         return ty
     }
 
     p_err(mut p, "expected type, got '" + t.text + "'")
     ty = new_type_named("", "invalid")
-    ty.is_mut = is_mut
-    ty.is_scoped = is_scoped
+    ty.IsMut = is_mut
+    ty.IsScoped = is_scoped
     return ty
 }
 
@@ -491,19 +491,19 @@ func parse_struct_fields(mut p Ref[GnoParser]) []Ref[GnoField] {
             _ = parse_type(mut p)
         } else if p_cur(p).kind == 22 || (p.is_v3 == 1 && p_is_kw(p, "mut") == 1 && p_peek(p, 1).kind == 22) {
             ft := parse_type(mut p)
-            var ename str = ft.name
-            if len(ename) == 0 && !is_nil(ft.elem) {
-                ename = ft.elem.name
+            var ename str = ft.Name
+            if len(ename) == 0 && !is_nil(ft.Elem) {
+                ename = ft.Elem.Name
             }
-            push(mut fields, new(GnoField{name: ename, ty: ft, is_embedded: 1, line: fline, tag: ""}))
+            push(mut fields, new(GnoField{Name: ename, Ty: ft, IsEmbedded: 1, Line: fline, Tag: ""}))
         } else if p_cur(p).kind == 1 {
             // Could be: Name Type | Name1, Name2 Type | EmbeddedType | pkg.EmbeddedType
             if p_peek(p, 1).kind == 6 || p_peek(p, 1).kind == 13 || p_peek(p, 1).kind == 4 {
                 et := parse_type(mut p)
-                push(mut fields, new(GnoField{name: et.name, ty: et, is_embedded: 1, line: fline, tag: ""}))
+                push(mut fields, new(GnoField{Name: et.Name, Ty: et, IsEmbedded: 1, Line: fline, Tag: ""}))
             } else if p_peek(p, 1).kind == 17 {
                 et := parse_type(mut p)
-                push(mut fields, new(GnoField{name: et.name, ty: et, is_embedded: 1, line: fline, tag: ""}))
+                push(mut fields, new(GnoField{Name: et.Name, Ty: et, IsEmbedded: 1, Line: fline, Tag: ""}))
             } else {
                 var names []str = make([]str, 0)
                 push(mut names, p_advance(mut p).text)
@@ -514,7 +514,7 @@ func parse_struct_fields(mut p Ref[GnoParser]) []Ref[GnoField] {
                 ft := parse_type(mut p)
                 var i i64 = 0
                 for i < len(names) {
-                    push(mut fields, new(GnoField{name: names[i], ty: ft, is_embedded: 0, line: fline, tag: ""}))
+                    push(mut fields, new(GnoField{Name: names[i], Ty: ft, IsEmbedded: 0, Line: fline, Tag: ""}))
                     i++
                 }
             }
@@ -528,7 +528,7 @@ func parse_struct_fields(mut p Ref[GnoParser]) []Ref[GnoField] {
             var ti i64 = before_cnt
             for ti < len(fields) {
                 var ff Ref[GnoField] = fields[ti]
-                ff.tag = tag_txt
+                ff.Tag = tag_txt
                 ti++
             }
         }
@@ -589,11 +589,11 @@ func parse_param_list_ex(mut p Ref[GnoParser], in_fn_decl i64) []Ref[GnoParam] {
 
         if is_unnamed_kw == 1 {
             ty := parse_type(mut p)
-            push(mut out, new(GnoParam{name: "", ty: ty, line: pline}))
+            push(mut out, new(GnoParam{Name: "", Ty: ty, Line: pline}))
         } else if t0.kind == 1 && (t1.kind == 11 || t1.kind == 17) {
             // Single unnamed type `int)` or `pkg.T`
             ty := parse_type(mut p)
-            push(mut out, new(GnoParam{name: "", ty: ty, line: pline}))
+            push(mut out, new(GnoParam{Name: "", Ty: ty, Line: pline}))
         } else if t0.kind == 1 && t1.kind == 16 {
             // Ambiguous: either `a, b int` (named) OR `int, string` (unnamed).
             // Collect ident run separated by commas, then inspect what follows!
@@ -620,10 +620,10 @@ func parse_param_list_ex(mut p Ref[GnoParser], in_fn_decl i64) []Ref[GnoParam] {
                 }
             }
             if p_cur(p).kind == 11 || p_cur(p).kind == 16 {
-                // All of `names` were actually unnamed type names (`int, string`)!
+                // All of `Names` were actually unnamed type names (`int, string`)!
                 var i i64 = 0
                 for i < len(names) {
-                    push(mut out, new(GnoParam{name: "", ty: new_type_named("", names[i]), line: lines[i]}))
+                    push(mut out, new(GnoParam{Name: "", Ty: new_type_named("", names[i]), Line: lines[i]}))
                     i++
                 }
             } else {
@@ -631,7 +631,7 @@ func parse_param_list_ex(mut p Ref[GnoParser], in_fn_decl i64) []Ref[GnoParam] {
                 ty := parse_type(mut p)
                 var i i64 = 0
                 for i < len(names) {
-                    push(mut out, new(GnoParam{name: names[i], ty: ty, line: lines[i]}))
+                    push(mut out, new(GnoParam{Name: names[i], Ty: ty, Line: lines[i]}))
                     i++
                 }
             }
@@ -639,7 +639,7 @@ func parse_param_list_ex(mut p Ref[GnoParser], in_fn_decl i64) []Ref[GnoParam] {
             // `name Type`
             pname := p_advance(mut p).text
             ty := parse_type(mut p)
-            push(mut out, new(GnoParam{name: pname, ty: ty, line: pline}))
+            push(mut out, new(GnoParam{Name: pname, Ty: ty, Line: pline}))
         } else {
             p_err(mut p, "unexpected token in parameter list: '" + t0.text + "'")
             p_advance(mut p)
@@ -667,7 +667,7 @@ func parse_return_types(mut p Ref[GnoParser]) []Ref[GnoParam] {
     if is_type_start(p) == 1 {
         rline := t.line
         rty := parse_type(mut p)
-        push(mut out, new(GnoParam{name: "", ty: rty, line: rline}))
+        push(mut out, new(GnoParam{Name: "", Ty: rty, Line: rline}))
     }
     return out
 }
@@ -701,7 +701,7 @@ func parse_inner_lit(mut p Ref[GnoParser]) Ref[GnoExpr] {
 
 func parse_comp_lit_body(mut p Ref[GnoParser], ty Ref[GnoType], line i64) Ref[GnoExpr] {
     var e Ref[GnoExpr] = new_expr(13, line)
-    e.ty = ty
+    e.Ty = ty
     p_expect(mut p, 12, "'{'")
     saved_no := p.no_comp_lit
     p.no_comp_lit = 0
@@ -732,15 +732,15 @@ func parse_comp_lit_body(mut p Ref[GnoParser], ty Ref[GnoType], line i64) Ref[Gn
             if p_cur(p).kind == 18 {
                 // map/slice keyed literal `k: v`
                 kexpr = first
-                if first.kind == 3 || first.kind == 1 {
-                    kname = first.text
+                if first.Kind == 3 || first.Kind == 1 {
+                    kname = first.Text
                     if len(kname) == 0 {
-                        kname = first.name
+                        kname = first.Name
                     }
-                } else if first.kind == 2 {
-                    kname = i64_to_str(first.ival)
-                } else if first.kind == 7 && first.op == "-" && !is_nil(first.x) && first.x.kind == 2 && first.x.ival > 0 {
-                    kname = "-" + i64_to_str(first.x.ival)
+                } else if first.Kind == 2 {
+                    kname = i64_to_str(first.Ival)
+                } else if first.Kind == 7 && first.Op == "-" && !is_nil(first.X) && first.X.Kind == 2 && first.X.Ival > 0 {
+                    kname = "-" + i64_to_str(first.X.Ival)
                 }
                 p_advance(mut p)
                 if p_cur(p).kind == 12 {
@@ -752,9 +752,9 @@ func parse_comp_lit_body(mut p Ref[GnoParser], ty Ref[GnoType], line i64) Ref[Gn
                 val = first
             }
         }
-        push(mut e.keys, kname)
-        push(mut e.key_exprs, kexpr)
-        push(mut e.args, val)
+        push(mut e.Keys, kname)
+        push(mut e.KeyExprs, kexpr)
+        push(mut e.Args, val)
         if p_cur(p).kind == 16 {
             p_advance(mut p)
         } else {
@@ -772,14 +772,14 @@ func expr_to_type(e Ref[GnoExpr]) Ref[GnoType] {
     if is_nil(e) {
         return nil
     }
-    if e.kind == 16 {
-        return e.ty
+    if e.Kind == 16 {
+        return e.Ty
     }
-    if e.kind == 1 {
-        return new_type_named("", e.name)
+    if e.Kind == 1 {
+        return new_type_named("", e.Name)
     }
-    if e.kind == 10 && !is_nil(e.x) && e.x.kind == 1 {
-        return new_type_named(e.x.name, e.name)
+    if e.Kind == 10 && !is_nil(e.X) && e.X.Kind == 1 {
+        return new_type_named(e.X.Name, e.Name)
     }
     return nil
 }
@@ -799,14 +799,14 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
     if t.kind == 2 {
         p_advance(mut p)
         var e Ref[GnoExpr] = new_expr(2, t.line)
-        e.ival = t.ival
-        e.text = t.text
+        e.Ival = t.ival
+        e.Text = t.text
         return e
     }
     if t.kind == 3 {
         p_advance(mut p)
         var e Ref[GnoExpr] = new_expr(18, t.line)
-        e.text = t.text
+        e.Text = t.text
         return e
     }
     if t.kind == 4 {
@@ -815,8 +815,8 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
             push(mut p.errs, "line " + i64_to_str(t.line) + ": escape sequence is invalid Unicode code point")
         }
         var e Ref[GnoExpr] = new_expr(3, t.line)
-        e.text = t.text
-        e.ival = t.ival
+        e.Text = t.text
+        e.Ival = t.ival
         return e
     }
     if t.kind == 5 {
@@ -827,8 +827,8 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
             push(mut p.errs, "line " + i64_to_str(t.line) + ": illegal character U+0027 ''' in escape sequence (invalid octal or hex escape)")
         }
         var e Ref[GnoExpr] = new_expr(4, t.line)
-        e.ival = t.ival
-        e.text = t.text
+        e.Ival = t.ival
+        e.Text = t.text
         return e
     }
     if t.kind == 10 {
@@ -836,7 +836,7 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
         if p_is_mut_ptr_conv(p) == 1 {
             p_advance(mut p)
             var te Ref[GnoExpr] = new_expr(16, t.line)
-            te.ty = parse_type(mut p)
+            te.Ty = parse_type(mut p)
             p_expect(mut p, 11, "')'")
             return te
         }
@@ -846,16 +846,16 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
         var inner Ref[GnoExpr] = parse_expr(mut p)
         p.no_comp_lit = saved_no
         p_expect(mut p, 11, "')'")
-        if !is_nil(inner) && (inner.kind == 1 || inner.kind == 16) && p_cur(p).kind == 12 && p.no_comp_lit == 0 {
+        if !is_nil(inner) && (inner.Kind == 1 || inner.Kind == 16) && p_cur(p).kind == 12 && p.no_comp_lit == 0 {
             push(mut p.errs, "line " + i64_to_str(t.line) + ": cannot parenthesize type in composite literal")
-            var pty Ref[GnoType] = inner.ty
-            if is_nil(pty) { pty = new_type_named("", inner.name) }
+            var pty Ref[GnoType] = inner.Ty
+            if is_nil(pty) { pty = new_type_named("", inner.Name) }
             return parse_comp_lit_body(mut p, pty, t.line)
         }
-        if !is_nil(inner) && inner.kind == 15 && !is_nil(inner.ty) && inner.ty.name == "type" {
-            inner.op = "paren_type"
-        } else if !is_nil(inner) && inner.kind == 1 {
-            inner.op = "paren"
+        if !is_nil(inner) && inner.Kind == 15 && !is_nil(inner.Ty) && inner.Ty.Name == "type" {
+            inner.Op = "paren_type"
+        } else if !is_nil(inner) && inner.Kind == 1 {
+            inner.Op = "paren"
         }
         return inner
     }
@@ -867,7 +867,7 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
             return parse_comp_lit_body(mut p, ty, t.line)
         }
         var e Ref[GnoExpr] = new_expr(16, t.line)
-        e.ty = ty
+        e.Ty = ty
         return e
     }
     var is_primary_qual_ty i64 = 0
@@ -883,7 +883,7 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
             return parse_comp_lit_body(mut p, ty, t.line)
         }
         var e Ref[GnoExpr] = new_expr(16, t.line)
-        e.ty = ty
+        e.Ty = ty
         return e
     }
 
@@ -893,39 +893,39 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
         ps := parse_param_list(mut p)
         rs := parse_return_types(mut p)
         var is_cross i64 = 0
-        if len(ps) > 0 && !is_nil(ps[0].ty) && ps[0].ty.kind == 0 && ps[0].ty.name == "realm" {
+        if len(ps) > 0 && !is_nil(ps[0].Ty) && ps[0].Ty.Kind == 0 && ps[0].Ty.Name == "realm" {
             is_cross = 1
         }
         if p_cur(p).kind == 12 {
             body := parse_block(mut p)
             var e Ref[GnoExpr] = new_expr(14, t.line)
-            e.fn_params = ps
-            e.fn_rets = rs
-            e.body = body
-            e.is_crossing = is_cross
+            e.FnParams = ps
+            e.FnRets = rs
+            e.Body = body
+            e.IsCrossing = is_cross
             return e
         }
         // Function type expression
         var ptys []Ref[GnoType] = make([]Ref[GnoType], 0)
         var i i64 = 0
         for i < len(ps) {
-            push(mut ptys, ps[i].ty)
+            push(mut ptys, ps[i].Ty)
             i++
         }
         var rtys []Ref[GnoType] = make([]Ref[GnoType], 0)
         var j i64 = 0
         for j < len(rs) {
-            push(mut rtys, rs[j].ty)
+            push(mut rtys, rs[j].Ty)
             j++
         }
         ft := new(GnoType{
-            kind: 5, is_mut: 0, is_scoped: 0, pkg: "", name: "", arr_len: 0,
-            elem: nil, key_ty: nil,
-            params: ptys, rets: rtys,
-            fields: make([]Ref[GnoField], 0),
+            Kind: 5, IsMut: 0, IsScoped: 0, Pkg: "", Name: "", ArrLen: 0,
+            Elem: nil, KeyTy: nil,
+            Params: ptys, Rets: rtys,
+            Fields: make([]Ref[GnoField], 0),
         })
         var e Ref[GnoExpr] = new_expr(16, t.line)
-        e.ty = ft
+        e.Ty = ft
         return e
     }
 
@@ -933,19 +933,19 @@ func parse_primary(mut p Ref[GnoParser]) Ref[GnoExpr] {
         p_advance(mut p)
         if t.text == "true" {
             var e Ref[GnoExpr] = new_expr(5, t.line)
-            e.ival = 1
+            e.Ival = 1
             return e
         }
         if t.text == "false" {
             var e Ref[GnoExpr] = new_expr(5, t.line)
-            e.ival = 0
+            e.Ival = 0
             return e
         }
         if t.text == "nil" {
             return new_expr(6, t.line)
         }
         var e Ref[GnoExpr] = new_expr(1, t.line)
-        e.name = t.text
+        e.Name = t.text
         return e
     }
 
@@ -976,14 +976,14 @@ func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
                 }
                 p_expect(mut p, 11, "')'")
                 var ta Ref[GnoExpr] = new_expr(15, t.line)
-                ta.x = base
-                ta.ty = aty
+                ta.X = base
+                ta.Ty = aty
                 base = ta
             } else {
                 fld := p_expect(mut p, 1, "field or method name")
                 var sel Ref[GnoExpr] = new_expr(10, t.line)
-                sel.x = base
-                sel.name = fld.text
+                sel.X = base
+                sel.Name = fld.text
                 base = sel
             }
             p_raise(mut p, tall)
@@ -999,10 +999,10 @@ func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
             for p_cur(p).kind != 0 && p_cur(p).kind != 11 {
                 // Handle `make(T, ...)` or `new(T)` where arg 0 can be a type starting with `*` or `[]` or `map`
                 var arg Ref[GnoExpr] = nil
-                if len(args) == 0 && base.kind == 1 && (base.name == "make" || base.name == "new") {
+                if len(args) == 0 && base.Kind == 1 && (base.Name == "make" || base.Name == "new") {
                     ty := parse_type(mut p)
                     arg = new_expr(16, t.line)
-                    arg.ty = ty
+                    arg.Ty = ty
                 } else {
                     arg = parse_expr(mut p)
                 }
@@ -1019,15 +1019,15 @@ func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
             }
             p.no_comp_lit = saved_no
             p_expect(mut p, 11, "')'")
-            if base.kind == 1 && base.name == "cross" && len(args) == 1 {
+            if base.Kind == 1 && base.Name == "cross" && len(args) == 1 {
                 var ce Ref[GnoExpr] = new_expr(17, t.line)
-                ce.x = args[0]
+                ce.X = args[0]
                 base = ce
             } else {
                 var call Ref[GnoExpr] = new_expr(9, t.line)
-                call.x = base
-                call.args = args
-                call.has_ellipsis = has_ell
+                call.X = base
+                call.Args = args
+                call.HasEllipsis = has_ell
                 base = call
             }
             p_raise(mut p, tall)
@@ -1064,23 +1064,23 @@ func parse_postfix(mut p Ref[GnoParser]) Ref[GnoExpr] {
             p_expect(mut p, 15, "']'")
             if is_slice == 1 {
                 var se Ref[GnoExpr] = new_expr(12, t.line)
-                se.x = base
-                se.y = lo
-                se.z = hi
+                se.X = base
+                se.Y = lo
+                se.Z = hi
                 if is_3slice == 1 {
-                    push(mut se.args, mx)
+                    push(mut se.Args, mx)
                 }
                 base = se
             } else {
                 var ie Ref[GnoExpr] = new_expr(11, t.line)
-                ie.x = base
-                ie.y = lo
+                ie.X = base
+                ie.Y = lo
                 base = ie
             }
             p_raise(mut p, tall)
             continue
         }
-        if t.kind == 12 && (base.kind == 16 || (p.no_comp_lit == 0 && (base.kind == 1 || base.kind == 10))) {
+        if t.kind == 12 && (base.Kind == 16 || (p.no_comp_lit == 0 && (base.Kind == 1 || base.Kind == 10))) {
             ty := expr_to_type(base)
             if !is_nil(ty) {
                 base = parse_comp_lit_body(mut p, ty, t.line)
@@ -1112,8 +1112,8 @@ func parse_unary(mut p Ref[GnoParser]) Ref[GnoExpr] {
         p.depth = p.depth - 1
         p_raise(mut p, 0)
         var u Ref[GnoExpr] = new_expr(7, t.line)
-        u.op = t.text
-        u.x = sub
+        u.Op = t.text
+        u.X = sub
         return u
     }
     return parse_postfix(mut p)
@@ -1132,9 +1132,9 @@ func parse_bin_prec(mut p Ref[GnoParser], min_prec i64) Ref[GnoExpr] {
         right := parse_bin_prec(mut p, prec + 1)
         p_raise(mut p, tall)
         var b Ref[GnoExpr] = new_expr(8, t.line)
-        b.op = t.text
-        b.x = left
-        b.y = right
+        b.Op = t.text
+        b.X = left
+        b.Y = right
         left = b
     }
     return left
@@ -1174,15 +1174,15 @@ func parse_simple_stmt(mut p Ref[GnoParser], allow_range i64) Ref[GnoStmt] {
             p_advance(mut p)
             rx := parse_expr(mut p)
             var rs Ref[GnoStmt] = new_stmt(8, sline)
-            rs.op = op
-            rs.expr = rx
-            rs.lhs = lhs
+            rs.Op = op
+            rs.Expr = rx
+            rs.Lhs = lhs
             var i i64 = 0
             for i < len(lhs) {
-                if lhs[i].kind == 1 {
-                    push(mut rs.names, lhs[i].name)
+                if lhs[i].Kind == 1 {
+                    push(mut rs.Names, lhs[i].Name)
                 } else {
-                    push(mut rs.names, "_")
+                    push(mut rs.Names, "_")
                 }
                 i++
             }
@@ -1190,23 +1190,23 @@ func parse_simple_stmt(mut p Ref[GnoParser], allow_range i64) Ref[GnoStmt] {
         }
         rhs := parse_expr_list(mut p)
         var st Ref[GnoStmt] = new_stmt(3, sline)
-        st.op = op
-        st.lhs = lhs
-        st.rhs = rhs
+        st.Op = op
+        st.Lhs = lhs
+        st.Rhs = rhs
         return st
     }
     if t.kind == 53 || t.kind == 54 {
         op := p_advance(mut p).text
         var st Ref[GnoStmt] = new_stmt(12, sline)
-        st.op = op
+        st.Op = op
         if len(lhs) > 0 {
-            st.expr = lhs[0]
+            st.Expr = lhs[0]
         }
         return st
     }
     var st Ref[GnoStmt] = new_stmt(4, sline)
     if len(lhs) > 0 {
-        st.expr = lhs[0]
+        st.Expr = lhs[0]
     }
     return st
 }
@@ -1282,7 +1282,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
 
     if t.kind == 12 {
         var st Ref[GnoStmt] = new_stmt(1, sline)
-        st.body = parse_block(mut p)
+        st.Body = parse_block(mut p)
         return st
     }
 
@@ -1299,9 +1299,9 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         if p_cur(p).kind == 10 {
             p_advance(mut p)
             var blk Ref[GnoStmt] = new_stmt(1, sline)
-            blk.op = "decl_group"
+            blk.Op = "decl_group"
             if is_c == 1 {
-                blk.op = "const_group"
+                blk.Op = "const_group"
             }
             var last_rhs []Ref[GnoExpr] = make([]Ref[GnoExpr], 0)
             var last_ty Ref[GnoType] = nil
@@ -1325,10 +1325,10 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
                     }
                 }
                 var sub Ref[GnoStmt] = new_stmt(skind, p_cur(p).line)
-                sub.names = ns
-                sub.ty = use_ty
-                sub.rhs = use_rhs
-                push(mut blk.body, sub)
+                sub.Names = ns
+                sub.Ty = use_ty
+                sub.Rhs = use_rhs
+                push(mut blk.Body, sub)
                 p_eat_semi(mut p)
             }
             p_expect(mut p, 11, "')'")
@@ -1336,9 +1336,9 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         }
         ns, ty, rhs := parse_var_spec(mut p, is_c)
         var st Ref[GnoStmt] = new_stmt(skind, sline)
-        st.names = ns
-        st.ty = ty
-        st.rhs = rhs
+        st.Names = ns
+        st.Ty = ty
+        st.Rhs = rhs
         return st
     }
 
@@ -1352,10 +1352,10 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         }
         ty := parse_type(mut p)
         var st Ref[GnoStmt] = new_stmt(15, sline)
-        st.name = tname
-        st.ty = ty
+        st.Name = tname
+        st.Ty = ty
         if is_al == 1 {
-            st.op = "alias"
+            st.Op = "alias"
         }
         return st
     }
@@ -1373,7 +1373,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         p_advance(mut p)
         var st Ref[GnoStmt] = new_stmt(5, sline)
         if p_cur(p).kind != 6 && p_cur(p).kind != 13 && p_cur(p).kind != 0 {
-            st.rhs = parse_expr_list(mut p)
+            st.Rhs = parse_expr_list(mut p)
             if (p_cur(p).kind == 2 || p_cur(p).kind == 3) && p_cur(p).line == sline {
                 p_err(mut p, "expected ';' or '}' or newline, got unexpected literal " + p_cur(p).text)
                 for p_cur(p).kind != 0 && p_cur(p).kind != 6 && p_cur(p).kind != 13 {
@@ -1388,19 +1388,19 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         p_advance(mut p)
         var st Ref[GnoStmt] = new_stmt(11, sline)
         var de Ref[GnoExpr] = parse_expr(mut p)
-        if !is_nil(de) && de.kind == 9 {
-            de.call_flags = de.call_flags | 4
+        if !is_nil(de) && de.Kind == 9 {
+            de.CallFlags = de.CallFlags | 4
         }
-        st.expr = de
+        st.Expr = de
         return st
     }
 
     if t.kind == 1 && (t.text == "break" || t.text == "continue" || t.text == "fallthrough" || t.text == "goto") {
         op := p_advance(mut p).text
         var st Ref[GnoStmt] = new_stmt(13, sline)
-        st.op = op
+        st.Op = op
         if p_cur(p).kind == 1 {
-            st.name = p_advance(mut p).text
+            st.Name = p_advance(mut p).text
         }
         return st
     }
@@ -1410,7 +1410,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         lname := p_advance(mut p).text
         p_advance(mut p) // ':'
         var st Ref[GnoStmt] = new_stmt(16, sline)
-        st.name = lname
+        st.Name = lname
         if p_cur(p).kind == 6 {
             // Explicit empty statement `L: ;` — label does NOT apply to following loop/switch
             p_advance(mut p)
@@ -1421,7 +1421,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
             return st
         }
         if p_cur(p).kind != 13 && p_cur(p).kind != 0 {
-            st.init_stmt = parse_inner_stmt(mut p)
+            st.InitStmt = parse_inner_stmt(mut p)
         }
         return st
     }
@@ -1448,27 +1448,27 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
         p.no_comp_lit = 1
         if p_cur(p).kind == 6 {
             p_advance(mut p)
-            st.cond = parse_expr(mut p)
+            st.Cond = parse_expr(mut p)
         } else {
             first := parse_simple_stmt(mut p, 0)
             if p_cur(p).kind == 6 {
                 p_advance(mut p)
-                st.init_stmt = first
-                st.cond = parse_expr(mut p)
+                st.InitStmt = first
+                st.Cond = parse_expr(mut p)
             } else {
-                st.cond = first.expr
+                st.Cond = first.Expr
             }
         }
         p.no_comp_lit = saved_no
-        st.body = parse_block(mut p)
+        st.Body = parse_block(mut p)
         if p_is_kw(p, "else") == 1 {
             p_advance(mut p)
             if p_is_kw(p, "if") == 1 {
-                st.else_stmt = parse_inner_stmt(mut p)
+                st.ElseStmt = parse_inner_stmt(mut p)
             } else {
                 var eb Ref[GnoStmt] = new_stmt(1, p_cur(p).line)
-                eb.body = parse_block(mut p)
-                st.else_stmt = eb
+                eb.Body = parse_block(mut p)
+                st.ElseStmt = eb
             }
         }
         return st
@@ -1482,7 +1482,7 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
             // infinite `for { ... }`
             p.no_comp_lit = saved_no
             var st Ref[GnoStmt] = new_stmt(7, sline)
-            st.body = parse_block(mut p)
+            st.Body = parse_block(mut p)
             return st
         }
         if p_is_kw(p, "range") == 1 {
@@ -1490,36 +1490,36 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
             rx := parse_expr(mut p)
             p.no_comp_lit = saved_no
             var rs Ref[GnoStmt] = new_stmt(8, sline)
-            rs.expr = rx
-            rs.body = parse_block(mut p)
+            rs.Expr = rx
+            rs.Body = parse_block(mut p)
             return rs
         }
         var first Ref[GnoStmt] = nil
         if p_cur(p).kind != 6 {
             first = parse_simple_stmt(mut p, 1)
         }
-        if !is_nil(first) && first.kind == 8 {
+        if !is_nil(first) && first.Kind == 8 {
             p.no_comp_lit = saved_no
-            first.body = parse_block(mut p)
+            first.Body = parse_block(mut p)
             return first
         }
         var st Ref[GnoStmt] = new_stmt(7, sline)
         if p_cur(p).kind == 6 {
             // 3-clause `for init; cond; post { ... }`
             p_advance(mut p)
-            st.init_stmt = first
+            st.InitStmt = first
             if p_cur(p).kind != 6 {
-                st.cond = parse_expr(mut p)
+                st.Cond = parse_expr(mut p)
             }
             p_expect(mut p, 6, "';'")
             if p_cur(p).kind != 12 {
-                st.post_stmt = parse_simple_stmt(mut p, 0)
+                st.PostStmt = parse_simple_stmt(mut p, 0)
             }
         } else if !is_nil(first) {
-            st.cond = first.expr
+            st.Cond = first.Expr
         }
         p.no_comp_lit = saved_no
-        st.body = parse_block(mut p)
+        st.Body = parse_block(mut p)
         return st
     }
 
@@ -1533,38 +1533,38 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
                 p_advance(mut p)
                 if p_cur(p).kind != 12 {
                     second := parse_simple_stmt(mut p, 0)
-                    if second.kind == 3 && second.op == ":=" && len(second.lhs) == 1 && len(second.rhs) == 1 && second.rhs[0].kind == 15 {
-                        st.name = second.lhs[0].name
-                        st.cond = second.rhs[0]
+                    if second.Kind == 3 && second.Op == ":=" && len(second.Lhs) == 1 && len(second.Rhs) == 1 && second.Rhs[0].Kind == 15 {
+                        st.Name = second.Lhs[0].Name
+                        st.Cond = second.Rhs[0]
                     } else {
-                        st.cond = second.expr
+                        st.Cond = second.Expr
                     }
                 }
             } else {
                 first := parse_simple_stmt(mut p, 0)
                 if p_cur(p).kind == 6 {
                     p_advance(mut p)
-                    st.init_stmt = first
+                    st.InitStmt = first
                     if p_cur(p).kind != 12 {
                         second := parse_simple_stmt(mut p, 0)
-                        if second.kind == 3 && second.op == ":=" && len(second.lhs) == 1 && len(second.rhs) == 1 && second.rhs[0].kind == 15 {
-                            st.name = second.lhs[0].name
-                            st.cond = second.rhs[0]
+                        if second.Kind == 3 && second.Op == ":=" && len(second.Lhs) == 1 && len(second.Rhs) == 1 && second.Rhs[0].Kind == 15 {
+                            st.Name = second.Lhs[0].Name
+                            st.Cond = second.Rhs[0]
                         } else {
-                            st.cond = second.expr
+                            st.Cond = second.Expr
                         }
                     }
-                } else if first.kind == 3 && first.op == ":=" && len(first.lhs) == 1 && len(first.rhs) == 1 && first.rhs[0].kind == 15 {
+                } else if first.Kind == 3 && first.Op == ":=" && len(first.Lhs) == 1 && len(first.Rhs) == 1 && first.Rhs[0].Kind == 15 {
                     // Type switch with var binding: `switch g := x.(type) { ... }`
-                    st.name = first.lhs[0].name
-                    st.cond = first.rhs[0]
+                    st.Name = first.Lhs[0].Name
+                    st.Cond = first.Rhs[0]
                 } else {
-                    st.cond = first.expr
+                    st.Cond = first.Expr
                 }
             }
         }
         var is_type_sw i64 = 0
-        if !is_nil(st.cond) && st.cond.kind == 15 && !is_nil(st.cond.ty) && st.cond.ty.name == "type" {
+        if !is_nil(st.Cond) && st.Cond.Kind == 15 && !is_nil(st.Cond.Ty) && st.Cond.Ty.Name == "type" {
             is_type_sw = 1
         }
         p.no_comp_lit = saved_no
@@ -1585,9 +1585,9 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
                         if p_cur(p).kind == 2 || p_cur(p).kind == 3 || p_cur(p).kind == 4 || p_cur(p).kind == 5 {
                             bt := p_advance(mut p)
                             push(mut p.errs, "line " + i64_to_str(bt.line) + ": " + bt.text + " is not a type")
-                            te.ty = new_type_named("", "invalid")
+                            te.Ty = new_type_named("", "invalid")
                         } else {
-                            te.ty = parse_type(mut p)
+                            te.Ty = parse_type(mut p)
                         }
                         push(mut tlist, te)
                         if p_cur(p).kind == 16 {
@@ -1596,9 +1596,9 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
                             break
                         }
                     }
-                    cc.lhs = tlist
+                    cc.Lhs = tlist
                 } else {
-                    cc.lhs = parse_expr_list(mut p)
+                    cc.Lhs = parse_expr_list(mut p)
                 }
                 p_expect(mut p, 18, "':'")
             } else if p_is_kw(p, "default") == 1 {
@@ -1617,14 +1617,14 @@ func parse_stmt(mut p Ref[GnoParser]) Ref[GnoStmt] {
                 before := p.pos
                 bst := parse_inner_stmt(mut p)
                 if !is_nil(bst) {
-                    push(mut cc.body, bst)
+                    push(mut cc.Body, bst)
                 }
                 p_eat_semi(mut p)
                 if p.pos == before {
                     p_advance(mut p)
                 }
             }
-            push(mut st.cases, cc)
+            push(mut st.Cases, cc)
         }
         p_expect(mut p, 13, "'}'")
         return st
@@ -1640,7 +1640,7 @@ func parse_import_spec(mut p Ref[GnoParser], mut file Ref[GnoFile]) i64 {
         alias = p_advance(mut p).text
     }
     ptok := p_expect(mut p, 4, "import path string")
-    push(mut file.imports, new(GnoImport{alias: alias, path: ptok.text, line: iline}))
+    push(mut file.Imports, new(GnoImport{Alias: alias, Path: ptok.text, Line: iline}))
     return 0
 }
 
@@ -1653,42 +1653,42 @@ func parse_type_spec(mut p Ref[GnoParser], mut file Ref[GnoFile]) i64 {
         p_advance(mut p)
     }
     ty := parse_type(mut p)
-    push(mut file.types, new(GnoTypeDecl{name: tname, is_alias: is_alias, ty: ty, line: tline}))
-    if ty.kind == 6 {
-        push(mut file.structs, new(GnoStructDecl{name: tname, fields: ty.fields, line: tline}))
-    } else if ty.kind == 7 {
+    push(mut file.Types, new(GnoTypeDecl{name: tname, is_alias: is_alias, ty: ty, line: tline}))
+    if ty.Kind == 6 {
+        push(mut file.Structs, new(GnoStructDecl{Name: tname, Fields: ty.Fields, Line: tline}))
+    } else if ty.Kind == 7 {
         var ims []Ref[GnoFuncDecl] = make([]Ref[GnoFuncDecl], 0)
         var mi i64 = 0
-        for mi < len(ty.fields) {
-            mf := ty.fields[mi]
-            if mf.is_embedded == 1 {
+        for mi < len(ty.Fields) {
+            mf := ty.Fields[mi]
+            if mf.IsEmbedded == 1 {
                 mi++
                 continue
             }
             var mps []Ref[GnoParam] = make([]Ref[GnoParam], 0)
-            if !is_nil(mf.ty) {
+            if !is_nil(mf.Ty) {
                 var pi i64 = 0
-                for pi < len(mf.ty.params) {
-                    push(mut mps, new(GnoParam{name: "", ty: mf.ty.params[pi], line: mf.line}))
+                for pi < len(mf.Ty.Params) {
+                    push(mut mps, new(GnoParam{Name: "", Ty: mf.Ty.Params[pi], Line: mf.Line}))
                     pi++
                 }
             }
             var mrs []Ref[GnoParam] = make([]Ref[GnoParam], 0)
-            if !is_nil(mf.ty) {
+            if !is_nil(mf.Ty) {
                 var ri i64 = 0
-                for ri < len(mf.ty.rets) {
-                    push(mut mrs, new(GnoParam{name: "", ty: mf.ty.rets[ri], line: mf.line}))
+                for ri < len(mf.Ty.Rets) {
+                    push(mut mrs, new(GnoParam{Name: "", Ty: mf.Ty.Rets[ri], Line: mf.Line}))
                     ri++
                 }
             }
             push(mut ims, new(GnoFuncDecl{
-                name: mf.name, recv_name: "", recv_ty: nil, has_recv: 0, is_crossing: 0,
-                params: mps, rets: mrs, body: make([]Ref[GnoStmt], 0),
-                nonesc_params: make([]i64, 0), has_body: 0, line: mf.line,
+                Name: mf.Name, RecvName: "", RecvTy: nil, HasRecv: 0, IsCrossing: 0,
+                Params: mps, Rets: mrs, Body: make([]Ref[GnoStmt], 0),
+                NonescParams: make([]i64, 0), HasBody: 0, Line: mf.Line,
             }))
             mi++
         }
-        push(mut file.ifaces, new(GnoIfaceDecl{name: tname, methods: ims, line: tline}))
+        push(mut file.Ifaces, new(GnoIfaceDecl{name: tname, methods: ims, line: tline}))
     }
     return 0
 }
@@ -1705,7 +1705,7 @@ func parse_top_var_spec(mut p Ref[GnoParser], mut file Ref[GnoFile], is_const i6
         push(mut p.errs, "line " + i64_to_str(vline) + ": assignment mismatch: " + i64_to_str(len(names)) + " variable(s) but 0 value(s); extra init expr")
     }
     if is_const == 0 && len(names) > 1 && len(rhs) == 1 {
-        push(mut file.vars, new(GnoVarDecl{name: names[0], multi_names: names, is_const: 0, const_iota: 0, ty: ty, init: rhs[0], line: vline}))
+        push(mut file.Vars, new(GnoVarDecl{name: names[0], multi_names: names, is_const: 0, const_iota: 0, ty: ty, init: rhs[0], line: vline}))
         return len(rhs)
     }
     var i i64 = 0
@@ -1714,7 +1714,7 @@ func parse_top_var_spec(mut p Ref[GnoParser], mut file Ref[GnoFile], is_const i6
         if i < len(rhs) {
             init = rhs[i]
         }
-        push(mut file.vars, new(GnoVarDecl{name: names[i], multi_names: make([]str, 0), is_const: is_const, const_iota: c_iota, ty: ty, init: init, line: vline}))
+        push(mut file.Vars, new(GnoVarDecl{name: names[i], multi_names: make([]str, 0), is_const: is_const, const_iota: c_iota, ty: ty, init: init, line: vline}))
         i++
     }
     if len(rhs) > 0 { return len(rhs) }
@@ -1736,15 +1736,15 @@ func parse_func_decl(mut p Ref[GnoParser], mut file Ref[GnoFile]) i64 {
             p_err(mut p, "method has multiple receivers")
         }
         if len(rps) > 0 {
-            recv_name = rps[0].name
-            recv_ty = rps[0].ty
+            recv_name = rps[0].Name
+            recv_ty = rps[0].Ty
         }
     }
     fname := p_expect(mut p, 1, "function name").text
     params := parse_param_list_ex(mut p, 1)
     rets := parse_return_types(mut p)
     var is_cross i64 = 0
-    if len(params) > 0 && !is_nil(params[0].ty) && params[0].ty.kind == 0 && params[0].ty.name == "realm" {
+    if len(params) > 0 && !is_nil(params[0].Ty) && params[0].Ty.Kind == 0 && params[0].Ty.Name == "realm" {
         is_cross = 1
     }
     var body []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
@@ -1757,34 +1757,34 @@ func parse_func_decl(mut p Ref[GnoParser], mut file Ref[GnoFile]) i64 {
             end_line = p.toks[p.pos - 1].line
         }
     }
-    push(mut file.funcs, new(GnoFuncDecl{
-        name: fname, recv_name: recv_name, recv_ty: recv_ty, has_recv: has_recv,
-        is_crossing: is_cross, params: params, rets: rets,
-        body: body, has_body: has_body, line: fline, end_line: end_line,
+    push(mut file.Funcs, new(GnoFuncDecl{
+        Name: fname, RecvName: recv_name, RecvTy: recv_ty, HasRecv: has_recv,
+        IsCrossing: is_cross, Params: params, Rets: rets,
+        Body: body, HasBody: has_body, Line: fline, EndLine: end_line,
     }))
     return 0
 }
 
-func parse_gno_file(src str) (Ref[GnoFile], []str) {
+func ParseGnoFile(src str) (Ref[GnoFile], []str) {
     toks, pkgpath, gno_ver := lex_gno(src)
     var v3_flag i64 = 0
     if gno_ver == "0.10" { v3_flag = 1 }
     var p Ref[GnoParser] = new(GnoParser{toks: toks, pos: 0, errs: make([]str, 0), no_comp_lit: 0, is_v3: v3_flag, depth: 0, height: 0})
     var file Ref[GnoFile] = new(GnoFile{
-        pkg_name: "", pkg_line: 1, pkgpath: pkgpath, gno_version: gno_ver,
-        imports: make([]Ref[GnoImport], 0),
-        structs: make([]Ref[GnoStructDecl], 0),
-        ifaces: make([]Ref[GnoIfaceDecl], 0),
-        types: make([]Ref[GnoTypeDecl], 0),
-        vars: make([]Ref[GnoVarDecl], 0),
-        funcs: make([]Ref[GnoFuncDecl], 0),
+        PkgName: "", PkgLine: 1, Pkgpath: pkgpath, GnoVersion: gno_ver,
+        Imports: make([]Ref[GnoImport], 0),
+        Structs: make([]Ref[GnoStructDecl], 0),
+        Ifaces: make([]Ref[GnoIfaceDecl], 0),
+        Types: make([]Ref[GnoTypeDecl], 0),
+        Vars: make([]Ref[GnoVarDecl], 0),
+        Funcs: make([]Ref[GnoFuncDecl], 0),
     })
 
     p_skip_semis(mut p)
     if p_is_kw(p, "package") == 1 {
-        file.pkg_line = p_cur(p).line
+        file.PkgLine = p_cur(p).line
         p_advance(mut p)
-        file.pkg_name = p_expect(mut p, 1, "package name").text
+        file.PkgName = p_expect(mut p, 1, "package name").text
         p_eat_semi(mut p)
     } else {
         p_err(mut p, "expected 'package' declaration")

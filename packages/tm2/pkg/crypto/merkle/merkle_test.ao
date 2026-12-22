@@ -5,33 +5,33 @@ import "std/crypto"
 func test_rfc6962_golden_vectors() {
     // Exact RFC 6962 / Trillian / upstream rfc6962_test.go golden vectors!
     var empty_items []Bytes = make([]Bytes, 0)
-    push(mut empty_items, Bytes{data: make([]u8, 0)})
-    empty_leaf_hash := simple_hash_from_byte_slices(empty_items)
-    assert(crypto.bytes_to_hex(empty_leaf_hash) == "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d", "RFC6962 empty leaf")
+    push(mut empty_items, Bytes{Data: make([]u8, 0)})
+    empty_leaf_hash := SimpleHashFromByteSlices(empty_items)
+    assert(crypto.BytesToHex(empty_leaf_hash) == "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d", "RFC6962 empty leaf")
 
     var leaf_items []Bytes = make([]Bytes, 0)
-    push(mut leaf_items, bytes_str("L123456"))
-    lh := simple_hash_from_byte_slices(leaf_items)
-    assert(crypto.bytes_to_hex(lh) == "395aa064aa4c29f7010acfe3f25db9485bbd4b91897b6ad7ad547639252b4d56", "RFC6962 leaf L123456")
+    push(mut leaf_items, BytesStr("L123456"))
+    lh := SimpleHashFromByteSlices(leaf_items)
+    assert(crypto.BytesToHex(lh) == "395aa064aa4c29f7010acfe3f25db9485bbd4b91897b6ad7ad547639252b4d56", "RFC6962 leaf L123456")
 
-    ih := inner_hash(str_to_bytes("N123"), str_to_bytes("N456"))
-    assert(crypto.bytes_to_hex(ih) == "aa217fe888e47007fa15edab33c2b492a722cb106c64667fc2b044444de66bbb", "RFC6962 node N123||N456")
+    ih := InnerHash(str_to_bytes("N123"), str_to_bytes("N456"))
+    assert(crypto.BytesToHex(ih) == "aa217fe888e47007fa15edab33c2b492a722cb106c64667fc2b044444de66bbb", "RFC6962 node N123||N456")
 
     // Second-preimage resistance & order dependence
-    h1 := leaf_hash(str_to_bytes("Hello"))
-    h2 := leaf_hash(str_to_bytes("World"))
-    assert(!crypto.constant_time_eq(h1, h2), "distinct leaves differ")
+    h1 := LeafHash(str_to_bytes("Hello"))
+    h2 := LeafHash(str_to_bytes("World"))
+    assert(!crypto.ConstantTimeEq(h1, h2), "distinct leaves differ")
 
     var pair12 []Bytes = make([]Bytes, 0)
-    push(mut pair12, Bytes{data: h1})
-    push(mut pair12, Bytes{data: h2})
-    sub12 := simple_hash_from_byte_slices(pair12)
+    push(mut pair12, Bytes{Data: h1})
+    push(mut pair12, Bytes{Data: h2})
+    sub12 := SimpleHashFromByteSlices(pair12)
 
     var pair21 []Bytes = make([]Bytes, 0)
-    push(mut pair21, Bytes{data: h2})
-    push(mut pair21, Bytes{data: h1})
-    sub21 := simple_hash_from_byte_slices(pair21)
-    assert(!crypto.constant_time_eq(sub12, sub21), "subtree depends on leaf order")
+    push(mut pair21, Bytes{Data: h2})
+    push(mut pair21, Bytes{Data: h1})
+    sub21 := SimpleHashFromByteSlices(pair21)
+    assert(!crypto.ConstantTimeEq(sub12, sub21), "subtree depends on leaf order")
 
     var concat_h []u8 = make([]u8, 0)
     var i i64 = 0
@@ -44,8 +44,8 @@ func test_rfc6962_golden_vectors() {
         push(mut concat_h, h2[i])
         i++
     }
-    forged := leaf_hash(concat_h)
-    assert(!crypto.constant_time_eq(sub12, forged), "second-preimage resistant")
+    forged := LeafHash(concat_h)
+    assert(!crypto.ConstantTimeEq(sub12, forged), "second-preimage resistant")
 }
 
 func test_simple_tree_and_proofs_all_sizes() {
@@ -55,24 +55,24 @@ func test_simple_tree_and_proofs_all_sizes() {
         var items []Bytes = make([]Bytes, 0)
         var i i64 = 0
         for i < sz {
-            push(mut items, bytes_str("item_" + i64_to_str(sz) + "_" + i64_to_str(i)))
+            push(mut items, BytesStr("item_" + i64_to_str(sz) + "_" + i64_to_str(i)))
             i++
         }
-        rec_root := simple_hash_from_byte_slices(items)
-        iter_root := simple_hash_from_byte_slices_iterative(items)
-        assert(crypto.constant_time_eq(rec_root, iter_root), "recursive == iterative root")
+        rec_root := SimpleHashFromByteSlices(items)
+        iter_root := SimpleHashFromByteSlicesIterative(items)
+        assert(crypto.ConstantTimeEq(rec_root, iter_root), "recursive == iterative root")
 
-        proot, proofs := simple_proofs_from_byte_slices(items)
-        assert(crypto.constant_time_eq(proot, rec_root), "proofs root == tree root")
+        proot, proofs := SimpleProofsFromByteSlices(items)
+        assert(crypto.ConstantTimeEq(proot, rec_root), "proofs root == tree root")
         assert(len(proofs) == sz, "one proof per leaf")
 
         i = 0
         for i < sz {
             sp := proofs[i]
-            assert(simple_proof_validate_basic(sp) == "", "validate_basic ok")
-            assert(simple_proof_verify(sp, proot, items[i].data) == "", "valid proof verifies")
+            assert(SimpleProofValidateBasic(sp) == "", "validate_basic ok")
+            assert(SimpleProofVerify(sp, proot, items[i].Data) == "", "valid proof verifies")
             // Wrong leaf must fail
-            assert(simple_proof_verify(sp, proot, str_to_bytes("tampered")) != "", "tampered leaf rejected")
+            assert(SimpleProofVerify(sp, proot, str_to_bytes("tampered")) != "", "tampered leaf rejected")
             i++
         }
         sz++
@@ -82,64 +82,64 @@ func test_simple_tree_and_proofs_all_sizes() {
 func test_reject_uncomputable_nil_root_proofs() {
     // Exact upstream TestSimpleProofVerifyRejectsUncomputableProofs regression suite!
     leaf := str_to_bytes("arbitrary leaf")
-    lh := leaf_hash(leaf)
+    lh := LeafHash(leaf)
     empty_root := make([]u8, 0)
 
     // 1. total 0, empty root
-    p1 := SimpleProof{total: 0, index: 0, leaf_hash: lh, aunts: make([]Bytes, 0)}
-    assert(simple_proof_verify(p1, empty_root, leaf) != "", "reject total=0")
-    cr, cerr := simple_proof_compute_root_hash(p1)
+    p1 := SimpleProof{Total: 0, Index: 0, LeafHash: lh, Aunts: make([]Bytes, 0)}
+    assert(SimpleProofVerify(p1, empty_root, leaf) != "", "reject total=0")
+    cr, cerr := SimpleProofComputeRootHash(p1)
     assert(cerr != "" && len(cr) == 0, "ComputeRootHash errors on total=0")
 
     // 2. index beyond total
-    p2 := SimpleProof{total: 3, index: 5, leaf_hash: lh, aunts: make([]Bytes, 0)}
-    assert(simple_proof_verify(p2, empty_root, leaf) != "", "reject index >= total")
+    p2 := SimpleProof{Total: 3, Index: 5, LeafHash: lh, Aunts: make([]Bytes, 0)}
+    assert(SimpleProofVerify(p2, empty_root, leaf) != "", "reject index >= total")
 
     // 3. index == total
-    p3 := SimpleProof{total: 1, index: 1, leaf_hash: lh, aunts: make([]Bytes, 0)}
-    assert(simple_proof_verify(p3, empty_root, leaf) != "", "reject index == total")
+    p3 := SimpleProof{Total: 1, Index: 1, LeafHash: lh, Aunts: make([]Bytes, 0)}
+    assert(SimpleProofVerify(p3, empty_root, leaf) != "", "reject index == total")
 
     // 4. multi-leaf with no aunts
-    p4 := SimpleProof{total: 4, index: 0, leaf_hash: lh, aunts: make([]Bytes, 0)}
-    assert(simple_proof_verify(p4, empty_root, leaf) != "", "reject multi-leaf with no aunts")
+    p4 := SimpleProof{Total: 4, Index: 0, LeafHash: lh, Aunts: make([]Bytes, 0)}
+    assert(SimpleProofVerify(p4, empty_root, leaf) != "", "reject multi-leaf with no aunts")
 
     // 5. single-leaf with stray aunt
     var stray []Bytes = make([]Bytes, 0)
-    push(mut stray, Bytes{data: lh})
-    p5 := SimpleProof{total: 1, index: 0, leaf_hash: lh, aunts: stray}
-    assert(simple_proof_verify(p5, empty_root, leaf) != "", "reject single-leaf with stray aunt")
+    push(mut stray, Bytes{Data: lh})
+    p5 := SimpleProof{Total: 1, Index: 0, LeafHash: lh, Aunts: stray}
+    assert(SimpleProofVerify(p5, empty_root, leaf) != "", "reject single-leaf with stray aunt")
 }
 
 func test_simple_map_and_key_path() {
     // SimpleMap order independence (sorting by key yields identical Merkle root)
     var kvs1 []KVPair = make([]KVPair, 0)
-    push(mut kvs1, KVPair{key: str_to_bytes("b"), value: str_to_bytes("val_b")})
-    push(mut kvs1, KVPair{key: str_to_bytes("a"), value: str_to_bytes("val_a")})
-    push(mut kvs1, KVPair{key: str_to_bytes("c"), value: str_to_bytes("val_c")})
+    push(mut kvs1, KVPair{Key: str_to_bytes("b"), Value: str_to_bytes("val_b")})
+    push(mut kvs1, KVPair{Key: str_to_bytes("a"), Value: str_to_bytes("val_a")})
+    push(mut kvs1, KVPair{Key: str_to_bytes("c"), Value: str_to_bytes("val_c")})
 
     var kvs2 []KVPair = make([]KVPair, 0)
-    push(mut kvs2, KVPair{key: str_to_bytes("c"), value: str_to_bytes("val_c")})
-    push(mut kvs2, KVPair{key: str_to_bytes("a"), value: str_to_bytes("val_a")})
-    push(mut kvs2, KVPair{key: str_to_bytes("b"), value: str_to_bytes("val_b")})
+    push(mut kvs2, KVPair{Key: str_to_bytes("c"), Value: str_to_bytes("val_c")})
+    push(mut kvs2, KVPair{Key: str_to_bytes("a"), Value: str_to_bytes("val_a")})
+    push(mut kvs2, KVPair{Key: str_to_bytes("b"), Value: str_to_bytes("val_b")})
 
-    r1 := simple_hash_from_kvpairs(kvs1)
-    r2 := simple_hash_from_kvpairs(kvs2)
-    assert(len(r1) == 32 && crypto.constant_time_eq(r1, r2), "SimpleMap hash is order-independent")
+    r1 := SimpleHashFromKvpairs(kvs1)
+    r2 := SimpleHashFromKvpairs(kvs2)
+    assert(len(r1) == 32 && crypto.ConstantTimeEq(r1, r2), "SimpleMap hash is order-independent")
 
     // KeyPath encoding & decoding roundtrip
     var kp []PathKey = make([]PathKey, 0)
     push(mut kp, PathKey{name: str_to_bytes("App"), enc: KEY_ENC_URL})
     push(mut kp, PathKey{name: str_to_bytes("IBC"), enc: KEY_ENC_URL})
-    push(mut kp, PathKey{name: crypto.hex_to_bytes("010203"), enc: KEY_ENC_HEX})
-    s := key_path_to_string(kp)
+    push(mut kp, PathKey{name: crypto.HexToBytes("010203"), enc: KEY_ENC_HEX})
+    s := KeyPathToString(kp)
     assert(s == "/App/IBC/x:010203", "KeyPath exact string format")
 
-    keys, err := key_path_to_keys(s)
+    keys, err := KeyPathToKeys(s)
     assert(err == "" && len(keys) == 3, "KeyPath decode count")
-    assert(bytes_to_str(keys[0].data) == "App", "KeyPath[0]")
-    assert(bytes_to_str(keys[1].data) == "IBC", "KeyPath[1]")
-    assert(crypto.bytes_to_hex(keys[2].data) == "010203", "KeyPath[2]")
+    assert(bytes_to_str(keys[0].Data) == "App", "KeyPath[0]")
+    assert(bytes_to_str(keys[1].Data) == "IBC", "KeyPath[1]")
+    assert(crypto.BytesToHex(keys[2].Data) == "010203", "KeyPath[2]")
 
-    _, bad_err := key_path_to_keys("no_leading_slash")
+    _, bad_err := KeyPathToKeys("no_leading_slash")
     assert(bad_err != "", "KeyPath must start with /")
 }

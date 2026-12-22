@@ -2,19 +2,19 @@ package crypto
 
 func test_empty_address_and_prefix_errors() {
     // Exact upstream TestEmptyAddresses golden vector!
-    za := zero_address()
-    assert(address_is_zero(za), "zero_address is zero")
-    assert(address_to_bech32(za) == "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe", "exact zero address bech32")
+    za := ZeroAddress()
+    assert(AddressIsZero(za), "zero_address is zero")
+    assert(AddressToBech32(za) == "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe", "exact zero address bech32")
 
-    parsed, err := address_from_bech32("g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe")
-    assert(err == "" && address_is_zero(parsed), "parse zero address ok")
+    parsed, err := AddressFromBech32("g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqluuxe")
+    assert(err == "" && AddressIsZero(parsed), "parse zero address ok")
 
-    _, err_empty := address_from_bech32("")
+    _, err_empty := AddressFromBech32("")
     assert(err_empty != "", "empty address rejected")
 
     // Exact upstream TestPrefixErrorNamesOnlyShortPrefix!
-    short_bech := address_to_bech32_with_prefix(za, "x")
-    _, err_short := address_from_bech32(short_bech)
+    short_bech := AddressToBech32WithPrefix(za, "x")
+    _, err_short := AddressFromBech32(short_bech)
     assert(err_short == "invalid Bech32 prefix; expected g, got x", "short prefix error exact")
 
     var long_hrp_bs []u8 = make([]u8, 0)
@@ -23,16 +23,16 @@ func test_empty_address_and_prefix_errors() {
         push(mut long_hrp_bs, u8(120)) // 'x'
         i++
     }
-    long_bech := address_to_bech32_with_prefix(za, bytes_to_str(long_hrp_bs))
-    _, err_long := address_from_bech32(long_bech)
+    long_bech := AddressToBech32WithPrefix(za, bytes_to_str(long_hrp_bs))
+    _, err_long := AddressFromBech32(long_bech)
     assert(err_long == "invalid Bech32 prefix; expected g, got a 257-byte prefix", "long prefix error truncated to byte count")
 }
 
 func test_ed25519_sign_verify_and_small_order_rejection() {
-    pv := ed25519_gen_privkey_from_secret(str_to_bytes("tm2-deterministic-validator-secret"))
-    pk := ed25519_privkey_pubkey(pv)
-    assert(ed25519_pubkey_len_valid(len(pk.data)), "32-byte ed25519 pubkey")
-    assert(!ed25519_is_small_order(pk.data), "honest key is prime order")
+    pv := Ed25519GenPrivkeyFromSecret(str_to_bytes("tm2-deterministic-validator-secret"))
+    pk := Ed25519PrivkeyPubkey(pv)
+    assert(Ed25519PubkeyLenValid(len(pk.Data)), "32-byte ed25519 pubkey")
+    assert(!Ed25519IsSmallOrder(pk.Data), "honest key is prime order")
 
     // Binary message including embedded 0x00 bytes
     var msg []u8 = make([]u8, 0)
@@ -42,21 +42,21 @@ func test_ed25519_sign_verify_and_small_order_rejection() {
     push(mut msg, u8(255))
     push(mut msg, u8(65))
 
-    sig, err := ed25519_privkey_sign(pv, msg)
-    assert(err == "" && ed25519_sig_len_valid(len(sig)), "64-byte signature")
-    assert(ed25519_pubkey_verify(pk, msg, sig), "valid ed25519 signature verifies")
+    sig, err := Ed25519PrivkeySign(pv, msg)
+    assert(err == "" && Ed25519SigLenValid(len(sig)), "64-byte signature")
+    assert(Ed25519PubkeyVerify(pk, msg, sig), "valid ed25519 signature verifies")
 
     // Tampered message rejected
     var bad_msg []u8 = msg
     bad_msg[1] = u8(2)
-    assert(!ed25519_pubkey_verify(pk, bad_msg, sig), "tampered msg rejected")
+    assert(!Ed25519PubkeyVerify(pk, bad_msg, sig), "tampered msg rejected")
 
     // Address roundtrip
-    addr := ed25519_pubkey_address(pk)
-    assert(!address_is_zero(addr), "derived address non-zero")
-    b32 := address_to_bech32(addr)
-    addr2, err2 := address_from_bech32(b32)
-    assert(err2 == "" && address_equals(addr, addr2), "address bech32 roundtrip")
+    addr := Ed25519PubkeyAddress(pk)
+    assert(!AddressIsZero(addr), "derived address non-zero")
+    b32 := AddressToBech32(addr)
+    addr2, err2 := AddressFromBech32(b32)
+    assert(err2 == "" && AddressEquals(addr, addr2), "address bech32 roundtrip")
 
     // PR #6504 small-order pubkeys MUST be rejected (even with high bit set!)
     var bad_keys []str = make([]str, 0)
@@ -77,51 +77,51 @@ func test_ed25519_sign_verify_and_small_order_rejection() {
     }
     var k i64 = 0
     for k < len(bad_keys) {
-        bpk := PubKeyEd25519{data: hex_to_bytes(bad_keys[k])}
-        assert(ed25519_is_small_order(bpk.data), "small-order detected")
-        assert(!ed25519_pubkey_verify(bpk, msg, zero_sig), "small-order key verify rejected")
+        bpk := PubKeyEd25519{Data: HexToBytes(bad_keys[k])}
+        assert(Ed25519IsSmallOrder(bpk.Data), "small-order detected")
+        assert(!Ed25519PubkeyVerify(bpk, msg, zero_sig), "small-order key verify rejected")
         k++
     }
 }
 
 func test_secp256k1_bech32_golden_vector() {
     // End-to-end Secp256k1 raw 33B -> Amino Any -> Bech32 gpub1... golden parity!
-    raw33 := hex_to_bytes("02284f70b14045c444f6504f03c54a105bb2e96fc5cfee98e780f3564f1f12a582")
-    assert(secp256k1_pubkey_len_valid(len(raw33)), "33-byte compressed secp256k1")
-    pk := PubKeySecp256k1{data: raw33}
-    got := secp256k1_pubkey_to_bech32(pk)
+    raw33 := HexToBytes("02284f70b14045c444f6504f03c54a105bb2e96fc5cfee98e780f3564f1f12a582")
+    assert(Secp256k1PubkeyLenValid(len(raw33)), "33-byte compressed secp256k1")
+    pk := PubKeySecp256k1{Data: raw33}
+    got := Secp256k1PubkeyToBech32(pk)
     want := "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqg5y7u93gpzug38k2p8s8322zpdm96t0ch87ax88sre4vnclz2jcy8uyhst"
     assert(got == want, "exact end-to-end Secp256k1 Amino+Bech32 golden parity!")
 }
 
 func test_secp256k1_and_ripemd160_upstream_go_golden_vectors() {
     // 1. Official RIPEMD-160 test vectors ("", "abc")
-    assert(bytes_to_hex(ripemd160(make([]u8, 0))) == "9c1185a5c5e9fc54612808977ee8f548b2258d31")
-    assert(bytes_to_hex(ripemd160(str_to_bytes("abc"))) == "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc")
+    assert(BytesToHex(Ripemd160(make([]u8, 0))) == "9c1185a5c5e9fc54612808977ee8f548b2258d31")
+    assert(BytesToHex(Ripemd160(str_to_bytes("abc"))) == "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc")
 
     // 2. Generator point G (privkey = 1)
-    one32 := hex_to_bytes("0000000000000000000000000000000000000000000000000000000000000001")
-    pk_g, ge := secp256k1_privkey_pubkey(one32)
+    one32 := HexToBytes("0000000000000000000000000000000000000000000000000000000000000001")
+    pk_g, ge := Secp256k1PrivkeyPubkey(one32)
     assert(ge == "")
-    assert(bytes_to_hex(pk_g.data) == "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+    assert(BytesToHex(pk_g.Data) == "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
 
     // 3. Exact GnoLand test1 BIP-32 derived secp256k1 privkey -> pubkey -> RIPEMD-160(SHA-256) -> Bech32!
-    priv := hex_to_bytes("ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
-    pub, pe := secp256k1_privkey_pubkey(priv)
+    priv := HexToBytes("ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
+    pub, pe := Secp256k1PrivkeyPubkey(priv)
     assert(pe == "")
-    assert(bytes_to_hex(pub.data) == "03e16136db171e32df489935941f056e22f89863e3739d0ab7cd49ec42839c9db2")
+    assert(BytesToHex(pub.Data) == "03e16136db171e32df489935941f056e22f89863e3739d0ab7cd49ec42839c9db2")
 
-    addr := secp256k1_pubkey_address(pub)
-    assert(bytes_to_hex(addr.data) == "920fb5f17c2daf74bb1599b7cbe0295a5e1ec9b7")
-    assert(address_to_bech32(addr) == "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
+    addr := Secp256k1PubkeyAddress(pub)
+    assert(BytesToHex(addr.Data) == "920fb5f17c2daf74bb1599b7cbe0295a5e1ec9b7")
+    assert(AddressToBech32(addr) == "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
 
     // 4. Exact RFC 6979 deterministic low-S ECDSA signature parity with upstream Go TM2!
     msg := str_to_bytes("hello gnoland tm2 secp256k1")
-    sig, se := secp256k1_privkey_sign(priv, msg)
+    sig, se := Secp256k1PrivkeySign(priv, msg)
     assert(se == "")
-    assert(bytes_to_hex(sig) == "c5b7a9ce731c377c39496ad70756b0f566540df880af6ac620976d278f9da85b2c029e1f192f380e61823b7aefea5b4368e742977d68cfd8a2e308d4e09e73de")
-    assert(secp256k1_pubkey_verify(pub, msg, sig))
-    assert(!secp256k1_pubkey_verify(pub, str_to_bytes("tampered"), sig))
+    assert(BytesToHex(sig) == "c5b7a9ce731c377c39496ad70756b0f566540df880af6ac620976d278f9da85b2c029e1f192f380e61823b7aefea5b4368e742977d68cfd8a2e308d4e09e73de")
+    assert(Secp256k1PubkeyVerify(pub, msg, sig))
+    assert(!Secp256k1PubkeyVerify(pub, str_to_bytes("tampered"), sig))
 
     // 5. High-S malleable signature MUST be rejected!
     var high_s_sig []u8 = make([]u8, 64)
@@ -136,55 +136,55 @@ func test_secp256k1_and_ripemd160_upstream_go_golden_vectors() {
         sb[i] = sig[32 + i]
         i++
     }
-    s_high := fn_sub(secp_n(), u256_from_be_bytes(sb))
-    shb := u256_to_be_bytes(s_high)
+    s_high := FnSub(SecpN(), U256FromBeBytes(sb))
+    shb := U256ToBeBytes(s_high)
     i = 0
     for i < 32 {
         high_s_sig[32 + i] = shb[i]
         i++
     }
-    assert(!secp256k1_pubkey_verify(pub, msg, high_s_sig))
+    assert(!Secp256k1PubkeyVerify(pub, msg, high_s_sig))
 }
 
 func test_multisig_pubkey_and_signature_wire_and_validation() {
-    pv1 := ed25519_gen_privkey_from_secret(str_to_bytes("ms-k1"))
-    pk1 := ed25519_privkey_pubkey(pv1)
-    pv2 := hex_to_bytes("ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
-    pk2, e2 := secp256k1_privkey_pubkey(pv2)
+    pv1 := Ed25519GenPrivkeyFromSecret(str_to_bytes("ms-k1"))
+    pk1 := Ed25519PrivkeyPubkey(pv1)
+    pv2 := HexToBytes("ea97b9fddb7e6bf6867090a7a819657047949fbb9466d617f940538efd888605")
+    pk2, e2 := Secp256k1PrivkeyPubkey(pv2)
     assert(e2 == "")
-    pv3 := ed25519_gen_privkey_from_secret(str_to_bytes("ms-k3"))
-    pk3 := ed25519_privkey_pubkey(pv3)
+    pv3 := Ed25519GenPrivkeyFromSecret(str_to_bytes("ms-k3"))
+    pk3 := Ed25519PrivkeyPubkey(pv3)
 
     // Valid 2-of-3 mixed Ed25519 + secp256k1 multisig
     var subs []MultisigSubKey = make([]MultisigSubKey, 0)
-    push(mut subs, multisig_subkey_ed25519(pk1))
-    push(mut subs, multisig_subkey_secp256k1(pk2))
-    push(mut subs, multisig_subkey_ed25519(pk3))
-    mpk, err := new_multisig_pubkey(2, subs)
+    push(mut subs, MultisigSubKeyEd25519(pk1))
+    push(mut subs, MultisigSubKeySecp256k1(pk2))
+    push(mut subs, MultisigSubKeyEd25519(pk3))
+    mpk, err := NewMultisigPubkey(2, subs)
     assert(err == "", err)
 
     // Amino round-trip + address determinism + Bech32
-    abz := multisig_pubkey_amino_bytes(mpk)
-    dec, derr := decode_multisig_pubkey_amino(abz)
-    assert(derr == "" && dec.k == 2 && len(dec.pubkeys) == 3, derr)
-    assert(address_equals(multisig_pubkey_address(mpk), multisig_pubkey_address(dec)))
-    assert(len(multisig_pubkey_to_bech32(mpk)) > 10)
+    abz := MultisigPubkeyAminoBytes(mpk)
+    dec, derr := DecodeMultisigPubkeyAmino(abz)
+    assert(derr == "" && dec.K == 2 && len(dec.Pubkeys) == 3, derr)
+    assert(AddressEquals(MultisigPubkeyAddress(mpk), MultisigPubkeyAddress(dec)))
+    assert(len(MultisigPubkeyToBech32(mpk)) > 10)
 
     // Reject duplicate sub-pubkeys
     var dup_subs []MultisigSubKey = make([]MultisigSubKey, 0)
-    push(mut dup_subs, multisig_subkey_ed25519(pk1))
-    push(mut dup_subs, multisig_subkey_ed25519(pk1))
-    _, dup_err := new_multisig_pubkey(2, dup_subs)
+    push(mut dup_subs, MultisigSubKeyEd25519(pk1))
+    push(mut dup_subs, MultisigSubKeyEd25519(pk1))
+    _, dup_err := NewMultisigPubkey(2, dup_subs)
     assert(str_find(dup_err, "duplicate") >= 0, "reject duplicate subkey")
 
     // Reject nested multisig in Amino wire
     var nest_inner []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut nest_inner, 1, amino.TYP3_VARINT)
-    amino.encode_uvarint(mut nest_inner, u64(1))
-    _ = amino.encode_field_key(mut nest_inner, 2, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut nest_inner, abz)
-    nest_any := amino.marshal_any(TYPE_URL_PUBKEY_MULTISIG, nest_inner)
-    _, nest_err := decode_multisig_pubkey_amino(nest_any)
+    _ = amino.EncodeFieldKey(mut nest_inner, 1, amino.TYP3_VARINT)
+    amino.EncodeUvarint(mut nest_inner, u64(1))
+    _ = amino.EncodeFieldKey(mut nest_inner, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut nest_inner, abz)
+    nest_any := amino.MarshalAny(TYPE_URL_PUBKEY_MULTISIG, nest_inner)
+    _, nest_err := DecodeMultisigPubkeyAmino(nest_any)
     assert(str_find(nest_err, "nested") >= 0, "reject nested multisig")
 
     // Reject off-curve secp256k1 sub-pubkey (x=5 has no square root mod p for y^2 = x^3 + 7)
@@ -192,61 +192,61 @@ func test_multisig_pubkey_and_signature_wire_and_validation() {
     bad_secp[0] = u8(2)
     bad_secp[32] = u8(5)
     var oc_subs []MultisigSubKey = make([]MultisigSubKey, 0)
-    push(mut oc_subs, MultisigSubKey{kind: SUBKEY_KIND_SECP256K1, data: bad_secp})
-    _, oc_err := new_multisig_pubkey(1, oc_subs)
+    push(mut oc_subs, MultisigSubKey{Kind: SUBKEY_KIND_SECP256K1, Data: bad_secp})
+    _, oc_err := NewMultisigPubkey(1, oc_subs)
     assert(str_find(oc_err, "secp256k1 sub-pubkey point") >= 0, "reject off-curve secp256k1: " + oc_err)
 
     // Pin exact upstream Go TM2 address vector for mixed 2-of-3 keys
-    ev0 := ed25519_privkey_pubkey(ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-k0")))
-    ev2 := ed25519_privkey_pubkey(ed25519_gen_privkey_from_secret(str_to_bytes("ms-e2e-k2")))
+    ev0 := Ed25519PrivkeyPubkey(Ed25519GenPrivkeyFromSecret(str_to_bytes("ms-e2e-k0")))
+    ev2 := Ed25519PrivkeyPubkey(Ed25519GenPrivkeyFromSecret(str_to_bytes("ms-e2e-k2")))
     var vsubs []MultisigSubKey = make([]MultisigSubKey, 0)
-    push(mut vsubs, multisig_subkey_ed25519(ev0))
-    push(mut vsubs, multisig_subkey_secp256k1(pk2))
-    push(mut vsubs, multisig_subkey_ed25519(ev2))
-    vmpk, verr := new_multisig_pubkey(2, vsubs)
-    assert(verr == "" && address_to_bech32(multisig_pubkey_address(vmpk)) == "g1npnt98jkl5lns7g2g2thf32ljauvwzfh5zw3z8",
-        "upstream TM2 multisig address parity: " + address_to_bech32(multisig_pubkey_address(vmpk)))
+    push(mut vsubs, MultisigSubKeyEd25519(ev0))
+    push(mut vsubs, MultisigSubKeySecp256k1(pk2))
+    push(mut vsubs, MultisigSubKeyEd25519(ev2))
+    vmpk, verr := NewMultisigPubkey(2, vsubs)
+    assert(verr == "" && AddressToBech32(MultisigPubkeyAddress(vmpk)) == "g1npnt98jkl5lns7g2g2thf32ljauvwzfh5zw3z8",
+        "upstream TM2 multisig address parity: " + AddressToBech32(MultisigPubkeyAddress(vmpk)))
 
     // Reject small-order Ed25519 sub-pubkey
     var sm_subs []MultisigSubKey = make([]MultisigSubKey, 0)
-    push(mut sm_subs, MultisigSubKey{kind: SUBKEY_KIND_ED25519, data: hex_to_bytes("0000000000000000000000000000000000000000000000000000000000000000")})
-    _, sm_err := new_multisig_pubkey(1, sm_subs)
+    push(mut sm_subs, MultisigSubKey{Kind: SUBKEY_KIND_ED25519, Data: HexToBytes("0000000000000000000000000000000000000000000000000000000000000000")})
+    _, sm_err := NewMultisigPubkey(1, sm_subs)
     assert(str_find(sm_err, "small-order") >= 0, "reject small-order subkey")
 
     // Build & round-trip Multisignature (signers 2 and 0 passed out of order -> sorted 0, 2)
     msg := str_to_bytes("multisig sign doc")
-    s1, _ := ed25519_privkey_sign(pv1, msg)
-    s3, _ := ed25519_privkey_sign(pv3, msg)
+    s1, _ := Ed25519PrivkeySign(pv1, msg)
+    s3, _ := Ed25519PrivkeySign(pv3, msg)
     var idxs []i64 = make([]i64, 0)
     push(mut idxs, 2)
     push(mut idxs, 0)
     var ents []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut ents, MultisigSigEntry{data: s3})
-    push(mut ents, MultisigSigEntry{data: s1})
-    ms, merr := multisig_build_signature(3, idxs, ents)
+    push(mut ents, MultisigSigEntry{Data: s3})
+    push(mut ents, MultisigSigEntry{Data: s1})
+    ms, merr := MultisigBuildSignature(3, idxs, ents)
     assert(merr == "", merr)
-    ms_bz := encode_multisignature(ms)
-    ms_dec, mderr := decode_multisignature(ms_bz)
-    assert(mderr == "" && len(ms_dec.sigs) == 2, mderr)
-    assert(multisig_subkey_verify(mpk.pubkeys[0], msg, ms_dec.sigs[0].data))
-    assert(multisig_subkey_verify(mpk.pubkeys[2], msg, ms_dec.sigs[1].data))
+    ms_bz := EncodeMultisignature(ms)
+    ms_dec, mderr := DecodeMultisignature(ms_bz)
+    assert(mderr == "" && len(ms_dec.Sigs) == 2, mderr)
+    assert(MultisigSubKeyVerify(mpk.Pubkeys[0], msg, ms_dec.Sigs[0].Data))
+    assert(MultisigSubKeyVerify(mpk.Pubkeys[2], msg, ms_dec.Sigs[1].Data))
 
-    // Reject non-canonical Multisignature (interleaved sig, bit_array, sig; empty bit_array)
+    // Reject non-canonical Multisignature (interleaved sig, BitArray, sig; empty BitArray)
     var mal_ms []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut mal_ms, 2, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut mal_ms, s1)
-    _ = amino.encode_field_key(mut mal_ms, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut mal_ms, bitarray.encode_compact_bit_array(ms.bit_array))
-    _ = amino.encode_field_key(mut mal_ms, 2, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut mal_ms, s3)
-    _, mal_e1 := decode_multisignature(mal_ms)
+    _ = amino.EncodeFieldKey(mut mal_ms, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut mal_ms, s1)
+    _ = amino.EncodeFieldKey(mut mal_ms, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut mal_ms, bitarray.EncodeCompactBitArray(ms.BitArray))
+    _ = amino.EncodeFieldKey(mut mal_ms, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut mal_ms, s3)
+    _, mal_e1 := DecodeMultisignature(mal_ms)
     assert(str_find(mal_e1, "non-canonical") >= 0, "reject interleaved Multisignature: " + mal_e1)
 
     var emp_ba []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut emp_ba, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut emp_ba, make([]u8, 0))
-    _ = amino.encode_field_key(mut emp_ba, 2, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut emp_ba, s1)
-    _, mal_e2 := decode_multisignature(emp_ba)
+    _ = amino.EncodeFieldKey(mut emp_ba, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut emp_ba, make([]u8, 0))
+    _ = amino.EncodeFieldKey(mut emp_ba, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut emp_ba, s1)
+    _, mal_e2 := DecodeMultisignature(emp_ba)
     assert(mal_e2 != "", "reject empty bit_array in Multisignature")
 }

@@ -9,8 +9,8 @@ import "../overflow"
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `coin_add_amount_safe` / `coin_sub_amount_safe`: overflow/underflow-free non-negative coin arithmetic
-// - `coin_transfer_conserves`: proves sender non-negative, recipient no-overflow, and exact supply conservation
-// - `gas_wanted_valid`: enforces 0 <= gas_wanted <= MAX_GAS_WANTED (2^60 - 1)
+// - `CoinTransferConserves`: proves sender non-negative, recipient no-overflow, and exact supply conservation
+// - `GasWantedValid`: enforces 0 <= GasWanted <= MAX_GAS_WANTED (2^60 - 1)
 // - `gas_price_operands_valid`: enforces strictly positive gas denominators (prevents cross-mul sign-flip bug)
 // - `account_seq_next`: enforces overflow-safe strict monotonic sequence replay protection
 // - `denom_len_valid` / `coin_expr_len_valid` / `coins_count_valid`: unbilled pre-ante DoS bounds
@@ -24,36 +24,36 @@ const MAX_COIN_EXPR_LEN    i64 = 294 // MAX_DENOM_LENGTH + 20
 const MAX_COINS_COUNT      i64 = 256
 
 type Coin struct {
-    denom  str
-    amount i64
+    Denom  str
+    Amount i64
 }
 
 type GasPrice struct {
-    gas   i64
-    price Coin
+    Gas   i64
+    Price Coin
 }
 
 type Fee struct {
-    gas_wanted i64
-    gas_fee    Coin
+    GasWanted i64
+    GasFee    Coin
 }
 
 type Signature struct {
-    pub_key   PubKeyEd25519
-    signature []u8
+    PubKey    PubKeyEd25519
+    Signature []u8
 }
 
 type MsgData struct {
-    type_url str
-    signers  []Address
-    payload  []u8
+    TypeURL str
+    Signers []Address
+    Payload []u8
 }
 
 type Tx struct {
-    msgs       []MsgData
-    fee        Fee
-    signatures []Signature
-    memo       str
+    Msgs       []MsgData
+    Fee        Fee
+    Signatures []Signature
+    Memo       str
 }
 
 type SignDoc struct {
@@ -66,12 +66,12 @@ type SignDoc struct {
 }
 
 type BaseAccount struct {
-    address        Address
-    coins          []Coin
-    pub_key        PubKeyEd25519
-    has_pub_key    bool
-    account_number i64
-    sequence       i64
+    Address       Address
+    Coins         []Coin
+    PubKey        PubKeyEd25519
+    HasPubKey     bool
+    AccountNumber i64
+    Sequence      i64
 }
 
 type StdKVPair struct {
@@ -121,7 +121,7 @@ func coin_sub_amount_safe(a i64, b i64) (i64, bool)
 }
 
 // Atomic transfer conservation theorem: proves non-negativity, no recipient overflow, and exact supply conservation.
-func coin_transfer_conserves(from_bal i64, to_bal i64, amt i64) (i64, i64, bool)
+func CoinTransferConserves(from_bal i64, to_bal i64, amt i64) (i64, i64, bool)
     nopanic
     requires from_bal >= 0
     requires to_bal >= 0
@@ -144,7 +144,7 @@ func coin_transfer_conserves(from_bal i64, to_bal i64, amt i64) (i64, i64, bool)
 }
 
 // GasWanted cap invariant matching tm2/pkg/std/tx.go (`maxGasWanted = (1 << 60) - 1`).
-func gas_wanted_valid(gas i64) bool
+func GasWantedValid(gas i64) bool
     nopanic
     ensures result ==> (gas >= 0 && gas <= MAX_GAS_WANTED)
     ensures (gas < 0) ==> !result
@@ -268,7 +268,7 @@ func is_valid_denom_bytes(denom str) bool {
     return true
 }
 
-func validate_denom(denom str) str {
+func ValidateDenom(denom str) str {
     if len(denom) > MAX_DENOM_LENGTH {
         return "denom length exceeds limit 274"
     }
@@ -278,12 +278,12 @@ func validate_denom(denom str) str {
     return ""
 }
 
-func is_realm_denom(denom str) bool {
+func IsRealmDenom(denom str) bool {
     return len(denom) > 0 && str_byte(denom, 0) == 47
 }
 
-func parse_realm_denom(denom str) (str, str, str) {
-    if !is_realm_denom(denom) {
+func ParseRealmDenom(denom str) (str, str, str) {
+    if !IsRealmDenom(denom) {
         return "", "", "denom is not realm-qualified"
     }
     rest := str_slice(denom, 1, len(denom))
@@ -322,60 +322,60 @@ func parse_realm_denom(denom str) (str, str, str) {
 // =========================================================================
 
 func new_coin_safe(denom str, amount i64) (Coin, str) {
-    derr := validate_denom(denom)
+    derr := ValidateDenom(denom)
     if derr != "" {
-        return Coin{denom: "", amount: 0}, derr
+        return Coin{Denom: "", Amount: 0}, derr
     }
     if amount < 0 {
-        return Coin{denom: "", amount: 0}, "negative coin amount"
+        return Coin{Denom: "", Amount: 0}, "negative coin amount"
     }
-    return Coin{denom: denom, amount: amount}, ""
+    return Coin{Denom: denom, Amount: amount}, ""
 }
 
 func coin_is_valid(c Coin) bool {
-    return validate_denom(c.denom) == "" && c.amount >= 0
+    return ValidateDenom(c.Denom) == "" && c.Amount >= 0
 }
 
-func coin_is_zero(c Coin) bool {
-    return c.amount == 0
+func CoinIsZero(c Coin) bool {
+    return c.Amount == 0
 }
 
-func coin_to_string(c Coin) str {
-    if c.amount == 0 {
+func CoinToString(c Coin) str {
+    if c.Amount == 0 {
         return ""
     }
-    return i64_to_str(c.amount) + c.denom
+    return i64_to_str(c.Amount) + c.Denom
 }
 
 func coin_add_safe(a Coin, b Coin) (Coin, str) {
-    if a.denom != b.denom {
-        return Coin{denom: "", amount: 0}, "invalid coin denominations"
+    if a.Denom != b.Denom {
+        return Coin{Denom: "", Amount: 0}, "invalid coin denominations"
     }
-    if a.amount < 0 || b.amount < 0 {
-        return Coin{denom: "", amount: 0}, "negative coin amount"
+    if a.Amount < 0 || b.Amount < 0 {
+        return Coin{Denom: "", Amount: 0}, "negative coin amount"
     }
-    s, ok := coin_add_amount_safe(a.amount, b.amount)
+    s, ok := coin_add_amount_safe(a.Amount, b.Amount)
     if !ok {
-        return Coin{denom: "", amount: 0}, "coin add overflow"
+        return Coin{Denom: "", Amount: 0}, "coin add overflow"
     }
-    return new_coin_safe(a.denom, s)
+    return new_coin_safe(a.Denom, s)
 }
 
 func coin_sub_safe(a Coin, b Coin) (Coin, str) {
-    if a.denom != b.denom {
-        return Coin{denom: "", amount: 0}, "invalid coin denominations"
+    if a.Denom != b.Denom {
+        return Coin{Denom: "", Amount: 0}, "invalid coin denominations"
     }
-    if a.amount < 0 || b.amount < 0 {
-        return Coin{denom: "", amount: 0}, "negative coin amount"
+    if a.Amount < 0 || b.Amount < 0 {
+        return Coin{Denom: "", Amount: 0}, "negative coin amount"
     }
-    d, ok := coin_sub_amount_safe(a.amount, b.amount)
+    d, ok := coin_sub_amount_safe(a.Amount, b.Amount)
     if !ok {
-        return Coin{denom: "", amount: 0}, "insufficient coin amount"
+        return Coin{Denom: "", Amount: 0}, "insufficient coin amount"
     }
-    return new_coin_safe(a.denom, d)
+    return new_coin_safe(a.Denom, d)
 }
 
-func trim_ascii_space(s str) str {
+func TrimASCIISpace(s str) str {
     n := len(s)
     var lo i64 = 0
     for lo < n {
@@ -411,11 +411,11 @@ func parse_nonneg_i64_checked(digits str) (i64, bool) {
             return 0, false
         }
         d := c - 48
-        p, ok1 := overflow.mul_i64(acc, 10)
+        p, ok1 := overflow.MulI64(acc, 10)
         if !ok1 {
             return 0, false
         }
-        s, ok2 := overflow.add_i64(p, d)
+        s, ok2 := overflow.AddI64(p, d)
         if !ok2 {
             return 0, false
         }
@@ -425,10 +425,10 @@ func parse_nonneg_i64_checked(digits str) (i64, bool) {
     return acc, true
 }
 
-func parse_coin(raw str) (Coin, str) {
-    s := trim_ascii_space(raw)
+func ParseCoin(raw str) (Coin, str) {
+    s := TrimASCIISpace(raw)
     if !coin_expr_len_valid(len(s)) {
-        return Coin{denom: "", amount: 0}, "invalid coin expression length"
+        return Coin{Denom: "", Amount: 0}, "invalid coin expression length"
     }
     // Leading digits
     var pos i64 = 0
@@ -441,7 +441,7 @@ func parse_coin(raw str) (Coin, str) {
         }
     }
     if pos == 0 {
-        return Coin{denom: "", amount: 0}, "invalid coin expression: missing amount"
+        return Coin{Denom: "", Amount: 0}, "invalid coin expression: missing amount"
     }
     amt_str := str_slice(s, 0, pos)
     // Optional whitespace between amount and denom
@@ -456,7 +456,7 @@ func parse_coin(raw str) (Coin, str) {
     denom_str := str_slice(s, pos, len(s))
     amt, ok := parse_nonneg_i64_checked(amt_str)
     if !ok {
-        return Coin{denom: "", amount: 0}, "coin amount overflows int64"
+        return Coin{Denom: "", Amount: 0}, "coin amount overflows int64"
     }
     return new_coin_safe(denom_str, amt)
 }
@@ -472,7 +472,7 @@ func coins_sort(cs []Coin) []Coin {
     for i < len(out) {
         cur := out[i]
         var j i64 = i - 1
-        for j >= 0 && str_cmp(out[j].denom, cur.denom) > 0 {
+        for j >= 0 && str_cmp(out[j].Denom, cur.Denom) > 0 {
             out[j + 1] = out[j]
             j--
         }
@@ -483,7 +483,7 @@ func coins_sort(cs []Coin) []Coin {
 }
 
 // Validates Coins canonical invariant: valid denoms, strictly positive amounts, strictly sorted & unique.
-func coins_validate(cs []Coin) str {
+func CoinsValidate(cs []Coin) str {
     n := len(cs)
     if !coins_count_valid(n) {
         return "coin count exceeds limit 256"
@@ -491,17 +491,17 @@ func coins_validate(cs []Coin) str {
     var i i64 = 0
     for i < n {
         c := cs[i]
-        derr := validate_denom(c.denom)
+        derr := ValidateDenom(c.Denom)
         if derr != "" {
             return derr
         }
-        if c.amount <= 0 {
+        if c.Amount <= 0 {
             return "coin amount is not positive"
         }
         if i > 0 {
-            cmp := str_cmp(cs[i - 1].denom, c.denom)
+            cmp := str_cmp(cs[i - 1].Denom, c.Denom)
             if cmp == 0 {
-                return "duplicate denomination: " + c.denom
+                return "duplicate denomination: " + c.Denom
             }
             if cmp > 0 {
                 return "denominations are not sorted"
@@ -512,22 +512,22 @@ func coins_validate(cs []Coin) str {
     return ""
 }
 
-func coins_is_valid(cs []Coin) bool {
-    return coins_validate(cs) == ""
+func CoinsIsValid(cs []Coin) bool {
+    return CoinsValidate(cs) == ""
 }
 
-func coins_amount_of(cs []Coin, denom str) i64 {
+func CoinsAmountOf(cs []Coin, denom str) i64 {
     var i i64 = 0
     for i < len(cs) {
-        if cs[i].denom == denom {
-            return cs[i].amount
+        if cs[i].Denom == denom {
+            return cs[i].Amount
         }
         i++
     }
     return 0
 }
 
-func coins_add(a []Coin, b []Coin) ([]Coin, str) {
+func CoinsAdd(a []Coin, b []Coin) ([]Coin, str) {
     sa := coins_sort(a)
     sb := coins_sort(b)
     var out []Coin = make([]Coin, 0)
@@ -536,14 +536,14 @@ func coins_add(a []Coin, b []Coin) ([]Coin, str) {
     for ia < len(sa) && ib < len(sb) {
         ca := sa[ia]
         cb := sb[ib]
-        cmp := str_cmp(ca.denom, cb.denom)
+        cmp := str_cmp(ca.Denom, cb.Denom)
         if cmp < 0 {
-            if ca.amount > 0 {
+            if ca.Amount > 0 {
                 push(mut out, ca)
             }
             ia++
         } else if cmp > 0 {
-            if cb.amount > 0 {
+            if cb.Amount > 0 {
                 push(mut out, cb)
             }
             ib++
@@ -552,7 +552,7 @@ func coins_add(a []Coin, b []Coin) ([]Coin, str) {
             if err != "" {
                 return make([]Coin, 0), err
             }
-            if sum_c.amount > 0 {
+            if sum_c.Amount > 0 {
                 push(mut out, sum_c)
             }
             ia++
@@ -560,25 +560,25 @@ func coins_add(a []Coin, b []Coin) ([]Coin, str) {
         }
     }
     for ia < len(sa) {
-        if sa[ia].amount > 0 {
+        if sa[ia].Amount > 0 {
             push(mut out, sa[ia])
         }
         ia++
     }
     for ib < len(sb) {
-        if sb[ib].amount > 0 {
+        if sb[ib].Amount > 0 {
             push(mut out, sb[ib])
         }
         ib++
     }
-    verr := coins_validate(out)
+    verr := CoinsValidate(out)
     if verr != "" {
         return make([]Coin, 0), verr
     }
     return out, ""
 }
 
-func coins_sub(a []Coin, b []Coin) ([]Coin, str) {
+func CoinsSub(a []Coin, b []Coin) ([]Coin, str) {
     sa := coins_sort(a)
     sb := coins_sort(b)
     var out []Coin = make([]Coin, 0)
@@ -587,15 +587,15 @@ func coins_sub(a []Coin, b []Coin) ([]Coin, str) {
     for ia < len(sa) && ib < len(sb) {
         ca := sa[ia]
         cb := sb[ib]
-        cmp := str_cmp(ca.denom, cb.denom)
+        cmp := str_cmp(ca.Denom, cb.Denom)
         if cmp < 0 {
-            if ca.amount > 0 {
+            if ca.Amount > 0 {
                 push(mut out, ca)
             }
             ia++
         } else if cmp > 0 {
-            if cb.amount > 0 {
-                return make([]Coin, 0), "insufficient funds for denom: " + cb.denom
+            if cb.Amount > 0 {
+                return make([]Coin, 0), "insufficient funds for denom: " + cb.Denom
             }
             ib++
         } else {
@@ -603,7 +603,7 @@ func coins_sub(a []Coin, b []Coin) ([]Coin, str) {
             if err != "" {
                 return make([]Coin, 0), err
             }
-            if diff_c.amount > 0 {
+            if diff_c.Amount > 0 {
                 push(mut out, diff_c)
             }
             ia++
@@ -611,24 +611,24 @@ func coins_sub(a []Coin, b []Coin) ([]Coin, str) {
         }
     }
     for ia < len(sa) {
-        if sa[ia].amount > 0 {
+        if sa[ia].Amount > 0 {
             push(mut out, sa[ia])
         }
         ia++
     }
     for ib < len(sb) {
-        if sb[ib].amount > 0 {
-            return make([]Coin, 0), "insufficient funds for denom: " + sb[ib].denom
+        if sb[ib].Amount > 0 {
+            return make([]Coin, 0), "insufficient funds for denom: " + sb[ib].Denom
         }
         ib++
     }
     return out, ""
 }
 
-func coins_is_all_gte(a []Coin, b []Coin) bool {
+func CoinsIsAllGte(a []Coin, b []Coin) bool {
     var i i64 = 0
     for i < len(b) {
-        if coins_amount_of(a, b[i].denom) < b[i].amount {
+        if CoinsAmountOf(a, b[i].Denom) < b[i].Amount {
             return false
         }
         i++
@@ -636,21 +636,21 @@ func coins_is_all_gte(a []Coin, b []Coin) bool {
     return true
 }
 
-func coins_to_string(cs []Coin) str {
+func CoinsToString(cs []Coin) str {
     var out str = ""
     var i i64 = 0
     for i < len(cs) {
         if i > 0 {
             out = out + ","
         }
-        out = out + coin_to_string(cs[i])
+        out = out + CoinToString(cs[i])
         i++
     }
     return out
 }
 
-func parse_coins(raw str) ([]Coin, str) {
-    s := trim_ascii_space(raw)
+func ParseCoins(raw str) ([]Coin, str) {
+    s := TrimASCIISpace(raw)
     if len(s) == 0 {
         return make([]Coin, 0), ""
     }
@@ -666,7 +666,7 @@ func parse_coins(raw str) ([]Coin, str) {
             end++
         }
         part := str_slice(s, pos, end)
-        c, err := parse_coin(part)
+        c, err := ParseCoin(part)
         if err != "" {
             return make([]Coin, 0), err
         }
@@ -677,7 +677,7 @@ func parse_coins(raw str) ([]Coin, str) {
         pos = end + 1
     }
     sorted := coins_sort(out)
-    verr := coins_validate(sorted)
+    verr := CoinsValidate(sorted)
     if verr != "" {
         return make([]Coin, 0), verr
     }
@@ -711,8 +711,8 @@ func mul_u64_128(a u64, b u64) (u64, u64) {
     return hi, lo
 }
 
-func parse_gas_price(s str) (GasPrice, str) {
-    zero := GasPrice{gas: 0, price: Coin{denom: "", amount: 0}}
+func ParseGasPrice(s str) (GasPrice, str) {
+    zero := GasPrice{Gas: 0, Price: Coin{Denom: "", Amount: 0}}
     slash := str_find(s, "/")
     if slash < 0 {
         return zero, "invalid gas price: missing '/'"
@@ -722,33 +722,33 @@ func parse_gas_price(s str) (GasPrice, str) {
     if str_find(right, "/") >= 0 {
         return zero, "invalid gas price: multiple '/'"
     }
-    price, err1 := parse_coin(left)
+    price, err1 := ParseCoin(left)
     if err1 != "" {
         return zero, "invalid gas price: " + err1
     }
-    gas_c, err2 := parse_coin(right)
+    gas_c, err2 := ParseCoin(right)
     if err2 != "" {
         return zero, "invalid gas price gas part: " + err2
     }
-    if gas_c.denom != "gas" {
+    if gas_c.Denom != "gas" {
         return zero, "invalid gas price denom (expected gas)"
     }
-    if gas_c.amount <= 0 {
+    if gas_c.Amount <= 0 {
         return zero, "invalid gas price gas amount (must be > 0)"
     }
-    return GasPrice{gas: gas_c.amount, price: price}, ""
+    return GasPrice{Gas: gas_c.Amount, Price: price}, ""
 }
 
 // Exact 1:1 GasPrice.IsGTE: checks gp.price/gp.gas >= gp_b.price/gp_b.gas using 128-bit cross-mul.
-func gas_price_is_gte(gp GasPrice, gp_b GasPrice) (bool, str) {
-    if gp.price.denom != gp_b.price.denom {
+func GasPriceIsGte(gp GasPrice, gp_b GasPrice) (bool, str) {
+    if gp.Price.Denom != gp_b.Price.Denom {
         return false, "gas price denominations should be equal"
     }
-    if !gas_price_operands_valid(gp.gas, gp.price.amount, gp_b.gas, gp_b.price.amount) {
+    if !gas_price_operands_valid(gp.Gas, gp.Price.Amount, gp_b.Gas, gp_b.Price.Amount) {
         return false, "invalid gas price operands (gas must be > 0, price >= 0)"
     }
-    hi1, lo1 := mul_u64_128(u64(gp.price.amount), u64(gp_b.gas))
-    hi2, lo2 := mul_u64_128(u64(gp_b.price.amount), u64(gp.gas))
+    hi1, lo1 := mul_u64_128(u64(gp.Price.Amount), u64(gp_b.Gas))
+    hi2, lo2 := mul_u64_128(u64(gp_b.Price.Amount), u64(gp.Gas))
     if hi1 > hi2 {
         return true, ""
     }
@@ -762,16 +762,16 @@ func gas_price_is_gte(gp GasPrice, gp_b GasPrice) (bool, str) {
 // 5. Tx, Fee, Account & KVPair Helpers (1:1 tx.go + account.go + kvpair.go)
 // =========================================================================
 
-func tx_get_signers(tx Tx) []Address {
+func TxGetSigners(tx Tx) []Address {
     var seen Map[str, i64] = make(Map[str, i64])
     var signers []Address = make([]Address, 0)
     var i i64 = 0
-    for i < len(tx.msgs) {
-        m := tx.msgs[i]
+    for i < len(tx.Msgs) {
+        m := tx.Msgs[i]
         var j i64 = 0
-        for j < len(m.signers) {
-            addr := m.signers[j]
-            key := crypto.address_to_bech32(addr)
+        for j < len(m.Signers) {
+            addr := m.Signers[j]
+            key := crypto.AddressToBech32(addr)
             if !map_has(seen, key) {
                 map_set(mut seen, key, 1)
                 push(mut signers, addr)
@@ -783,26 +783,26 @@ func tx_get_signers(tx Tx) []Address {
     return signers
 }
 
-func tx_validate_basic(tx Tx) str {
-    if !gas_wanted_valid(tx.fee.gas_wanted) {
+func TxValidateBasic(tx Tx) str {
+    if !GasWantedValid(tx.Fee.GasWanted) {
         return "invalid gas_wanted supplied"
     }
     // As in Go, a fee with no denom is refused, even when the amount is zero.
-    if !coin_is_valid(tx.fee.gas_fee) {
+    if !coin_is_valid(tx.Fee.GasFee) {
         return "invalid fee amount provided"
     }
-    if len(tx.signatures) == 0 {
+    if len(tx.Signatures) == 0 {
         return "no signers"
     }
-    signers := tx_get_signers(tx)
-    if len(tx.signatures) != len(signers) {
+    signers := TxGetSigners(tx)
+    if len(tx.Signatures) != len(signers) {
         return "wrong number of signers"
     }
     return ""
 }
 
-func account_increment_sequence(mut acc BaseAccount) str {
-    cur := acc.sequence
+func AccountIncrementSequence(mut acc BaseAccount) str {
+    cur := acc.Sequence
     if cur < 0 {
         return "negative account sequence"
     }
@@ -810,11 +810,11 @@ func account_increment_sequence(mut acc BaseAccount) str {
     if !ok {
         return "account sequence overflow"
     }
-    acc.sequence = ns
+    acc.Sequence = ns
     return ""
 }
 
-func kvpairs_sort(kvs []StdKVPair) []StdKVPair {
+func KvpairsSort(kvs []StdKVPair) []StdKVPair {
     var out []StdKVPair = make([]StdKVPair, 0)
     var i i64 = 0
     for i < len(kvs) {
@@ -826,8 +826,8 @@ func kvpairs_sort(kvs []StdKVPair) []StdKVPair {
         cur := out[i]
         var j i64 = i - 1
         for j >= 0 {
-            kcmp := crypto.bytes_cmp(out[j].key, cur.key)
-            if kcmp > 0 || (kcmp == 0 && crypto.bytes_cmp(out[j].value, cur.value) > 0) {
+            kcmp := crypto.BytesCmp(out[j].key, cur.key)
+            if kcmp > 0 || (kcmp == 0 && crypto.BytesCmp(out[j].value, cur.value) > 0) {
                 out[j + 1] = out[j]
                 j--
             } else {

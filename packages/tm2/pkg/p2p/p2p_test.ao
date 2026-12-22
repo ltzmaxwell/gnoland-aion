@@ -4,38 +4,38 @@ import "../crypto"
 
 func test_rfc7748_x25519_rfc8439_chacha_and_tm2_hkdf_vectors() {
     // 1. Official RFC 7748 Section 5.2 X25519 Test Vector #1
-    s1 := crypto.hex_to_bytes("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
-    u1 := crypto.hex_to_bytes("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
-    out1, e1 := x25519_scalar_mult(s1, u1)
+    s1 := crypto.HexToBytes("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+    u1 := crypto.HexToBytes("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+    out1, e1 := X25519ScalarMult(s1, u1)
     assert(e1 == "")
-    assert(crypto.bytes_to_hex(out1) == "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
+    assert(crypto.BytesToHex(out1) == "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
 
     // 2. Official RFC 7748 Section 6.1 Diffie-Hellman Alice/Bob Test Vector
-    a_priv := crypto.hex_to_bytes("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
-    b_priv := crypto.hex_to_bytes("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
-    a_pub, ea := x25519_base_mult(a_priv)
+    a_priv := crypto.HexToBytes("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    b_priv := crypto.HexToBytes("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+    a_pub, ea := X25519BaseMult(a_priv)
     assert(ea == "")
-    assert(crypto.bytes_to_hex(a_pub) == "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
-    b_pub, eb := x25519_base_mult(b_priv)
+    assert(crypto.BytesToHex(a_pub) == "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+    b_pub, eb := X25519BaseMult(b_priv)
     assert(eb == "")
-    assert(crypto.bytes_to_hex(b_pub) == "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
-    sh_ab, eab := x25519_scalar_mult(a_priv, b_pub)
-    sh_ba, eba := x25519_scalar_mult(b_priv, a_pub)
+    assert(crypto.BytesToHex(b_pub) == "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+    sh_ab, eab := X25519ScalarMult(a_priv, b_pub)
+    sh_ba, eba := X25519ScalarMult(b_priv, a_pub)
     assert(eab == "" && eba == "")
-    assert(crypto.bytes_to_hex(sh_ab) == "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
-    assert(crypto.bytes_eq_ct(sh_ab, sh_ba))
+    assert(crypto.BytesToHex(sh_ab) == "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
+    assert(crypto.BytesEqCt(sh_ab, sh_ba))
 
     // 3. Official RFC 8439 Section 2.8.2 ChaCha20-Poly1305 AEAD Golden Vector
-    key := crypto.hex_to_bytes("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
-    nonce := crypto.hex_to_bytes("070000004041424344454647")
-    aad := crypto.hex_to_bytes("50515253c0c1c2c3c4c5c6c7")
+    key := crypto.HexToBytes("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+    nonce := crypto.HexToBytes("070000004041424344454647")
+    aad := crypto.HexToBytes("50515253c0c1c2c3c4c5c6c7")
     pt := str_to_bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
-    sealed, se := aead_chacha20poly1305_seal(key, nonce, pt, aad)
+    sealed, se := AeadChacha20poly1305Seal(key, nonce, pt, aad)
     assert(se == "")
     want_hex := "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"
-    assert(crypto.bytes_to_hex(sealed) == want_hex)
-    opened, oe := aead_chacha20poly1305_open(key, nonce, sealed, aad)
-    assert(oe == "" && crypto.bytes_eq_ct(opened, pt))
+    assert(crypto.BytesToHex(sealed) == want_hex)
+    opened, oe := AeadChacha20poly1305Open(key, nonce, sealed, aad)
+    assert(oe == "" && crypto.BytesEqCt(opened, pt))
 
     // 4. Exact Upstream TM2 HKDF-SHA256 Golden Vector (dh = bytes(0..31))
     var dh []u8 = make([]u8, 32)
@@ -44,16 +44,16 @@ func test_rfc7748_x25519_rfc8439_chacha_and_tm2_hkdf_vectors() {
         dh[i] = u8(i)
         i++
     }
-    r1, s1k, ch1 := sts_hkdf_derive(dh, true)
-    assert(crypto.bytes_to_hex(r1) == "a780af6ec59555888a367147aa0a04e63fa4fe36e482d6f2bb44b430a02ada92")
-    assert(crypto.bytes_to_hex(s1k) == "9afd8e227434b443265069990ea1f43fad6483f4ba8382bff3fcd7c7b56263a9")
-    assert(crypto.bytes_to_hex(ch1) == "c416030041e5ff720eb3336522239dd7d5de700ee41fa4eadda775dbad37930d")
+    r1, s1k, ch1 := StsHkdfDerive(dh, true)
+    assert(crypto.BytesToHex(r1) == "a780af6ec59555888a367147aa0a04e63fa4fe36e482d6f2bb44b430a02ada92")
+    assert(crypto.BytesToHex(s1k) == "9afd8e227434b443265069990ea1f43fad6483f4ba8382bff3fcd7c7b56263a9")
+    assert(crypto.BytesToHex(ch1) == "c416030041e5ff720eb3336522239dd7d5de700ee41fa4eadda775dbad37930d")
 
     // 5. Exact TM2 Wire Framing: 35B Ephemeral PubKey & 101B AuthSigMessage (matches go test output!)
-    ep_wire, ewe := sts_encode_eph_pubkey(a_pub)
+    ep_wire, ewe := StsEncodeEphPubkey(a_pub)
     assert(ewe == "" && len(ep_wire) == 35)
-    ep_dec, ede := sts_decode_eph_pubkey(ep_wire)
-    assert(ede == "" && crypto.bytes_eq_ct(ep_dec, a_pub))
+    ep_dec, ede := StsDecodeEphPubkey(ep_wire)
+    assert(ede == "" && crypto.BytesEqCt(ep_dec, a_pub))
 
     var pub_pat []u8 = make([]u8, 32)
     var sig_pat []u8 = make([]u8, 64)
@@ -67,9 +67,9 @@ func test_rfc7748_x25519_rfc8439_chacha_and_tm2_hkdf_vectors() {
         sig_pat[i] = u8(16 + (i % 16))
         i++
     }
-    aw, awe := sts_encode_auth_sig_msg(pub_pat, sig_pat)
+    aw, awe := StsEncodeAuthSigMsg(pub_pat, sig_pat)
     assert(awe == "" && len(aw) == 101)
-    assert(crypto.bytes_to_hex(aw) == "640a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeaf1240101112131415161718191a1b1c1d1e1f101112131415161718191a1b1c1d1e1f101112131415161718191a1b1c1d1e1f101112131415161718191a1b1c1d1e1f")
+    assert(crypto.BytesToHex(aw) == "640a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeaf1240101112131415161718191a1b1c1d1e1f101112131415161718191a1b1c1d1e1f101112131415161718191a1b1c1d1e1f101112131415161718191a1b1c1d1e1f")
 }
 
 func test_secret_conn_and_mconn_and_switch() {
@@ -77,11 +77,11 @@ func test_secret_conn_and_mconn_and_switch() {
     var s2 []u8 = make([]u8, 32)
     s1[0] = 11
     s2[0] = 22
-    nk1 := node_key_from_seed(s1)
-    nk2 := node_key_from_seed(s2)
-    assert(node_key_validate(nk1) == "")
-    assert(node_key_validate(nk2) == "")
-    assert(node_key_id(nk1) != node_key_id(nk2))
+    nk1 := NodeKeyFromSeed(s1)
+    nk2 := NodeKeyFromSeed(s2)
+    assert(NodeKeyValidate(nk1) == "")
+    assert(NodeKeyValidate(nk2) == "")
+    assert(NodeKeyID(nk1) != NodeKeyID(nk2))
 
     // Reject small-order ephemeral key in STS handshake
     var eph_zero []u8 = make([]u8, 32)
@@ -89,18 +89,18 @@ func test_secret_conn_and_mconn_and_switch() {
     var eph2 []u8 = make([]u8, 32)
     eph1[0] = 77
     eph2[0] = 88
-    _, _, small_err := secret_connection_handshake_pair(nk1, eph_zero, nk2, eph2)
+    _, _, small_err := SecretConnectionHandshakePair(nk1, eph_zero, nk2, eph2)
     assert(small_err != "")
 
     // Full X25519 + HKDF-SHA256 + ChaCha20-Poly1305 STS handshake + exact 1044B fixed-frame seal/open
     var sc1 Ref[SecretConnection] = nil
     var sc2 Ref[SecretConnection] = nil
     var herr str = ""
-    sc1, sc2, herr = secret_connection_handshake_pair(nk1, eph1, nk2, eph2)
+    sc1, sc2, herr = SecretConnectionHandshakePair(nk1, eph1, nk2, eph2)
     assert(herr == "")
 
     msg := str_to_bytes("hello tm2 real ChaCha20-Poly1305 secret connection!")
-    frame, serr := secret_seal_chunk(mut sc1, msg)
+    frame, serr := SecretSealChunk(mut sc1, msg)
     assert(serr == "")
     assert(len(frame) == SECRET_MAX_WIRE_FRAME) // ALWAYS 1044 bytes!
 
@@ -112,30 +112,30 @@ func test_secret_conn_and_mconn_and_switch() {
         k++
     }
     bad_frame[5] = bad_frame[5] ^ 1
-    _, terr := secret_open_chunk(mut sc2, bad_frame)
+    _, terr := SecretOpenChunk(mut sc2, bad_frame)
     assert(terr != "")
 
     // Valid frame opens cleanly
-    plain, oerr := secret_open_chunk(mut sc2, frame)
+    plain, oerr := SecretOpenChunk(mut sc2, frame)
     assert(oerr == "")
     assert(bytes_to_str(plain) == "hello tm2 real ChaCha20-Poly1305 secret connection!")
 
-    // Replaying the same frame MUST fail because recv_nonce incremented!
-    _, rerr := secret_open_chunk(mut sc2, frame)
+    // Replaying the same frame MUST fail because RecvNonce incremented!
+    _, rerr := SecretOpenChunk(mut sc2, frame)
     assert(rerr != "")
 
     // Switch + MConnection multi-chunk (> 2500B) encrypted send/receive
-    chs := default_tm2_channels()
-    var sw1 Ref[Switch] = new_switch(nk1, "gnoland-1", "node-1", "127.0.0.1", 26656, chs)
-    var sw2 Ref[Switch] = new_switch(nk2, "gnoland-1", "node-2", "127.0.0.1", 26657, chs)
-    var sw_wrong Ref[Switch] = new_switch(nk2, "other-chain", "node-wrong", "127.0.0.1", 26658, chs)
+    chs := DefaultTm2Channels()
+    var sw1 Ref[Switch] = NewSwitch(nk1, "gnoland-1", "node-1", "127.0.0.1", 26656, chs)
+    var sw2 Ref[Switch] = NewSwitch(nk2, "gnoland-1", "node-2", "127.0.0.1", 26657, chs)
+    var sw_wrong Ref[Switch] = NewSwitch(nk2, "other-chain", "node-wrong", "127.0.0.1", 26658, chs)
 
-    assert(switch_connect_peers(mut sw1, eph1, mut sw_wrong, eph2) != "")
-    var sw1_dup Ref[Switch] = new_switch(nk1, "gnoland-1", "node-1-dup", "127.0.0.1", 26659, chs)
-    assert(switch_connect_peers(mut sw1, eph1, mut sw1_dup, eph2) != "")
-    assert(switch_connect_peers(mut sw1, eph1, mut sw2, eph2) == "")
-    assert(switch_num_peers(sw1) == 1 && switch_num_peers(sw2) == 1)
-    assert(switch_connect_peers(mut sw1, eph1, mut sw2, eph2) != "")
+    assert(SwitchConnectPeers(mut sw1, eph1, mut sw_wrong, eph2) != "")
+    var sw1_dup Ref[Switch] = NewSwitch(nk1, "gnoland-1", "node-1-dup", "127.0.0.1", 26659, chs)
+    assert(SwitchConnectPeers(mut sw1, eph1, mut sw1_dup, eph2) != "")
+    assert(SwitchConnectPeers(mut sw1, eph1, mut sw2, eph2) == "")
+    assert(SwitchNumPeers(sw1) == 1 && SwitchNumPeers(sw2) == 1)
+    assert(SwitchConnectPeers(mut sw1, eph1, mut sw2, eph2) != "")
 
     var big []u8 = make([]u8, 2500)
     k = 0
@@ -143,28 +143,28 @@ func test_secret_conn_and_mconn_and_switch() {
         big[k] = u8((k * 7 + 3) % 251)
         k++
     }
-    assert(switch_send_to_peer(mut sw1, mut sw2, CH_BLOCKCHAIN, big) == "")
-    ev, ok := switch_pop_inbox(mut sw2)
-    assert(ok && ev.ch_id == CH_BLOCKCHAIN && ev.from_id == node_key_id(nk1) && len(ev.msg) == 2500)
-    assert(crypto.bytes_eq_ct(ev.msg, big))
+    assert(SwitchSendToPeer(mut sw1, mut sw2, CH_BLOCKCHAIN, big) == "")
+    ev, ok := SwitchPopInbox(mut sw2)
+    assert(ok && ev.ChID == CH_BLOCKCHAIN && ev.FromID == NodeKeyID(nk1) && len(ev.Msg) == 2500)
+    assert(crypto.BytesEqCt(ev.Msg, big))
 
-    switch_stop_peer_for_error(mut sw1, node_key_id(nk2), true)
-    assert(switch_num_peers(sw1) == 0 && addrbook_is_banned(sw1.addrbook, node_key_id(nk2)))
+    SwitchStopPeerForError(mut sw1, NodeKeyID(nk2), true)
+    assert(SwitchNumPeers(sw1) == 0 && AddrBookIsBanned(sw1.AddrBook, NodeKeyID(nk2)))
 }
 
 func test_upstream_go_mconn_and_node_info_wire_parity() {
     // Exact live golden vectors captured from upstream github.com/gnolang/gno/tm2/pkg/p2p!
-    assert(crypto.bytes_to_hex(encode_mconn_ping()) == "0b0a092f7032702e50696e67")
-    assert(crypto.bytes_to_hex(encode_mconn_pong()) == "0b0a092f7032702e506f6e67")
-    pmsg := encode_mconn_msg(PacketMsg{channel_id: CH_BLOCKCHAIN, eof: true, bytes: str_to_bytes("hi")})
-    assert(crypto.bytes_to_hex(pmsg) == "140a082f7032702e4d73671208084010011a026869")
+    assert(crypto.BytesToHex(EncodeMconnPing()) == "0b0a092f7032702e50696e67")
+    assert(crypto.BytesToHex(EncodeMconnPong()) == "0b0a092f7032702e506f6e67")
+    pmsg := EncodeMconnMsg(PacketMsg{ChannelID: CH_BLOCKCHAIN, EOF: true, Bytes: str_to_bytes("hi")})
+    assert(crypto.BytesToHex(pmsg) == "140a082f7032702e4d73671208084010011a026869")
 
-    k1, _, n1, e1 := decode_mconn_packet_at(encode_mconn_ping(), 0)
+    k1, _, n1, e1 := DecodeMconnPacketAt(EncodeMconnPing(), 0)
     assert(e1 == "" && k1 == PACKET_KIND_PING && n1 == 12)
-    k2, _, n2, e2 := decode_mconn_packet_at(encode_mconn_pong(), 0)
+    k2, _, n2, e2 := DecodeMconnPacketAt(EncodeMconnPong(), 0)
     assert(e2 == "" && k2 == PACKET_KIND_PONG && n2 == 12)
-    k3, pm3, n3, e3 := decode_mconn_packet_at(pmsg, 0)
-    assert(e3 == "" && k3 == PACKET_KIND_MSG && n3 == len(pmsg) && pm3.channel_id == CH_BLOCKCHAIN && pm3.eof && bytes_to_str(pm3.bytes) == "hi")
+    k3, pm3, n3, e3 := DecodeMconnPacketAt(pmsg, 0)
+    assert(e3 == "" && k3 == PACKET_KIND_MSG && n3 == len(pmsg) && pm3.ChannelID == CH_BLOCKCHAIN && pm3.EOF && bytes_to_str(pm3.Bytes) == "hi")
 
     // Exact upstream NodeInfo Amino MarshalSized bytes (including Field 1 TM2 VersionSet + Fields 3..7)!
     var chs []u8 = make([]u8, 0)
@@ -175,48 +175,48 @@ func test_upstream_go_mconn_and_node_info_wire_parity() {
     push(mut chs, CH_MEMPOOL)
     push(mut chs, CH_BLOCKCHAIN)
     ni := NodeInfo{
-        net_address: NetAddress{id: "", ip: "", port: 0},
-        network: "gnoland-1",
-        software: "tm2",
-        version: "1.0.0",
-        channels: chs,
-        moniker: "node-1",
-        rpc_address: "",
+        NetAddress: NetAddress{ID: "", IP: "", Port: 0},
+        Network: "gnoland-1",
+        Software: "tm2",
+        Version: "1.0.0",
+        Channels: chs,
+        Moniker: "node-1",
+        RPCAddress: "",
     }
-    ni_bz := encode_node_info_sized(ni)
-    ni_hex := crypto.bytes_to_hex(ni_bz)
+    ni_bz := EncodeNodeInfoSized(ni)
+    ni_hex := crypto.BytesToHex(ni_bz)
     // Verify exact Fields 3..7 suffix matches Go Amino MarshalSized + Field 1 VersionSet present!
     assert(str_find(ni_hex, "1a09676e6f6c616e642d312203746d322a05312e302e3032062021222330403a066e6f64652d31") > 0)
     assert(len(ni_bz) > 40)
-    ni_dec, nde := decode_node_info_sized(ni_bz)
-    assert(nde == "" && ni_dec.network == "gnoland-1" && ni_dec.moniker == "node-1" && len(ni_dec.channels) == 6)
+    ni_dec, nde := DecodeNodeInfoSized(ni_bz)
+    assert(nde == "" && ni_dec.Network == "gnoland-1" && ni_dec.Moniker == "node-1" && len(ni_dec.Channels) == 6)
 
     // Wave 2 MempoolReactor (/tm.TxMessage) & DiscoveryReactor (/p2p.Request, /p2p.Response) Amino Any round-trips
-    tx_wire := encode_mempool_tx_msg(str_to_bytes("signed-tx"))
-    tx_dec, tx_ok := decode_mempool_tx_msg(tx_wire)
+    tx_wire := EncodeMempoolTxMsg(str_to_bytes("signed-tx"))
+    tx_dec, tx_ok := DecodeMempoolTxMsg(tx_wire)
     assert(tx_ok && bytes_to_str(tx_dec) == "signed-tx")
-    dreq := encode_discovery_request()
-    dk1, _, de1 := decode_discovery_msg(dreq)
+    dreq := EncodeDiscoveryRequest()
+    dk1, _, de1 := DecodeDiscoveryMsg(dreq)
     assert(de1 == "" && dk1 == DISC_MSG_REQUEST)
     var dpeers []NetAddress = make([]NetAddress, 0)
-    push(mut dpeers, NetAddress{id: "g1test", ip: "127.0.0.1", port: 26656})
-    dresp := encode_discovery_response(dpeers)
-    dk2, dp2, de2 := decode_discovery_msg(dresp)
+    push(mut dpeers, NetAddress{ID: "g1test", IP: "127.0.0.1", Port: 26656})
+    dresp := EncodeDiscoveryResponse(dpeers)
+    dk2, dp2, de2 := DecodeDiscoveryMsg(dresp)
     assert(de2 == "" && dk2 == DISC_MSG_RESPONSE && len(dp2) == 1 && dp2[0] == "g1test@127.0.0.1:26656")
 }
 
 func test_malformed_mconn_and_sts_frames() {
-    // 1. decode_mconn_packet_at: empty, OOB offset, zero-length, oversized varint, truncated body
-    _, _, _, e_empty := decode_mconn_packet_at(make([]u8, 0), 0)
+    // 1. DecodeMconnPacketAt: empty, OOB offset, zero-length, oversized varint, truncated body
+    _, _, _, e_empty := DecodeMconnPacketAt(make([]u8, 0), 0)
     assert(e_empty != "")
-    ping := encode_mconn_ping()
-    _, _, _, e_neg := decode_mconn_packet_at(ping, -1)
+    ping := EncodeMconnPing()
+    _, _, _, e_neg := DecodeMconnPacketAt(ping, -1)
     assert(e_neg != "")
-    _, _, _, e_oob := decode_mconn_packet_at(ping, len(ping))
+    _, _, _, e_oob := DecodeMconnPacketAt(ping, len(ping))
     assert(e_oob != "")
     var z_pkt []u8 = make([]u8, 1)
     z_pkt[0] = u8(0)
-    _, _, _, e_zero := decode_mconn_packet_at(z_pkt, 0)
+    _, _, _, e_zero := DecodeMconnPacketAt(z_pkt, 0)
     assert(e_zero != "")
     var big_pkt []u8 = make([]u8, 6)
     big_pkt[0] = u8(255)
@@ -225,7 +225,7 @@ func test_malformed_mconn_and_sts_frames() {
     big_pkt[3] = u8(255)
     big_pkt[4] = u8(15)
     big_pkt[5] = u8(0)
-    _, _, _, e_big := decode_mconn_packet_at(big_pkt, 0)
+    _, _, _, e_big := DecodeMconnPacketAt(big_pkt, 0)
     assert(e_big != "")
     var trunc_ping []u8 = make([]u8, 5)
     var i i64 = 0
@@ -233,7 +233,7 @@ func test_malformed_mconn_and_sts_frames() {
         trunc_ping[i] = ping[i]
         i++
     }
-    _, _, _, e_trunc := decode_mconn_packet_at(trunc_ping, 0)
+    _, _, _, e_trunc := DecodeMconnPacketAt(trunc_ping, 0)
     assert(e_trunc != "")
 
     // 2. STS ephemeral pubkey bad 3-byte header & truncated wire length
@@ -241,9 +241,9 @@ func test_malformed_mconn_and_sts_frames() {
     bad_hdr[0] = u8(71) // 'G'
     bad_hdr[1] = u8(69) // 'E'
     bad_hdr[2] = u8(84) // 'T'
-    _, e_hdr := sts_decode_eph_pubkey(bad_hdr)
+    _, e_hdr := StsDecodeEphPubkey(bad_hdr)
     assert(e_hdr != "")
-    _, e_short := sts_decode_eph_pubkey(make([]u8, 10))
+    _, e_short := StsDecodeEphPubkey(make([]u8, 10))
     assert(e_short != "")
 
     // 3. MConnection rejects empty non-EOF chunk and oversized frame lengths
@@ -255,16 +255,16 @@ func test_malformed_mconn_and_sts_frames() {
     s2[0] = 32
     ep1[0] = 72
     ep2[0] = 88
-    sc1_0, sc2_0, herr := secret_connection_handshake_pair(node_key_from_seed(s1), ep1, node_key_from_seed(s2), ep2)
+    sc1_0, sc2_0, herr := SecretConnectionHandshakePair(NodeKeyFromSeed(s1), ep1, NodeKeyFromSeed(s2), ep2)
     assert(herr == "")
     var sc1 Ref[SecretConnection] = sc1_0
     var sc2 Ref[SecretConnection] = sc2_0
-    _, e_short_frame := secret_open_chunk(mut sc2, make([]u8, 100))
+    _, e_short_frame := SecretOpenChunk(mut sc2, make([]u8, 100))
     assert(e_short_frame != "")
-    var mc2 Ref[MConnection] = new_mconnection(sc2, default_tm2_channels(), 900, 1048576)
-    empty_non_eof := encode_packet_msg(PacketMsg{channel_id: CH_BLOCKCHAIN, eof: false, bytes: make([]u8, 0)})
-    sealed_bad, sbe := secret_seal_chunk(mut sc1, empty_non_eof)
+    var mc2 Ref[MConnection] = NewMConnection(sc2, DefaultTm2Channels(), 900, 1048576)
+    empty_non_eof := EncodePacketMsg(PacketMsg{ChannelID: CH_BLOCKCHAIN, EOF: false, Bytes: make([]u8, 0)})
+    sealed_bad, sbe := SecretSealChunk(mut sc1, empty_non_eof)
     assert(sbe == "")
-    _, _, _, re_empty := mconn_recv_frame(mut mc2, sealed_bad)
+    _, _, _, re_empty := MconnRecvFrame(mut mc2, sealed_bad)
     assert(re_empty != "")
 }

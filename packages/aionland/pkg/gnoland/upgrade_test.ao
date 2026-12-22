@@ -7,140 +7,140 @@ import "../sdk/vm"
 import "./ugnot"
 
 func upg_ctx_at(app Ref[GnoLandApp], h i64) Ref[Context] {
-    var cms Ref[CacheMultiStore] = store.rms_cache_multi_store(app.base.rms)
+    var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     return new(Context{
-        chain_id: app.base.chain_id,
-        block_height: h,
-        block_time_sec: 0,
-        cms: cms,
-        gas_meter: store.new_infinite_gas_meter(),
-        is_check_tx: false,
-        events: make([]Event, 0),
-        rules_version: sdk.cms_rules_version(cms),
+        ChainID: app.Base.ChainID,
+        BlockHeight: h,
+        BlockTimeSec: 0,
+        Cms: cms,
+        GasMeter: store.NewInfiniteGasMeter(),
+        IsCheckTx: false,
+        Events: make([]Event, 0),
+        RulesVersion: sdk.CmsRulesVersion(cms),
     })
 }
 
 // Writes one params key into the committed store; the next block reads it.
 func upg_write_param(app Ref[GnoLandApp], key str, val str) {
-    var ctx Ref[Context] = upg_ctx_at(app, app.height)
-    sdk.params_set(mut ctx, key, val)
-    var cms Ref[CacheMultiStore] = ctx.cms
-    store.cms_write(mut cms)
+    var ctx Ref[Context] = upg_ctx_at(app, app.Height)
+    sdk.ParamsSet(mut ctx, key, val)
+    var cms Ref[CacheMultiStore] = ctx.Cms
+    store.CmsWrite(mut cms)
 }
 
 func upg_fee() Fee {
-    return Fee{gas_wanted: 2000000, gas_fee: Coin{denom: ugnot.DENOM, amount: 1000}}
+    return Fee{GasWanted: 2000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
 }
 
 func upg_addr(who str) Address {
-    return crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(crypto.ed25519_gen_privkey_from_secret(str_to_bytes(who))))
+    return crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(who))))
 }
 
 // A chain where alice (the authority) deployed gno.land/r/demo/hello in block 1.
 func upg_chain(chain str) Ref[GnoLandNode] {
-    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("upg-alice"))
+    pv_a := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("upg-alice"))
     alice := upg_addr("upg-alice")
-    var gs GnoGenesisState = default_genesis_state(chain)
-    push(mut gs.balances, GenesisBalance{address: alice, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
-    push(mut gs.balances, GenesisBalance{address: upg_addr("upg-bob"), amount: vm.ugnot_coins(50000000), lock_until_height: 0})
-    nd0, _, err := new_inmemory_node(chain, gs, default_app_options(chain))
+    var gs GnoGenesisState = DefaultGenesisState(chain)
+    push(mut gs.Balances, GenesisBalance{Address: alice, Amount: vm.UgnotCoins(50000000), LockUntilHeight: 0})
+    push(mut gs.Balances, GenesisBalance{Address: upg_addr("upg-bob"), Amount: vm.UgnotCoins(50000000), LockUntilHeight: 0})
+    nd0, _, err := NewInmemoryNode(chain, gs, DefaultAppOptions(chain))
     assert(err == "", "node")
     var nd Ref[GnoLandNode] = nd0
-    upg_write_param(nd.app, UPG_KEY_AUTHORITY, crypto.address_to_bech32(alice))
+    upg_write_param(nd.App, UPG_KEY_AUTHORITY, crypto.AddressToBech32(alice))
     var files []MemFile = make([]MemFile, 0)
-    push(mut files, MemFile{name: "hello.gno", body: "package hello\nvar msg string = \"x\"\nfunc SetMsg(s string) string {\n\tmsg = s\n\treturn msg\n}\n"})
+    push(mut files, MemFile{Name: "hello.gno", Body: "package hello\nvar msg string = \"x\"\nfunc SetMsg(s string) string {\n\tmsg = s\n\treturn msg\n}\n"})
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_add_package_data(VMMsgAddPackage{
-        creator: alice, pkg: MemPackage{name: "hello", path: "gno.land/r/demo/hello", files: files},
-        send: make([]Coin, 0), max_deposit: vm.ugnot_coins(5000000),
+    push(mut msgs, vm.MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: alice, Pkg: MemPackage{Name: "hello", Path: "gno.land/r/demo/hello", Files: files},
+        Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(5000000),
     }))
-    bc := gnoland_broadcast_tx_commit(mut nd, build_signed_tx(pv_a, chain, 0, 0, msgs, upg_fee(), "deploy"), 1700000001)
-    assert(bc.err == "" && bc.height == 1 && bc.deliver_tx.base.code == 0, "deploy")
+    bc := GnolandBroadcastTxCommit(mut nd, BuildSignedTx(pv_a, chain, 0, 0, msgs, upg_fee(), "deploy"), 1700000001)
+    assert(bc.Err == "" && bc.Height == 1 && bc.DeliverTx.Base.Code == 0, "deploy")
     return nd
 }
 
 func upg_call_gas(mut nd Ref[GnoLandNode], chain str, seq i64, ts i64) i64 {
-    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("upg-alice"))
+    pv_a := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("upg-alice"))
     var cargs []str = make([]str, 0)
     push(mut cargs, "same")
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_call_data(VMMsgCall{
-        caller: upg_addr("upg-alice"), send: make([]Coin, 0), max_deposit: make([]Coin, 0),
-        pkg_path: "gno.land/r/demo/hello", func_name: "SetMsg", args: cargs,
+    push(mut msgs, vm.MakeMsgCallData(VMMsgCall{
+        Caller: upg_addr("upg-alice"), Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+        PkgPath: "gno.land/r/demo/hello", FuncName: "SetMsg", Args: cargs,
     }))
-    bc := gnoland_broadcast_tx_commit(mut nd, build_signed_tx(pv_a, chain, 0, seq, msgs, upg_fee(), "call"), ts)
-    assert(bc.err == "" && bc.deliver_tx.base.code == 0, "call SetMsg: " + bc.err)
-    return bc.deliver_tx.gas_used
+    bc := GnolandBroadcastTxCommit(mut nd, BuildSignedTx(pv_a, chain, 0, seq, msgs, upg_fee(), "call"), ts)
+    assert(bc.Err == "" && bc.DeliverTx.Base.Code == 0, "call SetMsg: " + bc.Err)
+    return bc.DeliverTx.GasUsed
 }
 
 func upg_schedule_tx(mut nd Ref[GnoLandNode], chain str, who str, seq i64, at_h i64, ver i64, ts i64) BroadcastCommitResult {
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes(who))
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(who))
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, make_msg_schedule_upgrade_data(MsgScheduleUpgrade{authority: upg_addr(who), height: at_h, rules_version: ver}))
-    return gnoland_broadcast_tx_commit(mut nd, build_signed_tx(pv, chain, upg_acc(who), seq, msgs, upg_fee(), "schedule"), ts)
+    push(mut msgs, MakeMsgScheduleUpgradeData(MsgScheduleUpgrade{Authority: upg_addr(who), Height: at_h, RulesVersion: ver}))
+    return GnolandBroadcastTxCommit(mut nd, BuildSignedTx(pv, chain, upg_acc(who), seq, msgs, upg_fee(), "schedule"), ts)
 }
 
 func upg_reason(bc BroadcastCommitResult) str {
-    return bc.err + "|" + bc.check_tx.base.err + "|" + bc.check_tx.base.log + "|" + bc.deliver_tx.base.err + "|" + bc.deliver_tx.base.log
+    return bc.Err + "|" + bc.CheckTx.Base.Err + "|" + bc.CheckTx.Base.Log + "|" + bc.DeliverTx.Base.Err + "|" + bc.DeliverTx.Base.Log
 }
 
 func test_upgrade_sentences_are_exact() {
-    assert(gnoland_rules_in_range(1) == "" && gnoland_rules_in_range(2) == "")
-    assert(gnoland_rules_in_range(3) == "state rules_version 3 is outside this binary's supported range 1..2")
-    assert(gnoland_rules_in_range(0) == "state rules_version 0 is outside this binary's supported range 1..2")
-    assert(gnoland_upgrade_supported(2, 15) == "")
-    assert(gnoland_upgrade_supported(3, 15) == "upgrade to rules_version 3 at height 15 needs a newer binary (this one supports up to 2)")
-    var m MsgScheduleUpgrade = MsgScheduleUpgrade{authority: upg_addr("upg-alice"), height: 15, rules_version: 2}
-    d, derr := decode_msg_schedule_upgrade(encode_msg_schedule_upgrade(m))
-    assert(derr == "" && d.height == 15 && d.rules_version == 2, "codec round trip")
+    assert(GnolandRulesInRange(1) == "" && GnolandRulesInRange(2) == "")
+    assert(GnolandRulesInRange(3) == "state rules_version 3 is outside this binary's supported range 1..2")
+    assert(GnolandRulesInRange(0) == "state rules_version 0 is outside this binary's supported range 1..2")
+    assert(GnolandUpgradeSupported(2, 15) == "")
+    assert(GnolandUpgradeSupported(3, 15) == "upgrade to rules_version 3 at height 15 needs a newer binary (this one supports up to 2)")
+    var m MsgScheduleUpgrade = MsgScheduleUpgrade{Authority: upg_addr("upg-alice"), Height: 15, RulesVersion: 2}
+    d, derr := DecodeMsgScheduleUpgrade(EncodeMsgScheduleUpgrade(m))
+    assert(derr == "" && d.Height == 15 && d.RulesVersion == 2, "codec round trip")
 }
 
 // Authority accepted, other signer refused, past height / old version / second schedule refused;
 // block U runs rules 1 and its EndBlock moves the state to 2.
 func test_schedule_upgrade_and_endblock_switch() {
     var nd Ref[GnoLandNode] = upg_chain("upg-1")
-    var app Ref[GnoLandApp] = nd.app
-    bob := crypto.address_to_bech32(upg_addr("upg-bob"))
+    var app Ref[GnoLandApp] = nd.App
+    bob := crypto.AddressToBech32(upg_addr("upg-bob"))
     rb := upg_schedule_tx(mut nd, "upg-1", "upg-bob", 0, 5, 2, 1700000002)
     assert(str_find(upg_reason(rb), "signer " + bob + " is not the upgrade_authority") >= 0, "bob refused: " + upg_reason(rb))
-    var c0 Ref[Context] = upg_ctx_at(app, app.height)
-    _, nv0 := gnoland_cms_upgrade_at(c0.cms)
+    var c0 Ref[Context] = upg_ctx_at(app, app.Height)
+    _, nv0 := GnolandCmsUpgradeAt(c0.Cms)
     assert(nv0 == 0, "refused schedule leaves no upgrade_at")
 
     alice := upg_addr("upg-alice")
-    var cp Ref[Context] = upg_ctx_at(app, app.height)
-    past := gnoland_schedule_upgrade(mut cp, MsgScheduleUpgrade{authority: alice, height: app.height, rules_version: 2})
+    var cp Ref[Context] = upg_ctx_at(app, app.Height)
+    past := GnolandScheduleUpgrade(mut cp, MsgScheduleUpgrade{Authority: alice, Height: app.Height, RulesVersion: 2})
     assert(str_find(past, "is not above the current height") >= 0, "past: " + past)
-    old := gnoland_schedule_upgrade(mut cp, MsgScheduleUpgrade{authority: alice, height: 9, rules_version: 1})
+    old := GnolandScheduleUpgrade(mut cp, MsgScheduleUpgrade{Authority: alice, Height: 9, RulesVersion: 1})
     assert(str_find(old, "rules_version 1 is not above the current rules_version 1") >= 0, "old: " + old)
 
-    h0 := app.height
+    h0 := app.Height
     ra := upg_schedule_tx(mut nd, "upg-1", "upg-alice", 1, h0 + 3, 2, 1700000003)
-    assert(ra.err == "" && ra.deliver_tx.base.code == 0, "authority accepted: " + upg_reason(ra))
-    var c1 Ref[Context] = upg_ctx_at(app, app.height)
-    second := gnoland_schedule_upgrade(mut c1, MsgScheduleUpgrade{authority: alice, height: h0 + 5, rules_version: 2})
+    assert(ra.Err == "" && ra.DeliverTx.Base.Code == 0, "authority accepted: " + upg_reason(ra))
+    var c1 Ref[Context] = upg_ctx_at(app, app.Height)
+    second := GnolandScheduleUpgrade(mut c1, MsgScheduleUpgrade{Authority: alice, Height: h0 + 5, RulesVersion: 2})
     assert(str_find(second, "already scheduled at height " + i64_to_str(h0 + 3)) >= 0, "second: " + second)
 
     _ = upg_call_gas(mut nd, "upg-1", 2, 1700000004)
-    assert(app.height == h0 + 2 && app.rules_version == 1, "after U-1: 1")
+    assert(app.Height == h0 + 2 && app.RulesVersion == 1, "after U-1: 1")
     _ = upg_call_gas(mut nd, "upg-1", 3, 1700000005)
-    var cu Ref[Context] = upg_ctx_at(app, app.height)
-    assert(app.height == h0 + 3 && sdk.cms_rules_version(cu.cms) == 2, "after U: 2")
-    ah, av := gnoland_cms_upgrade_at(cu.cms)
+    var cu Ref[Context] = upg_ctx_at(app, app.Height)
+    assert(app.Height == h0 + 3 && sdk.CmsRulesVersion(cu.Cms) == 2, "after U: 2")
+    ah, av := GnolandCmsUpgradeAt(cu.Cms)
     assert(ah == 0 && av == 0, "upgrade_at cleared at U")
     _ = upg_call_gas(mut nd, "upg-1", 4, 1700000006)
-    var cn Ref[Context] = upg_ctx_at(app, app.height)
-    assert(app.rules_version == 2 && sdk.cms_rules_version(cn.cms) == 2, "after U+1: 2")
+    var cn Ref[Context] = upg_ctx_at(app, app.Height)
+    assert(app.RulesVersion == 2 && sdk.CmsRulesVersion(cn.Cms) == 2, "after U+1: 2")
 }
 
-// rules_version is set only through the params store; the call's gas moves by the constant's change.
+// RulesVersion is set only through the params store; the call's gas moves by the constant's change.
 func test_rules_version_changes_call_gas() {
     var nd Ref[GnoLandNode] = upg_chain("upg-2")
     _ = upg_call_gas(mut nd, "upg-2", 1, 1700000002)
     g1 := upg_call_gas(mut nd, "upg-2", 2, 1700000003)
     g1b := upg_call_gas(mut nd, "upg-2", 3, 1700000004)
     assert(g1b == g1, "same call, same gas under v1")
-    upg_write_param(nd.app, sdk.PARAM_KEY_RULES_VERSION, "2")
+    upg_write_param(nd.App, sdk.PARAM_KEY_RULES_VERSION, "2")
     g2 := upg_call_gas(mut nd, "upg-2", 4, 1700000005)
     assert(g2 - g1 == vm.VM_CALL_GAS_V2 - vm.VM_CALL_GAS_V1 && g2 != g1,
         "gas v1 " + i64_to_str(g1) + " v2 " + i64_to_str(g2))
@@ -150,12 +150,12 @@ func test_rules_version_changes_call_gas() {
 func test_upgrade_at_is_in_app_hash() {
     var na Ref[GnoLandNode] = upg_chain("upg-3")
     var nb Ref[GnoLandNode] = upg_chain("upg-3")
-    assert(bytes_to_hex(na.app.app_hash) == bytes_to_hex(nb.app.app_hash), "same chain before the schedule")
+    assert(BytesToHex(na.App.AppHash) == BytesToHex(nb.App.AppHash), "same chain before the schedule")
     ra := upg_schedule_tx(mut na, "upg-3", "upg-alice", 1, 15, 2, 1700000002)
     rb := upg_schedule_tx(mut nb, "upg-3", "upg-alice", 1, 16, 2, 1700000002)
-    assert(ra.deliver_tx.base.code == 0 && rb.deliver_tx.base.code == 0, "both schedules accepted")
-    assert(ra.deliver_tx.gas_used == rb.deliver_tx.gas_used, "same gas")
-    assert(bytes_to_hex(na.app.app_hash) != bytes_to_hex(nb.app.app_hash), "upgrade_at is in the app hash")
+    assert(ra.DeliverTx.Base.Code == 0 && rb.DeliverTx.Base.Code == 0, "both schedules accepted")
+    assert(ra.DeliverTx.GasUsed == rb.DeliverTx.GasUsed, "same gas")
+    assert(BytesToHex(na.App.AppHash) != BytesToHex(nb.App.AppHash), "upgrade_at is in the app hash")
 }
 
 func upg_acc(who str) i64 {
@@ -165,79 +165,79 @@ func upg_acc(who str) i64 {
 
 // One block on a bare app with alice's SetMsg call at sequence seq; returns the call's gas.
 func upg_app_call_block(mut app Ref[GnoLandApp], chain str, h i64, seq i64) i64 {
-    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("upg-alice"))
+    pv_a := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("upg-alice"))
     var cargs []str = make([]str, 0)
     push(mut cargs, "same")
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_call_data(VMMsgCall{
-        caller: upg_addr("upg-alice"), send: make([]Coin, 0), max_deposit: make([]Coin, 0),
-        pkg_path: "gno.land/r/demo/hello", func_name: "SetMsg", args: cargs,
+    push(mut msgs, vm.MakeMsgCallData(VMMsgCall{
+        Caller: upg_addr("upg-alice"), Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+        PkgPath: "gno.land/r/demo/hello", FuncName: "SetMsg", Args: cargs,
     }))
-    tx := build_signed_tx(pv_a, chain, 0, seq, msgs, upg_fee(), "call")
-    hdr := ABCIHeader{chain_id: chain, height: h, time_sec: 1700000000 + h, num_txs: 1, total_txs: 0, app_hash: app.app_hash, proposer_address: crypto.zero_address()}
-    bb := gnoland_begin_block(mut app, RequestBeginBlock{hash: make([]u8, 0), header: hdr})
-    assert(bb.base.code == 0, "begin block: " + bb.base.log)
-    d := gnoland_deliver_tx(mut app, RequestDeliverTx{tx: tx})
-    assert(d.base.code == 0, "deliver call: " + d.base.err + d.base.log)
-    _ = gnoland_end_block(mut app, RequestEndBlock{height: h})
-    _ = gnoland_commit(mut app)
-    return d.gas_used
+    tx := BuildSignedTx(pv_a, chain, 0, seq, msgs, upg_fee(), "call")
+    hdr := ABCIHeader{ChainID: chain, Height: h, TimeSec: 1700000000 + h, NumTxs: 1, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}
+    bb := GnolandBeginBlock(mut app, RequestBeginBlock{Hash: make([]u8, 0), Header: hdr})
+    assert(bb.Base.Code == 0, "begin block: " + bb.Base.Log)
+    d := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx})
+    assert(d.Base.Code == 0, "deliver call: " + d.Base.Err + d.Base.Log)
+    _ = GnolandEndBlock(mut app, RequestEndBlock{Height: h})
+    _ = GnolandCommit(mut app)
+    return d.GasUsed
 }
 
-// A state taken after U, loaded by decode_non_vm into a fresh app, runs rules 2: the copy is
+// A state taken after U, loaded by DecodeNonVM into a fresh app, runs rules 2: the copy is
 // refilled from the store on load, and the call pays the v2 base gas.
 func test_rules_version_restored_from_snapshot() {
     var nd Ref[GnoLandNode] = upg_chain("upg-4")
     ra := upg_schedule_tx(mut nd, "upg-4", "upg-alice", 1, 4, 2, 1700000002)
-    assert(ra.deliver_tx.base.code == 0 && nd.app.height == 2, "schedule at block 2 for U=4")
-    before_u := encode_non_vm(nd.app)
+    assert(ra.DeliverTx.Base.Code == 0 && nd.App.Height == 2, "schedule at block 2 for U=4")
+    before_u := EncodeNonVM(nd.App)
     _ = upg_call_gas(mut nd, "upg-4", 2, 1700000003)
     _ = upg_call_gas(mut nd, "upg-4", 3, 1700000004)
     _ = upg_call_gas(mut nd, "upg-4", 4, 1700000005)
-    assert(nd.app.height == 5 && nd.app.rules_version == 2, "past U")
-    after_u := encode_non_vm(nd.app)
+    assert(nd.App.Height == 5 && nd.App.RulesVersion == 2, "past U")
+    after_u := EncodeNonVM(nd.App)
 
-    opts := default_app_options("upg-4")
-    var a1 Ref[GnoLandApp] = new_gnoland_app(opts)
-    e1 := decode_non_vm(before_u, opts, mut a1)
-    assert(e1 == "" && a1.rules_version == 1, "state before U loads rules 1: " + e1)
-    var a2 Ref[GnoLandApp] = new_gnoland_app(opts)
-    a2.rules_version = 1
-    e2 := decode_non_vm(after_u, opts, mut a2)
-    assert(e2 == "" && a2.rules_version == 2, "state after U loads rules 2 into the app copy: " + e2)
+    opts := DefaultAppOptions("upg-4")
+    var a1 Ref[GnoLandApp] = NewGnoLandApp(opts)
+    e1 := DecodeNonVM(before_u, opts, mut a1)
+    assert(e1 == "" && a1.RulesVersion == 1, "state before U loads rules 1: " + e1)
+    var a2 Ref[GnoLandApp] = NewGnoLandApp(opts)
+    a2.RulesVersion = 1
+    e2 := DecodeNonVM(after_u, opts, mut a2)
+    assert(e2 == "" && a2.RulesVersion == 2, "state after U loads rules 2 into the app copy: " + e2)
 
     _ = upg_app_call_block(mut a1, "upg-4", 3, 2)
     g1 := upg_app_call_block(mut a1, "upg-4", 4, 3)
     _ = upg_app_call_block(mut a2, "upg-4", 6, 5)
     g2 := upg_app_call_block(mut a2, "upg-4", 7, 6)
-    assert(a2.rules_version == 2, "restored chain stays on rules 2")
+    assert(a2.RulesVersion == 2, "restored chain stays on rules 2")
     assert(g2 - g1 == vm.VM_CALL_GAS_V2 - vm.VM_CALL_GAS_V1, "v1 " + i64_to_str(g1) + " v2 " + i64_to_str(g2))
 }
 
 func upg_store_rv(app Ref[GnoLandApp]) i64 {
-    return sdk.cms_rules_version(store.rms_cache_multi_store(app.base.rms))
+    return sdk.CmsRulesVersion(store.RmsCacheMultiStore(app.Base.Rms))
 }
 
 // upgrade_at=(u, 2) at genesis; a live node runs `shape`, a second node restores it from the
-// block store through gnoland_bft_restore_apply; state, hashes and the next block must match.
+// block store through GnolandBftRestoreApply; state, hashes and the next block must match.
 func upg_restore_case(u i64, in_mem bool) {
     what := "U=" + i64_to_str(u) + " in_mem=" + bool_to_str(in_mem)
     var a Ref[GnoLandNode] = twin_node()
     var b Ref[GnoLandNode] = twin_node()
-    upg_write_param(a.app, UPG_KEY_AT_HEIGHT, i64_to_str(u))
-    upg_write_param(a.app, UPG_KEY_AT_VERSION, "2")
-    upg_write_param(b.app, UPG_KEY_AT_HEIGHT, i64_to_str(u))
-    upg_write_param(b.app, UPG_KEY_AT_VERSION, "2")
+    upg_write_param(a.App, UPG_KEY_AT_HEIGHT, i64_to_str(u))
+    upg_write_param(a.App, UPG_KEY_AT_VERSION, "2")
+    upg_write_param(b.App, UPG_KEY_AT_HEIGHT, i64_to_str(u))
+    upg_write_param(b.App, UPG_KEY_AT_VERSION, "2")
     twin_run(mut a, "tetee")
-    assert(upg_store_rv(a.app) == 2, what + ": live node stores rules 2")
+    assert(upg_store_rv(a.App) == 2, what + ": live node stores rules 2")
     tip, _, rerr := twin_restore(mut b, a, in_mem)
     assert(rerr == "" && tip == 5, what + ": restore: " + rerr)
-    assert(upg_store_rv(b.app) == 2 && b.app.rules_version == 2, what + ": restored store rules " + i64_to_str(upg_store_rv(b.app)))
-    assert(bytes_to_hex(b.app.app_hash) == bytes_to_hex(a.app.app_hash), what + ": app hash")
+    assert(upg_store_rv(b.App) == 2 && b.App.RulesVersion == 2, what + ": restored store rules " + i64_to_str(upg_store_rv(b.App)))
+    assert(BytesToHex(b.App.AppHash) == BytesToHex(a.App.AppHash), what + ": app hash")
     twin_same_node(b, a, what)
-    twin_produce(mut a, 6, Bytes{data: make([]u8, 0)}, false)
-    twin_produce(mut b, 6, Bytes{data: make([]u8, 0)}, false)
-    assert(bytes_to_hex(b.cs.state.last_block_id.hash) == bytes_to_hex(a.cs.state.last_block_id.hash), what + ": block 6 hash")
+    twin_produce(mut a, 6, Bytes{Data: make([]u8, 0)}, false)
+    twin_produce(mut b, 6, Bytes{Data: make([]u8, 0)}, false)
+    assert(BytesToHex(b.Cs.State.LastBlockID.Hash) == BytesToHex(a.Cs.State.LastBlockID.Hash), what + ": block 6 hash")
     twin_same_node(b, a, what + ", one block later")
 }
 
@@ -250,50 +250,50 @@ func test_upgrade_restored_from_block_store() {
 
 // After U applies rules above MAX_RULES, every later block is refused with the needs-binary sentence.
 func test_needs_binary_refuses_next_block() {
-    var app Ref[GnoLandApp] = new_gnoland_app(default_app_options("nb"))
-    assert(gnoland_block_refusal(app, 16) == "", "no refusal before U")
-    sentence := gnoland_upgrade_supported(MAX_RULES + 1, 15)
-    app.needs_binary = sentence
-    assert(sentence != "" && gnoland_block_refusal(app, 16) == sentence, "U+1 refused: " + gnoland_block_refusal(app, 16))
+    var app Ref[GnoLandApp] = NewGnoLandApp(DefaultAppOptions("nb"))
+    assert(GnolandBlockRefusal(app, 16) == "", "no refusal before U")
+    sentence := GnolandUpgradeSupported(MAX_RULES + 1, 15)
+    app.NeedsBinary = sentence
+    assert(sentence != "" && GnolandBlockRefusal(app, 16) == sentence, "U+1 refused: " + GnolandBlockRefusal(app, 16))
 }
 
 func upg_deploy_ctr(mut nd Ref[GnoLandNode], cid str, seq i64, ppath str, pname str, ts i64) i64 {
-    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("upg-alice"))
+    pv_a := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("upg-alice"))
     alice := upg_addr("upg-alice")
     src := "package " + pname + "\nvar count int\nfunc Inc(cur realm) int {\n\tcount = count + 1\n\treturn count\n}\nfunc Get() int {\n\treturn count\n}\n"
     var fs []MemFile = make([]MemFile, 0)
-    push(mut fs, MemFile{name: "ctr.gno", body: src})
-    mp := MemPackage{name: pname, path: ppath, files: fs}
+    push(mut fs, MemFile{Name: "ctr.gno", Body: src})
+    mp := MemPackage{Name: pname, Path: ppath, Files: fs}
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_add_package_data(VMMsgAddPackage{creator: alice, pkg: mp, send: make([]Coin, 0), max_deposit: make([]Coin, 0)}))
-    tx := build_signed_tx(pv_a, cid, 0, seq, msgs, Fee{gas_wanted: 2000000, gas_fee: Coin{denom: "ugnot", amount: 1000}}, "")
-    r := gnoland_broadcast_tx_commit(mut nd, tx, ts)
-    assert(r.err == "" && r.deliver_tx.base.code == 0, "deploy " + ppath + ": " + r.err + " " + r.deliver_tx.base.log)
-    return r.deliver_tx.gas_used
+    push(mut msgs, vm.MakeMsgAddPackageData(VMMsgAddPackage{Creator: alice, Pkg: mp, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0)}))
+    tx := BuildSignedTx(pv_a, cid, 0, seq, msgs, Fee{GasWanted: 2000000, GasFee: Coin{Denom: "ugnot", Amount: 1000}}, "")
+    r := GnolandBroadcastTxCommit(mut nd, tx, ts)
+    assert(r.Err == "" && r.DeliverTx.Base.Code == 0, "deploy " + ppath + ": " + r.Err + " " + r.DeliverTx.Base.Log)
+    return r.DeliverTx.GasUsed
 }
 
 func upg_call_ctr(mut nd Ref[GnoLandNode], cid str, seq i64, ppath str, ts i64) (str, i64) {
-    pv_a := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("upg-alice"))
+    pv_a := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("upg-alice"))
     alice := upg_addr("upg-alice")
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_call_data(VMMsgCall{caller: alice, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg_path: ppath, func_name: "Inc", args: make([]str, 0)}))
-    tx := build_signed_tx(pv_a, cid, 0, seq, msgs, Fee{gas_wanted: 2000000, gas_fee: Coin{denom: "ugnot", amount: 1000}}, "")
-    r := gnoland_broadcast_tx_commit(mut nd, tx, ts)
-    assert(r.err == "" && r.deliver_tx.base.code == 0, "call " + ppath + ": " + r.err + " " + r.deliver_tx.base.log)
-    return bytes_to_str(r.deliver_tx.base.data), r.deliver_tx.gas_used
+    push(mut msgs, vm.MakeMsgCallData(VMMsgCall{Caller: alice, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0), PkgPath: ppath, FuncName: "Inc", Args: make([]str, 0)}))
+    tx := BuildSignedTx(pv_a, cid, 0, seq, msgs, Fee{GasWanted: 2000000, GasFee: Coin{Denom: "ugnot", Amount: 1000}}, "")
+    r := GnolandBroadcastTxCommit(mut nd, tx, ts)
+    assert(r.Err == "" && r.DeliverTx.Base.Code == 0, "call " + ppath + ": " + r.Err + " " + r.DeliverTx.Base.Log)
+    return bytes_to_str(r.DeliverTx.Base.Data), r.DeliverTx.GasUsed
 }
 
-// Compiler change (BC_ADD_CONST) is gated by rules_version: pre-U deploy keeps v1 bytecode and
+// Compiler change (BC_ADD_CONST) is gated by RulesVersion: pre-U deploy keeps v1 bytecode and
 // compile_rules=1, post-U deploy of the same source gets v2 bytecode (shorter, uses ADD_CONST, less VM gas).
 func test_rules_version_gates_compiler_and_qbc() {
     var nd Ref[GnoLandNode] = upg_chain("upg-bc")
-    p1 := "gno.land/r/" + crypto.address_to_bech32(upg_addr("upg-alice")) + "/c1"
-    p2 := "gno.land/r/" + crypto.address_to_bech32(upg_addr("upg-alice")) + "/c2"
+    p1 := "gno.land/r/" + crypto.AddressToBech32(upg_addr("upg-alice")) + "/c1"
+    p2 := "gno.land/r/" + crypto.AddressToBech32(upg_addr("upg-alice")) + "/c2"
     _ = upg_deploy_ctr(mut nd, "upg-bc", 1, p1, "c1", 1700000002)
     ra := upg_schedule_tx(mut nd, "upg-bc", "upg-alice", 2, 4, 2, 1700000003)
-    assert(ra.deliver_tx.base.code == 0, "schedule U=4")
+    assert(ra.DeliverTx.Base.Code == 0, "schedule U=4")
     o1_v1, g1_v1 := upg_call_ctr(mut nd, "upg-bc", 3, p1, 1700000004)
-    assert(nd.app.height == 4 && nd.app.rules_version == 2 && o1_v1 == "1", "at U: " + o1_v1)
+    assert(nd.App.Height == 4 && nd.App.RulesVersion == 2 && o1_v1 == "1", "at U: " + o1_v1)
     _ = upg_deploy_ctr(mut nd, "upg-bc", 4, p2, "c2", 1700000005)
     o1_v2, g1_v2 := upg_call_ctr(mut nd, "upg-bc", 5, p1, 1700000006)
     o2_v2, g2_v2 := upg_call_ctr(mut nd, "upg-bc", 6, p2, 1700000007)
@@ -301,35 +301,35 @@ func test_rules_version_gates_compiler_and_qbc() {
     assert(g1_v2 - g1_v1 == vm.VM_CALL_GAS_V2 - vm.VM_CALL_GAS_V1, "v1 realm gas shifts only by base gas")
     assert(g2_v2 < g1_v2, "v2-compiled realm uses less VM gas (BC_ADD_CONST): " + i64_to_str(g2_v2) + " vs " + i64_to_str(g1_v2))
 
-    q1 := gnoland_query(mut nd.app, RequestQuery{path: "vm/qbc", data: str_to_bytes(p1), height: 0, prove: false})
-    q2 := gnoland_query(mut nd.app, RequestQuery{path: "vm/qbc", data: str_to_bytes(p2), height: 0, prove: false})
-    s1 := bytes_to_str(q1.value)
-    s2 := bytes_to_str(q2.value)
-    assert(q1.base.code == 0 && q2.base.code == 0, "vm/qbc ok")
+    q1 := GnolandQuery(mut nd.App, RequestQuery{Path: "vm/qbc", Data: str_to_bytes(p1), Height: 0, Prove: false})
+    q2 := GnolandQuery(mut nd.App, RequestQuery{Path: "vm/qbc", Data: str_to_bytes(p2), Height: 0, Prove: false})
+    s1 := bytes_to_str(q1.Value)
+    s2 := bytes_to_str(q2.Value)
+    assert(q1.Base.Code == 0 && q2.Base.Code == 0, "vm/qbc ok")
     assert(str_find(s1, "\"compile_rules\":1") >= 0 && str_find(s1, "ADD_CONST") < 0, "c1 keeps v1 bytecode: " + s1)
     assert(str_find(s2, "\"compile_rules\":2") >= 0 && str_find(s2, "ADD_CONST") >= 0, "c2 gets v2 bytecode: " + s2)
 }
 
-// Format-2 snapshots whose VM machine rules_version differs from state or whose BcFunc compile_rules
-// exceeds state rules_version are refused without touching the target app.
+// Format-2 snapshots whose VM machine RulesVersion differs from state or whose BcFunc compile_rules
+// exceeds state RulesVersion are refused without touching the target app.
 func test_snapshot_refuses_inconsistent_vm_rules() {
     var nd Ref[GnoLandNode] = upg_chain("upg-incons")
-    opts := default_app_options("upg-incons")
-    var dst Ref[GnoLandApp] = new_gnoland_app(opts)
-    // 1. Mismatched base.vm.rules_version
-    var bvm Ref[GnoMachine] = nd.app.base.vm
-    bvm.rules_version = 9
-    bad_vm := encode_non_vm(nd.app)
-    bvm.rules_version = 1
-    e1 := decode_non_vm(bad_vm, opts, mut dst)
+    opts := DefaultAppOptions("upg-incons")
+    var dst Ref[GnoLandApp] = NewGnoLandApp(opts)
+    // 1. Mismatched base.vm.RulesVersion
+    var bvm Ref[GnoMachine] = nd.App.Base.VM
+    bvm.RulesVersion = 9
+    bad_vm := EncodeNonVM(nd.App)
+    bvm.RulesVersion = 1
+    e1 := DecodeNonVM(bad_vm, opts, mut dst)
     assert(str_find(e1, "vm rules_version 1/9 differs from the state's rules_version 1") >= 0, "bad vm rv: " + e1)
-    assert(dst.height == 0, "target app untouched after vm rules_version refusal")
-    // 2. BcFunc compile_rules > state rules_version
-    var f0 Ref[BcFunc] = nd.app.vmk.machine.bc_prog.funcs[0]
-    f0.compile_rules = 5
-    bad_cr := encode_non_vm(nd.app)
-    f0.compile_rules = 1
-    e2 := decode_non_vm(bad_cr, opts, mut dst)
+    assert(dst.Height == 0, "target app untouched after vm rules_version refusal")
+    // 2. BcFunc compile_rules > state RulesVersion
+    var f0 Ref[BcFunc] = nd.App.Vmk.Machine.BcProg.Funcs[0]
+    f0.CompileRules = 5
+    bad_cr := EncodeNonVM(nd.App)
+    f0.CompileRules = 1
+    e2 := DecodeNonVM(bad_cr, opts, mut dst)
     assert(str_find(e2, "compile_rules 5 exceeds state rules_version 1") >= 0, "bad compile_rules: " + e2)
-    assert(dst.height == 0, "target app untouched after compile_rules refusal")
+    assert(dst.Height == 0, "target app untouched after compile_rules refusal")
 }

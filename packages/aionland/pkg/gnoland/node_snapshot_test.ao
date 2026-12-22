@@ -7,112 +7,112 @@ import "../../../tm2/pkg/sdk"
 import "../sdk/vm"
 
 func ns_test_node() Ref[GnoLandNode] {
-    nd0, _, err := new_testchain_node("nsnap-test", 0, 1, 26656)
+    nd0, _, err := NewTestchainNode("nsnap-test", 0, 1, 26656)
     assert(err == "", "testchain node")
     var nd Ref[GnoLandNode] = nd0
     var t i64 = 1
     for t <= 3 {
         if t == 3 {
             // Block 3 carries a send, so its results hash is not the empty one.
-            pv_bob := testchain_dev_privkey("bob")
-            bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_bob))
-            charlie := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(testchain_dev_privkey("charlie")))
+            pv_bob := TestchainDevPrivkey("bob")
+            bob := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_bob))
+            charlie := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(TestchainDevPrivkey("charlie")))
             var signers []Address = make([]Address, 0)
             push(mut signers, bob)
             var msgs []MsgData = make([]MsgData, 0)
-            push(mut msgs, MsgData{type_url: sdk.TYPE_URL_MSG_SEND, signers: signers,
-                payload: sdk.encode_msg_send(MsgSend{from_address: bob, to_address: charlie, amount: vm.ugnot_coins(100)})})
-            tx := build_signed_tx(pv_bob, "nsnap-test", 1, 0, msgs, Fee{gas_wanted: 500000, gas_fee: Coin{denom: "ugnot", amount: 500}}, "s")
-            c, e := gnoland_node_submit_tx(mut nd, tx)
-            assert(e == "" && c.base.code == 0, "submit send: " + e)
+            push(mut msgs, MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers,
+                Payload: sdk.EncodeMsgSend(MsgSend{FromAddress: bob, ToAddress: charlie, Amount: vm.UgnotCoins(100)})})
+            tx := BuildSignedTx(pv_bob, "nsnap-test", 1, 0, msgs, Fee{GasWanted: 500000, GasFee: Coin{Denom: "ugnot", Amount: 500}}, "s")
+            c, e := GnoLandNodeSubmitTx(mut nd, tx)
+            assert(e == "" && c.Base.Code == 0, "submit send: " + e)
         }
-        _, _, berr := gnoland_node_produce_block(mut nd, 1700000000 + t)
+        _, _, berr := GnoLandNodeProduceBlock(mut nd, 1700000000 + t)
         assert(berr == "", "produce block")
         t++
     }
-    assert(len(nd.tx_res_list) == 1 && nd.tx_res_list[0].height == 3 && nd.tx_res_list[0].code == 0, "send delivered in block 3")
+    assert(len(nd.TxResList) == 1 && nd.TxResList[0].Height == 3 && nd.TxResList[0].Code == 0, "send delivered in block 3")
     return nd
 }
 
 func test_node_snapshot_restore_matches_source() {
     var src Ref[GnoLandNode] = ns_test_node()
-    bz := node_snapshot_encode(src)
-    ns, derr, fatal := node_snapshot_decode(bz)
+    bz := NodeSnapshotEncode(src)
+    ns, derr, fatal := NodeSnapshotDecode(bz)
     assert(derr == "" && !fatal, "decode: " + derr)
-    assert(ns.height == 3 && len(ns.vals.validators) == 1, "height and validators")
+    assert(ns.Height == 3 && len(ns.Vals.Validators) == 1, "height and validators")
 
-    nd0, _, err := new_testchain_node("nsnap-test", 0, 1, 26656)
+    nd0, _, err := NewTestchainNode("nsnap-test", 0, 1, 26656)
     assert(err == "", "fresh node")
     var dst Ref[GnoLandNode] = nd0
-    blk, cm, ok := gnoland_bft_tip_block_commit(src)
+    blk, cm, ok := GnolandBftTipBlockCommit(src)
     assert(ok, "tip block")
-    rs, rerr := gnoland_bft_restore_from_snapshot(mut dst, ns, blk, cm)
+    rs, rerr := GnolandBftRestoreFromSnapshot(mut dst, ns, blk, cm)
     assert(rerr == "", "restore: " + rerr)
-    _, _, ferr := gnoland_bft_restore_finish(mut dst, rs)
+    _, _, ferr := GnolandBftRestoreFinish(mut dst, rs)
     assert(ferr == "", "finish: " + ferr)
-    assert(bytes_to_str(encode_non_vm(dst.app)) == bytes_to_str(encode_non_vm(src.app)), "app snapshot bytes")
-    assert(types.block_id_equals(dst.cs.state.last_block_id, src.cs.state.last_block_id), "last block id")
-    empty_rh := bytes_to_hex(state.deliver_results_hash(make([]ResponseDeliverTx, 0)))
-    assert(bytes_to_hex(src.cs.state.last_results_hash) != empty_rh, "source results hash covers the send")
-    assert(bytes_to_hex(dst.cs.state.last_results_hash) == bytes_to_hex(src.cs.state.last_results_hash), "results hash")
-    h := src.tx_res_list[0].hash_hex
-    assert(map_has(dst.tx_res_idx, h) && dst.tx_res_list[map_get(dst.tx_res_idx, h)].height == 3, "tx by hash below the snapshot")
-    assert(len(dst.rpc_env.block_results) == len(src.rpc_env.block_results), "block results count")
-    assert(len(dst.rpc_env.tx_index) == 1 && dst.rpc_env.tx_index[0].tx_hash_hex == h, "rpc tx index")
+    assert(bytes_to_str(EncodeNonVM(dst.App)) == bytes_to_str(EncodeNonVM(src.App)), "app snapshot bytes")
+    assert(types.BlockIDEquals(dst.Cs.State.LastBlockID, src.Cs.State.LastBlockID), "last block id")
+    empty_rh := BytesToHex(state.DeliverResultsHash(make([]ResponseDeliverTx, 0)))
+    assert(BytesToHex(src.Cs.State.LastResultsHash) != empty_rh, "source results hash covers the send")
+    assert(BytesToHex(dst.Cs.State.LastResultsHash) == BytesToHex(src.Cs.State.LastResultsHash), "results hash")
+    h := src.TxResList[0].HashHex
+    assert(map_has(dst.TxResIdx, h) && dst.TxResList[map_get(dst.TxResIdx, h)].Height == 3, "tx by hash below the snapshot")
+    assert(len(dst.RPCEnv.BlockResults) == len(src.RPCEnv.BlockResults), "block results count")
+    assert(len(dst.RPCEnv.TxIndex) == 1 && dst.RPCEnv.TxIndex[0].TxHashHex == h, "rpc tx index")
     var bi i64 = 0
-    for bi < len(src.rpc_env.block_results) {
-        a := src.rpc_env.block_results[bi]
-        b := dst.rpc_env.block_results[bi]
-        assert(a.height == b.height && len(a.deliver_txs) == len(b.deliver_txs), "block result entry")
+    for bi < len(src.RPCEnv.BlockResults) {
+        a := src.RPCEnv.BlockResults[bi]
+        b := dst.RPCEnv.BlockResults[bi]
+        assert(a.Height == b.Height && len(a.DeliverTxs) == len(b.DeliverTxs), "block result entry")
         bi++
     }
-    assert(dst.cs.state.last_block_total_txs == src.cs.state.last_block_total_txs, "total txs")
-    _, _, e1 := gnoland_node_produce_block(mut src, 1700000010)
-    _, _, e2 := gnoland_node_produce_block(mut dst, 1700000010)
+    assert(dst.Cs.State.LastBlockTotalTxs == src.Cs.State.LastBlockTotalTxs, "total txs")
+    _, _, e1 := GnoLandNodeProduceBlock(mut src, 1700000010)
+    _, _, e2 := GnoLandNodeProduceBlock(mut dst, 1700000010)
     assert(e1 == "" && e2 == "", "next block")
-    assert(bytes_to_hex(src.app.app_hash) == bytes_to_hex(dst.app.app_hash), "app hash after the next block")
+    assert(BytesToHex(src.App.AppHash) == BytesToHex(dst.App.AppHash), "app hash after the next block")
 }
 
 func test_node_snapshot_bad_version_and_body() {
     var src Ref[GnoLandNode] = ns_test_node()
-    bz := node_snapshot_encode(src)
+    bz := NodeSnapshotEncode(src)
     var bad []u8 = bz
     bad[len(NODE_SNAP_MAGIC) + 1] = u8(57)
-    _, verr, vfatal := node_snapshot_decode(bad)
+    _, verr, vfatal := NodeSnapshotDecode(bad)
     assert(vfatal && verr == "format version 9, this binary reads 2 to 4", "version: " + verr)
     var v1 []u8 = bz
     v1[len(NODE_SNAP_MAGIC) + 1] = u8(49)
-    _, v1err, v1fatal := node_snapshot_decode(v1)
+    _, v1err, v1fatal := NodeSnapshotDecode(v1)
     assert(v1fatal && v1err == "format version 1, this binary reads 2 to 4", "version 1 body refused: " + v1err)
-    assert(node_snapshot_check(bz) == "" && node_snapshot_check(v1) != "" && node_snapshot_check(make([]u8, 0)) != "", "check")
+    assert(NodeSnapshotCheck(bz) == "" && NodeSnapshotCheck(v1) != "" && NodeSnapshotCheck(make([]u8, 0)) != "", "check")
     var flip []u8 = bz
     flip[len(flip) - 2] = u8(i64(flip[len(flip) - 2]) ^ 1)
-    _, ferr, ffatal := node_snapshot_decode(flip)
+    _, ferr, ffatal := NodeSnapshotDecode(flip)
     assert(!ffatal && ferr == "body sha256 differs from the header", "body: " + ferr)
 }
 
 func test_snapshot_due_skips_pending_validator_updates() {
     var nd Ref[GnoLandNode] = ns_test_node()
-    d0, w0 := gnoland_snapshot_due(nd, 3, 0, 3, 0)
+    d0, w0 := GnolandSnapshotDue(nd, 3, 0, 3, 0)
     assert(d0 && w0 == "", "due at a multiple")
-    d1, _ := gnoland_snapshot_due(nd, 4, 3, 3, 0)
+    d1, _ := GnolandSnapshotDue(nd, 4, 3, 3, 0)
     assert(!d1, "not due right after one")
-    v := nd.cs.state.validators.validators[0]
-    var app Ref[GnoLandApp] = nd.app
-    gnoland_queue_validator_update(mut app, ValidatorUpdate{address: v.address, pub_key: v.pub_key, power: 20})
-    d2, w2 := gnoland_snapshot_due(nd, 3, 0, 3, 0)
+    v := nd.Cs.State.Validators.Validators[0]
+    var app Ref[GnoLandApp] = nd.App
+    GnolandQueueValidatorUpdate(mut app, ValidatorUpdate{Address: v.Address, PubKey: v.PubKey, Power: 20})
+    d2, w2 := GnolandSnapshotDue(nd, 3, 0, 3, 0)
     assert(!d2 && w2 == "validator updates pending", "no snapshot with pending validator updates")
-    app.pending_val_updates = make([]ValidatorUpdate, 0)
-    d3, _ := gnoland_snapshot_due(nd, 4, 0, 3, 0)
+    app.PendingValUpdates = make([]ValidatorUpdate, 0)
+    d3, _ := GnolandSnapshotDue(nd, 4, 0, 3, 0)
     assert(d3, "written at the next height once nothing is pending")
-    d4, _ := gnoland_snapshot_due(nd, 4, 0, 0, 0)
+    d4, _ := GnolandSnapshotDue(nd, 4, 0, 0, 0)
     assert(!d4, "interval 0 never writes")
-    d5, _ := gnoland_snapshot_due(nd, 4, 3, 3, 4)
+    d5, _ := GnolandSnapshotDue(nd, 4, 3, 3, 4)
     assert(d5, "halt height always writes")
 }
 
 func test_parse_snapshot_heights_drops_bad_lines() {
-    hs, bad := parse_snapshot_heights("5\n10\n999999\nabc\n-3\n\n15\n", 20)
+    hs, bad := ParseSnapshotHeights("5\n10\n999999\nabc\n-3\n\n15\n", 20)
     assert(bad == 3, "three bad lines, got " + i64_to_str(bad))
     assert(len(hs) == 3 && hs[0] == 5 && hs[1] == 10 && hs[2] == 15, "valid heights kept")
 }
@@ -128,8 +128,8 @@ func ns_ints(xs []i64) str {
 }
 
 func ns_retain(hs str, st str, new_h i64, halt i64) str {
-    hl := split_char(hs, 44)
-    sl := split_char(st, 44)
+    hl := SplitChar(hs, 44)
+    sl := SplitChar(st, 44)
     var h []i64 = make([]i64, 0)
     var s []i64 = make([]i64, 0)
     var i i64 = 0
@@ -140,7 +140,7 @@ func ns_retain(hs str, st str, new_h i64, halt i64) str {
     }
     var halts []i64 = make([]i64, 0)
     if halt > 0 { push(mut halts, halt) }
-    keep, drop := gnoland_snapshot_retain(h, s, new_h, halts)
+    keep, drop := GnolandSnapshotRetain(h, s, new_h, halts)
     return "keep " + ns_ints(keep) + " drop " + ns_ints(drop)
 }
 
@@ -168,145 +168,145 @@ func test_snapshot_retain_keeps_unreadable_files() {
 // Format-4 native, format-3 -> 4 and format-2 -> 4 migrations, plus mismatched inner/outer refusal.
 func test_node_snapshot_format2_migrates() {
     var src Ref[GnoLandNode] = ns_test_node()
-    bz := node_snapshot_encode(src)
-    ns4, e4, _ := node_snapshot_decode(bz)
-    assert(e4 == "" && ns4.migrated_from == 0 && ns4.writer_min_rules == MIN_RULES && ns4.writer_max_rules == MAX_RULES, "v4: " + e4)
-    // Re-encode the app section as format 1 (no BcFunc.compile_rules / GnoMachine.rules_version) to test 3->4 and 2->4.
-    app_v1 := encode_non_vm_ver(src.app, 1)
-    st := src.cs.state
+    bz := NodeSnapshotEncode(src)
+    ns4, e4, _ := NodeSnapshotDecode(bz)
+    assert(e4 == "" && ns4.MigratedFrom == 0 && ns4.WriterMinRules == MIN_RULES && ns4.WriterMaxRules == MAX_RULES, "v4: " + e4)
+    // Re-encode the app section as format 1 (no BcFunc.compile_rules / GnoMachine.RulesVersion) to test 3->4 and 2->4.
+    app_v1 := EncodeNonVMVer(src.App, 1)
+    st := src.Cs.State
     var base []u8 = make([]u8, 0)
-    snap_w_i64(mut base, st.last_block_height)
-    snap_w_bytes(mut base, st.last_block_id.hash)
-    snap_w_i64(mut base, st.last_block_id.parts_header.total)
-    snap_w_bytes(mut base, st.last_block_id.parts_header.hash)
-    snap_w_i64(mut base, st.last_block_time_sec)
-    snap_w_i64(mut base, st.last_block_total_txs)
-    snap_w_i64(mut base, st.last_height_validators_changed)
-    snap_w_bytes(mut base, st.last_results_hash)
-    snap_w_bytes(mut base, st.app_hash)
-    snap_w_valset(mut base, st.last_validators)
-    snap_w_valset(mut base, st.validators)
-    snap_w_valset(mut base, st.next_validators)
-    snap_w_bytes(mut base, app_v1)
-    snap_w_indexes(mut base, src)
+    SnapWI64(mut base, st.LastBlockHeight)
+    SnapWBytes(mut base, st.LastBlockID.Hash)
+    SnapWI64(mut base, st.LastBlockID.PartsHeader.Total)
+    SnapWBytes(mut base, st.LastBlockID.PartsHeader.Hash)
+    SnapWI64(mut base, st.LastBlockTimeSec)
+    SnapWI64(mut base, st.LastBlockTotalTxs)
+    SnapWI64(mut base, st.LastHeightValidatorsChanged)
+    SnapWBytes(mut base, st.LastResultsHash)
+    SnapWBytes(mut base, st.AppHash)
+    SnapWValset(mut base, st.LastValidators)
+    SnapWValset(mut base, st.Validators)
+    SnapWValset(mut base, st.NextValidators)
+    SnapWBytes(mut base, app_v1)
+    SnapWIndexes(mut base, src)
     var v2 []u8 = make([]u8, 0)
-    snap_w_raw(mut v2, NODE_SNAP_MAGIC + " 2 " + i64_to_str(st.last_block_height) + " " + sha256_hex(bytes_to_str(base)) + "\n")
+    SnapWRaw(mut v2, NODE_SNAP_MAGIC + " 2 " + i64_to_str(st.LastBlockHeight) + " " + sha256_hex(bytes_to_str(base)) + "\n")
     var i i64 = 0
     for i < len(base) {
         push(mut v2, base[i])
         i++
     }
-    ns2, e2, _ := node_snapshot_decode(v2)
-    assert(e2 == "" && ns2.migrated_from == 2 && ns2.writer_min_rules == 1 && ns2.writer_max_rules == 1, "v2: " + e2)
-    assert(node_snapshot_check(v2) == "" && ns2.height == ns4.height, "v2 check")
+    ns2, e2, _ := NodeSnapshotDecode(v2)
+    assert(e2 == "" && ns2.MigratedFrom == 2 && ns2.WriterMinRules == 1 && ns2.WriterMaxRules == 1, "v2: " + e2)
+    assert(NodeSnapshotCheck(v2) == "" && ns2.Height == ns4.Height, "v2 check")
     var b3 []u8 = base
-    snap_w_i64(mut b3, 1)
-    snap_w_i64(mut b3, 1)
+    SnapWI64(mut b3, 1)
+    SnapWI64(mut b3, 1)
     var v3 []u8 = make([]u8, 0)
-    snap_w_raw(mut v3, NODE_SNAP_MAGIC + " 3 " + i64_to_str(st.last_block_height) + " " + sha256_hex(bytes_to_str(b3)) + "\n")
+    SnapWRaw(mut v3, NODE_SNAP_MAGIC + " 3 " + i64_to_str(st.LastBlockHeight) + " " + sha256_hex(bytes_to_str(b3)) + "\n")
     i = 0
     for i < len(b3) {
         push(mut v3, b3[i])
         i++
     }
-    ns3, e3, _ := node_snapshot_decode(v3)
-    assert(e3 == "" && ns3.migrated_from == 3 && ns3.writer_min_rules == 1 && ns3.writer_max_rules == 1, "v3: " + e3)
+    ns3, e3, _ := NodeSnapshotDecode(v3)
+    assert(e3 == "" && ns3.MigratedFrom == 3 && ns3.WriterMinRules == 1 && ns3.WriterMaxRules == 1, "v3: " + e3)
     // Restoring v3 migrates every BcFunc.compile_rules to 1.
-    nd0, _, nerr := new_testchain_node("nsnap-test", 0, 1, 26656)
+    nd0, _, nerr := NewTestchainNode("nsnap-test", 0, 1, 26656)
     assert(nerr == "", "fresh node for v3")
     var dst Ref[GnoLandNode] = nd0
-    blk, cm, ok := gnoland_bft_tip_block_commit(src)
+    blk, cm, ok := GnolandBftTipBlockCommit(src)
     assert(ok, "tip block")
-    _, rerr := gnoland_bft_restore_from_snapshot(mut dst, ns3, blk, cm)
+    _, rerr := GnolandBftRestoreFromSnapshot(mut dst, ns3, blk, cm)
     assert(rerr == "", "restore v3: " + rerr)
-    prog := dst.app.vmk.machine.bc_prog
-    assert(!is_nil(prog) && len(prog.funcs) > 0, "migrated program has funcs")
+    prog := dst.App.Vmk.Machine.BcProg
+    assert(!is_nil(prog) && len(prog.Funcs) > 0, "migrated program has funcs")
     i = 0
-    for i < len(prog.funcs) {
-        assert(prog.funcs[i].compile_rules == 1, "migrated compile_rules == 1")
+    for i < len(prog.Funcs) {
+        assert(prog.Funcs[i].CompileRules == 1, "migrated compile_rules == 1")
         i++
     }
     // Mismatched format-3 header wrapping an app format-2 body is refused as fatal.
-    hdr4, at4 := snap_split_header(bz)
+    hdr4, at4 := SnapSplitHeader(bz)
     body4 := bz[at4:len(bz)]
     var mis []u8 = make([]u8, 0)
-    snap_w_raw(mut mis, NODE_SNAP_MAGIC + " 3 " + hdr4[2] + " " + sha256_hex(bytes_to_str(body4)) + "\n")
+    SnapWRaw(mut mis, NODE_SNAP_MAGIC + " 3 " + hdr4[2] + " " + sha256_hex(bytes_to_str(body4)) + "\n")
     i = 0
     for i < len(body4) {
         push(mut mis, body4[i])
         i++
     }
-    _, merr, mfatal := node_snapshot_decode(mis)
+    _, merr, mfatal := NodeSnapshotDecode(mis)
     assert(mfatal && str_find(merr, "app format version 2, format 3 expects 1") >= 0, "mismatch: " + merr)
 }
 
 func test_t28_snapshot_sync_line_and_app_validation() {
-    // 1. Verify gnoland_verify_snapshot_sync_line accepts honest tx-block sync_line and rejects forged sig/tx/precommits
+    // 1. Verify GnolandVerifySnapshotSyncLine accepts honest tx-block sync_line and rejects forged sig/tx/precommits
     var src Ref[GnoLandNode] = ns_test_node()
-    blk, _, ok := gnoland_bft_tip_block_commit(src)
-    assert(ok && blk.header.height == 3 && len(blk.txs) == 1, "tip blk h3 with 1 tx")
-    sl, ok_sl := gnoland_bft_export_sync_block(src, 3)
+    blk, _, ok := GnolandBftTipBlockCommit(src)
+    assert(ok && blk.Header.Height == 3 && len(blk.Txs) == 1, "tip blk h3 with 1 tx")
+    sl, ok_sl := GnolandBftExportSyncBlock(src, 3)
     assert(ok_sl && len(sl) > 0, "sync_line")
-    ns_bz := node_snapshot_encode(src)
-    ns, nse, _ := node_snapshot_decode(ns_bz)
+    ns_bz := NodeSnapshotEncode(src)
+    ns, nse, _ := NodeSnapshotDecode(ns_bz)
     assert(nse == "", "ns decode: " + nse)
-    assert(gnoland_verify_snapshot_sync_line(sl, blk, ns, "nsnap-test") == "", "honest sync_line must pass")
+    assert(GnolandVerifySnapshotSyncLine(sl, blk, ns, "nsnap-test") == "", "honest sync_line must pass")
     // Forged dummy sync_line with valid height prefix & @@ must be refused
-    assert(gnoland_verify_snapshot_sync_line("3|0|-1|1700000003|deadbeef@@forged", blk, ns, "nsnap-test") != "", "forged sync_line refused")
-    // Wrong chain_id breaks signature verification
-    assert(gnoland_verify_snapshot_sync_line(sl, blk, ns, "wrong-chain") != "", "wrong chain_id refused")
+    assert(GnolandVerifySnapshotSyncLine("3|0|-1|1700000003|deadbeef@@forged", blk, ns, "nsnap-test") != "", "forged sync_line refused")
+    // Wrong ChainID breaks signature verification
+    assert(GnolandVerifySnapshotSyncLine(sl, blk, ns, "wrong-chain") != "", "wrong chain_id refused")
     // Corrupted precommit signature after @@ must be refused
     sep := str_find(sl, "@@")
     assert(sep > 0)
     bad_sl := str_slice(sl, 0, sep + 2) + "00" + str_slice(sl, sep + 4, len(sl))
-    assert(gnoland_verify_snapshot_sync_line(bad_sl, blk, ns, "nsnap-test") != "", "tampered precommits refused")
+    assert(GnolandVerifySnapshotSyncLine(bad_sl, blk, ns, "nsnap-test") != "", "tampered precommits refused")
     // Stripping tx payload from proposal wire must be refused
     nl_esc := str_find(sl, ";")
     assert(nl_esc > 0 && nl_esc < sep, "tx block sync_line contains escaped newline")
     no_tx_sl := str_slice(sl, 0, nl_esc) + str_slice(sl, sep, len(sl))
-    assert(gnoland_verify_snapshot_sync_line(no_tx_sl, blk, ns, "nsnap-test") != "", "missing tx sync_line refused")
+    assert(GnolandVerifySnapshotSyncLine(no_tx_sl, blk, ns, "nsnap-test") != "", "missing tx sync_line refused")
 
-    // 2. Verify snapshot.ao rejects mismatched pkg_idx and invalid pending_val_updates (small-order, addr mismatch, duplicate)
-    var app Ref[GnoLandApp] = src.app
-    var orig_vus []ValidatorUpdate = app.pending_val_updates
+    // 2. Verify snapshot.ao rejects mismatched pkg_idx and invalid PendingValUpdates (small-order, addr mismatch, duplicate)
+    var app Ref[GnoLandApp] = src.App
+    var orig_vus []ValidatorUpdate = app.PendingValUpdates
     var bad_pk_d []u8 = make([]u8, 32)
     bad_pk_d[0] = 1 // identity point (small-order)
-    bad_pk := PubKeyEd25519{data: bad_pk_d}
+    bad_pk := PubKeyEd25519{Data: bad_pk_d}
     var vus_so []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut vus_so, ValidatorUpdate{address: crypto.ed25519_pubkey_address(bad_pk), pub_key: bad_pk, power: 10})
-    app.pending_val_updates = vus_so
-    b_so := encode_non_vm(app)
-    app.pending_val_updates = orig_vus
-    dst0, _, _ := new_testchain_node("nsnap-test", 0, 1, 26657)
-    var dst_app Ref[GnoLandApp] = dst0.app
-    e_so := decode_non_vm(b_so, default_app_options("nsnap-test"), mut dst_app)
+    push(mut vus_so, ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(bad_pk), PubKey: bad_pk, Power: 10})
+    app.PendingValUpdates = vus_so
+    b_so := EncodeNonVM(app)
+    app.PendingValUpdates = orig_vus
+    dst0, _, _ := NewTestchainNode("nsnap-test", 0, 1, 26657)
+    var dst_app Ref[GnoLandApp] = dst0.App
+    e_so := DecodeNonVM(b_so, DefaultAppOptions("nsnap-test"), mut dst_app)
     assert(str_find(e_so, "small-order") >= 0, "small-order vu refused: " + e_so)
 
-    pv_g := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("t28-vu-good-seed"))
-    pk_g := crypto.ed25519_privkey_pubkey(pv_g)
-    var wa_d []u8 = crypto.ed25519_pubkey_address(pk_g).data
+    pv_g := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("t28-vu-good-seed"))
+    pk_g := crypto.Ed25519PrivkeyPubkey(pv_g)
+    var wa_d []u8 = crypto.Ed25519PubkeyAddress(pk_g).Data
     wa_d[0] = wa_d[0] ^ 255
-    wrong_addr := Address{data: wa_d}
+    wrong_addr := Address{Data: wa_d}
     var vus_am []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut vus_am, ValidatorUpdate{address: wrong_addr, pub_key: pk_g, power: 10})
-    app.pending_val_updates = vus_am
-    b_am := encode_non_vm(app)
-    app.pending_val_updates = orig_vus
-    e_am := decode_non_vm(b_am, default_app_options("nsnap-test"), mut dst_app)
+    push(mut vus_am, ValidatorUpdate{Address: wrong_addr, PubKey: pk_g, Power: 10})
+    app.PendingValUpdates = vus_am
+    b_am := EncodeNonVM(app)
+    app.PendingValUpdates = orig_vus
+    e_am := DecodeNonVM(b_am, DefaultAppOptions("nsnap-test"), mut dst_app)
     assert(str_find(e_am, "address mismatch") >= 0, "addr mismatch vu refused: " + e_am)
 
     var vus_dup []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut vus_dup, ValidatorUpdate{address: crypto.ed25519_pubkey_address(pk_g), pub_key: pk_g, power: 10})
-    push(mut vus_dup, ValidatorUpdate{address: crypto.ed25519_pubkey_address(pk_g), pub_key: pk_g, power: 20})
-    app.pending_val_updates = vus_dup
-    b_dup := encode_non_vm(app)
-    app.pending_val_updates = orig_vus
-    e_dup := decode_non_vm(b_dup, default_app_options("nsnap-test"), mut dst_app)
+    push(mut vus_dup, ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(pk_g), PubKey: pk_g, Power: 10})
+    push(mut vus_dup, ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(pk_g), PubKey: pk_g, Power: 20})
+    app.PendingValUpdates = vus_dup
+    b_dup := EncodeNonVM(app)
+    app.PendingValUpdates = orig_vus
+    e_dup := DecodeNonVM(b_dup, DefaultAppOptions("nsnap-test"), mut dst_app)
     assert(str_find(e_dup, "duplicate pending_val_update") >= 0, "dup vu refused: " + e_dup)
 
-    var vmk Ref[VMKeeper] = app.vmk
-    assert(len(vmk.pkg_metas) > 0, "genesis node must have pkg_metas")
-    var orig_pidx Map[str, i64] = vmk.pkg_idx
+    var vmk Ref[VMKeeper] = app.Vmk
+    assert(len(vmk.PkgMetas) > 0, "genesis node must have pkg_metas")
+    var orig_pidx Map[str, i64] = vmk.PkgIdx
     var bad_pidx Map[str, i64] = make(Map[str, i64])
     pks := map_keys(orig_pidx)
     var ki i64 = 0
@@ -318,10 +318,10 @@ func test_t28_snapshot_sync_line_and_app_validation() {
         }
         ki++
     }
-    vmk.pkg_idx = bad_pidx
-    b_pi := encode_non_vm(app)
-    vmk.pkg_idx = orig_pidx
-    e_pi := decode_non_vm(b_pi, default_app_options("nsnap-test"), mut dst_app)
+    vmk.PkgIdx = bad_pidx
+    b_pi := EncodeNonVM(app)
+    vmk.PkgIdx = orig_pidx
+    e_pi := DecodeNonVM(b_pi, DefaultAppOptions("nsnap-test"), mut dst_app)
     assert(str_find(e_pi, "pkg_idx") >= 0, "mismatched pkg_idx refused: " + e_pi)
 }
 
@@ -331,7 +331,7 @@ func test_pol_valid_block_reproposal_liveness() {
     var vs []Ref[GnoLandNode] = make([]Ref[GnoLandNode], 0)
     var i i64 = 0
     for i < 4 {
-        nd0, _, e0 := new_testchain_node("pol-live", i, 4, 26656 + i)
+        nd0, _, e0 := NewTestchainNode("pol-live", i, 4, 26656 + i)
         assert(e0 == "", "val init")
         push(mut vs, nd0)
         i++
@@ -340,43 +340,43 @@ func test_pol_valid_block_reproposal_liveness() {
     var p1_idx i64 = -1
     i = 0
     for i < 4 {
-        if gnoland_bft_is_proposer_round(vs[i], 0) { p0_idx = i }
-        if gnoland_bft_is_proposer_round(vs[i], 1) { p1_idx = i }
+        if GnolandBftIsProposerRound(vs[i], 0) { p0_idx = i }
+        if GnolandBftIsProposerRound(vs[i], 1) { p1_idx = i }
         i++
     }
     assert(p0_idx >= 0 && p1_idx >= 0 && p0_idx != p1_idx, "distinct r0 and r1 proposers")
 
     var vp0 Ref[GnoLandNode] = vs[p0_idx]
     var vp1 Ref[GnoLandNode] = vs[p1_idx]
-    po0 := gnoland_bft_propose_round(mut vp0, 0, 1700001000)
-    assert(po0.err == "", "r0 propose: " + po0.err)
-    var pvs0 str = encode_vote_wire(po0.self_prevote)
+    po0 := GnolandBftProposeRound(mut vp0, 0, 1700001000)
+    assert(po0.Err == "", "r0 propose: " + po0.Err)
+    var pvs0 str = EncodeVoteWire(po0.SelfPrevote)
     i = 0
     for i < 4 {
         if i != p0_idx {
             var vi_n Ref[GnoLandNode] = vs[i]
-            w, pe := gnoland_bft_handle_propose(mut vi_n, po0.prop_wire)
+            w, pe := GnolandBftHandlePropose(mut vi_n, po0.PropWire)
             assert(pe == "", "r0 peer prevote: " + pe)
             pvs0 = pvs0 + "\n" + w
         }
         i++
     }
     // Only p0 and p1 receive +2/3 prevotes and lock on r0's valid_block; r0 fails to commit.
-    _, pc0e := gnoland_bft_handle_precommit(mut vp0, pvs0, 1700001000)
+    _, pc0e := GnolandBftHandlePrecommit(mut vp0, pvs0, 1700001000)
     assert(pc0e == "", "p0 r0 precommit: " + pc0e)
-    _, pc1e := gnoland_bft_handle_precommit(mut vp1, pvs0, 1700001000)
+    _, pc1e := GnolandBftHandlePrecommit(mut vp1, pvs0, 1700001000)
     assert(pc1e == "", "p1 r0 precommit: " + pc1e)
-    assert(vp1.cs.has_valid_block && vp1.cs.valid_round == 0, "p1 holds valid_block from r0")
+    assert(vp1.Cs.HasValidBlock && vp1.Cs.ValidRound == 0, "p1 holds valid_block from r0")
 
     // Round 1: p1 re-proposes r0's valid_block with pol_round=0 at a newer timestamp.
-    po1 := gnoland_bft_propose_round(mut vp1, 1, 1700001005)
-    assert(po1.err == "", "r1 repropose: " + po1.err)
-    var pvs1 str = encode_vote_wire(po1.self_prevote)
+    po1 := GnolandBftProposeRound(mut vp1, 1, 1700001005)
+    assert(po1.Err == "", "r1 repropose: " + po1.Err)
+    var pvs1 str = EncodeVoteWire(po1.SelfPrevote)
     i = 0
     for i < 4 {
         if i != p1_idx {
             var vi_n Ref[GnoLandNode] = vs[i]
-            w1, pe1 := gnoland_bft_handle_propose(mut vi_n, po1.prop_wire)
+            w1, pe1 := GnolandBftHandlePropose(mut vi_n, po1.PropWire)
             assert(pe1 == "", "r1 peer prevote on PoL reproposal failed: " + pe1)
             pvs1 = pvs1 + "\n" + w1
         }
@@ -386,7 +386,7 @@ func test_pol_valid_block_reproposal_liveness() {
     i = 0
     for i < 4 {
         var vi_n Ref[GnoLandNode] = vs[i]
-        pcw, pce := gnoland_bft_handle_precommit(mut vi_n, pvs1, 1700001005)
+        pcw, pce := GnolandBftHandlePrecommit(mut vi_n, pvs1, 1700001005)
         assert(pce == "", "r1 precommit failed: " + pce)
         if len(pcs1) > 0 { pcs1 = pcs1 + "\n" }
         pcs1 = pcs1 + pcw
@@ -395,22 +395,22 @@ func test_pol_valid_block_reproposal_liveness() {
     i = 0
     for i < 4 {
         var vi_n Ref[GnoLandNode] = vs[i]
-        _, ce := gnoland_bft_handle_commit(mut vi_n, pcs1)
+        _, ce := GnolandBftHandleCommit(mut vi_n, pcs1)
         assert(ce == "", "r1 commit failed: " + ce)
-        assert(gnoland_node_height(vi_n) == 1, "committed h1")
+        assert(GnoLandNodeHeight(vi_n) == 1, "committed h1")
         i++
     }
     // 5th full node fast-syncs the PoL re-proposed block and verifies its snapshot sync_line.
-    fn0, _, fe0 := new_testchain_full_node("pol-live", 4, 26670)
+    fn0, _, fe0 := NewTestchainFullNode("pol-live", 4, 26670)
     assert(fe0 == "", "full node")
     var fn Ref[GnoLandNode] = fn0
-    sl1, ok_sl1 := gnoland_bft_export_sync_block(vp1, 1)
+    sl1, ok_sl1 := GnolandBftExportSyncBlock(vp1, 1)
     assert(ok_sl1 && len(sl1) > 0, "export PoL sync_line")
-    _, aerr := gnoland_bft_apply_sync_block(mut fn, sl1)
+    _, aerr := GnolandBftApplySyncBlock(mut fn, sl1)
     assert(aerr == "", "fast-sync PoL block failed: " + aerr)
-    blk1, _, ok_b1 := gnoland_bft_tip_block_commit(vp1)
+    blk1, _, ok_b1 := GnolandBftTipBlockCommit(vp1)
     assert(ok_b1, "tip blk1")
-    ns1, ns1e, _ := node_snapshot_decode(node_snapshot_encode(vp1))
+    ns1, ns1e, _ := NodeSnapshotDecode(NodeSnapshotEncode(vp1))
     assert(ns1e == "", "ns1 decode")
-    assert(gnoland_verify_snapshot_sync_line(sl1, blk1, ns1, "pol-live") == "", "PoL snapshot sync_line verify")
+    assert(GnolandVerifySnapshotSyncLine(sl1, blk1, ns1, "pol-live") == "", "PoL snapshot sync_line verify")
 }

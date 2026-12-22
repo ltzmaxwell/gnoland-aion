@@ -10,30 +10,30 @@ package markdown
 // - Summary/description extraction for meta tags
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `md_nest_depth_ok`: enforces max nesting depth [0, 32] (mirrors nestdepth.go)
-// - `md_heading_level_valid`: enforces HTML heading level h1..h6
+// - `MdNestDepthOK`: enforces max nesting depth [0, 32] (mirrors nestdepth.go)
+// - `MdHeadingLevelValid`: enforces HTML heading level h1..h6
 // - `md_input_size_valid`: enforces 2 MiB DoS cap on markdown input
 
 const MD_MAX_NEST_DEPTH i64 = 32
 const MD_MAX_INPUT_SIZE i64 = 2097152 // 2 MiB
 
 type TocEntry struct {
-    level i64
-    id    str
-    title str
+    Level i64
+    ID    str
+    Title str
 }
 
 type RenderResult struct {
-    html        str
-    toc         []TocEntry
-    description str
+    HTML        str
+    Toc         []TocEntry
+    Description str
 }
 
 // =========================================================================
 // 1. Formally Verified Markdown Depth, Heading & Size Guards (nopanic)
 // =========================================================================
 
-func md_nest_depth_ok(depth i64) bool
+func MdNestDepthOK(depth i64) bool
     nopanic
     ensures result ==> (depth >= 0 && depth <= MD_MAX_NEST_DEPTH)
     ensures (depth < 0) ==> !result
@@ -44,7 +44,7 @@ func md_nest_depth_ok(depth i64) bool
     return true
 }
 
-func md_heading_level_valid(lvl i64) bool
+func MdHeadingLevelValid(lvl i64) bool
     nopanic
     ensures result ==> (lvl >= 1 && lvl <= 6)
     ensures (lvl < 1) ==> !result
@@ -71,7 +71,7 @@ func md_input_size_valid(n i64) bool
 // =========================================================================
 
 // O(N) HTML entity escaping using a flat byte buffer (prevents O(N^2) string allocation DoS).
-func html_escape(s str) str {
+func HTMLEscape(s str) str {
     var out []u8 = make([]u8, 0)
     var i i64 = 0
     n := len(s)
@@ -138,7 +138,7 @@ func md_has_prefix(s str, pre str) bool {
 
 // Strict allowlist XSS URL validator (strips all ASCII whitespace & control chars,
 // rejects entity-obfuscated schemes, and allows only safe relative URLs or http/https/mailto/ipfs).
-func is_safe_href(raw_url str) bool {
+func IsSafeHref(raw_url str) bool {
     var clean str = ""
     var i i64 = 0
     for i < len(raw_url) {
@@ -229,7 +229,7 @@ func render_inline(s str) str {
             end := str_find(rest, "`")
             if end >= 0 {
                 code := str_slice(rest, 0, end)
-                out = out + "<code>" + html_escape(code) + "</code>"
+                out = out + "<code>" + HTMLEscape(code) + "</code>"
                 i = i + 1 + end + 1
                 continue
             }
@@ -240,7 +240,7 @@ func render_inline(s str) str {
             end := str_find(rest, "**")
             if end > 0 {
                 inner := str_slice(rest, 0, end)
-                out = out + "<strong>" + html_escape(inner) + "</strong>"
+                out = out + "<strong>" + HTMLEscape(inner) + "</strong>"
                 i = i + 2 + end + 2
                 continue
             }
@@ -251,7 +251,7 @@ func render_inline(s str) str {
             end := str_find(rest, "*")
             if end > 0 {
                 inner := str_slice(rest, 0, end)
-                out = out + "<em>" + html_escape(inner) + "</em>"
+                out = out + "<em>" + HTMLEscape(inner) + "</em>"
                 i = i + 1 + end + 1
                 continue
             }
@@ -266,10 +266,10 @@ func render_inline(s str) str {
                 if rp >= 0 {
                     alt := str_slice(rest, 0, mid)
                     url := str_slice(after_mid, 0, rp)
-                    if is_safe_href(url) {
-                        out = out + "<img src=\"" + html_escape(url) + "\" alt=\"" + html_escape(alt) + "\" />"
+                    if IsSafeHref(url) {
+                        out = out + "<img src=\"" + HTMLEscape(url) + "\" alt=\"" + HTMLEscape(alt) + "\" />"
                     } else {
-                        out = out + html_escape(alt)
+                        out = out + HTMLEscape(alt)
                     }
                     i = i + 2 + mid + 2 + rp + 1
                     continue
@@ -286,10 +286,10 @@ func render_inline(s str) str {
                 if rp >= 0 {
                     txt := str_slice(rest, 0, mid)
                     url := str_slice(after_mid, 0, rp)
-                    if is_safe_href(url) {
-                        out = out + "<a href=\"" + html_escape(url) + "\">" + html_escape(txt) + "</a>"
+                    if IsSafeHref(url) {
+                        out = out + "<a href=\"" + HTMLEscape(url) + "\">" + HTMLEscape(txt) + "</a>"
                     } else {
-                        out = out + html_escape(txt)
+                        out = out + HTMLEscape(txt)
                     }
                     i = i + 1 + mid + 2 + rp + 1
                     continue
@@ -302,7 +302,7 @@ func render_inline(s str) str {
             end := str_find(rest, "$")
             if end > 0 {
                 expr := str_slice(rest, 0, end)
-                out = out + "<span class=\"gno-math\">" + html_escape(expr) + "</span>"
+                out = out + "<span class=\"gno-math\">" + HTMLEscape(expr) + "</span>"
                 i = i + 1 + end + 1
                 continue
             }
@@ -318,12 +318,12 @@ func render_inline(s str) str {
             }
             if j - (i + 1) >= 2 {
                 uname := str_slice(s, i + 1, j)
-                out = out + "<a href=\"/u/" + html_escape(uname) + "\">@" + html_escape(uname) + "</a>"
+                out = out + "<a href=\"/u/" + HTMLEscape(uname) + "\">@" + HTMLEscape(uname) + "</a>"
                 i = j
                 continue
             }
         }
-        out = out + html_escape(str_slice(s, i, i + 1))
+        out = out + HTMLEscape(str_slice(s, i, i + 1))
         i++
     }
     return out
@@ -443,7 +443,7 @@ func highlight_gno_line(ln str) str {
         b := str_byte(ln, i)
         // Line comment //
         if b == 47 && i + 1 < n && str_byte(ln, i + 1) == 47 {
-            out = out + "<span class=\"tok-cmt\">" + html_escape(str_slice(ln, i, n)) + "</span>"
+            out = out + "<span class=\"tok-cmt\">" + HTMLEscape(str_slice(ln, i, n)) + "</span>"
             break
         }
         // Double-quoted string literal
@@ -458,7 +458,7 @@ func highlight_gno_line(ln str) str {
                 j++
                 if c == 34 { break }
             }
-            out = out + "<span class=\"tok-str\">" + html_escape(str_slice(ln, i, j)) + "</span>"
+            out = out + "<span class=\"tok-str\">" + HTMLEscape(str_slice(ln, i, j)) + "</span>"
             i = j
             continue
         }
@@ -476,14 +476,14 @@ func highlight_gno_line(ln str) str {
             }
             word := str_slice(ln, i, j)
             if md_is_gno_keyword(word) {
-                out = out + "<span class=\"tok-kw\">" + html_escape(word) + "</span>"
+                out = out + "<span class=\"tok-kw\">" + HTMLEscape(word) + "</span>"
             } else {
-                out = out + html_escape(word)
+                out = out + HTMLEscape(word)
             }
             i = j
             continue
         }
-        out = out + html_escape(str_slice(ln, i, i + 1))
+        out = out + HTMLEscape(str_slice(ln, i, i + 1))
         i++
     }
     return out
@@ -523,7 +523,7 @@ func md_valid_foreign_nonce(tok str) bool {
 
 // Wraps untrusted user content in a nonced anti-phishing <gno-foreign> sandbox,
 // neutralizing any embedded closing tag sequences so user content cannot break out.
-func wrap_foreign_block(content str, nonce str) str {
+func WrapForeignBlock(content str, nonce str) str {
     var safe str = ""
     var i i64 = 0
     n := len(content)
@@ -542,9 +542,9 @@ func wrap_foreign_block(content str, nonce str) str {
     return "<gno-foreign>\n" + safe + "\n</gno-foreign>"
 }
 
-func render_markdown(md str) RenderResult {
+func RenderMarkdown(md str) RenderResult {
     if !md_input_size_valid(len(md)) {
-        return RenderResult{html: "<p>Markdown content exceeds size limit</p>", toc: make([]TocEntry, 0), description: ""}
+        return RenderResult{HTML: "<p>Markdown content exceeds size limit</p>", Toc: make([]TocEntry, 0), Description: ""}
     }
     var html str = ""
     var toc []TocEntry = make([]TocEntry, 0)
@@ -593,9 +593,9 @@ func render_markdown(md str) RenderResult {
                 code_lang = to_lower_ascii(lang)
                 var cls str = ""
                 if code_lang != "" {
-                    cls = " class=\"language-" + html_escape(code_lang) + "\""
+                    cls = " class=\"language-" + HTMLEscape(code_lang) + "\""
                 }
-                html = html + "<pre class=\"code-block\" data-lang=\"" + html_escape(lang) + "\"><code" + cls + ">"
+                html = html + "<pre class=\"code-block\" data-lang=\"" + HTMLEscape(lang) + "\"><code" + cls + ">"
                 in_code = true
             } else {
                 html = html + "</code></pre>\n"
@@ -610,7 +610,7 @@ func render_markdown(md str) RenderResult {
             if code_lang == "gno" || code_lang == "go" {
                 html = html + highlight_gno_line(ln) + "\n"
             } else {
-                html = html + html_escape(ln) + "\n"
+                html = html + HTMLEscape(ln) + "\n"
             }
             if end == n { break }
             pos = end + 1
@@ -676,7 +676,7 @@ func render_markdown(md str) RenderResult {
                 continue
             }
             if tln == "<gno-foreign>" || tln == "</gno-foreign>" || md_has_prefix(tln, "<gno-foreign ") || md_has_prefix(tln, "</gno-foreign ") {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
                 if end == n { break }
                 pos = end + 1
                 continue
@@ -697,7 +697,7 @@ func render_markdown(md str) RenderResult {
                 continue
             }
         }
-        if tln == "<gno-foreign>" && len(foreign_nonce) == 0 && md_nest_depth_ok(in_foreign + 1) {
+        if tln == "<gno-foreign>" && len(foreign_nonce) == 0 && MdNestDepthOK(in_foreign + 1) {
             if list_kind != 0 {
                 html = html + close_list_tag(list_kind)
                 list_kind = 0
@@ -732,7 +732,7 @@ func render_markdown(md str) RenderResult {
                 sp = se + 1
             }
             if in_foreign == 1 && has_later_close {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else {
                 if list_kind != 0 {
                     html = html + close_list_tag(list_kind)
@@ -765,13 +765,13 @@ func render_markdown(md str) RenderResult {
                 list_kind = 0
             }
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else if !in_form {
                 fpath := md_extract_attr(tln, "path")
                 in_form = true
-                html = html + "<form class=\"gno-form\" method=\"POST\" action=\"\" data-gno-path=\"" + html_escape(fpath) + "\">\n"
+                html = html + "<form class=\"gno-form\" method=\"POST\" action=\"\" data-gno-path=\"" + HTMLEscape(fpath) + "\">\n"
                 if fpath != "" {
-                    html = html + "<input type=\"hidden\" name=\"__gno_path\" value=\"" + html_escape(fpath) + "\" />\n"
+                    html = html + "<input type=\"hidden\" name=\"__gno_path\" value=\"" + HTMLEscape(fpath) + "\" />\n"
                 }
             }
             if end == n { break }
@@ -780,7 +780,7 @@ func render_markdown(md str) RenderResult {
         }
         if tln == "</gno-form>" {
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else if in_form {
                 if in_select {
                     html = html + "</select></div>\n"
@@ -795,7 +795,7 @@ func render_markdown(md str) RenderResult {
         }
         if md_has_prefix(tln, "<gno-input") {
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else {
                 iname := md_extract_attr(tln, "name")
                 itype := md_safe_input_type(md_extract_attr(tln, "type"))
@@ -805,8 +805,8 @@ func render_markdown(md str) RenderResult {
                 var ro_attr str = ""
                 if md_has_bool_attr(tln, "readonly") { ro_attr = " readonly" }
                 var desc_html str = ""
-                if idesc != "" { desc_html = "<span class=\"gno-input-desc\">" + html_escape(idesc) + "</span> " }
-                html = html + "<div class=\"gno-input\"><label>" + desc_html + "<input class=\"field-in\" type=\"" + itype + "\" name=\"" + html_escape(iname) + "\" value=\"" + html_escape(ival) + "\" placeholder=\"" + html_escape(iplace) + "\"" + ro_attr + " /></label></div>\n"
+                if idesc != "" { desc_html = "<span class=\"gno-input-desc\">" + HTMLEscape(idesc) + "</span> " }
+                html = html + "<div class=\"gno-input\"><label>" + desc_html + "<input class=\"field-in\" type=\"" + itype + "\" name=\"" + HTMLEscape(iname) + "\" value=\"" + HTMLEscape(ival) + "\" placeholder=\"" + HTMLEscape(iplace) + "\"" + ro_attr + " /></label></div>\n"
             }
             if end == n { break }
             pos = end + 1
@@ -814,18 +814,18 @@ func render_markdown(md str) RenderResult {
         }
         if md_has_prefix(tln, "<gno-select") {
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else {
                 sname := md_extract_attr(tln, "name")
                 sval := md_extract_attr(tln, "value")
                 sdesc := md_extract_attr(tln, "description")
                 var sd str = ""
-                if sdesc != "" { sd = "<span class=\"gno-input-desc\">" + html_escape(sdesc) + "</span> " }
+                if sdesc != "" { sd = "<span class=\"gno-input-desc\">" + HTMLEscape(sdesc) + "</span> " }
                 if str_find(tln, "/>") >= 0 && sval != "" {
-                    html = html + "<div class=\"gno-select\"><label>" + sd + "<input type=\"radio\" name=\"" + html_escape(sname) + "\" value=\"" + html_escape(sval) + "\" /> " + html_escape(sval) + "</label></div>\n"
+                    html = html + "<div class=\"gno-select\"><label>" + sd + "<input type=\"radio\" name=\"" + HTMLEscape(sname) + "\" value=\"" + HTMLEscape(sval) + "\" /> " + HTMLEscape(sval) + "</label></div>\n"
                 } else {
                     in_select = true
-                    html = html + "<div class=\"gno-select\"><label>" + sd + "<select class=\"field-in\" name=\"" + html_escape(sname) + "\">\n"
+                    html = html + "<div class=\"gno-select\"><label>" + sd + "<select class=\"field-in\" name=\"" + HTMLEscape(sname) + "\">\n"
                 }
             }
             if end == n { break }
@@ -834,7 +834,7 @@ func render_markdown(md str) RenderResult {
         }
         if tln == "</gno-select>" {
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else if in_select {
                 in_select = false
                 html = html + "</select></label></div>\n"
@@ -845,32 +845,32 @@ func render_markdown(md str) RenderResult {
         }
         if md_has_prefix(tln, "<gno-textarea") {
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else {
                 tname := md_extract_attr(tln, "name")
                 tplace := md_extract_attr(tln, "placeholder")
                 tdesc := md_extract_attr(tln, "description")
                 var td str = ""
-                if tdesc != "" { td = "<span class=\"gno-input-desc\">" + html_escape(tdesc) + "</span><br/>" }
-                html = html + "<div class=\"gno-textarea\"><label>" + td + "<textarea class=\"field-in\" name=\"" + html_escape(tname) + "\" placeholder=\"" + html_escape(tplace) + "\" rows=\"4\"></textarea></label></div>\n"
+                if tdesc != "" { td = "<span class=\"gno-input-desc\">" + HTMLEscape(tdesc) + "</span><br/>" }
+                html = html + "<div class=\"gno-textarea\"><label>" + td + "<textarea class=\"field-in\" name=\"" + HTMLEscape(tname) + "\" placeholder=\"" + HTMLEscape(tplace) + "\" rows=\"4\"></textarea></label></div>\n"
             }
             if end == n { break }
             pos = end + 1
             continue
         }
-        if md_has_prefix(tln, "<gno-frame") && md_nest_depth_ok(in_frame + 1) {
+        if md_has_prefix(tln, "<gno-frame") && MdNestDepthOK(in_frame + 1) {
             if list_kind != 0 {
                 html = html + close_list_tag(list_kind)
                 list_kind = 0
             }
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else {
                 ftitle := md_extract_attr(tln, "title")
                 in_frame = in_frame + 1
                 html = html + "<section class=\"gno-frame\">\n"
                 if ftitle != "" {
-                    html = html + "<h3 class=\"gno-frame-title\">" + html_escape(ftitle) + "</h3>\n"
+                    html = html + "<h3 class=\"gno-frame-title\">" + HTMLEscape(ftitle) + "</h3>\n"
                 }
             }
             if end == n { break }
@@ -879,7 +879,7 @@ func render_markdown(md str) RenderResult {
         }
         if tln == "</gno-frame>" && in_frame > 0 {
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else {
                 in_frame = in_frame - 1
                 html = html + "</section>\n"
@@ -890,7 +890,7 @@ func render_markdown(md str) RenderResult {
         }
         if md_has_prefix(tln, "<gno-button") {
             if in_foreign > 0 {
-                html = html + "<p class=\"gno-foreign-escaped\">" + html_escape(tln) + "</p>\n"
+                html = html + "<p class=\"gno-foreign-escaped\">" + HTMLEscape(tln) + "</p>\n"
             } else {
                 bhref := md_extract_attr(tln, "href")
                 var blabel str = md_extract_attr(tln, "label")
@@ -903,10 +903,10 @@ func render_markdown(md str) RenderResult {
                         blabel = "Action"
                     }
                 }
-                if is_safe_href(bhref) {
-                    html = html + "<a class=\"btn btn-blue gno-button\" href=\"" + html_escape(bhref) + "\">" + html_escape(blabel) + "</a>\n"
+                if IsSafeHref(bhref) {
+                    html = html + "<a class=\"btn btn-blue gno-button\" href=\"" + HTMLEscape(bhref) + "\">" + HTMLEscape(blabel) + "</a>\n"
                 } else {
-                    html = html + "<span class=\"gno-button-disabled\">" + html_escape(blabel) + "</span>\n"
+                    html = html + "<span class=\"gno-button-disabled\">" + HTMLEscape(blabel) + "</span>\n"
                 }
             }
             if end == n { break }
@@ -915,7 +915,7 @@ func render_markdown(md str) RenderResult {
         }
         if md_has_prefix(tln, "<gno-icon") {
             iname := md_extract_attr(tln, "name")
-            html = html + "<span class=\"gno-icon\" data-icon=\"" + html_escape(iname) + "\"></span>\n"
+            html = html + "<span class=\"gno-icon\" data-icon=\"" + HTMLEscape(iname) + "\"></span>\n"
             if end == n { break }
             pos = end + 1
             continue
@@ -951,7 +951,7 @@ func render_markdown(md str) RenderResult {
         }
 
         // Gno-flavored <gno-columns> / </gno-columns>
-        if tln == "<gno-columns>" && md_nest_depth_ok(depth + 1) {
+        if tln == "<gno-columns>" && MdNestDepthOK(depth + 1) {
             if list_kind != 0 {
                 html = html + close_list_tag(list_kind)
                 list_kind = 0
@@ -989,14 +989,14 @@ func render_markdown(md str) RenderResult {
         for h_lvl < len(trimmed) && h_lvl < 6 && str_byte(trimmed, h_lvl) == 35 {
             h_lvl++
         }
-        if h_lvl > 0 && h_lvl < len(trimmed) && str_byte(trimmed, h_lvl) == 32 && md_heading_level_valid(h_lvl) {
+        if h_lvl > 0 && h_lvl < len(trimmed) && str_byte(trimmed, h_lvl) == 32 && MdHeadingLevelValid(h_lvl) {
             if list_kind != 0 {
                 html = html + close_list_tag(list_kind)
                 list_kind = 0
             }
             title := str_slice(trimmed, h_lvl + 1, len(trimmed))
             slug := slugify_heading(title)
-            push(mut toc, TocEntry{level: h_lvl, id: slug, title: title})
+            push(mut toc, TocEntry{Level: h_lvl, ID: slug, Title: title})
             tag := "h" + i64_to_str(h_lvl)
             html = html + "<" + tag + " id=\"" + slug + "\">" + render_inline(title) + "</" + tag + ">\n"
             if end == n { break }
@@ -1154,5 +1154,5 @@ func render_markdown(md str) RenderResult {
         html = html + "</div>\n"
         in_foreign = in_foreign - 1
     }
-    return RenderResult{html: html, toc: toc, description: desc}
+    return RenderResult{HTML: html, Toc: toc, Description: desc}
 }

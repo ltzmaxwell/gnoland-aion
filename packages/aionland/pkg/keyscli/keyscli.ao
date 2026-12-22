@@ -66,13 +66,13 @@ func maketx_gas_bounds_ok(gas_wanted i64, gas_fee i64) bool
 // =========================================================================
 
 type KeyRecord struct {
-    name          str
-    priv_key      PrivKeyEd25519
-    pub_key       PubKeyEd25519
-    address       Address
-    bech32_g1     str
-    bech32_aion1  str
-    deleted       bool
+    Name         str
+    PrivKey      PrivKeyEd25519
+    PubKey       PubKeyEd25519
+    Address      Address
+    Bech32G1     str
+    Bech32Aion1  str
+    Deleted      bool
 }
 
 type KeyBase struct {
@@ -81,24 +81,24 @@ type KeyBase struct {
 }
 
 type CLAAgreement struct {
-    signer_bech32 str
-    doc_hash      str
-    pub_key       PubKeyEd25519
-    signature     []u8
+    SignerBech32 str
+    DocHash      str
+    PubKey       PubKeyEd25519
+    Signature    []u8
 }
 
-func new_keybase() Ref[KeyBase] {
+func NewKeyBase() Ref[KeyBase] {
     return new(KeyBase{
         records: make([]KeyRecord, 0),
         idx: make(Map[str, i64]),
     })
 }
 
-func keybase_add_from_secret(mut kb Ref[KeyBase], name str, secret str) (KeyRecord, str) {
+func KeyBaseAddFromSecret(mut kb Ref[KeyBase], name str, secret str) (KeyRecord, str) {
     empty := KeyRecord{
-        name: "", priv_key: PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)},
-        pub_key: PubKeyEd25519{data: make([]u8, 0)}, address: crypto.zero_address(),
-        bech32_g1: "", bech32_aion1: "", deleted: true,
+        Name: "", PrivKey: PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)},
+        PubKey: PubKeyEd25519{Data: make([]u8, 0)}, Address: crypto.ZeroAddress(),
+        Bech32G1: "", Bech32Aion1: "", Deleted: true,
     }
     if is_nil(kb) {
         return empty, "nil KeyBase"
@@ -108,21 +108,21 @@ func keybase_add_from_secret(mut kb Ref[KeyBase], name str, secret str) (KeyReco
     }
     if map_has(kb.idx, name) {
         old_i := map_get(kb.idx, name)
-        if !kb.records[old_i].deleted {
+        if !kb.records[old_i].Deleted {
             return empty, "key already exists: " + name
         }
     }
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes(secret))
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.ed25519_pubkey_address(pk)
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(secret))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
     rec := KeyRecord{
-        name: name,
-        priv_key: pv,
-        pub_key: pk,
-        address: addr,
-        bech32_g1: crypto.address_to_bech32(addr),
-        bech32_aion1: crypto.address_to_bech32_with_prefix(addr, "aion"),
-        deleted: false,
+        Name: name,
+        PrivKey: pv,
+        PubKey: pk,
+        Address: addr,
+        Bech32G1: crypto.AddressToBech32(addr),
+        Bech32Aion1: crypto.AddressToBech32WithPrefix(addr, "aion"),
+        Deleted: false,
     }
     if map_has(kb.idx, name) {
         old_i := map_get(kb.idx, name)
@@ -137,46 +137,46 @@ func keybase_add_from_secret(mut kb Ref[KeyBase], name str, secret str) (KeyReco
     return rec, ""
 }
 
-func keybase_get(kb Ref[KeyBase], name str) (KeyRecord, bool) {
+func KeyBaseGet(kb Ref[KeyBase], name str) (KeyRecord, bool) {
     empty := KeyRecord{
-        name: "", priv_key: PrivKeyEd25519{seed: make([]u8, 0), pub: make([]u8, 0)},
-        pub_key: PubKeyEd25519{data: make([]u8, 0)}, address: crypto.zero_address(),
-        bech32_g1: "", bech32_aion1: "", deleted: true,
+        Name: "", PrivKey: PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)},
+        PubKey: PubKeyEd25519{Data: make([]u8, 0)}, Address: crypto.ZeroAddress(),
+        Bech32G1: "", Bech32Aion1: "", Deleted: true,
     }
     if is_nil(kb) || !map_has(kb.idx, name) {
         return empty, false
     }
     rec := kb.records[map_get(kb.idx, name)]
-    if rec.deleted {
+    if rec.Deleted {
         return empty, false
     }
     return rec, true
 }
 
-func keybase_delete(mut kb Ref[KeyBase], name str) str {
+func KeyBaseDelete(mut kb Ref[KeyBase], name str) str {
     if is_nil(kb) || !map_has(kb.idx, name) {
         return "key not found: " + name
     }
     i := map_get(kb.idx, name)
     var rec KeyRecord = kb.records[i]
-    if rec.deleted {
+    if rec.Deleted {
         return "key not found: " + name
     }
-    rec.deleted = true
+    rec.Deleted = true
     var recs []KeyRecord = kb.records
     recs[i] = rec
     kb.records = recs
     return ""
 }
 
-func keybase_list(kb Ref[KeyBase]) []KeyRecord {
+func KeyBaseList(kb Ref[KeyBase]) []KeyRecord {
     var out []KeyRecord = make([]KeyRecord, 0)
     if is_nil(kb) {
         return out
     }
     var i i64 = 0
     for i < len(kb.records) {
-        if !kb.records[i].deleted {
+        if !kb.records[i].Deleted {
             push(mut out, kb.records[i])
         }
         i++
@@ -188,7 +188,7 @@ func keybase_list(kb Ref[KeyBase]) []KeyRecord {
 // 3. MakeTx Builders (send, addpkg, call, run, enablepkg, rejectpkg)
 // =========================================================================
 
-func keyscli_sign_msgs(
+func KeyscliSignMsgs(
     kb Ref[KeyBase],
     key_name str,
     chain_id str,
@@ -202,86 +202,86 @@ func keyscli_sign_msgs(
     if !maketx_gas_bounds_ok(gas_wanted, gas_fee) {
         return make([]u8, 0), "invalid gas_wanted or gas_fee"
     }
-    rec, ok := keybase_get(kb, key_name)
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok {
         return make([]u8, 0), "key not found: " + key_name
     }
-    fee := Fee{gas_wanted: gas_wanted, gas_fee: Coin{denom: ugnot.DENOM, amount: gas_fee}}
-    raw := gnoland.build_signed_tx(rec.priv_key, chain_id, acc_num, seq, msgs, fee, memo)
+    fee := Fee{GasWanted: gas_wanted, GasFee: Coin{Denom: ugnot.DENOM, Amount: gas_fee}}
+    raw := gnoland.BuildSignedTx(rec.PrivKey, chain_id, acc_num, seq, msgs, fee, memo)
     return raw, ""
 }
 
-func keyscli_maketx_send(
+func KeyscliMaketxSend(
     kb Ref[KeyBase], key_name str, chain_id str, acc_num i64, seq i64,
     to_bech32 str, amount_str str, gas_wanted i64, gas_fee i64, memo str
 ) ([]u8, str) {
-    rec, ok := keybase_get(kb, key_name)
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok { return make([]u8, 0), "key not found: " + key_name }
-    to_addr, aerr := crypto.address_from_bech32(to_bech32)
+    to_addr, aerr := crypto.AddressFromBech32(to_bech32)
     if aerr != "" { return make([]u8, 0), "invalid recipient: " + aerr }
-    cs, cerr := std.parse_coins(amount_str)
+    cs, cerr := std.ParseCoins(amount_str)
     if cerr != "" { return make([]u8, 0), "invalid amount: " + cerr }
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, sdk.make_msg_send_data(MsgSend{from_address: rec.address, to_address: to_addr, amount: cs}))
-    return keyscli_sign_msgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
+    push(mut msgs, sdk.MakeMsgSendData(MsgSend{FromAddress: rec.Address, ToAddress: to_addr, Amount: cs}))
+    return KeyscliSignMsgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
 }
 
-func keyscli_maketx_addpkg(
+func KeyscliMaketxAddpkg(
     kb Ref[KeyBase], key_name str, chain_id str, acc_num i64, seq i64,
     mp MemPackage, send_str str, max_dep_str str, gas_wanted i64, gas_fee i64, memo str
 ) ([]u8, str) {
-    rec, ok := keybase_get(kb, key_name)
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok { return make([]u8, 0), "key not found: " + key_name }
     var send_cs []Coin = make([]Coin, 0)
     if send_str != "" {
-        sc, se := std.parse_coins(send_str)
+        sc, se := std.ParseCoins(send_str)
         if se != "" { return make([]u8, 0), se }
         send_cs = sc
     }
     var dep_cs []Coin = make([]Coin, 0)
     if max_dep_str != "" {
-        dc, de := std.parse_coins(max_dep_str)
+        dc, de := std.ParseCoins(max_dep_str)
         if de != "" { return make([]u8, 0), de }
         dep_cs = dc
     }
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_add_package_data(VMMsgAddPackage{
-        creator: rec.address, pkg: mp, send: send_cs, max_deposit: dep_cs,
+    push(mut msgs, vm.MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: rec.Address, Pkg: mp, Send: send_cs, MaxDeposit: dep_cs,
     }))
-    return keyscli_sign_msgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
+    return KeyscliSignMsgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
 }
 
-func keyscli_maketx_call(
+func KeyscliMaketxCall(
     kb Ref[KeyBase], key_name str, chain_id str, acc_num i64, seq i64,
     pkg_path str, func_name str, args []str, send_str str, gas_wanted i64, gas_fee i64, memo str
 ) ([]u8, str) {
-    rec, ok := keybase_get(kb, key_name)
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok { return make([]u8, 0), "key not found: " + key_name }
     var send_cs []Coin = make([]Coin, 0)
     if send_str != "" {
-        sc, se := std.parse_coins(send_str)
+        sc, se := std.ParseCoins(send_str)
         if se != "" { return make([]u8, 0), se }
         send_cs = sc
     }
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_call_data(VMMsgCall{
-        caller: rec.address, send: send_cs, max_deposit: make([]Coin, 0),
-        pkg_path: pkg_path, func_name: func_name, args: args,
+    push(mut msgs, vm.MakeMsgCallData(VMMsgCall{
+        Caller: rec.Address, Send: send_cs, MaxDeposit: make([]Coin, 0),
+        PkgPath: pkg_path, FuncName: func_name, Args: args,
     }))
-    return keyscli_sign_msgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
+    return KeyscliSignMsgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
 }
 
-func keyscli_maketx_run(
+func KeyscliMaketxRun(
     kb Ref[KeyBase], key_name str, chain_id str, acc_num i64, seq i64,
     mp MemPackage, gas_wanted i64, gas_fee i64, memo str
 ) ([]u8, str) {
-    rec, ok := keybase_get(kb, key_name)
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok { return make([]u8, 0), "key not found: " + key_name }
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_run_data(VMMsgRun{
-        caller: rec.address, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg: mp,
+    push(mut msgs, vm.MakeMsgRunData(VMMsgRun{
+        Caller: rec.Address, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0), Pkg: mp,
     }))
-    return keyscli_sign_msgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
+    return KeyscliSignMsgs(kb, key_name, chain_id, acc_num, seq, gas_wanted, gas_fee, memo, msgs)
 }
 
 // =========================================================================
@@ -292,89 +292,89 @@ func cla_sign_bytes(signer_bech32 str, doc_hash str) []u8 {
     return str_to_bytes("GNO_CLA_V1|" + signer_bech32 + "|" + doc_hash)
 }
 
-func keyscli_sign_cla(kb Ref[KeyBase], key_name str, cla_text str) (CLAAgreement, str) {
+func KeyscliSignCla(kb Ref[KeyBase], key_name str, cla_text str) (CLAAgreement, str) {
     empty := CLAAgreement{
-        signer_bech32: "", doc_hash: "",
-        pub_key: PubKeyEd25519{data: make([]u8, 0)}, signature: make([]u8, 0),
+        SignerBech32: "", DocHash: "",
+        PubKey: PubKeyEd25519{Data: make([]u8, 0)}, Signature: make([]u8, 0),
     }
-    rec, ok := keybase_get(kb, key_name)
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok {
         return empty, "key not found: " + key_name
     }
-    dh := tmhash.sum_hex(str_to_bytes(cla_text))
+    dh := tmhash.SumHex(str_to_bytes(cla_text))
     if !cla_hash_len_valid(len(dh)) {
         return empty, "invalid CLA document digest"
     }
-    sig, serr := crypto.ed25519_privkey_sign(rec.priv_key, cla_sign_bytes(rec.bech32_g1, dh))
+    sig, serr := crypto.Ed25519PrivkeySign(rec.PrivKey, cla_sign_bytes(rec.Bech32G1, dh))
     if serr != "" {
         return empty, serr
     }
     return CLAAgreement{
-        signer_bech32: rec.bech32_g1,
-        doc_hash: dh,
-        pub_key: rec.pub_key,
-        signature: sig,
+        SignerBech32: rec.Bech32G1,
+        DocHash: dh,
+        PubKey: rec.PubKey,
+        Signature: sig,
     }, ""
 }
 
-func keyscli_verify_cla(cla CLAAgreement, cla_text str) bool {
-    dh := tmhash.sum_hex(str_to_bytes(cla_text))
-    if !cla_hash_len_valid(len(dh)) || dh != cla.doc_hash {
+func KeyscliVerifyCla(cla CLAAgreement, cla_text str) bool {
+    dh := tmhash.SumHex(str_to_bytes(cla_text))
+    if !cla_hash_len_valid(len(dh)) || dh != cla.DocHash {
         return false
     }
-    addr := crypto.ed25519_pubkey_address(cla.pub_key)
-    if crypto.address_to_bech32(addr) != cla.signer_bech32 {
+    addr := crypto.Ed25519PubkeyAddress(cla.PubKey)
+    if crypto.AddressToBech32(addr) != cla.SignerBech32 {
         return false
     }
-    return crypto.ed25519_pubkey_verify(cla.pub_key, cla_sign_bytes(cla.signer_bech32, dh), cla.signature)
+    return crypto.Ed25519PubkeyVerify(cla.PubKey, cla_sign_bytes(cla.SignerBech32, dh), cla.Signature)
 }
 
 // =========================================================================
 // 5. Multisig Helpers (build threshold pubkey, sign part, combine tx)
 // =========================================================================
 
-func keyscli_make_multisig_pubkey(kb Ref[KeyBase], key_names []str, threshold i64) (PubKeyMultisigThreshold, str) {
-    empty := PubKeyMultisigThreshold{k: 0, pubkeys: make([]MultisigSubKey, 0)}
+func KeyscliMakeMultisigPubkey(kb Ref[KeyBase], key_names []str, threshold i64) (PubKeyMultisigThreshold, str) {
+    empty := PubKeyMultisigThreshold{K: 0, Pubkeys: make([]MultisigSubKey, 0)}
     var subs []MultisigSubKey = make([]MultisigSubKey, 0)
     var i i64 = 0
     for i < len(key_names) {
-        rec, ok := keybase_get(kb, key_names[i])
+        rec, ok := KeyBaseGet(kb, key_names[i])
         if !ok {
             return empty, "key not found: " + key_names[i]
         }
-        push(mut subs, crypto.multisig_subkey_ed25519(rec.pub_key))
+        push(mut subs, crypto.MultisigSubKeyEd25519(rec.PubKey))
         i++
     }
-    return crypto.new_multisig_pubkey(threshold, subs)
+    return crypto.NewMultisigPubkey(threshold, subs)
 }
 
-func keyscli_sign_multisig_part(
+func KeyscliSignMultisigPart(
     kb Ref[KeyBase], key_name str, chain_id str, acc_num i64, seq i64,
     gas_wanted i64, gas_fee i64, memo str, msgs []MsgData
 ) ([]u8, str) {
-    rec, ok := keybase_get(kb, key_name)
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok {
         return make([]u8, 0), "key not found: " + key_name
     }
-    fee := Fee{gas_wanted: gas_wanted, gas_fee: Coin{denom: ugnot.DENOM, amount: gas_fee}}
-    sdoc := sdk.tx_sign_doc_bytes(chain_id, acc_num, seq, fee, msgs, memo)
-    return crypto.ed25519_privkey_sign(rec.priv_key, sdoc)
+    fee := Fee{GasWanted: gas_wanted, GasFee: Coin{Denom: ugnot.DENOM, Amount: gas_fee}}
+    sdoc := sdk.TxSignDocBytes(chain_id, acc_num, seq, fee, msgs, memo)
+    return crypto.Ed25519PrivkeySign(rec.PrivKey, sdoc)
 }
 
-func keyscli_combine_multisig_tx(
+func KeyscliCombineMultisigTx(
     mpk PubKeyMultisigThreshold, indices []i64, sub_sigs []MultisigSigEntry,
     include_pubkey bool, gas_wanted i64, gas_fee i64, memo str, msgs []MsgData
 ) ([]u8, str) {
-    fee := Fee{gas_wanted: gas_wanted, gas_fee: Coin{denom: ugnot.DENOM, amount: gas_fee}}
-    return gnoland.build_multisig_signed_tx(mpk, indices, sub_sigs, include_pubkey, msgs, fee, memo)
+    fee := Fee{GasWanted: gas_wanted, GasFee: Coin{Denom: ugnot.DENOM, Amount: gas_fee}}
+    return gnoland.BuildMultisigSignedTx(mpk, indices, sub_sigs, include_pubkey, msgs, fee, memo)
 }
 
 // Helper: creates a GnoClient bound to a named key in KeyBase and a GnoLandNode.
-func keyscli_make_client(kb Ref[KeyBase], key_name str, chain_id str, nd Ref[GnoLandNode]) (Ref[GnoClient], str) {
-    rec, ok := keybase_get(kb, key_name)
+func KeyscliMakeClient(kb Ref[KeyBase], key_name str, chain_id str, nd Ref[GnoLandNode]) (Ref[GnoClient], str) {
+    rec, ok := KeyBaseGet(kb, key_name)
     if !ok {
         return nil, "key not found: " + key_name
     }
-    signer := gnoclient.new_signer_from_privkey(rec.name, chain_id, rec.priv_key)
-    return gnoclient.new_inmemory_client(signer, nd), ""
+    signer := gnoclient.NewSignerFromPrivkey(rec.Name, chain_id, rec.PrivKey)
+    return gnoclient.NewInmemoryClient(signer, nd), ""
 }

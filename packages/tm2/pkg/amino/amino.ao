@@ -30,13 +30,13 @@ const MIN_DURATION_NANOS   i64 = -999999999
 const MAX_DURATION_NANOS   i64 = 999999999
 
 type AnyEnvelope struct {
-    type_url str
-    value    []u8
+    TypeURL str
+    Value   []u8
 }
 
 type Timestamp struct {
-    seconds i64
-    nanos   i64
+    Seconds i64
+    Nanos   i64
 }
 
 type Duration struct {
@@ -223,11 +223,11 @@ func slice_payload_bounds_ok(off i64, count i64, buf_len i64) bool
 // 2. Primitive Binary Encoders (1:1 TM2 encoder.go Parity)
 // =========================================================================
 
-func encode_byte(mut buf []u8, b u8) {
+func EncodeByte(mut buf []u8, b u8) {
     push(mut buf, b)
 }
 
-func encode_bool(mut buf []u8, b bool) {
+func EncodeBool(mut buf []u8, b bool) {
     if b {
         push(mut buf, u8(1))
     } else {
@@ -235,7 +235,7 @@ func encode_bool(mut buf []u8, b bool) {
     }
 }
 
-func encode_uvarint(mut buf []u8, u u64) {
+func EncodeUvarint(mut buf []u8, u u64) {
     var x u64 = u
     for x >= u64(128) {
         push(mut buf, u8((x & u64(127)) | u64(128)))
@@ -261,16 +261,16 @@ func zigzag_decode(ux u64) i64 {
     return x
 }
 
-func encode_varint(mut buf []u8, i i64) {
-    encode_uvarint(mut buf, zigzag_encode(i))
+func EncodeVarint(mut buf []u8, i i64) {
+    EncodeUvarint(mut buf, zigzag_encode(i))
 }
 
 // Plain protobuf varint (proto int64; negative values encode as 10-byte two's-complement u64).
-func encode_plain_varint(mut buf []u8, i i64) {
-    encode_uvarint(mut buf, u64(i))
+func EncodePlainVarint(mut buf []u8, i i64) {
+    EncodeUvarint(mut buf, u64(i))
 }
 
-func encode_uint32(mut buf []u8, u u32) {
+func EncodeUint32(mut buf []u8, u u32) {
     v := u64(u)
     push(mut buf, u8(v & u64(255)))
     push(mut buf, u8((v >> u64(8)) & u64(255)))
@@ -278,11 +278,11 @@ func encode_uint32(mut buf []u8, u u32) {
     push(mut buf, u8((v >> u64(24)) & u64(255)))
 }
 
-func encode_int32(mut buf []u8, i i32) {
-    encode_uint32(mut buf, u32(i))
+func EncodeInt32(mut buf []u8, i i32) {
+    EncodeUint32(mut buf, u32(i))
 }
 
-func encode_uint64(mut buf []u8, u u64) {
+func EncodeUint64(mut buf []u8, u u64) {
     push(mut buf, u8(u & u64(255)))
     push(mut buf, u8((u >> u64(8)) & u64(255)))
     push(mut buf, u8((u >> u64(16)) & u64(255)))
@@ -293,8 +293,8 @@ func encode_uint64(mut buf []u8, u u64) {
     push(mut buf, u8((u >> u64(56)) & u64(255)))
 }
 
-func encode_int64(mut buf []u8, i i64) {
-    encode_uint64(mut buf, u64(i))
+func EncodeInt64(mut buf []u8, i i64) {
+    EncodeUint64(mut buf, u64(i))
 }
 
 func uvarint_size(u u64) i64 {
@@ -310,12 +310,12 @@ func uvarint_size(u u64) i64 {
     return n
 }
 
-func varint_size(i i64) i64 {
+func VarintSize(i i64) i64 {
     return uvarint_size(zigzag_encode(i))
 }
 
-func encode_byte_slice(mut buf []u8, bz []u8) {
-    encode_uvarint(mut buf, u64(len(bz)))
+func EncodeByteSlice(mut buf []u8, bz []u8) {
+    EncodeUvarint(mut buf, u64(len(bz)))
     var i i64 = 0
     for i < len(bz) {
         push(mut buf, bz[i])
@@ -323,11 +323,11 @@ func encode_byte_slice(mut buf []u8, bz []u8) {
     }
 }
 
-func encode_string(mut buf []u8, s str) {
-    encode_byte_slice(mut buf, str_to_bytes(s))
+func EncodeString(mut buf []u8, s str) {
+    EncodeByteSlice(mut buf, str_to_bytes(s))
 }
 
-func encode_field_key(mut buf []u8, field_num i64, typ3 i64) str {
+func EncodeFieldKey(mut buf []u8, field_num i64, typ3 i64) str {
     if !field_num_valid(field_num) {
         return "invalid proto3 field number"
     }
@@ -335,7 +335,7 @@ func encode_field_key(mut buf []u8, field_num i64, typ3 i64) str {
         return "invalid proto3 wire type"
     }
     tag := (u64(field_num) << u64(3)) | u64(typ3)
-    encode_uvarint(mut buf, tag)
+    EncodeUvarint(mut buf, tag)
     return ""
 }
 
@@ -345,7 +345,7 @@ func encode_field_key(mut buf []u8, field_num i64, typ3 i64) str {
 
 // Decodes uvarint starting at `off`. Returns (value, bytes_read, err).
 // Strictly rejects > 10 bytes or 10th byte > 1 (64-bit overflow).
-func decode_uvarint_at(buf []u8, off i64) (u64, i64, str) {
+func DecodeUvarintAt(buf []u8, off i64) (u64, i64, str) {
     blen := len(buf)
     if off < 0 || off >= blen {
         return u64(0), 0, "buffer too small"
@@ -371,23 +371,23 @@ func decode_uvarint_at(buf []u8, off i64) (u64, i64, str) {
     return u64(0), 0, "buffer too small"
 }
 
-func decode_varint_at(buf []u8, off i64) (i64, i64, str) {
-    ux, n, err := decode_uvarint_at(buf, off)
+func DecodeVarintAt(buf []u8, off i64) (i64, i64, str) {
+    ux, n, err := DecodeUvarintAt(buf, off)
     if err != "" {
         return 0, n, err
     }
     return zigzag_decode(ux), n, ""
 }
 
-func decode_plain_varint_at(buf []u8, off i64) (i64, i64, str) {
-    ux, n, err := decode_uvarint_at(buf, off)
+func DecodePlainVarintAt(buf []u8, off i64) (i64, i64, str) {
+    ux, n, err := DecodeUvarintAt(buf, off)
     if err != "" {
         return 0, n, err
     }
     return i64(ux), n, ""
 }
 
-func decode_bool_at(buf []u8, off i64) (bool, i64, str) {
+func DecodeBoolAt(buf []u8, off i64) (bool, i64, str) {
     if !slice_payload_bounds_ok(off, 1, len(buf)) {
         return false, 0, "EOF decoding bool"
     }
@@ -401,7 +401,7 @@ func decode_bool_at(buf []u8, off i64) (bool, i64, str) {
     return false, 1, "invalid bool"
 }
 
-func decode_uint32_at(buf []u8, off i64) (u32, i64, str) {
+func DecodeUint32At(buf []u8, off i64) (u32, i64, str) {
     if !slice_payload_bounds_ok(off, 4, len(buf)) {
         return u32(0), 0, "EOF decoding uint32"
     }
@@ -409,12 +409,12 @@ func decode_uint32_at(buf []u8, off i64) (u32, i64, str) {
     return u32(v), 4, ""
 }
 
-func decode_int32_at(buf []u8, off i64) (i32, i64, str) {
-    u, n, err := decode_uint32_at(buf, off)
+func DecodeInt32At(buf []u8, off i64) (i32, i64, str) {
+    u, n, err := DecodeUint32At(buf, off)
     return i32(u), n, err
 }
 
-func decode_uint64_at(buf []u8, off i64) (u64, i64, str) {
+func DecodeUint64At(buf []u8, off i64) (u64, i64, str) {
     if !slice_payload_bounds_ok(off, 8, len(buf)) {
         return u64(0), 0, "EOF decoding uint64"
     }
@@ -429,17 +429,17 @@ func decode_uint64_at(buf []u8, off i64) (u64, i64, str) {
     return v, 8, ""
 }
 
-func decode_int64_at(buf []u8, off i64) (i64, i64, str) {
-    u, n, err := decode_uint64_at(buf, off)
+func DecodeInt64At(buf []u8, off i64) (i64, i64, str) {
+    u, n, err := DecodeUint64At(buf, off)
     return i64(u), n, err
 }
 
-func decode_byte_slice_at(buf []u8, off i64) ([]u8, i64, str) {
+func DecodeByteSliceAt(buf []u8, off i64) ([]u8, i64, str) {
     blen := len(buf)
     if off < 0 || off > blen {
         return make([]u8, 0), 0, "offset out of bounds"
     }
-    count_u, vn, err := decode_uvarint_at(buf, off)
+    count_u, vn, err := DecodeUvarintAt(buf, off)
     if err != "" {
         return make([]u8, 0), vn, err
     }
@@ -465,16 +465,16 @@ func decode_byte_slice_at(buf []u8, off i64) ([]u8, i64, str) {
     return out, vn + cnt, ""
 }
 
-func decode_string_at(buf []u8, off i64) (str, i64, str) {
-    bs, n, err := decode_byte_slice_at(buf, off)
+func DecodeStringAt(buf []u8, off i64) (str, i64, str) {
+    bs, n, err := DecodeByteSliceAt(buf, off)
     if err != "" {
         return "", n, err
     }
     return bytes_to_str(bs), n, ""
 }
 
-func decode_field_key_at(buf []u8, off i64) (i64, i64, i64, str) {
-    tag, n, err := decode_uvarint_at(buf, off)
+func DecodeFieldKeyAt(buf []u8, off i64) (i64, i64, i64, str) {
+    tag, n, err := DecodeUvarintAt(buf, off)
     if err != "" {
         return 0, 0, n, err
     }
@@ -496,22 +496,22 @@ func decode_field_key_at(buf []u8, off i64) (i64, i64, i64, str) {
 // 4. Timestamp, Duration, Sized & Proto3 Any Envelopes (1:1 TM2 Parity)
 // =========================================================================
 
-func encode_time_value(mut buf []u8, s i64, ns i64) str {
+func EncodeTimeValue(mut buf []u8, s i64, ns i64) str {
     if !time_value_valid(s, ns) {
         return "invalid timestamp value"
     }
     if s != 0 {
-        _ = encode_field_key(mut buf, 1, TYP3_VARINT)
-        encode_uvarint(mut buf, u64(s))
+        _ = EncodeFieldKey(mut buf, 1, TYP3_VARINT)
+        EncodeUvarint(mut buf, u64(s))
     }
     if ns != 0 {
-        _ = encode_field_key(mut buf, 2, TYP3_VARINT)
-        encode_uvarint(mut buf, u64(ns))
+        _ = EncodeFieldKey(mut buf, 2, TYP3_VARINT)
+        EncodeUvarint(mut buf, u64(ns))
     }
     return ""
 }
 
-func decode_seconds_and_nanos(buf []u8) (i64, i64, str) {
+func DecodeSecondsAndNanos(buf []u8) (i64, i64, str) {
     var s i64 = 0
     var ns i64 = 0
     var saw_sec bool = false
@@ -519,7 +519,7 @@ func decode_seconds_and_nanos(buf []u8) (i64, i64, str) {
     blen := len(buf)
     var off i64 = 0
     for off < blen {
-        fnum, typ, hdr_len, err := decode_field_key_at(buf, off)
+        fnum, typ, hdr_len, err := DecodeFieldKeyAt(buf, off)
         if err != "" {
             return 0, 0, err
         }
@@ -534,7 +534,7 @@ func decode_seconds_and_nanos(buf []u8) (i64, i64, str) {
             if saw_ns {
                 return 0, 0, "seconds (field 1) after nanos (field 2): out of order"
             }
-            sec_u, vn, derr := decode_uvarint_at(buf, off)
+            sec_u, vn, derr := DecodeUvarintAt(buf, off)
             if derr != "" {
                 return 0, 0, derr
             }
@@ -548,7 +548,7 @@ func decode_seconds_and_nanos(buf []u8) (i64, i64, str) {
             if saw_ns {
                 return 0, 0, "duplicate field 2 (nanos)"
             }
-            ns_u, vn, derr := decode_uvarint_at(buf, off)
+            ns_u, vn, derr := DecodeUvarintAt(buf, off)
             if derr != "" {
                 return 0, 0, derr
             }
@@ -569,34 +569,34 @@ func decode_seconds_and_nanos(buf []u8) (i64, i64, str) {
     return s, ns, ""
 }
 
-func decode_time_value(buf []u8) (Timestamp, str) {
-    s, ns, err := decode_seconds_and_nanos(buf)
+func DecodeTimeValue(buf []u8) (Timestamp, str) {
+    s, ns, err := DecodeSecondsAndNanos(buf)
     if err != "" {
-        return Timestamp{seconds: 0, nanos: 0}, err
+        return Timestamp{Seconds: 0, Nanos: 0}, err
     }
     if !time_value_valid(s, ns) {
-        return Timestamp{seconds: 0, nanos: 0}, "timestamp out of valid range"
+        return Timestamp{Seconds: 0, Nanos: 0}, "timestamp out of valid range"
     }
-    return Timestamp{seconds: s, nanos: ns}, ""
+    return Timestamp{Seconds: s, Nanos: ns}, ""
 }
 
-func encode_duration_value(mut buf []u8, s i64, ns i64) str {
+func EncodeDurationValue(mut buf []u8, s i64, ns i64) str {
     if !duration_value_valid(s, ns) {
         return "invalid duration value"
     }
     if s != 0 {
-        _ = encode_field_key(mut buf, 1, TYP3_VARINT)
-        encode_uvarint(mut buf, u64(s))
+        _ = EncodeFieldKey(mut buf, 1, TYP3_VARINT)
+        EncodeUvarint(mut buf, u64(s))
     }
     if ns != 0 {
-        _ = encode_field_key(mut buf, 2, TYP3_VARINT)
-        encode_uvarint(mut buf, u64(ns))
+        _ = EncodeFieldKey(mut buf, 2, TYP3_VARINT)
+        EncodeUvarint(mut buf, u64(ns))
     }
     return ""
 }
 
-func decode_duration_value(buf []u8) (Duration, str) {
-    s, ns, err := decode_seconds_and_nanos(buf)
+func DecodeDurationValue(buf []u8) (Duration, str) {
+    s, ns, err := DecodeSecondsAndNanos(buf)
     if err != "" {
         return Duration{seconds: 0, nanos: 0}, err
     }
@@ -607,15 +607,15 @@ func decode_duration_value(buf []u8) (Duration, str) {
 }
 
 // MarshalSized prepends the uvarint byte length to an already-marshaled message.
-func marshal_sized(payload []u8) []u8 {
+func MarshalSized(payload []u8) []u8 {
     var out []u8 = make([]u8, 0)
-    encode_byte_slice(mut out, payload)
+    EncodeByteSlice(mut out, payload)
     return out
 }
 
 // UnmarshalSized strips the uvarint byte length and enforces exact byte consumption (no trailing garbage).
-func unmarshal_sized(buf []u8) ([]u8, str) {
-    bs, n, err := decode_byte_slice_at(buf, 0)
+func UnmarshalSized(buf []u8) ([]u8, str) {
+    bs, n, err := DecodeByteSliceAt(buf, 0)
     if err != "" {
         return make([]u8, 0), err
     }
@@ -626,24 +626,24 @@ func unmarshal_sized(buf []u8) ([]u8, str) {
 }
 
 // MarshalAny encodes a Proto3 google.protobuf.Any envelope:
-//   field 1 (0x0A): type_url (string, omitted if empty)
+//   field 1 (0x0A): TypeURL (string, omitted if empty)
 //   field 2 (0x12): value (bytes, omitted if empty)
-func marshal_any(type_url str, value []u8) []u8 {
+func MarshalAny(type_url str, value []u8) []u8 {
     var out []u8 = make([]u8, 0)
     if len(type_url) > 0 {
-        _ = encode_field_key(mut out, 1, TYP3_BYTE_LENGTH)
-        encode_string(mut out, type_url)
+        _ = EncodeFieldKey(mut out, 1, TYP3_BYTE_LENGTH)
+        EncodeString(mut out, type_url)
     }
     if len(value) > 0 {
-        _ = encode_field_key(mut out, 2, TYP3_BYTE_LENGTH)
-        encode_byte_slice(mut out, value)
+        _ = EncodeFieldKey(mut out, 2, TYP3_BYTE_LENGTH)
+        EncodeByteSlice(mut out, value)
     }
     return out
 }
 
 // UnmarshalAny decodes a strict canonical Proto3 Any envelope with depth guard (maxAnyDepth = 64).
-func unmarshal_any(buf []u8, depth i64) (AnyEnvelope, str) {
-    empty := AnyEnvelope{type_url: "", value: make([]u8, 0)}
+func UnmarshalAny(buf []u8, depth i64) (AnyEnvelope, str) {
+    empty := AnyEnvelope{TypeURL: "", Value: make([]u8, 0)}
     if depth < 0 || depth > MAX_ANY_DEPTH {
         return empty, "invalid any depth"
     }
@@ -658,7 +658,7 @@ func unmarshal_any(buf []u8, depth i64) (AnyEnvelope, str) {
     blen := len(buf)
     var off i64 = 0
     for off < blen {
-        fnum, typ, hdr_len, err := decode_field_key_at(buf, off)
+        fnum, typ, hdr_len, err := DecodeFieldKeyAt(buf, off)
         if err != "" {
             return empty, err
         }
@@ -673,7 +673,7 @@ func unmarshal_any(buf []u8, depth i64) (AnyEnvelope, str) {
             if saw_val {
                 return empty, "Any.type_url after Any.value: out of order"
             }
-            u, vn, derr := decode_string_at(buf, off)
+            u, vn, derr := DecodeStringAt(buf, off)
             if derr != "" {
                 return empty, derr
             }
@@ -684,7 +684,7 @@ func unmarshal_any(buf []u8, depth i64) (AnyEnvelope, str) {
             if saw_val {
                 return empty, "duplicate Any.value"
             }
-            v, vn, derr := decode_byte_slice_at(buf, off)
+            v, vn, derr := DecodeByteSliceAt(buf, off)
             if derr != "" {
                 return empty, derr
             }
@@ -695,5 +695,5 @@ func unmarshal_any(buf []u8, depth i64) (AnyEnvelope, str) {
             return empty, "unexpected field in Any envelope"
         }
     }
-    return AnyEnvelope{type_url: type_url, value: value}, ""
+    return AnyEnvelope{TypeURL: type_url, Value: value}, ""
 }

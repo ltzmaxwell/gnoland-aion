@@ -15,10 +15,10 @@ import "../sdk/vm"
 // and Client Transactions (Send, AddPackage, Call, Run, EnablePackage, RejectPackage).
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `client_gas_wanted_valid`: proves 1 <= gas <= CLIENT_MAX_GAS
+// - `ClientGasWantedValid`: proves 1 <= gas <= CLIENT_MAX_GAS
 // - `client_fee_amount_valid`: proves fee >= 0
-// - `client_seq_next_safe`: overflow-safe sequence progression
-// - `client_rpc_port_valid`: valid TCP port [1, 65535]
+// - `ClientSeqNextSafe`: overflow-safe sequence progression
+// - `ClientRPCPortValid`: valid TCP port [1, 65535]
 
 const CLIENT_MAX_GAS i64 = 100000000
 const CLIENT_MAX_I64 i64 = 9223372036854775807
@@ -27,7 +27,7 @@ const CLIENT_MAX_I64 i64 = 9223372036854775807
 // 1. Formally Verified Client Guard Kernels (nopanic)
 // =========================================================================
 
-func client_gas_wanted_valid(gas i64) bool
+func ClientGasWantedValid(gas i64) bool
     nopanic
     ensures result ==> (gas >= 1 && gas <= CLIENT_MAX_GAS)
     ensures (gas < 1) ==> !result
@@ -47,7 +47,7 @@ func client_fee_amount_valid(fee_amt i64) bool
     return true
 }
 
-func client_seq_next_safe(seq i64) (i64, bool)
+func ClientSeqNextSafe(seq i64) (i64, bool)
     nopanic
     requires seq >= 0
     ensures r1 ==> (r0 == seq + 1 && r0 > seq && seq <= CLIENT_MAX_I64 - 1)
@@ -60,7 +60,7 @@ func client_seq_next_safe(seq i64) (i64, bool)
     return ns, true
 }
 
-func client_rpc_port_valid(port i64) bool
+func ClientRPCPortValid(port i64) bool
     nopanic
     ensures result ==> (port >= 1 && port <= 65535)
     ensures (port < 1) ==> !result
@@ -76,11 +76,11 @@ func client_rpc_port_valid(port i64) bool
 // =========================================================================
 
 type ClientSigner struct {
-    name     str
-    chain_id str
-    priv_key PrivKeyEd25519
-    pub_key  PubKeyEd25519
-    address  Address
+    Name    str
+    ChainID str
+    PrivKey PrivKeyEd25519
+    PubKey  PubKeyEd25519
+    Address Address
 }
 
 type BaseTxCfg struct {
@@ -107,26 +107,26 @@ type GnoClient struct {
     next_ts   i64
 }
 
-func new_signer_from_privkey(name str, chain_id str, pv PrivKeyEd25519) ClientSigner {
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.ed25519_pubkey_address(pk)
+func NewSignerFromPrivkey(name str, chain_id str, pv PrivKeyEd25519) ClientSigner {
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
     return ClientSigner{
-        name: name,
-        chain_id: chain_id,
-        priv_key: pv,
-        pub_key: pk,
-        address: addr,
+        Name: name,
+        ChainID: chain_id,
+        PrivKey: pv,
+        PubKey: pk,
+        Address: addr,
     }
 }
 
-func new_signer_from_secret(name str, chain_id str, secret str) ClientSigner {
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes(secret))
-    return new_signer_from_privkey(name, chain_id, pv)
+func NewSignerFromSecret(name str, chain_id str, secret str) ClientSigner {
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(secret))
+    return NewSignerFromPrivkey(name, chain_id, pv)
 }
 
-func default_tx_cfg(gas_wanted i64, fee_ugnot i64, memo str) BaseTxCfg {
+func DefaultTxCfg(gas_wanted i64, fee_ugnot i64, memo str) BaseTxCfg {
     return BaseTxCfg{
-        gas_fee: Coin{denom: ugnot.DENOM, amount: fee_ugnot},
+        gas_fee: Coin{Denom: ugnot.DENOM, Amount: fee_ugnot},
         gas_wanted: gas_wanted,
         account_number: -1,
         sequence: -1,
@@ -134,7 +134,7 @@ func default_tx_cfg(gas_wanted i64, fee_ugnot i64, memo str) BaseTxCfg {
     }
 }
 
-func new_inmemory_client(signer ClientSigner, nd Ref[GnoLandNode]) Ref[GnoClient] {
+func NewInmemoryClient(signer ClientSigner, nd Ref[GnoLandNode]) Ref[GnoClient] {
     return new(GnoClient{
         signer: signer,
         has_sign: true,
@@ -145,8 +145,8 @@ func new_inmemory_client(signer ClientSigner, nd Ref[GnoLandNode]) Ref[GnoClient
     })
 }
 
-func new_remote_client(signer ClientSigner, host str, port i64) (Ref[GnoClient], str) {
-    if !client_rpc_port_valid(port) {
+func NewRemoteClient(signer ClientSigner, host str, port i64) (Ref[GnoClient], str) {
+    if !ClientRPCPortValid(port) {
         return nil, "invalid rpc port"
     }
     return new(GnoClient{
@@ -161,7 +161,7 @@ func new_remote_client(signer ClientSigner, host str, port i64) (Ref[GnoClient],
 
 // Builds a JSON-RPC 2.0 request envelope for remote HTTP transport.
 func build_jsonrpc_body(id str, method str, params_json str) str {
-    return "{\"jsonrpc\":\"2.0\",\"id\":\"" + vm.vm_json_escape(id) + "\",\"method\":\"" + vm.vm_json_escape(method) + "\",\"params\":" + params_json + "}"
+    return "{\"jsonrpc\":\"2.0\",\"id\":\"" + vm.VMJSONEscape(id) + "\",\"method\":\"" + vm.VMJSONEscape(method) + "\",\"params\":" + params_json + "}"
 }
 
 func client_http_post_jsonrpc(host str, port i64, body str) (i64, str) {
@@ -195,9 +195,9 @@ func client_http_post_jsonrpc(host str, port i64, body str) (i64, str) {
 }
 
 func client_remote_abci_query(host str, port i64, path str, data []u8) (ResponseQuery, str) {
-    empty := ResponseQuery{base: abci.response_err(1, "remote query failed"), key: data, value: make([]u8, 0), height: 0, proof_ok: false}
-    data_hex := gnoland.bytes_to_hex(data)
-    params_js := "{\"path\":\"" + vm.vm_json_escape(path) + "\",\"data\":\"" + data_hex + "\",\"height\":\"0\",\"prove\":false}"
+    empty := ResponseQuery{Base: abci.ResponseErr(1, "remote query failed"), Key: data, Value: make([]u8, 0), Height: 0, ProofOK: false}
+    data_hex := gnoland.BytesToHex(data)
+    params_js := "{\"path\":\"" + vm.VMJSONEscape(path) + "\",\"data\":\"" + data_hex + "\",\"height\":\"0\",\"prove\":false}"
     code, body := client_http_post_jsonrpc(host, port, build_jsonrpc_body("q", "abci_query", params_js))
     if code != 200 {
         return empty, "remote abci_query HTTP " + i64_to_str(code) + ": " + body
@@ -206,27 +206,27 @@ func client_remote_abci_query(host str, port i64, path str, data []u8) (Response
         return empty, "remote abci_query RPC error: " + body
     }
     if str_find(body, "\"Error\":{") >= 0 || str_find(body, "\"Error\": {") >= 0 {
-        var lmsg str = parse_json_str_field(body, "Log")
+        var lmsg str = ParseJSONStrField(body, "Log")
         if lmsg == "" { lmsg = body }
-        return ResponseQuery{base: abci.response_err(2, lmsg), key: data, value: make([]u8, 0), height: 0, proof_ok: false}, lmsg
+        return ResponseQuery{Base: abci.ResponseErr(2, lmsg), Key: data, Value: make([]u8, 0), Height: 0, ProofOK: false}, lmsg
     }
     // Support both upstream Amino `Data` (base64) and Tendermint `value` (base64)
-    var val_b64 str = parse_json_str_field(body, "Data")
+    var val_b64 str = ParseJSONStrField(body, "Data")
     if val_b64 == "" {
-        val_b64 = parse_json_str_field(body, "value")
+        val_b64 = ParseJSONStrField(body, "value")
     }
     var val_bz []u8 = make([]u8, 0)
     if len(val_b64) > 0 {
-        val_bz = gnoland.gnoland_decode_base64(val_b64)
+        val_bz = gnoland.GnolandDecodeBase64(val_b64)
     }
-    var h i64 = parse_json_i64_field(body, "Height")
-    if h == 0 { h = parse_json_i64_field(body, "height") }
+    var h i64 = ParseJSONI64Field(body, "Height")
+    if h == 0 { h = ParseJSONI64Field(body, "height") }
     return ResponseQuery{
-        base: abci.response_ok(val_bz),
-        key: data,
-        value: val_bz,
-        height: h,
-        proof_ok: false,
+        Base: abci.ResponseOK(val_bz),
+        Key: data,
+        Value: val_bz,
+        Height: h,
+        ProofOK: false,
     }, ""
 }
 
@@ -235,22 +235,22 @@ func client_remote_abci_query(host str, port i64, path str, data []u8) (Response
 // =========================================================================
 
 func client_abci_query(mut cli Ref[GnoClient], path str, data []u8) (ResponseQuery, str) {
-    empty := ResponseQuery{base: abci.response_err(1, "query failed"), key: data, value: make([]u8, 0), height: 0, proof_ok: false}
+    empty := ResponseQuery{Base: abci.ResponseErr(1, "query failed"), Key: data, Value: make([]u8, 0), Height: 0, ProofOK: false}
     if is_nil(cli) {
         return empty, "nil client"
     }
     if is_nil(cli.node) {
         return client_remote_abci_query(cli.rpc_host, cli.rpc_port, path, data)
     }
-    var app Ref[GnoLandApp] = cli.node.app
-    resp := gnoland.gnoland_query(mut app, RequestQuery{path: path, data: data, height: 0, prove: false})
-    if resp.base.code != 0 {
-        return resp, resp.base.log
+    var app Ref[GnoLandApp] = cli.node.App
+    resp := gnoland.GnolandQuery(mut app, RequestQuery{Path: path, Data: data, Height: 0, Prove: false})
+    if resp.Base.Code != 0 {
+        return resp, resp.Base.Log
     }
     return resp, ""
 }
 
-func parse_json_i64_field(js str, key str) i64 {
+func ParseJSONI64Field(js str, key str) i64 {
     needle := "\"" + key + "\":"
     idx := str_find(js, needle)
     if idx < 0 {
@@ -279,7 +279,7 @@ func parse_json_i64_field(js str, key str) i64 {
     return str_to_i64(str_slice(js, pos, end))
 }
 
-func parse_json_str_field(js str, key str) str {
+func ParseJSONStrField(js str, key str) str {
     needle := "\"" + key + "\":\""
     idx := str_find(js, needle)
     var pos i64 = -1
@@ -303,110 +303,110 @@ func parse_json_str_field(js str, key str) str {
 }
 
 func client_query_account(mut cli Ref[GnoClient], addr Address) (ClientAccountInfo, str) {
-    b32 := crypto.address_to_bech32(addr)
+    b32 := crypto.AddressToBech32(addr)
     empty := ClientAccountInfo{address: b32, coins_str: "", account_number: 0, sequence: 0}
     resp, err := client_abci_query(mut cli, "auth/accounts/" + b32, make([]u8, 0))
     if err != "" {
         return empty, err
     }
-    js := bytes_to_str(resp.value)
+    js := bytes_to_str(resp.Value)
     return ClientAccountInfo{
         address: b32,
-        coins_str: parse_json_str_field(js, "coins"),
-        account_number: parse_json_i64_field(js, "account_number"),
-        sequence: parse_json_i64_field(js, "sequence"),
+        coins_str: ParseJSONStrField(js, "coins"),
+        account_number: ParseJSONI64Field(js, "account_number"),
+        sequence: ParseJSONI64Field(js, "sequence"),
     }, ""
 }
 
-func client_query_balances(mut cli Ref[GnoClient], addr Address) ([]Coin, str) {
-    b32 := crypto.address_to_bech32(addr)
+func ClientQueryBalances(mut cli Ref[GnoClient], addr Address) ([]Coin, str) {
+    b32 := crypto.AddressToBech32(addr)
     resp, err := client_abci_query(mut cli, "bank/balances/" + b32, make([]u8, 0))
     if err != "" {
         return make([]Coin, 0), err
     }
-    var raw str = bytes_to_str(resp.value)
+    var raw str = bytes_to_str(resp.Value)
     if len(raw) >= 2 && str_byte(raw, 0) == 34 && str_byte(raw, len(raw) - 1) == 34 {
         raw = str_slice(raw, 1, len(raw) - 1)
     }
     if raw == "" {
         return make([]Coin, 0), ""
     }
-    return std.parse_coins(raw)
+    return std.ParseCoins(raw)
 }
 
-func client_render(mut cli Ref[GnoClient], pkg_path str, render_path str) (str, str) {
+func ClientRender(mut cli Ref[GnoClient], pkg_path str, render_path str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qrender", str_to_bytes(pkg_path + ":" + render_path))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qeval(mut cli Ref[GnoClient], pkg_path str, expr str) (str, str) {
+func ClientQeval(mut cli Ref[GnoClient], pkg_path str, expr str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qeval", str_to_bytes(pkg_path + "." + expr))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qeval_json(mut cli Ref[GnoClient], pkg_path str, expr str) (str, str) {
+func ClientQevalJSON(mut cli Ref[GnoClient], pkg_path str, expr str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qeval_json", str_to_bytes(pkg_path + "." + expr))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qfile(mut cli Ref[GnoClient], path str) (str, str) {
+func ClientQfile(mut cli Ref[GnoClient], path str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qfile", str_to_bytes(path))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qfuncs(mut cli Ref[GnoClient], pkg_path str) (str, str) {
+func ClientQfuncs(mut cli Ref[GnoClient], pkg_path str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qfuncs", str_to_bytes(pkg_path))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qdoc(mut cli Ref[GnoClient], pkg_path str) (str, str) {
+func ClientQdoc(mut cli Ref[GnoClient], pkg_path str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qdoc", str_to_bytes(pkg_path))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qpaths(mut cli Ref[GnoClient], prefix str) (str, str) {
+func ClientQpaths(mut cli Ref[GnoClient], prefix str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qpaths", str_to_bytes(prefix))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qstorage(mut cli Ref[GnoClient], pkg_path str) (str, str) {
+func ClientQstorage(mut cli Ref[GnoClient], pkg_path str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qstorage", str_to_bytes(pkg_path))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qpkgmeta(mut cli Ref[GnoClient], pkg_path str) (str, str) {
+func ClientQpkgmeta(mut cli Ref[GnoClient], pkg_path str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qpkgmeta_json", str_to_bytes(pkg_path))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_qinertpaths(mut cli Ref[GnoClient], prefix str) (str, str) {
+func ClientQinertpaths(mut cli Ref[GnoClient], prefix str) (str, str) {
     resp, err := client_abci_query(mut cli, "vm/qinertpaths", str_to_bytes(prefix))
     if err != "" { return "", err }
-    return bytes_to_str(resp.value), ""
+    return bytes_to_str(resp.Value), ""
 }
 
-func client_latest_height(cli Ref[GnoClient]) i64 {
+func ClientLatestHeight(cli Ref[GnoClient]) i64 {
     if is_nil(cli) {
         return 0
     }
     if is_nil(cli.node) {
         code, body := client_http_post_jsonrpc(cli.rpc_host, cli.rpc_port, build_jsonrpc_body("st", "status", "{}"))
         if code != 200 { return 0 }
-        return parse_json_i64_field(body, "latest_block_height")
+        return ParseJSONI64Field(body, "latest_block_height")
     }
-    return gnoland.gnoland_node_height(cli.node)
+    return gnoland.GnoLandNodeHeight(cli.node)
 }
 
-func client_status(mut cli Ref[GnoClient]) (str, str) {
+func ClientStatus(mut cli Ref[GnoClient]) (str, str) {
     if is_nil(cli) {
         return "", "nil client"
     }
@@ -418,15 +418,15 @@ func client_status(mut cli Ref[GnoClient]) (str, str) {
         return body, ""
     }
     var nd Ref[GnoLandNode] = cli.node
-    resp := gnoland.gnoland_rpc_dispatch(mut nd, RPCRequest{
-        jsonrpc: "2.0", id: "status", method: "status",
-        height: 0, min_height: 0, max_height: 0, page: 0, per_page: 0,
-        path: "", data: make([]u8, 0), tx_bytes: make([]u8, 0), hash_hex: "", prove: false,
+    resp := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{
+        Jsonrpc: "2.0", ID: "status", Method: "status",
+        Height: 0, MinHeight: 0, MaxHeight: 0, Page: 0, PerPage: 0,
+        Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false,
     })
-    if resp.has_error {
-        return "", resp.err_message
+    if resp.HasError {
+        return "", resp.ErrMessage
     }
-    return resp.result_json, ""
+    return resp.ResultJSON, ""
 }
 
 // =========================================================================
@@ -435,25 +435,25 @@ func client_status(mut cli Ref[GnoClient]) (str, str) {
 
 func client_sign_and_broadcast_msgs(mut cli Ref[GnoClient], cfg BaseTxCfg, msgs []MsgData) (BroadcastCommitResult, str) {
     empty_res := BroadcastCommitResult{
-        check_tx: ResponseCheckTx{base: abci.response_err(1, "failed"), gas_wanted: 0, gas_used: 0},
-        deliver_tx: ResponseDeliverTx{base: abci.response_err(1, "failed"), gas_wanted: 0, gas_used: 0},
-        height: 0,
-        err: "failed",
+        CheckTx: ResponseCheckTx{Base: abci.ResponseErr(1, "failed"), GasWanted: 0, GasUsed: 0},
+        DeliverTx: ResponseDeliverTx{Base: abci.ResponseErr(1, "failed"), GasWanted: 0, GasUsed: 0},
+        Height: 0,
+        Err: "failed",
     }
     if is_nil(cli) || !cli.has_sign {
         return empty_res, "client missing signer"
     }
-    if !client_gas_wanted_valid(cfg.gas_wanted) {
+    if !ClientGasWantedValid(cfg.gas_wanted) {
         return empty_res, "invalid gas_wanted"
     }
-    if !client_fee_amount_valid(cfg.gas_fee.amount) {
+    if !client_fee_amount_valid(cfg.gas_fee.Amount) {
         return empty_res, "invalid gas_fee amount"
     }
 
     var acc_num i64 = cfg.account_number
     var seq i64 = cfg.sequence
     if acc_num < 0 || seq < 0 {
-        saddr := cli.signer.address
+        saddr := cli.signer.Address
         acc, aerr := client_query_account(mut cli, saddr)
         if aerr != "" {
             return empty_res, "failed to fetch signer account: " + aerr
@@ -461,11 +461,11 @@ func client_sign_and_broadcast_msgs(mut cli Ref[GnoClient], cfg BaseTxCfg, msgs 
         if acc_num < 0 { acc_num = acc.account_number }
         if seq < 0 { seq = acc.sequence }
     }
-    fee := Fee{gas_wanted: cfg.gas_wanted, gas_fee: cfg.gas_fee}
-    raw_tx := gnoland.build_signed_tx(cli.signer.priv_key, cli.signer.chain_id, acc_num, seq, msgs, fee, cfg.memo)
+    fee := Fee{GasWanted: cfg.gas_wanted, GasFee: cfg.gas_fee}
+    raw_tx := gnoland.BuildSignedTx(cli.signer.PrivKey, cli.signer.ChainID, acc_num, seq, msgs, fee, cfg.memo)
 
     if is_nil(cli.node) {
-        tx_b64 := gnoland.gnoland_encode_base64(raw_tx)
+        tx_b64 := gnoland.GnolandEncodeBase64(raw_tx)
         params_js := "{\"tx\":\"" + tx_b64 + "\"}"
         code, body := client_http_post_jsonrpc(cli.rpc_host, cli.rpc_port, build_jsonrpc_body("btx", "broadcast_tx_commit", params_js))
         if code != 200 {
@@ -474,86 +474,86 @@ func client_sign_and_broadcast_msgs(mut cli Ref[GnoClient], cfg BaseTxCfg, msgs 
         if str_find(body, "\"error\":{") >= 0 || str_find(body, "\"error\": {") >= 0 {
             return empty_res, "remote broadcast_tx_commit RPC error: " + body
         }
-        h := parse_json_i64_field(body, "height")
+        h := ParseJSONI64Field(body, "height")
         if str_find(body, "\"Error\":{") >= 0 || str_find(body, "\"Error\": {") >= 0 {
-            var lmsg str = parse_json_str_field(body, "Log")
+            var lmsg str = ParseJSONStrField(body, "Log")
             if lmsg == "" { lmsg = body }
             return BroadcastCommitResult{
-                check_tx: ResponseCheckTx{base: abci.response_ok(make([]u8, 0)), gas_wanted: cfg.gas_wanted, gas_used: 0},
-                deliver_tx: ResponseDeliverTx{base: abci.response_err(1, lmsg), gas_wanted: cfg.gas_wanted, gas_used: 0},
-                height: h,
-                err: lmsg,
+                CheckTx: ResponseCheckTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: cfg.gas_wanted, GasUsed: 0},
+                DeliverTx: ResponseDeliverTx{Base: abci.ResponseErr(1, lmsg), GasWanted: cfg.gas_wanted, GasUsed: 0},
+                Height: h,
+                Err: lmsg,
             }, lmsg
         }
         var ddata []u8 = make([]u8, 0)
-        db64 := parse_json_str_field(body, "Data")
+        db64 := ParseJSONStrField(body, "Data")
         if len(db64) > 0 {
-            ddata = gnoland.gnoland_decode_base64(db64)
+            ddata = gnoland.GnolandDecodeBase64(db64)
         }
         return BroadcastCommitResult{
-            check_tx: ResponseCheckTx{base: abci.response_ok(make([]u8, 0)), gas_wanted: cfg.gas_wanted, gas_used: 0},
-            deliver_tx: ResponseDeliverTx{base: abci.response_ok(ddata), gas_wanted: cfg.gas_wanted, gas_used: 0},
-            height: h,
-            err: "",
+            CheckTx: ResponseCheckTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: cfg.gas_wanted, GasUsed: 0},
+            DeliverTx: ResponseDeliverTx{Base: abci.ResponseOK(ddata), GasWanted: cfg.gas_wanted, GasUsed: 0},
+            Height: h,
+            Err: "",
         }, ""
     }
 
     var nd Ref[GnoLandNode] = cli.node
     ts := cli.next_ts
     cli.next_ts = ts + 1
-    bc := gnoland.gnoland_broadcast_tx_commit(mut nd, raw_tx, ts)
-    if bc.err != "" {
-        return bc, bc.err
+    bc := gnoland.GnolandBroadcastTxCommit(mut nd, raw_tx, ts)
+    if bc.Err != "" {
+        return bc, bc.Err
     }
-    if bc.deliver_tx.base.code != 0 {
-        return bc, bc.deliver_tx.base.log
+    if bc.DeliverTx.Base.Code != 0 {
+        return bc, bc.DeliverTx.Base.Log
     }
     return bc, ""
 }
 
-func client_send(mut cli Ref[GnoClient], cfg BaseTxCfg, to_addr Address, amount []Coin) (BroadcastCommitResult, str) {
+func ClientSend(mut cli Ref[GnoClient], cfg BaseTxCfg, to_addr Address, amount []Coin) (BroadcastCommitResult, str) {
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, sdk.make_msg_send_data(MsgSend{from_address: cli.signer.address, to_address: to_addr, amount: amount}))
+    push(mut msgs, sdk.MakeMsgSendData(MsgSend{FromAddress: cli.signer.Address, ToAddress: to_addr, Amount: amount}))
     return client_sign_and_broadcast_msgs(mut cli, cfg, msgs)
 }
 
-func client_add_package(mut cli Ref[GnoClient], cfg BaseTxCfg, mp MemPackage, send []Coin, max_deposit []Coin) (BroadcastCommitResult, str) {
+func ClientAddPackage(mut cli Ref[GnoClient], cfg BaseTxCfg, mp MemPackage, send []Coin, max_deposit []Coin) (BroadcastCommitResult, str) {
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_add_package_data(VMMsgAddPackage{
-        creator: cli.signer.address, pkg: mp, send: send, max_deposit: max_deposit,
+    push(mut msgs, vm.MakeMsgAddPackageData(VMMsgAddPackage{
+        Creator: cli.signer.Address, Pkg: mp, Send: send, MaxDeposit: max_deposit,
     }))
     return client_sign_and_broadcast_msgs(mut cli, cfg, msgs)
 }
 
-func client_call(mut cli Ref[GnoClient], cfg BaseTxCfg, pkg_path str, func_name str, args []str, send []Coin, max_deposit []Coin) (BroadcastCommitResult, str) {
+func ClientCall(mut cli Ref[GnoClient], cfg BaseTxCfg, pkg_path str, func_name str, args []str, send []Coin, max_deposit []Coin) (BroadcastCommitResult, str) {
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_call_data(VMMsgCall{
-        caller: cli.signer.address, send: send, max_deposit: max_deposit,
-        pkg_path: pkg_path, func_name: func_name, args: args,
+    push(mut msgs, vm.MakeMsgCallData(VMMsgCall{
+        Caller: cli.signer.Address, Send: send, MaxDeposit: max_deposit,
+        PkgPath: pkg_path, FuncName: func_name, Args: args,
     }))
     return client_sign_and_broadcast_msgs(mut cli, cfg, msgs)
 }
 
-func client_run(mut cli Ref[GnoClient], cfg BaseTxCfg, mp MemPackage, send []Coin, max_deposit []Coin) (BroadcastCommitResult, str) {
+func ClientRun(mut cli Ref[GnoClient], cfg BaseTxCfg, mp MemPackage, send []Coin, max_deposit []Coin) (BroadcastCommitResult, str) {
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_run_data(VMMsgRun{
-        caller: cli.signer.address, send: send, max_deposit: max_deposit, pkg: mp,
+    push(mut msgs, vm.MakeMsgRunData(VMMsgRun{
+        Caller: cli.signer.Address, Send: send, MaxDeposit: max_deposit, Pkg: mp,
     }))
     return client_sign_and_broadcast_msgs(mut cli, cfg, msgs)
 }
 
-func client_enable_package(mut cli Ref[GnoClient], cfg BaseTxCfg, pkg_path str, pkg_hash str) (BroadcastCommitResult, str) {
+func ClientEnablePackage(mut cli Ref[GnoClient], cfg BaseTxCfg, pkg_path str, pkg_hash str) (BroadcastCommitResult, str) {
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_enable_package_data(MsgEnablePackage{
-        caller: cli.signer.address, pkg_path: pkg_path, pkg_hash: pkg_hash,
+    push(mut msgs, vm.MakeMsgEnablePackageData(MsgEnablePackage{
+        Caller: cli.signer.Address, PkgPath: pkg_path, PkgHash: pkg_hash,
     }))
     return client_sign_and_broadcast_msgs(mut cli, cfg, msgs)
 }
 
-func client_reject_package(mut cli Ref[GnoClient], cfg BaseTxCfg, pkg_path str, reason str) (BroadcastCommitResult, str) {
+func ClientRejectPackage(mut cli Ref[GnoClient], cfg BaseTxCfg, pkg_path str, reason str) (BroadcastCommitResult, str) {
     var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.make_msg_reject_package_data(MsgRejectPackage{
-        caller: cli.signer.address, pkg_path: pkg_path, reason: reason,
+    push(mut msgs, vm.MakeMsgRejectPackageData(MsgRejectPackage{
+        Caller: cli.signer.Address, PkgPath: pkg_path, Reason: reason,
     }))
     return client_sign_and_broadcast_msgs(mut cli, cfg, msgs)
 }

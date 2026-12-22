@@ -13,49 +13,49 @@ type MiniNode struct {
     vm Ref[Machine]
 }
 
-func (n mut MiniNode) deliver_tx(tx Tx, caller str, gas_limit i64) TxResult {
-    txh := sha256_hex(tx.sig_hex + "|" + tx.pkg_path + "|" + tx.func_name)
-    if tx.func_name == "__deploy__" {
-        gas, err := aionvm.deploy_realm(mut n.vm, tx.pkg_path, tx.args, caller, gas_limit)
+func (n mut MiniNode) DeliverTx(tx Tx, caller str, gas_limit i64) TxResult {
+    txh := sha256_hex(tx.SigHex + "|" + tx.PkgPath + "|" + tx.FuncName)
+    if tx.FuncName == "__deploy__" {
+        gas, err := aionvm.DeployRealm(mut n.vm, tx.PkgPath, tx.Args, caller, gas_limit)
         if len(err) > 0 {
-            return TxResult{ok: 0, gas_used: gas, output: "", err: err, tx_hash: txh}
+            return TxResult{OK: 0, GasUsed: gas, Output: "", Err: err, TxHash: txh}
         }
-        return TxResult{ok: 1, gas_used: gas, output: "deployed", err: "", tx_hash: txh}
+        return TxResult{OK: 1, GasUsed: gas, Output: "deployed", Err: "", TxHash: txh}
     }
-    out, gas, err := aionvm.call_realm(mut n.vm, tx.pkg_path, tx.func_name, tx.args, caller, gas_limit)
+    out, gas, err := aionvm.CallRealm(mut n.vm, tx.PkgPath, tx.FuncName, tx.Args, caller, gas_limit)
     if len(err) > 0 {
-        return TxResult{ok: 0, gas_used: gas, output: "", err: err, tx_hash: txh}
+        return TxResult{OK: 0, GasUsed: gas, Output: "", Err: err, TxHash: txh}
     }
-    return TxResult{ok: 1, gas_used: gas, output: out, err: "", tx_hash: txh}
+    return TxResult{OK: 1, GasUsed: gas, Output: out, Err: "", TxHash: txh}
 }
 
-func (n MiniNode) app_hash() str {
-    return aionvm.state_root(n.vm)
+func (n MiniNode) AppHash() str {
+    return aionvm.StateRoot(n.vm)
 }
 
 func main() i64 {
     val_seed := "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
     user_seed := "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
 
-    var chain Ref[Chain] = tm2.new_chain("aion-example-1", val_seed)
-    var node Ref[MiniNode] = new(MiniNode{vm: aionvm.new_machine()})
+    var chain Ref[Chain] = tm2.NewChain("aion-example-1", val_seed)
+    var node Ref[MiniNode] = new(MiniNode{vm: aionvm.NewMachine()})
 
     // Deploy a live realm dynamically in Block 1
     code := "realm r/hello\nstate hits = 0\nfunc Greet(who) {\n    hits = hits + 1\n    return \"hello \" + who + \" (#\" + str(hits) + \")\"\n}\nfunc Render(path) {\n    return \"hits=\" + str(hits)\n}\n"
-    tx1 := tm2.sign_tx(user_seed, "aion-example-1", "r/hello", "__deploy__", code, 1, 5000, 1)
-    tm2.submit_tx(mut chain, tx1)
-    _, _ = tm2.commit_block(mut chain, node)
+    tx1 := tm2.SignTx(user_seed, "aion-example-1", "r/hello", "__deploy__", code, 1, 5000, 1)
+    tm2.SubmitTx(mut chain, tx1)
+    _, _ = tm2.CommitBlock(mut chain, node)
 
     // Execute Greet("aion") in Block 2 and verify both chain & Merkle AVL proof
-    tx2 := tm2.sign_tx(user_seed, "aion-example-1", "r/hello", "Greet", "aion", 2, 5000, 1)
-    tm2.submit_tx(mut chain, tx2)
-    b2, res2 := tm2.commit_block(mut chain, node)
+    tx2 := tm2.SignTx(user_seed, "aion-example-1", "r/hello", "Greet", "aion", 2, 5000, 1)
+    tm2.SubmitTx(mut chain, tx2)
+    b2, res2 := tm2.CommitBlock(mut chain, node)
 
-    steps, _ := aionvm.prove_key(node.vm, "r/hello/hits")
-    proof_ok := avl.verify_proof(b2.header.app_hash, "r/hello/hits", "1", steps)
-    chain_ok := tm2.verify_chain(chain.blocks, chain.val_pub)
+    steps, _ := aionvm.ProveKey(node.vm, "r/hello/hits")
+    proof_ok := avl.VerifyProof(b2.Header.AppHash, "r/hello/hits", "1", steps)
+    chain_ok := tm2.VerifyChain(chain.Blocks, chain.ValPub)
 
-    print_str("out=" + res2[0].output + " height=" + i64_to_str(b2.header.height) + "\n")
+    print_str("out=" + res2[0].Output + " height=" + i64_to_str(b2.Header.Height) + "\n")
     print_str("proof_ok=" + i64_to_str(proof_ok) + " chain_ok=" + i64_to_str(chain_ok) + "\n")
     return 0
 }

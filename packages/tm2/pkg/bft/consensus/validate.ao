@@ -8,7 +8,7 @@ import "../types"
 // blocks, commits, and the lock rule on prevotes. Each returns "" when the input is good.
 
 // Validates a peer-proposed or catchup Block against ALL Tendermint2 BFT2 consensus rules!
-func validate_block(
+func ValidateBlock(
     blk Block,
     expected_hash []u8,
     expected_parts_hdr PartSetHeader,
@@ -28,106 +28,106 @@ func validate_block(
     cp ConsensusParams,
     allow_foreign_app_hash bool
 ) str {
-    bh := types.block_hash(blk)
-    if len(expected_hash) != 32 || !crypto.bytes_eq_ct(bh, expected_hash) {
+    bh := types.BlockHash(blk)
+    if len(expected_hash) != 32 || !crypto.BytesEqCt(bh, expected_hash) {
         return "block hash mismatch with Proposal.BlockID.Hash"
     }
-    if blk.header.version != "v1.0.0-rc.0" {
-        return "wrong Block.Header.Version: " + blk.header.version
+    if blk.Header.Version != "v1.0.0-rc.0" {
+        return "wrong Block.Header.Version: " + blk.Header.Version
     }
-    if blk.header.chain_id != chain_id {
+    if blk.Header.ChainID != chain_id {
         return "wrong Block.Header.ChainID"
     }
-    if blk.header.height != cur_height {
+    if blk.Header.Height != cur_height {
         return "wrong Block.Header.Height"
     }
-    if !types.block_id_equals(blk.header.last_block_id, last_bid) {
+    if !types.BlockIDEquals(blk.Header.LastBlockID, last_bid) {
         return "wrong Block.Header.LastBlockID"
     }
-    if blk.header.num_txs != len(blk.txs) {
+    if blk.Header.NumTxs != len(blk.Txs) {
         return "wrong Block.Header.NumTxs"
     }
-    if blk.header.total_txs != last_total_txs + len(blk.txs) {
+    if blk.Header.TotalTxs != last_total_txs + len(blk.Txs) {
         return "wrong Block.Header.TotalTxs"
     }
-    if !crypto.bytes_eq_ct(blk.header.data_hash, types.txs_hash(blk.txs)) {
+    if !crypto.BytesEqCt(blk.Header.DataHash, types.TxsHash(blk.Txs)) {
         return "wrong Block.Header.DataHash"
     }
-    if !crypto.bytes_eq_ct(blk.header.last_commit_hash, types.commit_hash(blk.last_commit)) {
+    if !crypto.BytesEqCt(blk.Header.LastCommitHash, types.CommitHash(blk.LastCommit)) {
         return "wrong Block.Header.LastCommitHash"
     }
-    if !crypto.bytes_eq_ct(blk.header.validators_hash, types.valset_hash(valset_cur)) {
+    if !crypto.BytesEqCt(blk.Header.ValidatorsHash, types.ValsetHash(valset_cur)) {
         return "wrong Block.Header.ValidatorsHash"
     }
-    if !crypto.bytes_eq_ct(blk.header.next_validators_hash, types.valset_hash(valset_next)) {
+    if !crypto.BytesEqCt(blk.Header.NextValidatorsHash, types.ValsetHash(valset_next)) {
         return "wrong Block.Header.NextValidatorsHash"
     }
-    if !crypto.bytes_eq_ct(blk.header.consensus_hash, types.consensus_params_hash(cp)) {
+    if !crypto.BytesEqCt(blk.Header.ConsensusHash, types.ConsensusParamsHash(cp)) {
         return "wrong Block.Header.ConsensusHash"
     }
     if allow_foreign_app_hash {
-        if len(blk.header.app_hash) != 0 && len(blk.header.app_hash) != 32 {
+        if len(blk.Header.AppHash) != 0 && len(blk.Header.AppHash) != 32 {
             return "invalid Block.Header.AppHash length"
         }
-        if len(blk.header.last_results_hash) != 0 && len(blk.header.last_results_hash) != 32 {
+        if len(blk.Header.LastResultsHash) != 0 && len(blk.Header.LastResultsHash) != 32 {
             return "invalid Block.Header.LastResultsHash length"
         }
     } else {
-        if !crypto.bytes_eq_ct(blk.header.app_hash, last_app_hash) {
+        if !crypto.BytesEqCt(blk.Header.AppHash, last_app_hash) {
             return "wrong Block.Header.AppHash"
         }
-        if !crypto.bytes_eq_ct(blk.header.last_results_hash, last_results_hash) {
+        if !crypto.BytesEqCt(blk.Header.LastResultsHash, last_results_hash) {
             return "wrong Block.Header.LastResultsHash"
         }
     }
-    _, _, has_prop := types.valset_get_by_address(valset_cur, blk.header.proposer_address)
+    _, _, has_prop := types.ValsetGetByAddress(valset_cur, blk.Header.ProposerAddress)
     if !has_prop {
         return "Block.Header.ProposerAddress is not a validator"
     }
     // Enforce ConsensusParams.Block tx/data/block byte-size limits
     var sum_tx_bytes i64 = 0
     var ti i64 = 0
-    for ti < len(blk.txs) {
-        tlen := len(blk.txs[ti].data)
-        if cp.block.max_tx_bytes > 0 && tlen > cp.block.max_tx_bytes {
+    for ti < len(blk.Txs) {
+        tlen := len(blk.Txs[ti].Data)
+        if cp.Block.MaxTxBytes > 0 && tlen > cp.Block.MaxTxBytes {
             return "block tx exceeds MaxTxBytes"
         }
         sum_tx_bytes = sum_tx_bytes + tlen
-        if cp.block.max_data_bytes > 0 && sum_tx_bytes > cp.block.max_data_bytes {
+        if cp.Block.MaxDataBytes > 0 && sum_tx_bytes > cp.Block.MaxDataBytes {
             return "block data exceeds MaxDataBytes"
         }
         ti++
     }
-    if cp.block.max_block_bytes > 0 {
-        if len(types.encode_block_amino(blk)) > cp.block.max_block_bytes {
+    if cp.Block.MaxBlockBytes > 0 {
+        if len(types.EncodeBlockAmino(blk)) > cp.Block.MaxBlockBytes {
             return "block exceeds MaxBlockBytes"
         }
     }
     // Canonical PartSet header verification when validating a Proposal's PartSet
-    if expected_parts_hdr.total > 0 {
-        canon_ps := types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
-        canon_hdr := types.part_set_header(canon_ps)
-        if canon_hdr.total != expected_parts_hdr.total || !crypto.bytes_eq_ct(canon_hdr.hash, expected_parts_hdr.hash) {
+    if expected_parts_hdr.Total > 0 {
+        canon_ps := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
+        canon_hdr := types.PartSetHeaderOf(canon_ps)
+        if canon_hdr.Total != expected_parts_hdr.Total || !crypto.BytesEqCt(canon_hdr.Hash, expected_parts_hdr.Hash) {
             return "non-canonical Proposal PartSetHeader"
         }
     }
     if cur_height == 1 {
-        if len(blk.last_commit.precommits) != 0 || !types.block_id_is_zero(blk.last_commit.block_id) {
+        if len(blk.LastCommit.Precommits) != 0 || !types.BlockIDIsZero(blk.LastCommit.BlockID) {
             return "height 1 block must have empty LastCommit"
         }
-        if blk.header.time_sec != genesis_sec || blk.header.time_nsec != genesis_nsec {
+        if blk.Header.TimeSec != genesis_sec || blk.Header.TimeNsec != genesis_nsec {
             return "height 1 block time mismatch with genesis_time"
         }
     } else {
-        verr := types.verify_commit(valset_last, chain_id, last_bid, cur_height - 1, blk.last_commit)
+        verr := types.VerifyCommit(valset_last, chain_id, last_bid, cur_height - 1, blk.LastCommit)
         if verr != "" {
             return "invalid LastCommit: " + verr
         }
-        if blk.header.time_sec < last_time_sec || (blk.header.time_sec == last_time_sec && blk.header.time_nsec <= last_time_nsec) {
+        if blk.Header.TimeSec < last_time_sec || (blk.Header.TimeSec == last_time_sec && blk.Header.TimeNsec <= last_time_nsec) {
             return "block time is not strictly greater than last_block_time"
         }
-        msec, mnsec := types.commit_median_time(blk.last_commit, valset_last)
-        if blk.header.time_sec != msec || blk.header.time_nsec != mnsec {
+        msec, mnsec := types.CommitMedianTime(blk.LastCommit, valset_last)
+        if blk.Header.TimeSec != msec || blk.Header.TimeNsec != mnsec {
             return "block time mismatch with LastCommit MedianTime"
         }
     }
@@ -135,17 +135,17 @@ func validate_block(
 }
 
 // Checks that `commit` holds +2/3 valid precommits of `vs` for `blk`, and returns the block's id.
-func verify_block_commit(vs Ref[ValidatorSet], chain_id str, blk Block, commit Commit) (BlockID, str) {
-    ps := types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid := BlockID{hash: types.block_hash(blk), parts_header: types.part_set_header(ps)}
-    if len(commit.precommits) == 0 {
+func VerifyBlockCommit(vs Ref[ValidatorSet], chain_id str, blk Block, commit Commit) (BlockID, str) {
+    ps := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
+    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+    if len(commit.Precommits) == 0 {
         return bid, "missing commit signatures"
     }
-    return bid, types.verify_commit(vs, chain_id, bid, blk.header.height, commit)
+    return bid, types.VerifyCommit(vs, chain_id, bid, blk.Header.Height, commit)
 }
 
 // Checks a block fetched from a peer that is ahead: its content and the commit that decided it.
-func validate_synced_block(
+func ValidateSyncedBlock(
     blk Block,
     commit Commit,
     chain_id str,
@@ -164,43 +164,43 @@ func validate_synced_block(
     cp ConsensusParams,
     allow_foreign_app_hash bool
 ) (BlockID, str) {
-    bid, cerr := verify_block_commit(valset_cur, chain_id, blk, commit)
+    bid, cerr := VerifyBlockCommit(valset_cur, chain_id, blk, commit)
     if cerr != "" {
         return bid, "invalid commit: " + cerr
     }
-    return bid, validate_block(
-        blk, bid.hash, bid.parts_header, chain_id, cur_height, genesis_sec, genesis_nsec,
+    return bid, ValidateBlock(
+        blk, bid.Hash, bid.PartsHeader, chain_id, cur_height, genesis_sec, genesis_nsec,
         last_time_sec, last_time_nsec, last_bid, last_total_txs, last_app_hash, last_results_hash,
         valset_last, valset_cur, valset_next, cp, allow_foreign_app_hash
     )
 }
 
 // Checks a proposal's shape and that the round's proposer signed it.
-func validate_proposal(chain_id str, p Proposal, proposer_key PubKeyEd25519) str {
-    if p.pol_round < -1 || p.pol_round >= p.round {
+func ValidateProposal(chain_id str, p Proposal, proposer_key PubKeyEd25519) str {
+    if p.PolRound < -1 || p.PolRound >= p.Round {
         return "invalid pol_round"
     }
-    if !types.block_id_is_complete(p.block_id) {
+    if !types.BlockIDIsComplete(p.BlockID) {
         return "malformed block id"
     }
-    sb, err := types.proposal_sign_bytes(chain_id, p)
+    sb, err := types.ProposalSignBytes(chain_id, p)
     if err != "" {
         return err
     }
-    if !crypto.ed25519_pubkey_verify(proposer_key, sb, p.signature) {
+    if !crypto.Ed25519PubkeyVerify(proposer_key, sb, p.Signature) {
         return "invalid Ed25519 sig"
     }
     return ""
 }
 
-// Returns `pol_round` if it is after `locked_round`, before `cur_round`, and this node itself saw
+// Returns `pol_round` if it is after `LockedRound`, before `cur_round`, and this node itself saw
 // +2/3 prevotes for `bid` in it; otherwise -1. A proposer's claim alone proves nothing.
-func verified_pol_round(mut hvs Ref[HeightVoteSet], pol_round i64, bid BlockID, locked_round i64, cur_round i64) i64 {
-    if pol_round <= locked_round || pol_round >= cur_round || types.block_id_is_zero(bid) {
+func VerifiedPolRound(mut hvs Ref[HeightVoteSet], pol_round i64, bid BlockID, locked_round i64, cur_round i64) i64 {
+    if pol_round <= locked_round || pol_round >= cur_round || types.BlockIDIsZero(bid) {
         return -1
     }
-    maj, ok := types.vote_set_two_thirds_majority(hvs_prevotes(mut hvs, pol_round))
-    if ok && types.block_id_equals(maj, bid) {
+    maj, ok := types.VoteSetTwoThirdsMajority(HvsPrevotes(mut hvs, pol_round))
+    if ok && types.BlockIDEquals(maj, bid) {
         return pol_round
     }
     return -1
@@ -208,14 +208,14 @@ func verified_pol_round(mut hvs Ref[HeightVoteSet], pol_round i64, bid BlockID, 
 
 // The lock rule for a locked validator: returns (locked_bid, true) when it must prevote its locked
 // block, or (want_bid, false) when `prop_bid` is that block or has +2/3 prevotes from a later round.
-func lock_prevote_target(locked_round i64, locked_bid BlockID, prop_bid BlockID, pol_round i64, want_bid BlockID) (BlockID, bool)
+func LockPrevoteTarget(locked_round i64, locked_bid BlockID, prop_bid BlockID, pol_round i64, want_bid BlockID) (BlockID, bool)
     requires locked_round >= 0
     requires pol_round >= -1
 {
-    if types.block_id_equals(prop_bid, locked_bid) {
+    if types.BlockIDEquals(prop_bid, locked_bid) {
         return want_bid, false
     }
-    if bft_lock_safety_can_prevote(locked_round, pol_round, 0) {
+    if BftLockSafetyCanPrevote(locked_round, pol_round, 0) {
         return want_bid, false
     }
     return locked_bid, true
