@@ -10,11 +10,11 @@ import "../tmhash"
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `get_split_point`: proves largest power-of-2 < length satisfies 1 <= k < length && 2*k >= length
 //   (guarantees strict subproblem decrease and RFC 6962 canonical tree shape)
-// - `simple_proof_shape_valid`: enforces total >= 1, 0 <= index < total, leaf_hash == 32B, aunts <= 100
+// - `simple_proof_shape_valid`: enforces total >= 1, 0 <= index < total, LeafHash == 32B, aunts <= 100
 // - `simple_proof_step_valid`: rules out single-leaf stray aunts & multi-leaf missing aunts
 //   (eliminates Tendermint nil-root / uncomputable-proof forgery class)
 // - `subproof_left_ok` / `subproof_right_ok`: proves every recursive proof step stays in bounds
-//   and strictly shrinks `total`
+//   and strictly shrinks `Total`
 
 const MAX_AUNTS         i64 = 100
 const MERKLE_MAX_LEAVES i64 = 1073741824 // 2^30 leaves (prevents k*2 overflow)
@@ -23,19 +23,19 @@ const KEY_ENC_URL i64 = 0
 const KEY_ENC_HEX i64 = 1
 
 type Bytes struct {
-    data []u8
+    Data []u8
 }
 
 type SimpleProof struct {
-    total     i64
-    index     i64
-    leaf_hash []u8
-    aunts     []Bytes
+    Total    i64
+    Index    i64
+    LeafHash []u8
+    Aunts    []Bytes
 }
 
 type KVPair struct {
-    key   []u8
-    value []u8
+    Key   []u8
+    Value []u8
 }
 
 type PathKey struct {
@@ -43,12 +43,12 @@ type PathKey struct {
     enc  i64
 }
 
-func bytes_of(b []u8) Bytes {
-    return Bytes{data: b}
+func BytesOf(b []u8) Bytes {
+    return Bytes{Data: b}
 }
 
-func bytes_str(s str) Bytes {
-    return Bytes{data: str_to_bytes(s)}
+func BytesStr(s str) Bytes {
+    return Bytes{Data: str_to_bytes(s)}
 }
 
 // =========================================================================
@@ -162,8 +162,8 @@ func subproof_right_ok(index i64, total i64, split i64) bool
 // 2. RFC 6962 Domain-Separated Hashing (0x00 Leaf, 0x01 Inner)
 // =========================================================================
 
-// leaf_hash computes SHA256(0x00 || leaf).
-func leaf_hash(leaf []u8) []u8 {
+// LeafHash computes SHA256(0x00 || leaf).
+func LeafHash(leaf []u8) []u8 {
     var buf []u8 = make([]u8, 0)
     push(mut buf, u8(0))
     var i i64 = 0
@@ -171,11 +171,11 @@ func leaf_hash(leaf []u8) []u8 {
         push(mut buf, leaf[i])
         i++
     }
-    return tmhash.sum(buf)
+    return tmhash.Sum(buf)
 }
 
-// inner_hash computes SHA256(0x01 || left || right).
-func inner_hash(left []u8, right []u8) []u8 {
+// InnerHash computes SHA256(0x01 || left || right).
+func InnerHash(left []u8, right []u8) []u8 {
     var buf []u8 = make([]u8, 0)
     push(mut buf, u8(1))
     var i i64 = 0
@@ -188,14 +188,14 @@ func inner_hash(left []u8, right []u8) []u8 {
         push(mut buf, right[i])
         i++
     }
-    return tmhash.sum(buf)
+    return tmhash.Sum(buf)
 }
 
 // =========================================================================
 // 3. SimpleTree (Recursive RFC 6962 & Iterative)
 // =========================================================================
 
-func slice_bytes_items(items []Bytes, lo i64, hi i64) []Bytes {
+func SliceBytesItems(items []Bytes, lo i64, hi i64) []Bytes {
     var out []Bytes = make([]Bytes, 0)
     var i i64 = lo
     for i < hi && i < len(items) {
@@ -211,7 +211,7 @@ func simple_root_range(items []Bytes, lo i64, hi i64) []u8 {
         return make([]u8, 0)
     }
     if n == 1 {
-        return leaf_hash(items[lo].data)
+        return LeafHash(items[lo].Data)
     }
     if n < 2 {
         return make([]u8, 0)
@@ -222,11 +222,11 @@ func simple_root_range(items []Bytes, lo i64, hi i64) []u8 {
     k := get_split_point(n)
     lh := simple_root_range(items, lo, lo + k)
     rh := simple_root_range(items, lo + k, hi)
-    return inner_hash(lh, rh)
+    return InnerHash(lh, rh)
 }
 
 // SimpleHashFromByteSlices computes the RFC 6962 Merkle root (empty slice if 0 items).
-func simple_hash_from_byte_slices(items []Bytes) []u8 {
+func SimpleHashFromByteSlices(items []Bytes) []u8 {
     if len(items) == 0 {
         return make([]u8, 0)
     }
@@ -234,7 +234,7 @@ func simple_hash_from_byte_slices(items []Bytes) []u8 {
 }
 
 // SimpleHashFromByteSlicesIterative computes the exact same Merkle root iteratively (zero recursion).
-func simple_hash_from_byte_slices_iterative(items []Bytes) []u8 {
+func SimpleHashFromByteSlicesIterative(items []Bytes) []u8 {
     n := len(items)
     if n == 0 {
         return make([]u8, 0)
@@ -242,7 +242,7 @@ func simple_hash_from_byte_slices_iterative(items []Bytes) []u8 {
     var hashes []Bytes = make([]Bytes, 0)
     var i i64 = 0
     for i < n {
-        push(mut hashes, Bytes{data: leaf_hash(items[i].data)})
+        push(mut hashes, Bytes{Data: LeafHash(items[i].Data)})
         i++
     }
     var sz i64 = n
@@ -251,7 +251,7 @@ func simple_hash_from_byte_slices_iterative(items []Bytes) []u8 {
         var wp i64 = 0
         for rp < sz {
             if rp + 1 < sz {
-                hashes[wp] = Bytes{data: inner_hash(hashes[rp].data, hashes[rp + 1].data)}
+                hashes[wp] = Bytes{Data: InnerHash(hashes[rp].Data, hashes[rp + 1].Data)}
                 rp = rp + 2
             } else {
                 hashes[wp] = hashes[rp]
@@ -261,7 +261,7 @@ func simple_hash_from_byte_slices_iterative(items []Bytes) []u8 {
         }
         sz = wp
     }
-    return hashes[0].data
+    return hashes[0].Data
 }
 
 // =========================================================================
@@ -274,13 +274,13 @@ func build_proofs_range(items []Bytes, lo i64, hi i64) ([]u8, []SimpleProof) {
         return make([]u8, 0), make([]SimpleProof, 0)
     }
     if n == 1 {
-        lh := leaf_hash(items[lo].data)
+        lh := LeafHash(items[lo].Data)
         var ps []SimpleProof = make([]SimpleProof, 0)
         push(mut ps, SimpleProof{
-            total: 1,
-            index: 0,
-            leaf_hash: lh,
-            aunts: make([]Bytes, 0),
+            Total: 1,
+            Index: 0,
+            LeafHash: lh,
+            Aunts: make([]Bytes, 0),
         })
         return lh, ps
     }
@@ -293,32 +293,32 @@ func build_proofs_range(items []Bytes, lo i64, hi i64) ([]u8, []SimpleProof) {
     k := get_split_point(n)
     lhash, lproofs := build_proofs_range(items, lo, lo + k)
     rhash, rproofs := build_proofs_range(items, lo + k, hi)
-    rnode := inner_hash(lhash, rhash)
+    rnode := InnerHash(lhash, rhash)
 
     var combined []SimpleProof = make([]SimpleProof, 0)
     var i i64 = 0
     for i < len(lproofs) {
         p := lproofs[i]
-        var na []Bytes = p.aunts
-        push(mut na, Bytes{data: rhash})
+        var na []Bytes = p.Aunts
+        push(mut na, Bytes{Data: rhash})
         push(mut combined, SimpleProof{
-            total: n,
-            index: p.index,
-            leaf_hash: p.leaf_hash,
-            aunts: na,
+            Total: n,
+            Index: p.Index,
+            LeafHash: p.LeafHash,
+            Aunts: na,
         })
         i++
     }
     i = 0
     for i < len(rproofs) {
         p := rproofs[i]
-        var na []Bytes = p.aunts
-        push(mut na, Bytes{data: lhash})
+        var na []Bytes = p.Aunts
+        push(mut na, Bytes{Data: lhash})
         push(mut combined, SimpleProof{
-            total: n,
-            index: p.index + k,
-            leaf_hash: p.leaf_hash,
-            aunts: na,
+            Total: n,
+            Index: p.Index + k,
+            LeafHash: p.LeafHash,
+            Aunts: na,
         })
         i++
     }
@@ -326,7 +326,7 @@ func build_proofs_range(items []Bytes, lo i64, hi i64) ([]u8, []SimpleProof) {
 }
 
 // SimpleProofsFromByteSlices computes inclusion proofs for every item (zero cycles, 0 RC leaks).
-func simple_proofs_from_byte_slices(items []Bytes) ([]u8, []SimpleProof) {
+func SimpleProofsFromByteSlices(items []Bytes) ([]u8, []SimpleProof) {
     n := len(items)
     if n == 0 {
         return make([]u8, 0), make([]SimpleProof, 0)
@@ -372,48 +372,48 @@ func compute_hash_from_aunts(index i64, total i64, lhash []u8, aunts []Bytes, n_
     if num_left >= total {
         return make([]u8, 0), "invalid split"
     }
-    last_aunt := aunts[n_aunts - 1].data
+    last_aunt := aunts[n_aunts - 1].Data
     if index < num_left {
         _ = subproof_left_ok(index, total, num_left)
         lh, err := compute_hash_from_aunts(index, num_left, lhash, aunts, n_aunts - 1)
         if err != "" {
             return make([]u8, 0), err
         }
-        return inner_hash(lh, last_aunt), ""
+        return InnerHash(lh, last_aunt), ""
     }
     _ = subproof_right_ok(index, total, num_left)
     rh, err2 := compute_hash_from_aunts(index - num_left, total - num_left, lhash, aunts, n_aunts - 1)
     if err2 != "" {
         return make([]u8, 0), err2
     }
-    return inner_hash(last_aunt, rh), ""
+    return InnerHash(last_aunt, rh), ""
 }
 
 // ComputeRootHash returns the root hash implied by the proof, or an error if uncomputable.
-func simple_proof_compute_root_hash(sp SimpleProof) ([]u8, str) {
-    return compute_hash_from_aunts(sp.index, sp.total, sp.leaf_hash, sp.aunts, len(sp.aunts))
+func SimpleProofComputeRootHash(sp SimpleProof) ([]u8, str) {
+    return compute_hash_from_aunts(sp.Index, sp.Total, sp.LeafHash, sp.Aunts, len(sp.Aunts))
 }
 
 // ValidateBasic validates Total, Index, LeafHash size (32B), and Aunts count (<= 100) & sizes (32B).
-func simple_proof_validate_basic(sp SimpleProof) str {
-    if sp.total <= 0 {
+func SimpleProofValidateBasic(sp SimpleProof) str {
+    if sp.Total <= 0 {
         return "non-positive Total"
     }
-    if sp.index < 0 {
+    if sp.Index < 0 {
         return "negative Index"
     }
-    if sp.index >= sp.total {
+    if sp.Index >= sp.Total {
         return "Index >= Total"
     }
-    if !tmhash.is_valid_hash_len(len(sp.leaf_hash)) {
+    if !tmhash.IsValidHashLen(len(sp.LeafHash)) {
         return "invalid LeafHash size"
     }
-    if len(sp.aunts) > MAX_AUNTS {
+    if len(sp.Aunts) > MAX_AUNTS {
         return "too many aunts"
     }
     var i i64 = 0
-    for i < len(sp.aunts) {
-        if !tmhash.is_valid_hash_len(len(sp.aunts[i].data)) {
+    for i < len(sp.Aunts) {
+        if !tmhash.IsValidHashLen(len(sp.Aunts[i].Data)) {
             return "invalid Aunt hash size"
         }
         i++
@@ -435,19 +435,19 @@ func bytes_eq_ct(a []u8, b []u8) bool {
 }
 
 // Verify checks that `sp` proves `leaf` is included in `root_hash`.
-func simple_proof_verify(sp SimpleProof, root_hash []u8, leaf []u8) str {
-    vb_err := simple_proof_validate_basic(sp)
+func SimpleProofVerify(sp SimpleProof, root_hash []u8, leaf []u8) str {
+    vb_err := SimpleProofValidateBasic(sp)
     if vb_err != "" {
         return vb_err
     }
-    if !simple_proof_shape_valid(sp.index, sp.total, len(sp.leaf_hash), len(sp.aunts)) {
+    if !simple_proof_shape_valid(sp.Index, sp.Total, len(sp.LeafHash), len(sp.Aunts)) {
         return "invalid proof shape"
     }
-    lh := leaf_hash(leaf)
-    if !bytes_eq_ct(sp.leaf_hash, lh) {
+    lh := LeafHash(leaf)
+    if !bytes_eq_ct(sp.LeafHash, lh) {
         return "invalid leaf hash"
     }
-    computed, err := simple_proof_compute_root_hash(sp)
+    computed, err := SimpleProofComputeRootHash(sp)
     if err != "" {
         return "cannot compute root hash: " + err
     }
@@ -491,7 +491,7 @@ func bytes_cmp(a []u8, b []u8) i64 {
 func encode_byte_slice(mut buf []u8, bz []u8) {
     n := len(bz)
     if n >= 0 {
-        _ = binary.append_uvarint(mut buf, n)
+        _ = binary.AppendUvarint(mut buf, n)
     }
     var i i64 = 0
     for i < len(bz) {
@@ -502,8 +502,8 @@ func encode_byte_slice(mut buf []u8, bz []u8) {
 
 func kvpair_encode_bytes(kv KVPair) []u8 {
     var buf []u8 = make([]u8, 0)
-    encode_byte_slice(mut buf, kv.key)
-    encode_byte_slice(mut buf, kv.value)
+    encode_byte_slice(mut buf, kv.Key)
+    encode_byte_slice(mut buf, kv.Value)
     return buf
 }
 
@@ -519,7 +519,7 @@ func sort_kvpairs(kvs []KVPair) []KVPair {
     for i < len(out) {
         cur := out[i]
         var j i64 = i - 1
-        for j >= 0 && bytes_cmp(out[j].key, cur.key) > 0 {
+        for j >= 0 && bytes_cmp(out[j].Key, cur.Key) > 0 {
             out[j + 1] = out[j]
             j--
         }
@@ -531,13 +531,13 @@ func sort_kvpairs(kvs []KVPair) []KVPair {
 
 // SimpleHashFromKVPairs computes SimpleHashFromMap over (key, raw_value) pairs:
 // hashes each value with tmhash.Sum(value), sorts by key, encodes each KVPair with Amino length prefixes, and computes Merkle root.
-func simple_hash_from_kvpairs(raw_kvs []KVPair) []u8 {
+func SimpleHashFromKvpairs(raw_kvs []KVPair) []u8 {
     var hashed []KVPair = make([]KVPair, 0)
     var i i64 = 0
     for i < len(raw_kvs) {
         push(mut hashed, KVPair{
-            key: raw_kvs[i].key,
-            value: tmhash.sum(raw_kvs[i].value),
+            Key: raw_kvs[i].Key,
+            Value: tmhash.Sum(raw_kvs[i].Value),
         })
         i++
     }
@@ -545,10 +545,10 @@ func simple_hash_from_kvpairs(raw_kvs []KVPair) []u8 {
     var leaves []Bytes = make([]Bytes, 0)
     i = 0
     for i < len(sorted) {
-        push(mut leaves, Bytes{data: kvpair_encode_bytes(sorted[i])})
+        push(mut leaves, Bytes{Data: kvpair_encode_bytes(sorted[i])})
         i++
     }
-    return simple_hash_from_byte_slices(leaves)
+    return SimpleHashFromByteSlices(leaves)
 }
 
 // =========================================================================
@@ -604,8 +604,8 @@ func path_unescape_bytes(s str) ([]u8, str) {
             if i + 2 >= n {
                 return make([]u8, 0), "invalid URL escape"
             }
-            hi := tmhash.hex_nibble(str_byte(s, i + 1))
-            lo := tmhash.hex_nibble(str_byte(s, i + 2))
+            hi := tmhash.HexNibble(str_byte(s, i + 1))
+            lo := tmhash.HexNibble(str_byte(s, i + 2))
             if hi < 0 || lo < 0 {
                 return make([]u8, 0), "invalid hex in URL escape"
             }
@@ -619,7 +619,7 @@ func path_unescape_bytes(s str) ([]u8, str) {
     return out, ""
 }
 
-func key_path_to_string(pth []PathKey) str {
+func KeyPathToString(pth []PathKey) str {
     var out str = ""
     var i i64 = 0
     for i < len(pth) {
@@ -643,7 +643,7 @@ func key_path_to_string(pth []PathKey) str {
     return out
 }
 
-func key_path_to_keys(path str) ([]Bytes, str) {
+func KeyPathToKeys(path str) ([]Bytes, str) {
     n := len(path)
     if n == 0 || str_byte(path, 0) != 47 {
         return make([]Bytes, 0), "key path string must start with a forward slash '/'"
@@ -661,17 +661,17 @@ func key_path_to_keys(path str) ([]Bytes, str) {
             if len(hex_part) % 2 != 0 {
                 return make([]Bytes, 0), "odd-length hex key in key path"
             }
-            dec := tmhash.hex_to_bytes(hex_part)
+            dec := tmhash.HexToBytes(hex_part)
             if len(hex_part) > 0 && len(dec) == 0 {
                 return make([]Bytes, 0), "invalid hex key in key path"
             }
-            push(mut keys, Bytes{data: dec})
+            push(mut keys, Bytes{Data: dec})
         } else {
             dec, err := path_unescape_bytes(part)
             if err != "" {
                 return make([]Bytes, 0), err
             }
-            push(mut keys, Bytes{data: dec})
+            push(mut keys, Bytes{Data: dec})
         }
         if end == n {
             break

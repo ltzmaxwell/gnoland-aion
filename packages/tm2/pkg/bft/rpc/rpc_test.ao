@@ -13,135 +13,135 @@ import "../types"
 
 func empty_req(id str, method str) RPCRequest {
     return RPCRequest{
-        jsonrpc: "2.0",
-        id: id,
-        method: method,
-        height: 0,
-        min_height: 0,
-        max_height: 0,
-        page: 0,
-        per_page: 0,
-        path: "",
-        data: make([]u8, 0),
-        tx_bytes: make([]u8, 0),
-        hash_hex: "",
-        prove: true,
+        Jsonrpc: "2.0",
+        ID: id,
+        Method: method,
+        Height: 0,
+        MinHeight: 0,
+        MaxHeight: 0,
+        Page: 0,
+        PerPage: 0,
+        Path: "",
+        Data: make([]u8, 0),
+        TxBytes: make([]u8, 0),
+        HashHex: "",
+        Prove: true,
     }
 }
 
 func test_rpc_proofs_and_dispatch() {
     // 1. Formally verified filterMinMax & pagination edge cases
-    lo, hi, ok := rpc_filter_min_max(50, 1, 50, 20)
+    lo, hi, ok := RPCFilterMinMax(50, 1, 50, 20)
     assert(ok && lo == 31 && hi == 50)
-    _, _, bad1 := rpc_filter_min_max(0, 0, 0, 20)
+    _, _, bad1 := RPCFilterMinMax(0, 0, 0, 20)
     assert(!bad1)
-    s, e, pok := rpc_pagination_bounds(2, 10, 25)
+    s, e, pok := RPCPaginationBounds(2, 10, 25)
     assert(pok && s == 10 && e == 20)
-    _, _, badp := rpc_pagination_bounds(0, 10, 25)
+    _, _, badp := RPCPaginationBounds(0, 10, 25)
     assert(!badp)
 
     // 2. Wire real BaseApp + BlockStore + CListMempool + Switch + State into RPC Environment
-    var app Ref[BaseApp] = sdk.new_base_app("gnoland")
-    pv_alice := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("alice-rpc-seed-12345678901234567"))
-    pv_bob := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("bob-rpc-seed-1234567890123456789"))
-    alice := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_alice))
-    bob := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_bob))
+    var app Ref[BaseApp] = sdk.NewBaseApp("gnoland")
+    pv_alice := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("alice-rpc-seed-12345678901234567"))
+    pv_bob := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("bob-rpc-seed-1234567890123456789"))
+    alice := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_alice))
+    bob := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_bob))
     var addrs []Address = make([]Address, 0)
     push(mut addrs, alice)
     var bals []str = make([]str, 0)
     push(mut bals, "1000000ugnot")
-    assert(sdk.baseapp_init_chain(mut app, "gnoland-rpc", addrs, bals) == "")
-    _ = sdk.baseapp_commit(mut app)
+    assert(sdk.BaseAppInitChain(mut app, "gnoland-rpc", addrs, bals) == "")
+    _ = sdk.BaseAppCommit(mut app)
 
     var vals []Validator = make([]Validator, 0)
-    push(mut vals, types.new_validator(crypto.ed25519_privkey_pubkey(pv_alice), 10))
+    push(mut vals, types.NewValidator(crypto.Ed25519PrivkeyPubkey(pv_alice), 10))
     gen := GenesisDoc{
-        genesis_time_sec: 1700000000,
-        chain_id: "gnoland-rpc",
-        initial_height: 1,
-        consensus_params: abci.default_consensus_params(),
-        validators: vals,
-        app_hash: sdk.baseapp_last_commit_id(app).hash,
-        app_state_json: "{}",
+        GenesisTimeSec: 1700000000,
+        ChainID: "gnoland-rpc",
+        InitialHeight: 1,
+        ConsensusParams: abci.DefaultConsensusParams(),
+        Validators: vals,
+        AppHash: sdk.BaseAppLastCommitID(app).Hash,
+        AppStateJSON: "{}",
     }
-    st, gerr := state.make_genesis_state(gen)
+    st, gerr := state.MakeGenesisState(gen)
     assert(gerr == "")
 
-    var bs Ref[BlockStore] = blockstore.new_block_store()
-    var mp Ref[CListMempool] = mempool.new_clist_mempool(mempool.default_config(), 1)
-    var sw Ref[Switch] = p2p.new_switch(p2p.node_key_from_seed(str_to_bytes("rpc-node-seed-123456789012345678")), "gnoland-rpc", "rpc-node", "127.0.0.1", 26656, p2p.default_tm2_channels())
+    var bs Ref[BlockStore] = blockstore.NewBlockStore()
+    var mp Ref[CListMempool] = mempool.NewCListMempool(mempool.DefaultConfig(), 1)
+    var sw Ref[Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("rpc-node-seed-123456789012345678")), "gnoland-rpc", "rpc-node", "127.0.0.1", 26656, p2p.DefaultTm2Channels())
 
-    var env Ref[Environment] = new_environment(gen, st, bs, mp, app, sw)
+    var env Ref[Environment] = NewEnvironment(gen, st, bs, mp, app, sw)
 
     // health + net_info + abci_info
-    r_health := rpc_dispatch(mut env, empty_req("1", "health"))
-    assert(!r_health.has_error)
-    assert(rpc_response_to_json(r_health) == "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}")
+    r_health := RPCDispatch(mut env, empty_req("1", "health"))
+    assert(!r_health.HasError)
+    assert(RPCResponseToJSON(r_health) == "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}")
 
-    r_net := rpc_dispatch(mut env, empty_req("2", "net_info"))
-    assert(!r_net.has_error && r_net.n_peers == 0)
+    r_net := RPCDispatch(mut env, empty_req("2", "net_info"))
+    assert(!r_net.HasError && r_net.NPeers == 0)
 
-    r_info := rpc_dispatch(mut env, empty_req("3", "abci_info"))
-    assert(!r_info.has_error && r_info.height == 1)
+    r_info := RPCDispatch(mut env, empty_req("3", "abci_info"))
+    assert(!r_info.HasError && r_info.Height == 1)
 
     // abci_query Alice's account with verified IAVL+ Merkle inclusion proof!
     var qreq RPCRequest = empty_req("4", "abci_query")
-    qreq.path = "auth"
-    qreq.data = sdk.auth_acct_key(alice)
-    qreq.height = 1
-    r_q := rpc_dispatch(mut env, qreq)
-    assert(!r_q.has_error && r_q.code == 0 && r_q.proof_ok)
-    acc, derr := sdk.decode_account(r_q.value)
-    assert(derr == "" && std.coins_amount_of(acc.coins, "ugnot") == 1000000)
+    qreq.Path = "auth"
+    qreq.Data = sdk.AuthAcctKey(alice)
+    qreq.Height = 1
+    r_q := RPCDispatch(mut env, qreq)
+    assert(!r_q.HasError && r_q.Code == 0 && r_q.ProofOK)
+    acc, derr := sdk.DecodeAccount(r_q.Value)
+    assert(derr == "" && std.CoinsAmountOf(acc.Coins, "ugnot") == 1000000)
 
     // broadcast_tx_sync: real Ed25519-signed MsgSend passes BaseApp CheckTx & enters CListMempool!
     var send_cs []Coin = make([]Coin, 0)
-    push(mut send_cs, Coin{denom: "ugnot", amount: 5000})
-    fee := Fee{gas_wanted: 50000, gas_fee: Coin{denom: "ugnot", amount: 100}}
-    tx_bz := sdk.build_signed_send_tx(pv_alice, "gnoland-rpc", 0, 0, bob, send_cs, fee, "via rpc")
+    push(mut send_cs, Coin{Denom: "ugnot", Amount: 5000})
+    fee := Fee{GasWanted: 50000, GasFee: Coin{Denom: "ugnot", Amount: 100}}
+    tx_bz := sdk.BuildSignedSendTx(pv_alice, "gnoland-rpc", 0, 0, bob, send_cs, fee, "via rpc")
     var breq RPCRequest = empty_req("5", "broadcast_tx_sync")
-    breq.tx_bytes = tx_bz
-    r_bc := rpc_dispatch(mut env, breq)
-    assert(!r_bc.has_error && r_bc.code == 0 && len(r_bc.tx_hash_hex) == 64)
+    breq.TxBytes = tx_bz
+    r_bc := RPCDispatch(mut env, breq)
+    assert(!r_bc.HasError && r_bc.Code == 0 && len(r_bc.TxHashHex) == 64)
 
-    r_unc := rpc_dispatch(mut env, empty_req("6", "num_unconfirmed_txs"))
-    assert(!r_unc.has_error && r_unc.num_items == 1)
+    r_unc := RPCDispatch(mut env, empty_req("6", "num_unconfirmed_txs"))
+    assert(!r_unc.HasError && r_unc.NumItems == 1)
 
     // Unknown method returns JSON-RPC 2.0 -32601
-    r_unk := rpc_dispatch(mut env, empty_req("7", "no_such_method"))
-    assert(r_unk.has_error && r_unk.err_code == JSONRPC_ERR_METHOD_MISSING)
+    r_unk := RPCDispatch(mut env, empty_req("7", "no_such_method"))
+    assert(r_unk.HasError && r_unk.ErrCode == JSONRPC_ERR_METHOD_MISSING)
 
     // Validators pagination
-    r_vals := rpc_dispatch(mut env, empty_req("8", "validators"))
-    assert(!r_vals.has_error && r_vals.num_items == 1)
+    r_vals := RPCDispatch(mut env, empty_req("8", "validators"))
+    assert(!r_vals.HasError && r_vals.NumItems == 1)
 
     // unconfirmed_txs & consensus_state
-    r_utxs := rpc_dispatch(mut env, empty_req("9", "unconfirmed_txs"))
-    assert(!r_utxs.has_error && r_utxs.num_items == 1)
-    r_cs := rpc_dispatch(mut env, empty_req("10", "consensus_state"))
-    assert(!r_cs.has_error && r_cs.height == 1)
+    r_utxs := RPCDispatch(mut env, empty_req("9", "unconfirmed_txs"))
+    assert(!r_utxs.HasError && r_utxs.NumItems == 1)
+    r_cs := RPCDispatch(mut env, empty_req("10", "consensus_state"))
+    assert(!r_cs.HasError && r_cs.Height == 1)
 
     // tx_search (index 1 tx at height 1 and search by tx.height=1, tx.height>=1, tx.hash=...)
     var dtxs []Bytes = make([]Bytes, 0)
-    push(mut dtxs, Bytes{data: tx_bz})
+    push(mut dtxs, Bytes{Data: tx_bz})
     var dres []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
-    push(mut dres, ResponseDeliverTx{base: abci.response_ok(make([]u8, 0)), gas_wanted: 50000, gas_used: 12000})
-    env_index_block_results(mut env, 1, dtxs, dres, ResponseEndBlock{base: abci.response_ok(make([]u8, 0)), validator_updates: make([]ValidatorUpdate, 0)})
+    push(mut dres, ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 50000, GasUsed: 12000})
+    EnvIndexBlockResults(mut env, 1, dtxs, dres, ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]ValidatorUpdate, 0)})
 
     var sreq RPCRequest = empty_req("11", "tx_search")
-    sreq.path = "tx.height=1"
-    r_ts := rpc_dispatch(mut env, sreq)
-    assert(!r_ts.has_error && r_ts.num_items == 1)
+    sreq.Path = "tx.height=1"
+    r_ts := RPCDispatch(mut env, sreq)
+    assert(!r_ts.HasError && r_ts.NumItems == 1)
 
     var sreq2 RPCRequest = empty_req("12", "tx_search")
-    sreq2.path = "tx.height=99"
-    r_ts2 := rpc_dispatch(mut env, sreq2)
-    assert(!r_ts2.has_error && r_ts2.num_items == 0)
+    sreq2.Path = "tx.height=99"
+    r_ts2 := RPCDispatch(mut env, sreq2)
+    assert(!r_ts2.HasError && r_ts2.NumItems == 0)
 
     var sreq3 RPCRequest = empty_req("13", "tx_search")
-    sreq3.path = "tx.hash=" + r_bc.tx_hash_hex
-    r_ts3 := rpc_dispatch(mut env, sreq3)
-    assert(!r_ts3.has_error && r_ts3.num_items == 1)
+    sreq3.Path = "tx.hash=" + r_bc.TxHashHex
+    r_ts3 := RPCDispatch(mut env, sreq3)
+    assert(!r_ts3.HasError && r_ts3.NumItems == 1)
 
     // Indexing > RPC_MAX_BLOCK_RESULTS heights and > RPC_MAX_TX_INDEX txs stays strictly bounded.
     var h i64 = 2
@@ -150,36 +150,36 @@ func test_rpc_proofs_and_dispatch() {
         var bres []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
         var j i64 = 0
         for j < 4 {
-            push(mut btxs, Bytes{data: str_to_bytes("tx-" + i64_to_str(h) + "-" + i64_to_str(j))})
-            push(mut bres, ResponseDeliverTx{base: abci.response_ok(make([]u8, 0)), gas_wanted: 1000, gas_used: 500})
+            push(mut btxs, Bytes{Data: str_to_bytes("tx-" + i64_to_str(h) + "-" + i64_to_str(j))})
+            push(mut bres, ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 1000, GasUsed: 500})
             j++
         }
-        env_index_block_results(mut env, h, btxs, bres, ResponseEndBlock{base: abci.response_ok(make([]u8, 0)), validator_updates: make([]ValidatorUpdate, 0)})
+        EnvIndexBlockResults(mut env, h, btxs, bres, ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]ValidatorUpdate, 0)})
         h++
     }
-    assert(len(env.block_results) == RPC_MAX_BLOCK_RESULTS, "block_results capped at 512")
-    assert(env.block_results[0].height == 600 - RPC_MAX_BLOCK_RESULTS + 1)
-    assert(env.block_results[len(env.block_results) - 1].height == 600)
-    assert(len(env.tx_index) == RPC_MAX_TX_INDEX, "tx_index capped at 2048")
+    assert(len(env.BlockResults) == RPC_MAX_BLOCK_RESULTS, "block_results capped at 512")
+    assert(env.BlockResults[0].Height == 600 - RPC_MAX_BLOCK_RESULTS + 1)
+    assert(env.BlockResults[len(env.BlockResults) - 1].Height == 600)
+    assert(len(env.TxIndex) == RPC_MAX_TX_INDEX, "tx_index capped at 2048")
 
     // Malformed / oversized RPC input boundary guards
-    v_max, ok_max := rpc_parse_i64_dec("9223372036854775807")
+    v_max, ok_max := RPCParseI64Dec("9223372036854775807")
     assert(ok_max && v_max == 9223372036854775807)
-    _, ok_ovf1 := rpc_parse_i64_dec("9223372036854775808")
+    _, ok_ovf1 := RPCParseI64Dec("9223372036854775808")
     assert(!ok_ovf1)
-    _, ok_ovf2 := rpc_parse_i64_dec("9223372036854775810")
+    _, ok_ovf2 := RPCParseI64Dec("9223372036854775810")
     assert(!ok_ovf2)
-    _, ok_bad := rpc_parse_i64_dec("12x3")
+    _, ok_bad := RPCParseI64Dec("12x3")
     assert(!ok_bad)
 
     // Empty and oversized broadcast_tx_sync rejected
     var empty_tx_req RPCRequest = empty_req("14", "broadcast_tx_sync")
-    r_etx := rpc_dispatch(mut env, empty_tx_req)
-    assert(r_etx.has_error && r_etx.err_code == JSONRPC_ERR_INVALID_PARAMS)
+    r_etx := RPCDispatch(mut env, empty_tx_req)
+    assert(r_etx.HasError && r_etx.ErrCode == JSONRPC_ERR_INVALID_PARAMS)
     var big_tx_req RPCRequest = empty_req("15", "broadcast_tx_sync")
-    big_tx_req.tx_bytes = make([]u8, RPC_MAX_BODY_BYTES + 1)
-    r_btx := rpc_dispatch(mut env, big_tx_req)
-    assert(r_btx.has_error && r_btx.err_code == JSONRPC_ERR_INVALID_PARAMS)
+    big_tx_req.TxBytes = make([]u8, RPC_MAX_BODY_BYTES + 1)
+    r_btx := RPCDispatch(mut env, big_tx_req)
+    assert(r_btx.HasError && r_btx.ErrCode == JSONRPC_ERR_INVALID_PARAMS)
 
     // Oversized id and method rejected without reflection amplification
     var big_id_bz []u8 = make([]u8, 300)
@@ -188,10 +188,10 @@ func test_rpc_proofs_and_dispatch() {
         big_id_bz[bi] = u8(120)
         bi++
     }
-    r_bid := rpc_dispatch(mut env, empty_req(bytes_to_str(big_id_bz), "health"))
-    assert(r_bid.has_error && r_bid.err_code == JSONRPC_ERR_INVALID_REQ && r_bid.id == "")
-    r_bm := rpc_dispatch(mut env, empty_req("16", bytes_to_str(big_id_bz)))
-    assert(r_bm.has_error && r_bm.err_code == JSONRPC_ERR_METHOD_MISSING && len(r_bm.err_message) < 64)
+    r_bid := RPCDispatch(mut env, empty_req(bytes_to_str(big_id_bz), "health"))
+    assert(r_bid.HasError && r_bid.ErrCode == JSONRPC_ERR_INVALID_REQ && r_bid.ID == "")
+    r_bm := RPCDispatch(mut env, empty_req("16", bytes_to_str(big_id_bz)))
+    assert(r_bm.HasError && r_bm.ErrCode == JSONRPC_ERR_METHOD_MISSING && len(r_bm.ErrMessage) < 64)
 
     // Oversized abci_query path and data rejected
     var long_path_bz []u8 = make([]u8, 4200)
@@ -201,12 +201,12 @@ func test_rpc_proofs_and_dispatch() {
         bi++
     }
     var bad_q RPCRequest = empty_req("17", "abci_query")
-    bad_q.path = bytes_to_str(long_path_bz)
-    r_bq := rpc_dispatch(mut env, bad_q)
-    assert(r_bq.has_error && r_bq.err_code == JSONRPC_ERR_INVALID_PARAMS)
+    bad_q.Path = bytes_to_str(long_path_bz)
+    r_bq := RPCDispatch(mut env, bad_q)
+    assert(r_bq.HasError && r_bq.ErrCode == JSONRPC_ERR_INVALID_PARAMS)
     var bad_qd RPCRequest = empty_req("18", "abci_query")
-    bad_qd.path = "auth"
-    bad_qd.data = make([]u8, RPC_MAX_BODY_BYTES + 1)
-    r_bqd := rpc_dispatch(mut env, bad_qd)
-    assert(r_bqd.has_error && r_bqd.err_code == JSONRPC_ERR_INVALID_PARAMS)
+    bad_qd.Path = "auth"
+    bad_qd.Data = make([]u8, RPC_MAX_BODY_BYTES + 1)
+    r_bqd := RPCDispatch(mut env, bad_qd)
+    assert(r_bqd.HasError && r_bqd.ErrCode == JSONRPC_ERR_INVALID_PARAMS)
 }

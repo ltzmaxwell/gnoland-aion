@@ -7,55 +7,55 @@ import "../gnoland/ugnot"
 import "../sdk/vm"
 
 func test_gnoclient_end_to_end_txs_and_queries() {
-    signer := new_signer_from_secret("alice", "gnoland-cli-test", "alice-cli-secret")
-    bob_s := new_signer_from_secret("bob", "gnoland-cli-test", "bob-cli-secret")
+    signer := NewSignerFromSecret("alice", "gnoland-cli-test", "alice-cli-secret")
+    bob_s := NewSignerFromSecret("bob", "gnoland-cli-test", "bob-cli-secret")
 
-    var gs GnoGenesisState = gnoland.default_genesis_state("gnoland-cli-test")
-    push(mut gs.balances, GenesisBalance{address: signer.address, amount: vm.ugnot_coins(50000000), lock_until_height: 0})
-    nd, _, nerr := gnoland.new_inmemory_node("gnoland-cli-test", gs, gnoland.default_app_options("cli-node"))
+    var gs GnoGenesisState = gnoland.DefaultGenesisState("gnoland-cli-test")
+    push(mut gs.Balances, GenesisBalance{Address: signer.Address, Amount: vm.UgnotCoins(50000000), LockUntilHeight: 0})
+    nd, _, nerr := gnoland.NewInmemoryNode("gnoland-cli-test", gs, gnoland.DefaultAppOptions("cli-node"))
     assert(nerr == "")
 
-    var cli Ref[GnoClient] = new_inmemory_client(signer, nd)
-    cfg := default_tx_cfg(2000000, 1000, "gnoclient-test")
+    var cli Ref[GnoClient] = NewInmemoryClient(signer, nd)
+    cfg := DefaultTxCfg(2000000, 1000, "gnoclient-test")
 
     // 1. Send coins Alice -> Bob
-    bc_send, serr := client_send(mut cli, cfg, bob_s.address, vm.ugnot_coins(250000))
-    assert(serr == "" && bc_send.height == 1)
+    bc_send, serr := ClientSend(mut cli, cfg, bob_s.Address, vm.UgnotCoins(250000))
+    assert(serr == "" && bc_send.Height == 1)
 
-    bob_bals, berr := client_query_balances(mut cli, bob_s.address)
-    assert(berr == "" && std.coins_amount_of(bob_bals, ugnot.DENOM) == 250000)
+    bob_bals, berr := ClientQueryBalances(mut cli, bob_s.Address)
+    assert(berr == "" && std.CoinsAmountOf(bob_bals, ugnot.DENOM) == 250000)
 
     // 2. AddPackage (auto-sequence fetches seq=1!)
     var files []MemFile = make([]MemFile, 0)
-    push(mut files, MemFile{name: "greet.gno", body: "package greet\nvar who string = \"gno\"\nfunc Set(w string) string { who = w; return who }\nfunc Render(p string) string { return \"Hi \" + who }\n"})
-    mp := MemPackage{name: "greet", path: "gno.land/r/demo/greet", files: files}
-    bc_add, aerr := client_add_package(mut cli, cfg, mp, make([]Coin, 0), vm.ugnot_coins(5000000))
-    assert(aerr == "" && bc_add.height == 2)
+    push(mut files, MemFile{Name: "greet.gno", Body: "package greet\nvar who string = \"gno\"\nfunc Set(w string) string { who = w; return who }\nfunc Render(p string) string { return \"Hi \" + who }\n"})
+    mp := MemPackage{Name: "greet", Path: "gno.land/r/demo/greet", Files: files}
+    bc_add, aerr := ClientAddPackage(mut cli, cfg, mp, make([]Coin, 0), vm.UgnotCoins(5000000))
+    assert(aerr == "" && bc_add.Height == 2)
 
     // 3. Call Set("aion.land") (auto-sequence fetches seq=2!)
     var args []str = make([]str, 0)
     push(mut args, "aion.land")
-    bc_call, cerr := client_call(mut cli, cfg, "gno.land/r/demo/greet", "Set", args, make([]Coin, 0), make([]Coin, 0))
-    assert(cerr == "" && bc_call.height == 3 && bytes_to_str(bc_call.deliver_tx.base.data) == "aion.land")
+    bc_call, cerr := ClientCall(mut cli, cfg, "gno.land/r/demo/greet", "Set", args, make([]Coin, 0), make([]Coin, 0))
+    assert(cerr == "" && bc_call.Height == 3 && bytes_to_str(bc_call.DeliverTx.Base.Data) == "aion.land")
 
     // 4. Query Render, QEval, QPaths, Status, LatestHeight
-    r_md, rerr := client_render(mut cli, "gno.land/r/demo/greet", "")
+    r_md, rerr := ClientRender(mut cli, "gno.land/r/demo/greet", "")
     assert(rerr == "" && r_md == "Hi aion.land")
 
-    ev_out, everr := client_qeval(mut cli, "gno.land/r/demo/greet", "Render(\"\")")
+    ev_out, everr := ClientQeval(mut cli, "gno.land/r/demo/greet", "Render(\"\")")
     assert(everr == "" && ev_out == "Hi aion.land")
 
-    paths, perr := client_qpaths(mut cli, "gno.land/r/")
+    paths, perr := ClientQpaths(mut cli, "gno.land/r/")
     assert(perr == "" && paths == "gno.land/r/demo/greet")
-    assert(client_latest_height(cli) == 3)
+    assert(ClientLatestHeight(cli) == 3)
 
-    st, sterr := client_status(mut cli)
+    st, sterr := ClientStatus(mut cli)
     assert(sterr == "" && str_find(st, "gnoland-cli-test") > 0)
 
     // Proof kernels
-    assert(client_gas_wanted_valid(100000))
-    assert(!client_gas_wanted_valid(0))
-    assert(client_rpc_port_valid(26657))
-    ns, ok_ns := client_seq_next_safe(5)
+    assert(ClientGasWantedValid(100000))
+    assert(!ClientGasWantedValid(0))
+    assert(ClientRPCPortValid(26657))
+    ns, ok_ns := ClientSeqNextSafe(5)
     assert(ok_ns && ns == 6)
 }

@@ -15,45 +15,45 @@ func make_test_validators() ([]PrivKeyEd25519, []Validator) {
     for i < 4 {
         var seed []u8 = make([]u8, 32)
         seed[0] = u8(40 + i)
-        pv := crypto.ed25519_gen_privkey_from_secret(seed)
-        pk := crypto.ed25519_privkey_pubkey(pv)
+        pv := crypto.Ed25519GenPrivkeyFromSecret(seed)
+        pk := crypto.Ed25519PrivkeyPubkey(pv)
         push(mut pvs, pv)
-        push(mut vals, types.new_validator(pk, 10))
+        push(mut vals, types.NewValidator(pk, 10))
         i++
     }
     return pvs, vals
 }
 
 func build_signed_commit(chain_id str, vs Ref[ValidatorSet], pvs []PrivKeyEd25519, bid BlockID, h i64, ts i64) Commit {
-    vset0, err := types.new_vote_set(chain_id, h, 0, types.PRECOMMIT_TYPE, vs)
+    vset0, err := types.NewVoteSet(chain_id, h, 0, types.PRECOMMIT_TYPE, vs)
     assert(err == "")
     var vset Ref[VoteSet] = vset0
     var i i64 = 0
     for i < len(pvs) {
-        pk := crypto.ed25519_privkey_pubkey(pvs[i])
-        addr := crypto.ed25519_pubkey_address(pk)
-        vidx, _, ok := types.valset_get_by_address(vs, addr)
+        pk := crypto.Ed25519PrivkeyPubkey(pvs[i])
+        addr := crypto.Ed25519PubkeyAddress(pk)
+        vidx, _, ok := types.ValsetGetByAddress(vs, addr)
         assert(ok)
         var v Vote = Vote{
-            vote_type: types.PRECOMMIT_TYPE,
-            height: h,
-            round: 0,
-            block_id: bid,
-            timestamp_sec: ts,
-            validator_address: addr,
-            validator_index: vidx,
-            signature: make([]u8, 0),
+            VoteType: types.PRECOMMIT_TYPE,
+            Height: h,
+            Round: 0,
+            BlockID: bid,
+            TimestampSec: ts,
+            ValidatorAddress: addr,
+            ValidatorIndex: vidx,
+            Signature: make([]u8, 0),
         }
-        sb, serr := types.vote_sign_bytes(chain_id, v)
+        sb, serr := types.VoteSignBytes(chain_id, v)
         assert(serr == "")
-        sig, sgerr := crypto.ed25519_privkey_sign(pvs[i], sb)
+        sig, sgerr := crypto.Ed25519PrivkeySign(pvs[i], sb)
         assert(sgerr == "")
-        v.signature = sig
-        _, _, aerr := types.vote_set_add_vote(mut vset, v)
+        v.Signature = sig
+        _, _, aerr := types.VoteSetAddVote(mut vset, v)
         assert(aerr == "")
         i++
     }
-    cm, cerr := types.vote_set_make_commit(vset)
+    cm, cerr := types.VoteSetMakeCommit(vset)
     assert(cerr == "")
     return cm
 }
@@ -61,138 +61,138 @@ func build_signed_commit(chain_id str, vs Ref[ValidatorSet], pvs []PrivKeyEd2551
 func test_fast_sync_over_encrypted_p2p_and_byzantine_peer_ban() {
     pvs, vals := make_test_validators()
     gen := GenesisDoc{
-        genesis_time_sec: 1700000000,
-        chain_id: "gnoland-sync",
-        initial_height: 1,
-        consensus_params: abci.default_consensus_params(),
-        validators: vals,
-        app_hash: make([]u8, 0),
-        app_state_json: "{}",
+        GenesisTimeSec: 1700000000,
+        ChainID: "gnoland-sync",
+        InitialHeight: 1,
+        ConsensusParams: abci.DefaultConsensusParams(),
+        Validators: vals,
+        AppHash: make([]u8, 0),
+        AppStateJSON: "{}",
     }
-    st_leader, gerr := state.make_genesis_state(gen)
+    st_leader, gerr := state.MakeGenesisState(gen)
     assert(gerr == "")
 
     // Leader builds and commits 4 valid signed blocks (heights 1..4) into its BlockStore
-    var bs_leader Ref[BlockStore] = blockstore.new_block_store()
-    var last_commit Commit = types.empty_commit()
+    var bs_leader Ref[BlockStore] = blockstore.NewBlockStore()
+    var last_commit Commit = types.EmptyCommit()
     var st State = st_leader
     var h i64 = 1
     for h <= 4 {
-        prop, pok := types.valset_get_proposer(st.validators)
+        prop, pok := types.ValsetGetProposer(st.Validators)
         assert(pok)
         var txs []Bytes = make([]Bytes, 0)
-        push(mut txs, Bytes{data: str_to_bytes("tx_at_h_" + i64_to_str(h))})
-        blk := state.state_make_block(st, h, txs, last_commit, prop.address, 1700000000 + h)
-        parts := types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
-        bid := BlockID{hash: types.block_hash(blk), parts_header: types.part_set_header(parts)}
-        cm := build_signed_commit(st.chain_id, st.validators, pvs, bid, h, 1700000000 + h)
-        assert(blockstore.bs_save_block(mut bs_leader, blk, parts, cm) == "")
-        nst, uerr := state.update_state(st, bid, blk.header, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), make([]u8, 0))
+        push(mut txs, Bytes{Data: str_to_bytes("tx_at_h_" + i64_to_str(h))})
+        blk := state.StateMakeBlock(st, h, txs, last_commit, prop.Address, 1700000000 + h)
+        parts := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
+        bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
+        cm := build_signed_commit(st.ChainID, st.Validators, pvs, bid, h, 1700000000 + h)
+        assert(blockstore.BsSaveBlock(mut bs_leader, blk, parts, cm) == "")
+        nst, uerr := state.UpdateState(st, bid, blk.Header, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), make([]u8, 0))
         assert(uerr == "")
         st = nst
         last_commit = cm
         h++
     }
-    assert(blockstore.bs_height(bs_leader) == 4)
+    assert(blockstore.BsHeight(bs_leader) == 4)
 
     // Wire encrypted P2P Switches between leader and catching-up follower!
-    chs := p2p.default_tm2_channels()
-    var sw_lead Ref[Switch] = p2p.new_switch(p2p.node_key_from_seed(str_to_bytes("leader-p2p-seed-1234567890123456")), "gnoland-sync", "leader", "127.0.0.1", 26656, chs)
-    var sw_foll Ref[Switch] = p2p.new_switch(p2p.node_key_from_seed(str_to_bytes("follow-p2p-seed-1234567890123456")), "gnoland-sync", "follower", "127.0.0.1", 26657, chs)
+    chs := p2p.DefaultTm2Channels()
+    var sw_lead Ref[Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("leader-p2p-seed-1234567890123456")), "gnoland-sync", "leader", "127.0.0.1", 26656, chs)
+    var sw_foll Ref[Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("follow-p2p-seed-1234567890123456")), "gnoland-sync", "follower", "127.0.0.1", 26657, chs)
     var eph1 []u8 = make([]u8, 32)
     var eph2 []u8 = make([]u8, 32)
     eph1[0] = 5
     eph2[0] = 9
-    assert(p2p.switch_connect_peers(mut sw_foll, eph1, mut sw_lead, eph2) == "")
+    assert(p2p.SwitchConnectPeers(mut sw_foll, eph1, mut sw_lead, eph2) == "")
 
     // Follower runs BlockPool fast-sync starting at height 1
-    var bp Ref[BlockPool] = new_block_pool(1)
+    var bp Ref[BlockPool] = NewBlockPool(1)
     // 1. Follower sends StatusRequest over encrypted P2P CH_BLOCKCHAIN
-    sreq := encode_bc_msg(BlockchainWireMsg{kind: BC_MSG_STATUS_REQUEST, height: 0, block: empty_block()})
-    assert(p2p.switch_send_to_peer(mut sw_foll, mut sw_lead, p2p.CH_BLOCKCHAIN, sreq) == "")
-    ev1, ok1 := p2p.switch_pop_inbox(mut sw_lead)
+    sreq := EncodeBcMsg(BlockchainWireMsg{Kind: BC_MSG_STATUS_REQUEST, Height: 0, Block: EmptyBlock()})
+    assert(p2p.SwitchSendToPeer(mut sw_foll, mut sw_lead, p2p.CH_BLOCKCHAIN, sreq) == "")
+    ev1, ok1 := p2p.SwitchPopInbox(mut sw_lead)
     assert(ok1)
-    sresp_bytes, has_resp, rerr := reactor_handle_request(bs_leader, ev1.msg)
+    sresp_bytes, has_resp, rerr := ReactorHandleRequest(bs_leader, ev1.Msg)
     assert(rerr == "" && has_resp)
-    assert(p2p.switch_send_to_peer(mut sw_lead, mut sw_foll, p2p.CH_BLOCKCHAIN, sresp_bytes) == "")
-    ev2, ok2 := p2p.switch_pop_inbox(mut sw_foll)
+    assert(p2p.SwitchSendToPeer(mut sw_lead, mut sw_foll, p2p.CH_BLOCKCHAIN, sresp_bytes) == "")
+    ev2, ok2 := p2p.SwitchPopInbox(mut sw_foll)
     assert(ok2)
-    swm, derr := decode_bc_msg(ev2.msg)
-    assert(derr == "" && swm.kind == BC_MSG_STATUS_RESPONSE && swm.height == 4)
-    bp_set_peer_height(mut bp, ev2.from_id, swm.height)
+    swm, derr := DecodeBcMsg(ev2.Msg)
+    assert(derr == "" && swm.Kind == BC_MSG_STATUS_RESPONSE && swm.Height == 4)
+    BpSetPeerHeight(mut bp, ev2.FromID, swm.Height)
 
     // 2. Unrequested block injection MUST be rejected!
-    b1_raw, _ := blockstore.bs_load_block(bs_leader, 1)
-    assert(bp_add_block(mut bp, ev2.from_id, b1_raw) != "")
+    b1_raw, _ := blockstore.BsLoadBlock(bs_leader, 1)
+    assert(BpAddBlock(mut bp, ev2.FromID, b1_raw) != "")
 
     // 3. Schedule requests for heights 1..4 and fetch them all over encrypted P2P!
-    reqs := bp_make_requests(mut bp)
+    reqs := BpMakeRequests(mut bp)
     assert(len(reqs) == 4)
     var i i64 = 0
     for i < len(reqs) {
-        rq_bytes := encode_bc_msg(BlockchainWireMsg{kind: BC_MSG_BLOCK_REQUEST, height: reqs[i].height, block: empty_block()})
-        assert(p2p.switch_send_to_peer(mut sw_foll, mut sw_lead, p2p.CH_BLOCKCHAIN, rq_bytes) == "")
-        ev_req, _ := p2p.switch_pop_inbox(mut sw_lead)
-        resp_b, hr, he := reactor_handle_request(bs_leader, ev_req.msg)
+        rq_bytes := EncodeBcMsg(BlockchainWireMsg{Kind: BC_MSG_BLOCK_REQUEST, Height: reqs[i].Height, Block: EmptyBlock()})
+        assert(p2p.SwitchSendToPeer(mut sw_foll, mut sw_lead, p2p.CH_BLOCKCHAIN, rq_bytes) == "")
+        ev_req, _ := p2p.SwitchPopInbox(mut sw_lead)
+        resp_b, hr, he := ReactorHandleRequest(bs_leader, ev_req.Msg)
         assert(he == "" && hr)
-        assert(p2p.switch_send_to_peer(mut sw_lead, mut sw_foll, p2p.CH_BLOCKCHAIN, resp_b) == "")
-        ev_resp, _ := p2p.switch_pop_inbox(mut sw_foll)
-        bwm, bde := decode_bc_msg(ev_resp.msg)
-        assert(bde == "" && bwm.kind == BC_MSG_BLOCK_RESPONSE)
-        assert(bp_add_block(mut bp, ev_resp.from_id, bwm.block) == "")
+        assert(p2p.SwitchSendToPeer(mut sw_lead, mut sw_foll, p2p.CH_BLOCKCHAIN, resp_b) == "")
+        ev_resp, _ := p2p.SwitchPopInbox(mut sw_foll)
+        bwm, bde := DecodeBcMsg(ev_resp.Msg)
+        assert(bde == "" && bwm.Kind == BC_MSG_BLOCK_RESPONSE)
+        assert(BpAddBlock(mut bp, ev_resp.FromID, bwm.Block) == "")
         i++
     }
 
     // 4. Follower verifies blocks 1..3 using block(H+1).last_commit (cryptographic PeekTwoBlocks!)
-    var bs_foll Ref[BlockStore] = blockstore.new_block_store()
-    st_foll0, _ := state.make_genesis_state(gen)
+    var bs_foll Ref[BlockStore] = blockstore.NewBlockStore()
+    st_foll0, _ := state.MakeGenesisState(gen)
     var st_foll State = st_foll0
     var synced i64 = 0
     for synced < 3 {
-        first, second, _, has_two := bp_peek_two_blocks(bp)
+        first, second, _, has_two := BpPeekTwoBlocks(bp)
         assert(has_two)
         // Verify & save `first` using `second.last_commit`!
-        assert(reactor_verify_and_save_block(st_foll, mut bs_foll, first, second.last_commit) == "")
-        parts := types.block_make_part_set(first, types.BLOCK_PART_SIZE_BYTES)
-        bid := BlockID{hash: types.block_hash(first), parts_header: types.part_set_header(parts)}
-        nst, uerr := state.update_state(st_foll, bid, first.header, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), make([]u8, 0))
+        assert(ReactorVerifyAndSaveBlock(st_foll, mut bs_foll, first, second.LastCommit) == "")
+        parts := types.BlockMakePartSet(first, types.BLOCK_PART_SIZE_BYTES)
+        bid := BlockID{Hash: types.BlockHash(first), PartsHeader: types.PartSetHeaderOf(parts)}
+        nst, uerr := state.UpdateState(st_foll, bid, first.Header, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), make([]u8, 0))
         assert(uerr == "")
         st_foll = nst
-        assert(bp_pop_request(mut bp) == "")
+        assert(BpPopRequest(mut bp) == "")
         synced++
     }
-    assert(blockstore.bs_height(bs_foll) == 3)
-    assert(bp.height == 4)
+    assert(blockstore.BsHeight(bs_foll) == 3)
+    assert(bp.Height == 4)
 
     // 5. Byzantine forged-commit test: verifying block 4 with an empty/forged commit MUST fail & ban peer!
-    b4, peer4, has4 := bp_peek_first(bp)
+    b4, peer4, has4 := BpPeekFirst(bp)
     assert(has4)
-    assert(reactor_verify_and_save_block(st_foll, mut bs_foll, b4, types.empty_commit()) != "")
-    bp_remove_and_ban_peer(mut bp, peer4)
-    // After banning, bp_make_requests returns 0 requests (no unbanned peers left)
-    assert(len(bp_make_requests(mut bp)) == 0)
+    assert(ReactorVerifyAndSaveBlock(st_foll, mut bs_foll, b4, types.EmptyCommit()) != "")
+    BpRemoveAndBanPeer(mut bp, peer4)
+    // After banning, BpMakeRequests returns 0 requests (no unbanned peers left)
+    assert(len(BpMakeRequests(mut bp)) == 0)
 }
 
 func test_upstream_go_blockchain_amino_any_golden_vectors() {
-    sr := encode_bc_msg(BlockchainWireMsg{kind: BC_MSG_STATUS_REQUEST, height: 5, block: empty_block()})
-    assert(crypto.bytes_to_hex(sr) == "0a112f746d2e537461747573526571756573741202080a")
-    srd, sre := decode_bc_msg(sr)
-    assert(sre == "" && srd.kind == BC_MSG_STATUS_REQUEST && srd.height == 5)
+    sr := EncodeBcMsg(BlockchainWireMsg{Kind: BC_MSG_STATUS_REQUEST, Height: 5, Block: EmptyBlock()})
+    assert(crypto.BytesToHex(sr) == "0a112f746d2e537461747573526571756573741202080a")
+    srd, sre := DecodeBcMsg(sr)
+    assert(sre == "" && srd.Kind == BC_MSG_STATUS_REQUEST && srd.Height == 5)
 
-    sp := encode_bc_msg(BlockchainWireMsg{kind: BC_MSG_STATUS_RESPONSE, height: 12, block: empty_block()})
-    assert(crypto.bytes_to_hex(sp) == "0a122f746d2e537461747573526573706f6e736512020818")
-    spd, spe := decode_bc_msg(sp)
-    assert(spe == "" && spd.kind == BC_MSG_STATUS_RESPONSE && spd.height == 12)
+    sp := EncodeBcMsg(BlockchainWireMsg{Kind: BC_MSG_STATUS_RESPONSE, Height: 12, Block: EmptyBlock()})
+    assert(crypto.BytesToHex(sp) == "0a122f746d2e537461747573526573706f6e736512020818")
+    spd, spe := DecodeBcMsg(sp)
+    assert(spe == "" && spd.Kind == BC_MSG_STATUS_RESPONSE && spd.Height == 12)
 
-    br := encode_bc_msg(BlockchainWireMsg{kind: BC_MSG_BLOCK_REQUEST, height: 1, block: empty_block()})
-    assert(crypto.bytes_to_hex(br) == "0a102f746d2e426c6f636b5265717565737412020802")
-    brd, bre := decode_bc_msg(br)
-    assert(bre == "" && brd.kind == BC_MSG_BLOCK_REQUEST && brd.height == 1)
+    br := EncodeBcMsg(BlockchainWireMsg{Kind: BC_MSG_BLOCK_REQUEST, Height: 1, Block: EmptyBlock()})
+    assert(crypto.BytesToHex(br) == "0a102f746d2e426c6f636b5265717565737412020802")
+    brd, bre := DecodeBcMsg(br)
+    assert(bre == "" && brd.Kind == BC_MSG_BLOCK_REQUEST && brd.Height == 1)
 
-    nb := encode_bc_msg(BlockchainWireMsg{kind: BC_MSG_NO_BLOCK, height: 99, block: empty_block()})
-    assert(crypto.bytes_to_hex(nb) == "0a132f746d2e4e6f426c6f636b526573706f6e7365120308c601")
-    nbd, nbe := decode_bc_msg(nb)
-    assert(nbe == "" && nbd.kind == BC_MSG_NO_BLOCK && nbd.height == 99)
+    nb := EncodeBcMsg(BlockchainWireMsg{Kind: BC_MSG_NO_BLOCK, Height: 99, Block: EmptyBlock()})
+    assert(crypto.BytesToHex(nb) == "0a132f746d2e4e6f426c6f636b526573706f6e7365120308c601")
+    nbd, nbe := DecodeBcMsg(nb)
+    assert(nbe == "" && nbd.Kind == BC_MSG_NO_BLOCK && nbd.Height == 99)
 
     // Exact upstream Go BlockResponse golden vector
     var ab []u8 = make([]u8, 20)
@@ -201,7 +201,7 @@ func test_upstream_go_blockchain_amino_any_golden_vectors() {
         ab[i] = u8(i + 1)
         i++
     }
-    addr, _ := crypto.address_from_bytes(ab)
+    addr, _ := crypto.AddressFromBytes(ab)
     var h32 []u8 = make([]u8, 32)
     i = 0
     for i < 32 {
@@ -209,17 +209,17 @@ func test_upstream_go_blockchain_amino_any_golden_vectors() {
         i++
     }
     var txs []Bytes = make([]Bytes, 0)
-    push(mut txs, merkle.bytes_of(str_to_bytes("hello")))
-    blk := types.make_block(Header{
-        version: "v1.0.0-rc.0", chain_id: "gnoland-live", height: 1, time_sec: 1700000000,
-        num_txs: 1, total_txs: 1, app_version: "", last_block_id: types.zero_block_id(),
-        last_commit_hash: make([]u8, 0), data_hash: make([]u8, 0),
-        validators_hash: h32, next_validators_hash: h32, consensus_hash: h32, app_hash: h32,
-        last_results_hash: make([]u8, 0), proposer_address: addr,
-    }, txs, types.empty_commit())
-    bresp := encode_bc_msg(BlockchainWireMsg{kind: BC_MSG_BLOCK_RESPONSE, height: 1, block: blk})
-    assert(crypto.bytes_to_hex(bresp) == "0a112f746d2e426c6f636b526573706f6e7365128f020a8c020afe010a0b76312e302e302d72632e30120c676e6f6c616e642d6c697665180222060880e2cfaa0628023002522007636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a15a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf7220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf8201286731717970717870713971637273737a673270767871367273307a7167337979633576377361386312070a0568656c6c6f1a00")
-    bresp_d, bresp_e := decode_bc_msg(bresp)
-    assert(bresp_e == "" && bresp_d.kind == BC_MSG_BLOCK_RESPONSE && bresp_d.height == 1)
-    assert(crypto.bytes_eq_ct(types.block_hash(bresp_d.block), types.block_hash(blk)))
+    push(mut txs, merkle.BytesOf(str_to_bytes("hello")))
+    blk := types.MakeBlock(Header{
+        Version: "v1.0.0-rc.0", ChainID: "gnoland-live", Height: 1, TimeSec: 1700000000,
+        NumTxs: 1, TotalTxs: 1, AppVersion: "", LastBlockID: types.ZeroBlockID(),
+        LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),
+        ValidatorsHash: h32, NextValidatorsHash: h32, ConsensusHash: h32, AppHash: h32,
+        LastResultsHash: make([]u8, 0), ProposerAddress: addr,
+    }, txs, types.EmptyCommit())
+    bresp := EncodeBcMsg(BlockchainWireMsg{Kind: BC_MSG_BLOCK_RESPONSE, Height: 1, Block: blk})
+    assert(crypto.BytesToHex(bresp) == "0a112f746d2e426c6f636b526573706f6e7365128f020a8c020afe010a0b76312e302e302d72632e30120c676e6f6c616e642d6c697665180222060880e2cfaa0628023002522007636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a15a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf7220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf8201286731717970717870713971637273737a673270767871367273307a7167337979633576377361386312070a0568656c6c6f1a00")
+    bresp_d, bresp_e := DecodeBcMsg(bresp)
+    assert(bresp_e == "" && bresp_d.Kind == BC_MSG_BLOCK_RESPONSE && bresp_d.Height == 1)
+    assert(crypto.BytesEqCt(types.BlockHash(bresp_d.Block), types.BlockHash(blk)))
 }

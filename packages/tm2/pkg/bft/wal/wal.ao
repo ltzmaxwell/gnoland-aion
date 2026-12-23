@@ -18,14 +18,14 @@ const WAL_MSG_TIMEOUT    i64 = 3
 const WAL_MSG_END_HEIGHT i64 = 4
 
 type WALRecord struct {
-    kind    i64
-    height  i64
-    payload []u8
+    Kind    i64
+    Height  i64
+    Payload []u8
 }
 
 type ConsensusWAL struct {
-    raw     []u8
-    records []WALRecord
+    Raw     []u8
+    Records []WALRecord
 }
 
 // =========================================================================
@@ -90,7 +90,7 @@ func wal_cursor_advance_ok(off i64, frame_len i64, buf_len i64) bool
 // 2. CRC32-Castagnoli (IEEE/iSCSI 0x82F63B78) & Framing
 // =========================================================================
 
-func crc32c_bytes(data []u8) u32 {
+func Crc32cBytes(data []u8) u32 {
     var crc u64 = u64(4294967295) // 0xFFFFFFFF
     poly := u64(2197175160)       // 0x82F63B78 reversed Castagnoli
     var i i64 = 0
@@ -110,7 +110,7 @@ func crc32c_bytes(data []u8) u32 {
     return u32((crc ^ u64(4294967295)) & u64(4294967295))
 }
 
-func push_be32(mut buf []u8, v u64) {
+func PushBe32(mut buf []u8, v u64) {
     push(mut buf, u8((v >> u64(24)) & u64(255)))
     push(mut buf, u8((v >> u64(16)) & u64(255)))
     push(mut buf, u8((v >> u64(8)) & u64(255)))
@@ -118,11 +118,11 @@ func push_be32(mut buf []u8, v u64) {
 }
 
 func push_be64(mut buf []u8, v u64) {
-    push_be32(mut buf, v >> u64(32))
-    push_be32(mut buf, v & u64(4294967295))
+    PushBe32(mut buf, v >> u64(32))
+    PushBe32(mut buf, v & u64(4294967295))
 }
 
-func read_be32(buf []u8, off i64) u64 {
+func ReadBe32(buf []u8, off i64) u64 {
     return (u64(buf[off]) << u64(24)) |
         (u64(buf[off + 1]) << u64(16)) |
         (u64(buf[off + 2]) << u64(8)) |
@@ -130,25 +130,25 @@ func read_be32(buf []u8, off i64) u64 {
 }
 
 func read_be64(buf []u8, off i64) u64 {
-    return (read_be32(buf, off) << u64(32)) | read_be32(buf, off + 4)
+    return (ReadBe32(buf, off) << u64(32)) | ReadBe32(buf, off + 4)
 }
 
-func wal_encode_record(rec WALRecord) ([]u8, str) {
-    if !wal_payload_len_valid(len(rec.payload)) {
+func WalEncodeRecord(rec WALRecord) ([]u8, str) {
+    if !wal_payload_len_valid(len(rec.Payload)) {
         return make([]u8, 0), "WAL payload exceeds max size"
     }
     var body []u8 = make([]u8, 0)
-    push(mut body, u8(rec.kind & 255))
-    push_be64(mut body, u64(rec.height))
+    push(mut body, u8(rec.Kind & 255))
+    push_be64(mut body, u64(rec.Height))
     var i i64 = 0
-    for i < len(rec.payload) {
-        push(mut body, rec.payload[i])
+    for i < len(rec.Payload) {
+        push(mut body, rec.Payload[i])
         i++
     }
-    crc := crc32c_bytes(body)
+    crc := Crc32cBytes(body)
     var frame []u8 = make([]u8, 0)
-    push_be32(mut frame, u64(crc))
-    push_be32(mut frame, u64(len(rec.payload)))
+    PushBe32(mut frame, u64(crc))
+    PushBe32(mut frame, u64(len(rec.Payload)))
     i = 0
     for i < len(body) {
         push(mut frame, body[i])
@@ -161,48 +161,48 @@ func wal_encode_record(rec WALRecord) ([]u8, str) {
 // 3. ConsensusWAL Operations (Write, Replay, SearchForEndHeight)
 // =========================================================================
 
-func new_wal() Ref[ConsensusWAL] {
+func NewWal() Ref[ConsensusWAL] {
     return new(ConsensusWAL{
-        raw: make([]u8, 0),
-        records: make([]WALRecord, 0),
+        Raw: make([]u8, 0),
+        Records: make([]WALRecord, 0),
     })
 }
 
-func wal_write(mut w Ref[ConsensusWAL], kind i64, height i64, payload []u8) str {
+func WalWrite(mut w Ref[ConsensusWAL], kind i64, height i64, payload []u8) str {
     if is_nil(w) {
         return "nil WAL"
     }
-    rec := WALRecord{kind: kind, height: height, payload: payload}
-    frame, err := wal_encode_record(rec)
+    rec := WALRecord{Kind: kind, Height: height, Payload: payload}
+    frame, err := WalEncodeRecord(rec)
     if err != "" {
         return err
     }
-    var raw []u8 = w.raw
+    var raw []u8 = w.Raw
     var i i64 = 0
     for i < len(frame) {
         push(mut raw, frame[i])
         i++
     }
-    w.raw = raw
-    var recs []WALRecord = w.records
+    w.Raw = raw
+    var recs []WALRecord = w.Records
     push(mut recs, rec)
-    w.records = recs
+    w.Records = recs
     return ""
 }
 
-func wal_write_end_height(mut w Ref[ConsensusWAL], height i64) str {
-    return wal_write(mut w, WAL_MSG_END_HEIGHT, height, make([]u8, 0))
+func WalWriteEndHeight(mut w Ref[ConsensusWAL], height i64) str {
+    return WalWrite(mut w, WAL_MSG_END_HEIGHT, height, make([]u8, 0))
 }
 
 // Replays all CRC32C-verified frames from raw bytes, cleanly discarding any crashed tail.
-func wal_open_from_bytes(buf []u8) Ref[ConsensusWAL] {
+func WalOpenFromBytes(buf []u8) Ref[ConsensusWAL] {
     var recs []WALRecord = make([]WALRecord, 0)
     var valid_len i64 = 0
     blen := len(buf)
     var off i64 = 0
     for off + WAL_HEADER_BYTES <= blen {
-        want_crc := read_be32(buf, off)
-        plen := i64(read_be32(buf, off + 4))
+        want_crc := ReadBe32(buf, off)
+        plen := i64(ReadBe32(buf, off + 4))
         flen, ok := wal_frame_total_len(plen)
         if !ok || !wal_cursor_advance_ok(off, flen, blen) {
             break
@@ -213,7 +213,7 @@ func wal_open_from_bytes(buf []u8) Ref[ConsensusWAL] {
             push(mut body, buf[off + 8 + i])
             i++
         }
-        got_crc := u64(crc32c_bytes(body))
+        got_crc := u64(Crc32cBytes(body))
         if got_crc != want_crc {
             break
         }
@@ -225,7 +225,7 @@ func wal_open_from_bytes(buf []u8) Ref[ConsensusWAL] {
             push(mut payload, body[9 + i])
             i++
         }
-        push(mut recs, WALRecord{kind: kind, height: height, payload: payload})
+        push(mut recs, WALRecord{Kind: kind, Height: height, Payload: payload})
         off = off + flen
         valid_len = off
     }
@@ -235,23 +235,23 @@ func wal_open_from_bytes(buf []u8) Ref[ConsensusWAL] {
         push(mut clean_raw, buf[j])
         j++
     }
-    return new(ConsensusWAL{raw: clean_raw, records: recs})
+    return new(ConsensusWAL{Raw: clean_raw, Records: recs})
 }
 
 // SearchForEndHeight finds the EndHeight(height) marker and returns all subsequent WAL records for replay.
-func wal_search_for_end_height(w Ref[ConsensusWAL], height i64) ([]WALRecord, bool) {
+func WalSearchForEndHeight(w Ref[ConsensusWAL], height i64) ([]WALRecord, bool) {
     var out []WALRecord = make([]WALRecord, 0)
     if is_nil(w) {
         return out, false
     }
     if height == 0 {
-        return w.records, true
+        return w.Records, true
     }
     var found_idx i64 = -1
     var i i64 = 0
-    for i < len(w.records) {
-        r := w.records[i]
-        if r.kind == WAL_MSG_END_HEIGHT && r.height == height {
+    for i < len(w.Records) {
+        r := w.Records[i]
+        if r.Kind == WAL_MSG_END_HEIGHT && r.Height == height {
             found_idx = i
             break
         }
@@ -261,20 +261,20 @@ func wal_search_for_end_height(w Ref[ConsensusWAL], height i64) ([]WALRecord, bo
         return out, false
     }
     i = found_idx + 1
-    for i < len(w.records) {
-        push(mut out, w.records[i])
+    for i < len(w.Records) {
+        push(mut out, w.Records[i])
         i++
     }
     return out, true
 }
 
-// Prunes WAL records strictly below `min_h` and rebuilds `raw` bytes to stay consistent.
-func wal_prune_below(mut w Ref[ConsensusWAL], min_h i64) {
-    if is_nil(w) || min_h <= 1 || len(w.records) == 0 {
+// Prunes WAL records strictly below `min_h` and rebuilds `Raw` bytes to stay consistent.
+func WalPruneBelow(mut w Ref[ConsensusWAL], min_h i64) {
+    if is_nil(w) || min_h <= 1 || len(w.Records) == 0 {
         return
     }
     var drop i64 = 0
-    for drop < len(w.records) && w.records[drop].height < min_h {
+    for drop < len(w.Records) && w.Records[drop].Height < min_h {
         drop++
     }
     if drop == 0 {
@@ -283,10 +283,10 @@ func wal_prune_below(mut w Ref[ConsensusWAL], min_h i64) {
     var kept []WALRecord = make([]WALRecord, 0)
     var new_raw []u8 = make([]u8, 0)
     var i i64 = drop
-    for i < len(w.records) {
-        rec := w.records[i]
+    for i < len(w.Records) {
+        rec := w.Records[i]
         push(mut kept, rec)
-        frame, ferr := wal_encode_record(rec)
+        frame, ferr := WalEncodeRecord(rec)
         if ferr == "" {
             var j i64 = 0
             for j < len(frame) {
@@ -296,6 +296,6 @@ func wal_prune_below(mut w Ref[ConsensusWAL], min_h i64) {
         }
         i++
     }
-    w.records = kept
-    w.raw = new_raw
+    w.Records = kept
+    w.Raw = new_raw
 }

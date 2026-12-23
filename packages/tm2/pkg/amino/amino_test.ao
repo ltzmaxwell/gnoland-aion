@@ -4,28 +4,28 @@ import "std/crypto"
 
 func test_upstream_pubkey_any_golden_vector() {
     // Exact Amino-marshaled Secp256k1 PubKey golden vector from .upstream_gno/tm2/pkg/bech32/bech32_test.go:
-    // Any{ type_url: "/tm.PubKeySecp256k1", value: { field 1 (0x0A), len 33 (0x21), compressed pubkey } }
+    // Any{ TypeURL: "/tm.PubKeySecp256k1", value: { field 1 (0x0A), len 33 (0x21), compressed pubkey } }
     golden_hex := "0a132f746d2e5075624b6579536563703235366b3112230a2102284f70b14045c444f6504f03c54a105bb2e96fc5cfee98e780f3564f1f12a582"
     raw_pk_hex := "02284f70b14045c444f6504f03c54a105bb2e96fc5cfee98e780f3564f1f12a582"
 
     // Encode inner PubKeySecp256k1 message (field 1 bytes = 33B compressed pubkey)
     var inner []u8 = make([]u8, 0)
-    assert(encode_field_key(mut inner, 1, TYP3_BYTE_LENGTH) == "", "inner field key")
-    encode_byte_slice(mut inner, crypto.hex_to_bytes(raw_pk_hex))
+    assert(EncodeFieldKey(mut inner, 1, TYP3_BYTE_LENGTH) == "", "inner field key")
+    EncodeByteSlice(mut inner, crypto.HexToBytes(raw_pk_hex))
 
     // Wrap in Proto3 Any envelope
-    wire := marshal_any("/tm.PubKeySecp256k1", inner)
-    assert(crypto.bytes_to_hex(wire) == golden_hex, "exact 1:1 TM2 Amino Any wire bytes!")
+    wire := MarshalAny("/tm.PubKeySecp256k1", inner)
+    assert(crypto.BytesToHex(wire) == golden_hex, "exact 1:1 TM2 Amino Any wire bytes!")
 
     // Decode back and verify exact fields
-    env, err := unmarshal_any(wire, 0)
+    env, err := UnmarshalAny(wire, 0)
     assert(err == "", "unmarshal_any ok")
-    assert(env.type_url == "/tm.PubKeySecp256k1", "type_url matches")
-    fnum, typ, hlen, ferr := decode_field_key_at(env.value, 0)
+    assert(env.TypeURL == "/tm.PubKeySecp256k1", "type_url matches")
+    fnum, typ, hlen, ferr := DecodeFieldKeyAt(env.Value, 0)
     assert(ferr == "" && fnum == 1 && typ == TYP3_BYTE_LENGTH, "inner field 1 bytes")
-    pk, n, perr := decode_byte_slice_at(env.value, hlen)
-    assert(perr == "" && hlen + n == len(env.value), "exact inner byte consumption")
-    assert(crypto.bytes_to_hex(pk) == raw_pk_hex, "exact 33-byte pubkey recovered")
+    pk, n, perr := DecodeByteSliceAt(env.Value, hlen)
+    assert(perr == "" && hlen + n == len(env.Value), "exact inner byte consumption")
+    assert(crypto.BytesToHex(pk) == raw_pk_hex, "exact 33-byte pubkey recovered")
 }
 
 func test_varints_fixed_and_sized() {
@@ -46,83 +46,83 @@ func test_varints_fixed_and_sized() {
     for i < len(vals) {
         v := vals[i]
         var buf []u8 = make([]u8, 0)
-        encode_varint(mut buf, v)
-        assert(len(buf) == varint_size(v), "varint_size exact")
-        got, n, err := decode_varint_at(buf, 0)
+        EncodeVarint(mut buf, v)
+        assert(len(buf) == VarintSize(v), "varint_size exact")
+        got, n, err := DecodeVarintAt(buf, 0)
         assert(err == "" && n == len(buf) && got == v, "zigzag varint roundtrip")
 
         // Plain protobuf varint roundtrip (negative -> 10 bytes)
         var pbuf []u8 = make([]u8, 0)
-        encode_plain_varint(mut pbuf, v)
+        EncodePlainVarint(mut pbuf, v)
         if v < 0 {
             assert(len(pbuf) == 10, "negative plain varint is 10 bytes")
         }
-        pgot, pn, perr := decode_plain_varint_at(pbuf, 0)
+        pgot, pn, perr := DecodePlainVarintAt(pbuf, 0)
         assert(perr == "" && pn == len(pbuf) && pgot == v, "plain varint roundtrip")
         i++
     }
 
     // Fixed32 / Fixed64 / Bool
     var fbuf []u8 = make([]u8, 0)
-    encode_uint32(mut fbuf, u32(305419896)) // 0x12345678 LE -> 78 56 34 12
-    encode_uint64(mut fbuf, u64(72623859790382856))
-    encode_bool(mut fbuf, true)
-    encode_bool(mut fbuf, false)
+    EncodeUint32(mut fbuf, u32(305419896)) // 0x12345678 LE -> 78 56 34 12
+    EncodeUint64(mut fbuf, u64(72623859790382856))
+    EncodeBool(mut fbuf, true)
+    EncodeBool(mut fbuf, false)
 
-    u32v, n1, e1 := decode_uint32_at(fbuf, 0)
+    u32v, n1, e1 := DecodeUint32At(fbuf, 0)
     assert(e1 == "" && n1 == 4 && i64(u32v) == 305419896, "fixed32 LE")
-    u64v, n2, e2 := decode_uint64_at(fbuf, 4)
+    u64v, n2, e2 := DecodeUint64At(fbuf, 4)
     assert(e2 == "" && n2 == 8 && u64v == u64(72623859790382856), "fixed64 LE")
-    b1, n3, e3 := decode_bool_at(fbuf, 12)
-    b2, n4, e4 := decode_bool_at(fbuf, 13)
+    b1, n3, e3 := DecodeBoolAt(fbuf, 12)
+    b2, n4, e4 := DecodeBoolAt(fbuf, 13)
     assert(e3 == "" && n3 == 1 && b1, "bool true")
     assert(e4 == "" && n4 == 1 && !b2, "bool false")
 
     // Sized message roundtrip & trailing-byte rejection
-    sized := marshal_sized(fbuf)
-    raw, serr := unmarshal_sized(sized)
-    assert(serr == "" && crypto.constant_time_eq(raw, fbuf), "sized roundtrip")
+    sized := MarshalSized(fbuf)
+    raw, serr := UnmarshalSized(sized)
+    assert(serr == "" && crypto.ConstantTimeEq(raw, fbuf), "sized roundtrip")
     var with_extra []u8 = sized
     push(mut with_extra, u8(0))
-    _, terr := unmarshal_sized(with_extra)
+    _, terr := UnmarshalSized(with_extra)
     assert(terr != "", "trailing bytes rejected")
 }
 
 func test_timestamp_duration_and_security_guards() {
     // Timestamp encode/decode (zero omits both fields -> 0 bytes)
     var tz []u8 = make([]u8, 0)
-    assert(encode_time_value(mut tz, 0, 0) == "", "zero time encodes")
+    assert(EncodeTimeValue(mut tz, 0, 0) == "", "zero time encodes")
     assert(len(tz) == 0, "zero time is 0 bytes")
-    tdz, etz := decode_time_value(tz)
-    assert(etz == "" && tdz.seconds == 0 && tdz.nanos == 0, "zero time decodes")
+    tdz, etz := DecodeTimeValue(tz)
+    assert(etz == "" && tdz.Seconds == 0 && tdz.Nanos == 0, "zero time decodes")
 
     var t1 []u8 = make([]u8, 0)
-    assert(encode_time_value(mut t1, 1700000000, 123456789) == "", "valid time")
-    td1, et1 := decode_time_value(t1)
-    assert(et1 == "" && td1.seconds == 1700000000 && td1.nanos == 123456789, "time roundtrip")
+    assert(EncodeTimeValue(mut t1, 1700000000, 123456789) == "", "valid time")
+    td1, et1 := DecodeTimeValue(t1)
+    assert(et1 == "" && td1.Seconds == 1700000000 && td1.Nanos == 123456789, "time roundtrip")
 
     // Invalid timestamp rejected
     var tbad []u8 = make([]u8, 0)
-    assert(encode_time_value(mut tbad, 0, 1000000000) != "", "nanos >= 1e9 rejected")
-    assert(encode_time_value(mut tbad, MAX_TIME_SECONDS, 0) != "", "seconds >= max rejected")
+    assert(EncodeTimeValue(mut tbad, 0, 1000000000) != "", "nanos >= 1e9 rejected")
+    assert(EncodeTimeValue(mut tbad, MAX_TIME_SECONDS, 0) != "", "seconds >= max rejected")
 
     // Duration same-sign enforcement
     var d1 []u8 = make([]u8, 0)
-    assert(encode_duration_value(mut d1, -5, -500) == "", "negative duration ok")
-    dd1, ed1 := decode_duration_value(d1)
+    assert(EncodeDurationValue(mut d1, -5, -500) == "", "negative duration ok")
+    dd1, ed1 := DecodeDurationValue(d1)
     assert(ed1 == "" && dd1.seconds == -5 && dd1.nanos == -500, "negative duration roundtrip")
     var dbad []u8 = make([]u8, 0)
-    assert(encode_duration_value(mut dbad, 5, -1) != "", "mismatched signs rejected")
-    assert(encode_duration_value(mut dbad, -5, 1) != "", "mismatched signs 2 rejected")
+    assert(EncodeDurationValue(mut dbad, 5, -1) != "", "mismatched signs rejected")
+    assert(EncodeDurationValue(mut dbad, -5, 1) != "", "mismatched signs 2 rejected")
 
     // Malicious huge length prefix rejected without OOM/panic
     var malicious []u8 = make([]u8, 0)
-    encode_uvarint(mut malicious, u64(wrap_sub(0, 1))) // 0xFFFFFFFFFFFFFFFF
-    _, _, merr := decode_byte_slice_at(malicious, 0)
+    EncodeUvarint(mut malicious, u64(wrap_sub(0, 1))) // 0xFFFFFFFFFFFFFFFF
+    _, _, merr := DecodeByteSliceAt(malicious, 0)
     assert(merr != "", "malicious huge byte slice length rejected")
 
     // NestDepth guard rejects depth == 64
-    _, derr := unmarshal_any(make([]u8, 0), MAX_ANY_DEPTH)
+    _, derr := UnmarshalAny(make([]u8, 0), MAX_ANY_DEPTH)
     assert(derr != "", "exceeded maxAnyDepth rejected")
 
     // Overlong 11-byte varint rejected
@@ -132,6 +132,6 @@ func test_timestamp_duration_and_security_guards() {
         push(mut overlong, u8(128))
         k++
     }
-    _, _, oerr := decode_uvarint_at(overlong, 0)
+    _, _, oerr := DecodeUvarintAt(overlong, 0)
     assert(oerr != "", "overlong varint rejected")
 }

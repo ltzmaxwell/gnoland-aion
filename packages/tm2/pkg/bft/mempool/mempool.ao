@@ -20,19 +20,19 @@ type MempoolConfig struct {
 }
 
 type MempoolTx struct {
-    tx         []u8
-    hash_hex   str
-    gas_wanted i64
-    height     i64
+    Tx        []u8
+    HashHex   str
+    GasWanted i64
+    Height    i64
 }
 
 type CListMempool struct {
-    cfg        MempoolConfig
-    height     i64
-    txs        []MempoolTx
-    txs_bytes  i64
-    cache_map  Map[str, i64]
-    cache_fifo []str
+    Cfg       MempoolConfig
+    Height    i64
+    Txs       []MempoolTx
+    TxsBytes  i64
+    CacheMap  Map[str, i64]
+    CacheFifo []str
 }
 
 // =========================================================================
@@ -139,7 +139,7 @@ func mempool_reap_step(
 // 2. CListMempool Operations
 // =========================================================================
 
-func default_config() MempoolConfig {
+func DefaultConfig() MempoolConfig {
     return MempoolConfig{
         size: 5000,
         max_tx_bytes: 1048576,
@@ -148,38 +148,38 @@ func default_config() MempoolConfig {
     }
 }
 
-func new_clist_mempool(cfg MempoolConfig, height i64) Ref[CListMempool] {
+func NewCListMempool(cfg MempoolConfig, height i64) Ref[CListMempool] {
     return new(CListMempool{
-        cfg: cfg,
-        height: height,
-        txs: make([]MempoolTx, 0),
-        txs_bytes: 0,
-        cache_map: make(Map[str, i64]),
-        cache_fifo: make([]str, 0),
+        Cfg: cfg,
+        Height: height,
+        Txs: make([]MempoolTx, 0),
+        TxsBytes: 0,
+        CacheMap: make(Map[str, i64]),
+        CacheFifo: make([]str, 0),
     })
 }
 
-func mp_size(mp Ref[CListMempool]) i64 {
+func MpSize(mp Ref[CListMempool]) i64 {
     if is_nil(mp) {
         return 0
     }
-    return len(mp.txs)
+    return len(mp.Txs)
 }
 
-func mp_txs_bytes(mp Ref[CListMempool]) i64 {
+func MpTxsBytes(mp Ref[CListMempool]) i64 {
     if is_nil(mp) {
         return 0
     }
-    return mp.txs_bytes
+    return mp.TxsBytes
 }
 
 func mp_cache_push(mut mp Ref[CListMempool], hhex str) bool {
-    if map_has(mp.cache_map, hhex) {
+    if map_has(mp.CacheMap, hhex) {
         return false
     }
-    var cm Map[str, i64] = mp.cache_map
-    var fifo []str = mp.cache_fifo
-    if mp.cfg.cache_size > 0 && len(fifo) >= mp.cfg.cache_size {
+    var cm Map[str, i64] = mp.CacheMap
+    var fifo []str = mp.CacheFifo
+    if mp.Cfg.cache_size > 0 && len(fifo) >= mp.Cfg.cache_size {
         oldest := fifo[0]
         map_del(mut cm, oldest)
         var next_fifo []str = make([]str, 0)
@@ -192,13 +192,13 @@ func mp_cache_push(mut mp Ref[CListMempool], hhex str) bool {
     }
     map_set(mut cm, hhex, 1)
     push(mut fifo, hhex)
-    mp.cache_map = cm
-    mp.cache_fifo = fifo
+    mp.CacheMap = cm
+    mp.CacheFifo = fifo
     return true
 }
 
 // CheckTx admits a transaction into the mempool if it passes size/capacity/dedup checks.
-func mp_check_tx(mut mp Ref[CListMempool], tx []u8, gas_wanted i64) str {
+func MpCheckTx(mut mp Ref[CListMempool], tx []u8, gas_wanted i64) str {
     if is_nil(mp) {
         return "nil mempool"
     }
@@ -206,27 +206,27 @@ func mp_check_tx(mut mp Ref[CListMempool], tx []u8, gas_wanted i64) str {
         return "invalid gas_wanted"
     }
     tx_len := len(tx)
-    if !mempool_can_admit(len(mp.txs), mp.cfg.size, mp.txs_bytes, mp.cfg.max_txs_bytes, tx_len, mp.cfg.max_tx_bytes) {
+    if !mempool_can_admit(len(mp.Txs), mp.Cfg.size, mp.TxsBytes, mp.Cfg.max_txs_bytes, tx_len, mp.Cfg.max_tx_bytes) {
         return "mempool full or tx exceeds size limits"
     }
-    hhex := tmhash.sum_hex(tx)
+    hhex := tmhash.SumHex(tx)
     if !mp_cache_push(mut mp, hhex) {
         return "tx already exists in cache"
     }
-    var txs []MempoolTx = mp.txs
+    var txs []MempoolTx = mp.Txs
     push(mut txs, MempoolTx{
-        tx: tx,
-        hash_hex: hhex,
-        gas_wanted: gas_wanted,
-        height: mp.height,
+        Tx: tx,
+        HashHex: hhex,
+        GasWanted: gas_wanted,
+        Height: mp.Height,
     })
-    mp.txs = txs
-    mp.txs_bytes = mp.txs_bytes + tx_len
+    mp.Txs = txs
+    mp.TxsBytes = mp.TxsBytes + tx_len
     return ""
 }
 
 // ReapMaxBytesMaxGas reaps transactions respecting both max_bytes and max_gas (-1 = unlimited).
-func mp_reap_max_bytes_max_gas(mp Ref[CListMempool], max_bytes i64, max_gas i64) []Bytes {
+func MpReapMaxBytesMaxGas(mp Ref[CListMempool], max_bytes i64, max_gas i64) []Bytes {
     var out []Bytes = make([]Bytes, 0)
     if is_nil(mp) {
         return out
@@ -234,10 +234,10 @@ func mp_reap_max_bytes_max_gas(mp Ref[CListMempool], max_bytes i64, max_gas i64)
     var acc_b i64 = 0
     var acc_g i64 = 0
     var i i64 = 0
-    for i < len(mp.txs) {
-        item := mp.txs[i]
-        tb := len(item.tx)
-        tg := item.gas_wanted
+    for i < len(mp.Txs) {
+        item := mp.Txs[i]
+        tb := len(item.Tx)
+        tg := item.GasWanted
         if tb < 0 || tb > MP_MAX_BYTES || tg < 0 || tg > MP_MAX_GAS {
             break
         }
@@ -250,34 +250,34 @@ func mp_reap_max_bytes_max_gas(mp Ref[CListMempool], max_bytes i64, max_gas i64)
         }
         acc_b = nb
         acc_g = ng
-        push(mut out, merkle.bytes_of(item.tx))
+        push(mut out, merkle.BytesOf(item.Tx))
         i++
     }
     return out
 }
 
 // Update advances mempool height and evicts all committed transactions.
-func mp_update(mut mp Ref[CListMempool], height i64, committed_txs []Bytes) {
+func MpUpdate(mut mp Ref[CListMempool], height i64, committed_txs []Bytes) {
     if !is_nil(mp) {
-        mp.height = height
+        mp.Height = height
         var committed Map[str, i64] = make(Map[str, i64])
         var i i64 = 0
         for i < len(committed_txs) {
-            map_set(mut committed, tmhash.sum_hex(committed_txs[i].data), 1)
+            map_set(mut committed, tmhash.SumHex(committed_txs[i].Data), 1)
             i++
         }
         var kept []MempoolTx = make([]MempoolTx, 0)
         var new_bytes i64 = 0
         i = 0
-        for i < len(mp.txs) {
-            item := mp.txs[i]
-            if !map_has(committed, item.hash_hex) {
+        for i < len(mp.Txs) {
+            item := mp.Txs[i]
+            if !map_has(committed, item.HashHex) {
                 push(mut kept, item)
-                new_bytes = new_bytes + len(item.tx)
+                new_bytes = new_bytes + len(item.Tx)
             }
             i++
         }
-        mp.txs = kept
-        mp.txs_bytes = new_bytes
+        mp.Txs = kept
+        mp.TxsBytes = new_bytes
     }
 }

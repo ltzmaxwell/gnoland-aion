@@ -90,7 +90,7 @@ verify_pkg packages/tm2/pkg/crypto/merkle "$CERTS/tm2_merkle.cert.json" yes \
     --dep-cert "$CERTS/tm2_tmhash.cert.json"
 
 verify_pkg packages/tm2/pkg/crypto "$CERTS/tm2_crypto.cert.json" yes \
-    --gno-fns "address_len_valid,ed25519_pubkey_len_valid,ed25519_sig_len_valid,secp256k1_pubkey_len_valid,multisig_threshold_valid,multisig_quorum_met,secp256k1_privkey_len_valid,secp256k1_sig_len_valid,ripemd160_len_valid" \
+    --gno-fns "address_len_valid,Ed25519PubkeyLenValid,Ed25519SigLenValid,Secp256k1PubkeyLenValid,multisig_threshold_valid,MultisigQuorumMet,secp256k1_privkey_len_valid,secp256k1_sig_len_valid,Ripemd160LenValid" \
     --dep-cert "$CERTS/tm2_amino.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
     --dep-cert "$CERTS/tm2_bitarray.cert.json" \

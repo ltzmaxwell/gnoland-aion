@@ -2,52 +2,52 @@ package wal
 
 func test_crc32c_rfc3720_vector() {
     // Standard RFC 3720 / Castagnoli check value: CRC32C("123456789") == 0xE3069283 == 3808858755
-    got := crc32c_bytes(str_to_bytes("123456789"))
+    got := Crc32cBytes(str_to_bytes("123456789"))
     assert(i64(got) == 3808858755, "exact RFC 3720 CRC32C check value 0xE3069283")
 }
 
 func test_wal_write_crash_tail_and_search_end_height() {
-    var w Ref[ConsensusWAL] = new_wal()
-    assert(wal_write(mut w, WAL_MSG_PROPOSAL, 1, str_to_bytes("prop-h1")) == "", "write prop h1")
-    assert(wal_write(mut w, WAL_MSG_VOTE, 1, str_to_bytes("vote-h1")) == "", "write vote h1")
-    assert(wal_write_end_height(mut w, 1) == "", "write end h1")
-    assert(wal_write(mut w, WAL_MSG_PROPOSAL, 2, str_to_bytes("prop-h2")) == "", "write prop h2")
-    assert(wal_write(mut w, WAL_MSG_VOTE, 2, str_to_bytes("vote-h2")) == "", "write vote h2")
+    var w Ref[ConsensusWAL] = NewWal()
+    assert(WalWrite(mut w, WAL_MSG_PROPOSAL, 1, str_to_bytes("prop-h1")) == "", "write prop h1")
+    assert(WalWrite(mut w, WAL_MSG_VOTE, 1, str_to_bytes("vote-h1")) == "", "write vote h1")
+    assert(WalWriteEndHeight(mut w, 1) == "", "write end h1")
+    assert(WalWrite(mut w, WAL_MSG_PROPOSAL, 2, str_to_bytes("prop-h2")) == "", "write prop h2")
+    assert(WalWrite(mut w, WAL_MSG_VOTE, 2, str_to_bytes("vote-h2")) == "", "write vote h2")
 
     // Simulate crash mid-write by appending garbage partial bytes
-    var crashed []u8 = w.raw
+    var crashed []u8 = w.Raw
     push(mut crashed, u8(1))
     push(mut crashed, u8(2))
     push(mut crashed, u8(3))
     push(mut crashed, u8(4))
     push(mut crashed, u8(5))
 
-    recovered := wal_open_from_bytes(crashed)
-    assert(len(recovered.records) == 5, "all 5 valid records recovered, crash tail discarded")
+    recovered := WalOpenFromBytes(crashed)
+    assert(len(recovered.Records) == 5, "all 5 valid records recovered, crash tail discarded")
 
     // SearchForEndHeight(1) yields exact H=2 messages
-    h2_recs, found := wal_search_for_end_height(recovered, 1)
+    h2_recs, found := WalSearchForEndHeight(recovered, 1)
     assert(found && len(h2_recs) == 2, "found 2 records after EndHeight(1)")
-    assert(h2_recs[0].kind == WAL_MSG_PROPOSAL && bytes_to_str(h2_recs[0].payload) == "prop-h2", "replay rec 0")
-    assert(h2_recs[1].kind == WAL_MSG_VOTE && bytes_to_str(h2_recs[1].payload) == "vote-h2", "replay rec 1")
+    assert(h2_recs[0].Kind == WAL_MSG_PROPOSAL && bytes_to_str(h2_recs[0].Payload) == "prop-h2", "replay rec 0")
+    assert(h2_recs[1].Kind == WAL_MSG_VOTE && bytes_to_str(h2_recs[1].Payload) == "vote-h2", "replay rec 1")
 
     // Missing EndHeight returns false
-    _, found99 := wal_search_for_end_height(recovered, 99)
+    _, found99 := WalSearchForEndHeight(recovered, 99)
     assert(!found99, "missing EndHeight(99) returns false")
 }
 
 func test_wal_prune_below_bounds_records_and_raw() {
-    var w Ref[ConsensusWAL] = new_wal()
+    var w Ref[ConsensusWAL] = NewWal()
     var h i64 = 1
     for h <= 120 {
-        assert(wal_write(mut w, WAL_MSG_PROPOSAL, h, str_to_bytes("prop-" + i64_to_str(h))) == "")
-        assert(wal_write_end_height(mut w, h) == "")
+        assert(WalWrite(mut w, WAL_MSG_PROPOSAL, h, str_to_bytes("prop-" + i64_to_str(h))) == "")
+        assert(WalWriteEndHeight(mut w, h) == "")
         h++
     }
-    raw_before := len(w.raw)
-    wal_prune_below(mut w, 101)
-    assert(len(w.records) == 40, "kept 20 heights * 2 records")
-    assert(len(w.raw) < raw_before / 3, "raw bytes shrunk proportionally")
-    re := wal_open_from_bytes(w.raw)
-    assert(len(re.records) == 40 && re.records[0].height == 101 && re.records[39].height == 120)
+    raw_before := len(w.Raw)
+    WalPruneBelow(mut w, 101)
+    assert(len(w.Records) == 40, "kept 20 heights * 2 records")
+    assert(len(w.Raw) < raw_before / 3, "raw bytes shrunk proportionally")
+    re := WalOpenFromBytes(w.Raw)
+    assert(len(re.Records) == 40 && re.Records[0].Height == 101 && re.Records[39].Height == 120)
 }

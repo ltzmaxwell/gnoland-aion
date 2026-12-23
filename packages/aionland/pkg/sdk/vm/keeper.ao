@@ -14,164 +14,164 @@ import "../../gnoland/ugnot"
 // - `gnoprove` contract verification gate on `VMMsgAddPackage`
 
 type VMParams struct {
-    sysnames_pkgpath      str
-    chain_domain          str
-    chain_denom           str
-    default_deposit       i64
-    storage_price         i64
-    max_query_output_bytes i64
-    query_max_gas         i64
-    inert_mode_enabled    bool
-    has_approver          bool
-    approver              Address
+    SysnamesPkgpath      str
+    ChainDomain          str
+    ChainDenom           str
+    DefaultDeposit       i64
+    StoragePrice         i64
+    MaxQueryOutputBytes i64
+    QueryMaxGas         i64
+    InertModeEnabled    bool
+    HasApprover          bool
+    Approver              Address
 }
 
 type PackageMeta struct {
-    pkg_path          str
-    pkg_name          str
-    status            i64 // PKG_STATUS_INERT / ACTIVE / REJECTED
-    creator           Address
-    submit_height     i64
-    enable_height     i64
-    pkg_hash          str
-    storage_bytes     i64
-    deposit_locked    i64
-    cert_hash         str
-    cert_proven_count i64
-    reject_reason     str
-    files             []MemFile
+    PkgPath         str
+    PkgName         str
+    Status          i64 // PKG_STATUS_INERT / ACTIVE / REJECTED
+    Creator         Address
+    SubmitHeight    i64
+    EnableHeight    i64
+    PkgHash         str
+    StorageBytes    i64
+    DepositLocked   i64
+    CertHash        str
+    CertProvenCount i64
+    RejectReason    str
+    Files           []MemFile
 }
 
 type VMKeeper struct {
-    params          VMParams
-    machine         Ref[GnoMachine]
-    pkg_metas       []PackageMeta
-    pkg_idx         Map[str, i64]
-    allow_prefixes  []str
-    deposit_addr    Address
+    Params         VMParams
+    Machine        Ref[GnoMachine]
+    PkgMetas       []PackageMeta
+    PkgIdx         Map[str, i64]
+    AllowPrefixes  []str
+    DepositAddr    Address
 }
 
-func vm_has_meta(vmk Ref[VMKeeper], pkg_path str) bool {
-    return map_has(vmk.pkg_idx, pkg_path)
+func VMHasMeta(vmk Ref[VMKeeper], pkg_path str) bool {
+    return map_has(vmk.PkgIdx, pkg_path)
 }
 
 func vm_get_meta(vmk Ref[VMKeeper], pkg_path str) PackageMeta {
-    idx := map_get(vmk.pkg_idx, pkg_path)
-    return vmk.pkg_metas[idx]
+    idx := map_get(vmk.PkgIdx, pkg_path)
+    return vmk.PkgMetas[idx]
 }
 
 func vm_put_meta(mut vmk Ref[VMKeeper], meta PackageMeta) {
-    if map_has(vmk.pkg_idx, meta.pkg_path) {
-        idx := map_get(vmk.pkg_idx, meta.pkg_path)
-        var ms []PackageMeta = vmk.pkg_metas
+    if map_has(vmk.PkgIdx, meta.PkgPath) {
+        idx := map_get(vmk.PkgIdx, meta.PkgPath)
+        var ms []PackageMeta = vmk.PkgMetas
         ms[idx] = meta
-        vmk.pkg_metas = ms
+        vmk.PkgMetas = ms
     } else {
-        idx := len(vmk.pkg_metas)
-        push(mut vmk.pkg_metas, meta)
-        map_set(mut vmk.pkg_idx, meta.pkg_path, idx)
+        idx := len(vmk.PkgMetas)
+        push(mut vmk.PkgMetas, meta)
+        map_set(mut vmk.PkgIdx, meta.PkgPath, idx)
     }
 }
 
-func vm_snapshot_metas(vmk Ref[VMKeeper]) []PackageMeta {
+func VMSnapshotMetas(vmk Ref[VMKeeper]) []PackageMeta {
     var snap []PackageMeta = make([]PackageMeta, 0)
     if is_nil(vmk) {
         return snap
     }
     var i i64 = 0
-    for i < len(vmk.pkg_metas) {
-        push(mut snap, vmk.pkg_metas[i])
+    for i < len(vmk.PkgMetas) {
+        push(mut snap, vmk.PkgMetas[i])
         i++
     }
     return snap
 }
 
-func vm_rollback_metas(mut vmk Ref[VMKeeper], snap []PackageMeta) {
+func VMRollbackMetas(mut vmk Ref[VMKeeper], snap []PackageMeta) {
     if !is_nil(vmk) {
         var idx Map[str, i64] = make(Map[str, i64])
         var i i64 = 0
         for i < len(snap) {
-            map_set(mut idx, snap[i].pkg_path, i)
+            map_set(mut idx, snap[i].PkgPath, i)
             i++
         }
-        vmk.pkg_metas = snap
-        vmk.pkg_idx = idx
+        vmk.PkgMetas = snap
+        vmk.PkgIdx = idx
     }
 }
 
-func default_vm_params() VMParams {
+func DefaultVMParams() VMParams {
     return VMParams{
-        sysnames_pkgpath: "gno.land/r/sys/users",
-        chain_domain: "gno.land",
-        chain_denom: ugnot.DENOM,
-        default_deposit: DEFAULT_DEPOSIT_BYTES * DEFAULT_STORAGE_PRICE,
-        storage_price: DEFAULT_STORAGE_PRICE,
-        max_query_output_bytes: DEFAULT_MAX_QUERY_OUT,
-        query_max_gas: DEFAULT_QUERY_MAX_GAS,
-        inert_mode_enabled: false,
-        has_approver: false,
-        approver: crypto.zero_address(),
+        SysnamesPkgpath: "gno.land/r/sys/users",
+        ChainDomain: "gno.land",
+        ChainDenom: ugnot.DENOM,
+        DefaultDeposit: DEFAULT_DEPOSIT_BYTES * DEFAULT_STORAGE_PRICE,
+        StoragePrice: DEFAULT_STORAGE_PRICE,
+        MaxQueryOutputBytes: DEFAULT_MAX_QUERY_OUT,
+        QueryMaxGas: DEFAULT_QUERY_MAX_GAS,
+        InertModeEnabled: false,
+        HasApprover: false,
+        Approver: crypto.ZeroAddress(),
     }
 }
 
 func derive_module_address(tag str) Address {
-    return crypto.address_from_preimage(str_to_bytes(tag))
+    return crypto.AddressFromPreimage(str_to_bytes(tag))
 }
 
-func derive_pkg_address(pkg_path str) Address {
+func DerivePkgAddress(pkg_path str) Address {
     // A run script `<domain>/e/<address>/run` acts as the user named in its path.
-    if gnovm.is_run_path(pkg_path) == 1 {
-        a, aerr := crypto.address_from_bech32(str_slice(pkg_path, str_find(pkg_path, "/e/") + 3, len(pkg_path) - 4))
+    if gnovm.IsRunPath(pkg_path) == 1 {
+        a, aerr := crypto.AddressFromBech32(str_slice(pkg_path, str_find(pkg_path, "/e/") + 3, len(pkg_path) - 4))
         if aerr == "" { return a }
     }
-    return crypto.address_from_preimage(str_to_bytes("pkgPath:" + pkg_path))
+    return crypto.AddressFromPreimage(str_to_bytes("pkgPath:" + pkg_path))
 }
 
-func empty_bc_stats() Ref[BcRunStats] {
+func EmptyBcStats() Ref[BcRunStats] {
     return new(BcRunStats{
-        instructions: 0, cpu_gas: 0, alloc_bytes: 0, max_alloc: 0,
-        max_sp: 0, max_depth: 0, compiled_ops: 0, compiled_fns: 0,
-        storage_bytes_delta: 0, storage_gas: 0, state_root: "", realm_diff: "",
-        committed: 0, rolled_back: 0,
+        Instructions: 0, CPUGas: 0, AllocBytes: 0, MaxAlloc: 0,
+        MaxSp: 0, MaxDepth: 0, CompiledOps: 0, CompiledFns: 0,
+        StorageBytesDelta: 0, StorageGas: 0, StateRoot: "", RealmDiff: "",
+        Committed: 0, RolledBack: 0,
     })
 }
 
-func new_vm_keeper(params VMParams) Ref[VMKeeper] {
-    var m Ref[GnoMachine] = gnovm.new_machine(params.query_max_gas)
-    gnovm.m_set_onchain_mode(mut m, 33554432)
+func NewVMKeeper(params VMParams) Ref[VMKeeper] {
+    var m Ref[GnoMachine] = gnovm.NewMachine(params.QueryMaxGas)
+    gnovm.MSetOnchainMode(mut m, 33554432)
     return new(VMKeeper{
-        params: params,
-        machine: m,
-        pkg_metas: make([]PackageMeta, 0),
-        pkg_idx: make(Map[str, i64]),
-        allow_prefixes: make([]str, 0),
-        deposit_addr: derive_module_address("vm/storage_deposit"),
+        Params: params,
+        Machine: m,
+        PkgMetas: make([]PackageMeta, 0),
+        PkgIdx: make(Map[str, i64]),
+        AllowPrefixes: make([]str, 0),
+        DepositAddr: derive_module_address("vm/storage_deposit"),
     })
 }
 
-func vm_set_allow_prefixes(mut vmk Ref[VMKeeper], prefixes []str) {
+func VMSetAllowPrefixes(mut vmk Ref[VMKeeper], prefixes []str) {
     if !is_nil(vmk) {
-        vmk.allow_prefixes = prefixes
+        vmk.AllowPrefixes = prefixes
     }
 }
 
-func vm_set_inert_mode(mut vmk Ref[VMKeeper], enabled bool, approver Address) {
+func VMSetInertMode(mut vmk Ref[VMKeeper], enabled bool, approver Address) {
     if !is_nil(vmk) {
-        var p VMParams = vmk.params
-        p.inert_mode_enabled = enabled
-        p.has_approver = !crypto.address_is_zero(approver)
-        p.approver = approver
-        vmk.params = p
+        var p VMParams = vmk.Params
+        p.InertModeEnabled = enabled
+        p.HasApprover = !crypto.AddressIsZero(approver)
+        p.Approver = approver
+        vmk.Params = p
     }
 }
 
 func vm_path_allowed(vmk Ref[VMKeeper], pkg_path str) bool {
-    if len(vmk.allow_prefixes) == 0 {
+    if len(vmk.AllowPrefixes) == 0 {
         return true
     }
     var i i64 = 0
-    for i < len(vmk.allow_prefixes) {
-        if has_prefix_str(pkg_path, vmk.allow_prefixes[i]) {
+    for i < len(vmk.AllowPrefixes) {
+        if HasPrefixStr(pkg_path, vmk.AllowPrefixes[i]) {
             return true
         }
         i++
@@ -180,23 +180,23 @@ func vm_path_allowed(vmk Ref[VMKeeper], pkg_path str) bool {
 }
 
 func vm_store_set(mut ctx Ref[Context], key str, val str) {
-    if !is_nil(ctx) && !is_nil(ctx.cms) {
-        var kv Ref[CacheKVStore] = store.cms_get_kv_store(ctx.cms, STORE_KEY)
+    if !is_nil(ctx) && !is_nil(ctx.Cms) {
+        var kv Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, STORE_KEY)
         if !is_nil(kv) {
-            store.cache_kv_set(mut kv, str_to_bytes(key), str_to_bytes(val))
+            store.CacheKvSet(mut kv, str_to_bytes(key), str_to_bytes(val))
         }
     }
 }
 
-func vm_store_get(ctx Ref[Context], key str) (str, bool) {
-    if is_nil(ctx) || is_nil(ctx.cms) {
+func VMStoreGet(ctx Ref[Context], key str) (str, bool) {
+    if is_nil(ctx) || is_nil(ctx.Cms) {
         return "", false
     }
-    var kv Ref[CacheKVStore] = store.cms_get_kv_store(ctx.cms, STORE_KEY)
+    var kv Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, STORE_KEY)
     if is_nil(kv) {
         return "", false
     }
-    bz, ok := store.cache_kv_get(kv, str_to_bytes(key))
+    bz, ok := store.CacheKvGet(kv, str_to_bytes(key))
     if !ok {
         return "", false
     }
@@ -206,10 +206,10 @@ func vm_store_get(ctx Ref[Context], key str) (str, bool) {
 func vm_collect_gno_sources(mp MemPackage) []str {
     var srcs []str = make([]str, 0)
     var i i64 = 0
-    for i < len(mp.files) {
-        nm := mp.files[i].name
-        if has_suffix_str(nm, ".gno") && !has_suffix_str(nm, "_test.gno") && !has_suffix_str(nm, "_filetest.gno") {
-            push(mut srcs, mp.files[i].body)
+    for i < len(mp.Files) {
+        nm := mp.Files[i].Name
+        if HasSuffixStr(nm, ".gno") && !HasSuffixStr(nm, "_test.gno") && !HasSuffixStr(nm, "_filetest.gno") {
+            push(mut srcs, mp.Files[i].Body)
         }
         i++
     }
@@ -219,9 +219,9 @@ func vm_collect_gno_sources(mp MemPackage) []str {
 // Validates gnomod.toml if present in MemPackage (checks draft = true rejection).
 func vm_validate_gnomod(mp MemPackage) str {
     var i i64 = 0
-    for i < len(mp.files) {
-        if mp.files[i].name == "gnomod.toml" {
-            body := mp.files[i].body
+    for i < len(mp.Files) {
+        if mp.Files[i].Name == "gnomod.toml" {
+            body := mp.Files[i].Body
             if str_find(body, "draft = true") >= 0 || str_find(body, "draft=true") >= 0 {
                 return "cannot deploy draft package (gnomod.toml has draft = true)"
             }
@@ -231,7 +231,7 @@ func vm_validate_gnomod(mp MemPackage) str {
     return ""
 }
 
-func vm_split_pipe(s str) []str {
+func VMSplitPipe(s str) []str {
     var out []str = make([]str, 0)
     var pos i64 = 0
     for pos <= len(s) {
@@ -248,22 +248,22 @@ func vm_seed_all_balances(mut m Ref[GnoMachine], cms Ref[CacheMultiStore]) {
     if is_nil(m) || is_nil(cms) {
         return
     }
-    accs := sdk.cms_auth_all_accounts(cms)
+    accs := sdk.CmsAuthAllAccounts(cms)
     var totals Map[str, i64] = make(Map[str, i64])
     var i i64 = 0
     for i < len(accs) {
-        b32 := crypto.address_to_bech32(accs[i].address)
+        b32 := crypto.AddressToBech32(accs[i].Address)
         var j i64 = 0
-        for j < len(accs[i].coins) {
-            c := accs[i].coins[j]
-            if c.amount > 0 {
-                gnovm.m_seed_bank_coin(mut m, b32, c.denom, c.amount)
+        for j < len(accs[i].Coins) {
+            c := accs[i].Coins[j]
+            if c.Amount > 0 {
+                gnovm.MSeedBankCoin(mut m, b32, c.Denom, c.Amount)
                 var cur i64 = 0
-                if map_has(totals, c.denom) { cur = map_get(totals, c.denom) }
-                if cur > 9223372036854775807 - c.amount {
-                    map_set(mut totals, c.denom, 9223372036854775807)
+                if map_has(totals, c.Denom) { cur = map_get(totals, c.Denom) }
+                if cur > 9223372036854775807 - c.Amount {
+                    map_set(mut totals, c.Denom, 9223372036854775807)
                 } else {
-                    map_set(mut totals, c.denom, cur + c.amount)
+                    map_set(mut totals, c.Denom, cur + c.Amount)
                 }
             }
             j++
@@ -273,19 +273,19 @@ func vm_seed_all_balances(mut m Ref[GnoMachine], cms Ref[CacheMultiStore]) {
     dks := map_keys(totals)
     var k i64 = 0
     for k < len(dks) {
-        gnovm.m_seed_bank_total(mut m, dks[k], map_get(totals, dks[k]))
+        gnovm.MSeedBankTotal(mut m, dks[k], map_get(totals, dks[k]))
         k++
     }
 }
 
 func vm_sync_exec_context(mut vmk Ref[VMKeeper], ctx Ref[Context], caller Address, pkg_path str, send []Coin) {
-    var m Ref[GnoMachine] = vmk.machine
-    gnovm.m_clear_bank_coins(mut m)
-    gnovm.m_set_rules_version(mut m, ctx.rules_version)
-    caller_b32 := crypto.address_to_bech32(caller)
-    gnovm.set_exec_context(mut m, ctx.chain_id, vmk.params.chain_domain, ctx.block_height, ctx.block_time_sec, caller_b32, std.coins_to_string(send))
-    if !is_nil(ctx) && !is_nil(ctx.cms) {
-        vm_seed_all_balances(mut m, ctx.cms)
+    var m Ref[GnoMachine] = vmk.Machine
+    gnovm.MClearBankCoins(mut m)
+    gnovm.MSetRulesVersion(mut m, ctx.RulesVersion)
+    caller_b32 := crypto.AddressToBech32(caller)
+    gnovm.SetExecContext(mut m, ctx.ChainID, vmk.Params.ChainDomain, ctx.BlockHeight, ctx.BlockTimeSec, caller_b32, std.CoinsToString(send))
+    if !is_nil(ctx) && !is_nil(ctx.Cms) {
+        vm_seed_all_balances(mut m, ctx.Cms)
     }
 }
 
@@ -296,87 +296,87 @@ func vm_banker_realm_ok(vmk Ref[VMKeeper], rlm str, exec_pkg_path str) bool {
     if hp >= 0 { host = str_slice(rlm, 0, hp) }
     if len(host) == 0 { return false }
     if host == exec_pkg_path { return true }
-    return vm_has_meta(vmk, host) && vm_get_meta(vmk, host).status == PKG_STATUS_ACTIVE
+    return VMHasMeta(vmk, host) && vm_get_meta(vmk, host).Status == PKG_STATUS_ACTIVE
 }
 
 // Reconciles GnoVM banker.Banker mutations back into sdk.BankKeeper & forwards chain.Emit -> ABCI Events!
 func vm_reconcile_post_tx(mut vmk Ref[VMKeeper], mut ctx Ref[Context], exec_pkg_path str) str {
-    var m Ref[GnoMachine] = vmk.machine
+    var m Ref[GnoMachine] = vmk.Machine
     var bi i64 = 0
-    for bi < len(m.bank_ops) {
-        parts := vm_split_pipe(m.bank_ops[bi])
+    for bi < len(m.BankOps) {
+        parts := VMSplitPipe(m.BankOps[bi])
         if len(parts) == 6 && parts[0] == "send" {
-            fa, fe := crypto.address_from_bech32(parts[1])
-            ta, te := crypto.address_from_bech32(parts[2])
+            fa, fe := crypto.AddressFromBech32(parts[1])
+            ta, te := crypto.AddressFromBech32(parts[2])
             amt := str_to_i64(parts[4])
             if fe != "" || te != "" {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "invalid address in banker.SendCoins"
             }
             if amt <= 0 {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "non-positive amount in banker.SendCoins"
             }
             // Same rule as the banker: only the creating realm's own address may be spent.
-            if !vm_banker_realm_ok(vmk, parts[5], exec_pkg_path) || !crypto.address_equals(fa, derive_pkg_address(parts[5])) {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+            if !vm_banker_realm_ok(vmk, parts[5], exec_pkg_path) || !crypto.AddressEquals(fa, DerivePkgAddress(parts[5])) {
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "unauthorized banker.SendCoins source address"
             }
             var cs []Coin = make([]Coin, 0)
-            push(mut cs, Coin{denom: parts[3], amount: amt})
-            serr := sdk.bank_send_coins(mut ctx, fa, ta, cs)
+            push(mut cs, Coin{Denom: parts[3], Amount: amt})
+            serr := sdk.BankSendCoins(mut ctx, fa, ta, cs)
             if serr != "" {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "banker.SendCoins reconcile failed: " + serr
             }
         } else if len(parts) == 5 && parts[0] == "issue" {
-            ta, te := crypto.address_from_bech32(parts[1])
+            ta, te := crypto.AddressFromBech32(parts[1])
             denom := parts[2]
             amt := str_to_i64(parts[3])
-            if te != "" || amt <= 0 || denom == vmk.params.chain_denom || !has_prefix_str(denom, "/" + parts[4] + ":") || !vm_banker_realm_ok(vmk, parts[4], exec_pkg_path) {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+            if te != "" || amt <= 0 || denom == vmk.Params.ChainDenom || !HasPrefixStr(denom, "/" + parts[4] + ":") || !vm_banker_realm_ok(vmk, parts[4], exec_pkg_path) {
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "unauthorized banker.IssueCoin denom or amount: " + denom
             }
             var cs []Coin = make([]Coin, 0)
-            push(mut cs, Coin{denom: denom, amount: amt})
-            aerr := sdk.bank_add_coins(mut ctx, ta, cs)
+            push(mut cs, Coin{Denom: denom, Amount: amt})
+            aerr := sdk.BankAddCoins(mut ctx, ta, cs)
             if aerr != "" {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "banker.IssueCoin reconcile failed: " + aerr
             }
         } else if len(parts) == 5 && parts[0] == "remove" {
-            fa, fe := crypto.address_from_bech32(parts[1])
+            fa, fe := crypto.AddressFromBech32(parts[1])
             denom := parts[2]
             amt := str_to_i64(parts[3])
-            if fe != "" || amt <= 0 || denom == vmk.params.chain_denom || !has_prefix_str(denom, "/" + parts[4] + ":") || !vm_banker_realm_ok(vmk, parts[4], exec_pkg_path) {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+            if fe != "" || amt <= 0 || denom == vmk.Params.ChainDenom || !HasPrefixStr(denom, "/" + parts[4] + ":") || !vm_banker_realm_ok(vmk, parts[4], exec_pkg_path) {
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "unauthorized banker.RemoveCoin denom or amount: " + denom
             }
             var cs []Coin = make([]Coin, 0)
-            push(mut cs, Coin{denom: denom, amount: amt})
-            serr := sdk.bank_subtract_coins(mut ctx, fa, cs)
+            push(mut cs, Coin{Denom: denom, Amount: amt})
+            serr := sdk.BankSubtractCoins(mut ctx, fa, cs)
             if serr != "" {
-                m.bank_ops = make([]str, 0)
-                m.emitted_events = make([]str, 0)
+                m.BankOps = make([]str, 0)
+                m.EmittedEvents = make([]str, 0)
                 return "banker.RemoveCoin reconcile failed: " + serr
             }
         } else {
-            m.bank_ops = make([]str, 0)
-            m.emitted_events = make([]str, 0)
+            m.BankOps = make([]str, 0)
+            m.EmittedEvents = make([]str, 0)
             return "malformed banker operation"
         }
         bi++
     }
     var ei i64 = 0
-    for ei < len(m.emitted_events) {
-        parts := vm_split_pipe(m.emitted_events[ei])
+    for ei < len(m.EmittedEvents) {
+        parts := VMSplitPipe(m.EmittedEvents[ei])
         if len(parts) >= 1 {
             var attrs []EventAttribute = make([]EventAttribute, 0)
             var ai i64 = 1
@@ -384,27 +384,27 @@ func vm_reconcile_post_tx(mut vmk Ref[VMKeeper], mut ctx Ref[Context], exec_pkg_
                 eq := str_find(parts[ai], "=")
                 if eq > 0 {
                     push(mut attrs, EventAttribute{
-                        key: str_slice(parts[ai], 0, eq),
-                        value: str_slice(parts[ai], eq + 1, len(parts[ai])),
+                        Key: str_slice(parts[ai], 0, eq),
+                        Value: str_slice(parts[ai], eq + 1, len(parts[ai])),
                     })
                 }
                 ai++
             }
-            push(mut ctx.events, Event{kind: parts[0], attrs: attrs})
+            push(mut ctx.Events, Event{Kind: parts[0], Attrs: attrs})
         }
         ei++
     }
-    m.bank_ops = make([]str, 0)
-    m.emitted_events = make([]str, 0)
-    gnovm.m_clear_bank_coins(mut m)
+    m.BankOps = make([]str, 0)
+    m.EmittedEvents = make([]str, 0)
+    gnovm.MClearBankCoins(mut m)
     return ""
 }
 
 func vm_extract_namespace(pkg_path str, chain_domain str) str {
     var rest str = pkg_path
-    if has_prefix_str(rest, chain_domain + "/r/") {
+    if HasPrefixStr(rest, chain_domain + "/r/") {
         rest = str_slice(rest, len(chain_domain) + 3, len(rest))
-    } else if has_prefix_str(rest, chain_domain + "/p/") {
+    } else if HasPrefixStr(rest, chain_domain + "/p/") {
         rest = str_slice(rest, len(chain_domain) + 3, len(rest))
     } else {
         return ""
@@ -422,40 +422,40 @@ func vm_extract_namespace(pkg_path str, chain_domain str) str {
 // - Enforces r/sys/users username ownership when sysnames realm is active
 // - Prevents namespace squatting once a namespace has an existing owner
 func vm_authorize_pkg_creator(mut vmk Ref[VMKeeper], ctx Ref[Context], pkg_path str, creator Address) str {
-    if ctx.block_height <= 0 {
+    if ctx.BlockHeight <= 0 {
         return ""
     }
-    ns := vm_extract_namespace(pkg_path, vmk.params.chain_domain)
+    ns := vm_extract_namespace(pkg_path, vmk.Params.ChainDomain)
     if ns == "" {
         return "invalid package namespace: " + pkg_path
     }
     if ns == "sys" || ns == "gov" || ns == "gnoland" || ns == "aion" {
         return "unauthorized: reserved system namespace " + ns
     }
-    creator_b32 := crypto.address_to_bech32(creator)
-    if has_prefix_str(ns, "g1") {
+    creator_b32 := crypto.AddressToBech32(creator)
+    if HasPrefixStr(ns, "g1") {
         if ns != creator_b32 {
             return "unauthorized: address namespace " + ns + " does not match creator " + creator_b32
         }
         return ""
     }
-    sysnames_pp := vmk.params.sysnames_pkgpath
-    if vm_has_meta(vmk, sysnames_pp) {
+    sysnames_pp := vmk.Params.SysnamesPkgpath
+    if VMHasMeta(vmk, sysnames_pp) {
         var rargs []str = make([]str, 0)
         push(mut rargs, ns)
-        resolved, rerr := vm_readonly_call_with_cms(mut vmk, ctx.cms, sysnames_pp, "Resolve", rargs)
-        if rerr == "" && has_prefix_str(resolved, "g1") && resolved != creator_b32 {
+        resolved, rerr := vm_readonly_call_with_cms(mut vmk, ctx.Cms, sysnames_pp, "Resolve", rargs)
+        if rerr == "" && HasPrefixStr(resolved, "g1") && resolved != creator_b32 {
             return "unauthorized: namespace @" + ns + " is owned by " + resolved
         }
     }
-    r_pre := vmk.params.chain_domain + "/r/" + ns + "/"
-    p_pre := vmk.params.chain_domain + "/p/" + ns + "/"
+    r_pre := vmk.Params.ChainDomain + "/r/" + ns + "/"
+    p_pre := vmk.Params.ChainDomain + "/p/" + ns + "/"
     var i i64 = 0
-    for i < len(vmk.pkg_metas) {
-        em := vmk.pkg_metas[i]
-        if (em.status == PKG_STATUS_ACTIVE || em.status == PKG_STATUS_INERT) &&
-           (has_prefix_str(em.pkg_path, r_pre) || has_prefix_str(em.pkg_path, p_pre)) {
-            if !crypto.address_equals(em.creator, creator) {
+    for i < len(vmk.PkgMetas) {
+        em := vmk.PkgMetas[i]
+        if (em.Status == PKG_STATUS_ACTIVE || em.Status == PKG_STATUS_INERT) &&
+           (HasPrefixStr(em.PkgPath, r_pre) || HasPrefixStr(em.PkgPath, p_pre)) {
+            if !crypto.AddressEquals(em.Creator, creator) {
                 return "unauthorized: namespace " + ns + " already owned by another creator"
             }
             break
@@ -465,68 +465,68 @@ func vm_authorize_pkg_creator(mut vmk Ref[VMKeeper], ctx Ref[Context], pkg_path 
     return ""
 }
 
-// Type-checks all files of `pkg_path` as one package against the packages already on chain, and charges the gas.
+// Type-checks all files of `PkgPath` as one package against the packages already on chain, and charges the gas.
 func vm_typecheck(vmk Ref[VMKeeper], mut gm Ref[GasMeter], srcs []str, pkg_path str) str {
     var files []Ref[GnoFile] = make([]Ref[GnoFile], 0)
     var i i64 = 0
     for i < len(srcs) {
-        f, perrs := gnovm.parse_gno_file(srcs[i])
+        f, perrs := gnovm.ParseGnoFile(srcs[i])
         if len(perrs) > 0 {
             return "parse error: " + perrs[0]
         }
         push(mut files, f)
         i++
     }
-    rem := store.gas_remaining(gm)
+    rem := store.GasRemaining(gm)
     if rem <= 0 {
         return "out of gas before typecheck"
     }
-    cres := gnovm.check_package(files, pkg_path, rem, vmk.machine.pkgs)
-    gerr := store.gas_consume(mut gm, cres.gas_used, "vmTypecheck")
+    cres := gnovm.CheckPackage(files, pkg_path, rem, vmk.Machine.Pkgs)
+    gerr := store.GasConsume(mut gm, cres.GasUsed, "vmTypecheck")
     if gerr != "" {
         return gerr
     }
-    if len(cres.errs) > 0 {
-        return "typecheck error: " + cres.errs[0]
+    if len(cres.Errs) > 0 {
+        return "typecheck error: " + cres.Errs[0]
     }
     return ""
 }
 
 // Returns the package's proof hash, its proved count and the refusal. One `conditional` file leaves
 // the whole package without a hash: its badge must not rest on a promise nothing checks.
-func vm_check_and_prove_sources(srcs []str) (str, i64, str) {
+func VMCheckAndProveSources(srcs []str) (str, i64, str) {
     var cert_hash str = ""
     var conditional i64 = 0
     var proven_cnt i64 = 0
     var i i64 = 0
     for i < len(srcs) {
-        f, perrs := gnovm.parse_gno_file(srcs[i])
+        f, perrs := gnovm.ParseGnoFile(srcs[i])
         if len(perrs) > 0 {
             return "", 0, "parse error: " + perrs[0]
         }
         var ii i64 = 0
-        for ii < len(f.imports) {
-            if f.imports[ii].path == "testing" {
+        for ii < len(f.Imports) {
+            if f.Imports[ii].Path == "testing" {
                 return "", 0, "import of \"testing\" is forbidden in on-chain packages"
             }
             ii++
         }
-        pcert := gnovm.prove_gno_contract(f, srcs[i])
-        if gnovm.verify_gno_proof_cert(pcert, srcs[i]) == 0 {
+        pcert := gnovm.ProveGnoContract(f, srcs[i])
+        if gnovm.VerifyGnoProofCert(pcert, srcs[i]) == 0 {
             var perr str = "gnoprove verification failed"
-            if len(pcert.diagnostics) > 0 {
-                perr = pcert.diagnostics[0]
+            if len(pcert.Diagnostics) > 0 {
+                perr = pcert.Diagnostics[0]
             }
             return "", 0, perr
         }
-        if pcert.status == "conditional" { conditional = 1 }
-        if pcert.status == "proven" {
+        if pcert.Status == "conditional" { conditional = 1 }
+        if pcert.Status == "proven" {
             if len(cert_hash) == 0 {
-                cert_hash = pcert.cert_hash
+                cert_hash = pcert.CertHash
             } else {
-                cert_hash = "sha256:" + sha256_hex(cert_hash + "|" + pcert.cert_hash)
+                cert_hash = "sha256:" + sha256_hex(cert_hash + "|" + pcert.CertHash)
             }
-            proven_cnt = proven_cnt + pcert.proven_count
+            proven_cnt = proven_cnt + pcert.ProvenCount
         }
         i++
     }
@@ -542,15 +542,15 @@ func vm_charge_storage_deposit(
     deposit_before i64,
     max_deposit_coins []Coin
 ) (i64, i64, str) {
-    fee, ok_calc := vm_storage_deposit_calc(n_bytes, vmk.params.storage_price)
+    fee, ok_calc := VMStorageDepositCalc(n_bytes, vmk.Params.StoragePrice)
     if !ok_calc {
         return deposit_before, 0, "storage deposit calculation overflow"
     }
     if fee <= 0 {
         return deposit_before, 0, ""
     }
-    denom := vmk.params.chain_denom
-    max_dep := std.coins_amount_of(max_deposit_coins, denom)
+    denom := vmk.Params.ChainDenom
+    max_dep := std.CoinsAmountOf(max_deposit_coins, denom)
     var md i64 = max_dep
     if md < 0 {
         return deposit_before, 0, "negative max_deposit"
@@ -559,13 +559,13 @@ func vm_charge_storage_deposit(
     if db < 0 {
         return deposit_before, 0, "corrupted negative deposit"
     }
-    new_dep, ok_lock := vm_storage_deposit_lock_conserves(db, fee, md)
+    new_dep, ok_lock := VMStorageDepositLockConserves(db, fee, md)
     if !ok_lock {
         return deposit_before, 0, "storage deposit " + i64_to_str(fee) + denom + " exceeds max_deposit"
     }
     var fee_coins []Coin = make([]Coin, 0)
-    push(mut fee_coins, Coin{denom: denom, amount: fee})
-    serr := sdk.bank_send_coins(mut ctx, payer, vmk.deposit_addr, fee_coins)
+    push(mut fee_coins, Coin{Denom: denom, Amount: fee})
+    serr := sdk.BankSendCoins(mut ctx, payer, vmk.DepositAddr, fee_coins)
     if serr != "" {
         return deposit_before, 0, "insufficient funds for storage deposit: " + serr
     }
@@ -580,159 +580,159 @@ func vm_add_package(mut vmk Ref[VMKeeper], mut ctx Ref[Context], msg VMMsgAddPac
     if is_nil(vmk) || is_nil(ctx) {
         return "", "nil VMKeeper or Context"
     }
-    verr := msg_add_package_validate(msg)
+    verr := MsgAddPackageValidate(msg)
     if verr != "" {
         return "", verr
     }
-    gm_err := vm_validate_gnomod(msg.pkg)
+    gm_err := vm_validate_gnomod(msg.Pkg)
     if gm_err != "" {
         return "", gm_err
     }
-    perr := validate_pkg_path(msg.pkg.path, vmk.params.chain_domain)
+    perr := validate_pkg_path(msg.Pkg.Path, vmk.Params.ChainDomain)
     if perr != "" {
         return "", perr
     }
-    if !vm_path_allowed(vmk, msg.pkg.path) {
-        return "", "package path not permitted by allow_paths: " + msg.pkg.path
+    if !vm_path_allowed(vmk, msg.Pkg.Path) {
+        return "", "package path not permitted by allow_paths: " + msg.Pkg.Path
     }
-    auth_err := vm_authorize_pkg_creator(mut vmk, ctx, msg.pkg.path, msg.creator)
+    auth_err := vm_authorize_pkg_creator(mut vmk, ctx, msg.Pkg.Path, msg.Creator)
     if auth_err != "" {
         return "", auth_err
     }
-    if vm_has_meta(vmk, msg.pkg.path) {
-        existing := vm_get_meta(vmk, msg.pkg.path)
-        if existing.status != PKG_STATUS_NONE {
-            return "", "package already exists: " + msg.pkg.path
+    if VMHasMeta(vmk, msg.Pkg.Path) {
+        existing := vm_get_meta(vmk, msg.Pkg.Path)
+        if existing.Status != PKG_STATUS_NONE {
+            return "", "package already exists: " + msg.Pkg.Path
         }
     }
 
-    var gm Ref[GasMeter] = ctx.gas_meter
-    gerr := store.gas_consume(mut gm, 5000, "vmAddPackage")
+    var gm Ref[GasMeter] = ctx.GasMeter
+    gerr := store.GasConsume(mut gm, 5000, "vmAddPackage")
     if gerr != "" {
         return "", gerr
     }
 
-    srcs := vm_collect_gno_sources(msg.pkg)
-    terr := vm_typecheck(vmk, mut gm, srcs, msg.pkg.path)
+    srcs := vm_collect_gno_sources(msg.Pkg)
+    terr := vm_typecheck(vmk, mut gm, srcs, msg.Pkg.Path)
     if terr != "" {
         return "", terr
     }
-    gas_rem := store.gas_remaining(gm)
+    gas_rem := store.GasRemaining(gm)
     if gas_rem <= 0 {
         return "", "out of gas before MsgAddPackage"
     }
-    cert_hash, proven_cnt, cerr := vm_check_and_prove_sources(srcs)
+    cert_hash, proven_cnt, cerr := VMCheckAndProveSources(srcs)
     if cerr != "" {
         return "", cerr
     }
 
-    pkg_bytes := mem_package_total_bytes(msg.pkg)
-    pkg_hash := mem_package_hash(msg.pkg)
+    pkg_bytes := mem_package_total_bytes(msg.Pkg)
+    pkg_hash := mem_package_hash(msg.Pkg)
 
-    // Charge storage deposit if storage_price > 0
-    locked_dep, _, derr := vm_charge_storage_deposit(mut vmk, mut ctx, msg.creator, pkg_bytes, 0, msg.max_deposit)
+    // Charge storage deposit if StoragePrice > 0
+    locked_dep, _, derr := vm_charge_storage_deposit(mut vmk, mut ctx, msg.Creator, pkg_bytes, 0, msg.MaxDeposit)
     if derr != "" {
         return "", derr
     }
 
     // Transfer attached Send coins to derived package address
-    pkg_addr := derive_pkg_address(msg.pkg.path)
-    if len(msg.send) > 0 {
-        serr := sdk.bank_send_coins(mut ctx, msg.creator, pkg_addr, msg.send)
+    pkg_addr := DerivePkgAddress(msg.Pkg.Path)
+    if len(msg.Send) > 0 {
+        serr := sdk.BankSendCoins(mut ctx, msg.Creator, pkg_addr, msg.Send)
         if serr != "" {
             return "", "failed to send coins to package: " + serr
         }
     }
 
     // Inert mode: stage package without executing init() until EnablePackage is called
-    if vmk.params.inert_mode_enabled {
-        if !vm_inert_transition_valid(PKG_STATUS_NONE, PKG_STATUS_INERT) {
+    if vmk.Params.InertModeEnabled {
+        if !VMInertTransitionValid(PKG_STATUS_NONE, PKG_STATUS_INERT) {
             return "", "invalid inert state transition"
         }
         meta := PackageMeta{
-            pkg_path: msg.pkg.path,
-            pkg_name: msg.pkg.name,
-            status: PKG_STATUS_INERT,
-            creator: msg.creator,
-            submit_height: ctx.block_height,
-            enable_height: 0,
-            pkg_hash: pkg_hash,
-            storage_bytes: pkg_bytes,
-            deposit_locked: locked_dep,
-            cert_hash: cert_hash,
-            cert_proven_count: proven_cnt,
-            reject_reason: "",
-            files: msg.pkg.files,
+            PkgPath: msg.Pkg.Path,
+            PkgName: msg.Pkg.Name,
+            Status: PKG_STATUS_INERT,
+            Creator: msg.Creator,
+            SubmitHeight: ctx.BlockHeight,
+            EnableHeight: 0,
+            PkgHash: pkg_hash,
+            StorageBytes: pkg_bytes,
+            DepositLocked: locked_dep,
+            CertHash: cert_hash,
+            CertProvenCount: proven_cnt,
+            RejectReason: "",
+            Files: msg.Pkg.Files,
         }
         vm_put_meta(mut vmk, meta)
-        vm_store_set(mut ctx, "pkg/status/" + msg.pkg.path, "inert")
-        vm_store_set(mut ctx, "pkg/hash/" + msg.pkg.path, pkg_hash)
-        vm_store_set(mut ctx, "pkg/deposit/" + msg.pkg.path, i64_to_str(locked_dep))
-        return "staged_inert:" + msg.pkg.path, ""
+        vm_store_set(mut ctx, "pkg/status/" + msg.Pkg.Path, "inert")
+        vm_store_set(mut ctx, "pkg/hash/" + msg.Pkg.Path, pkg_hash)
+        vm_store_set(mut ctx, "pkg/deposit/" + msg.Pkg.Path, i64_to_str(locked_dep))
+        return "staged_inert:" + msg.Pkg.Path, ""
     }
 
     // Active deployment into pure-Aion GnoMachine with live ExecContext + atomic snapshot/rollback!
-    if !vm_inert_transition_valid(PKG_STATUS_NONE, PKG_STATUS_ACTIVE) {
+    if !VMInertTransitionValid(PKG_STATUS_NONE, PKG_STATUS_ACTIVE) {
         return "", "invalid active state transition"
     }
-    vm_sync_exec_context(mut vmk, ctx, msg.creator, msg.pkg.path, msg.send)
-    var m Ref[GnoMachine] = vmk.machine
-    m.gas_used = 0
-    m.gas_limit = gas_rem
-    snap_avl := gnovm.store_snapshot(m.store)
-    snap_bc := gnovm.bc_tx_begin(mut m)
-    dep_err := gnovm.deploy_package_tx(mut m, snap_bc, msg.pkg.path, srcs)
+    vm_sync_exec_context(mut vmk, ctx, msg.Creator, msg.Pkg.Path, msg.Send)
+    var m Ref[GnoMachine] = vmk.Machine
+    m.GasUsed = 0
+    m.GasLimit = gas_rem
+    snap_avl := gnovm.StoreSnapshot(m.Store)
+    snap_bc := gnovm.BcTxBegin(mut m)
+    dep_err := gnovm.DeployPackageTx(mut m, snap_bc, msg.Pkg.Path, srcs)
     if dep_err != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", "vm deploy failed: " + dep_err
     }
-    if m.gas_used > 0 {
-        cg_err := store.gas_consume(mut gm, m.gas_used, "vmDeployExec")
+    if m.GasUsed > 0 {
+        cg_err := store.GasConsume(mut gm, m.GasUsed, "vmDeployExec")
         if cg_err != "" {
-            var rstats Ref[BcRunStats] = empty_bc_stats()
-            _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-            _ = gnovm.store_rollback(mut m.store, snap_avl)
-            gnovm.m_clear_bank_coins(mut m)
+            var rstats Ref[BcRunStats] = EmptyBcStats()
+            _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+            _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+            gnovm.MClearBankCoins(mut m)
             return "", cg_err
         }
     }
-    rec_err := vm_reconcile_post_tx(mut vmk, mut ctx, msg.pkg.path)
+    rec_err := vm_reconcile_post_tx(mut vmk, mut ctx, msg.Pkg.Path)
     if rec_err != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", rec_err
     }
-    gnovm.bc_tx_finish(mut m, snap_bc)
+    gnovm.BcTxFinish(mut m, snap_bc)
 
     meta := PackageMeta{
-        pkg_path: msg.pkg.path,
-        pkg_name: msg.pkg.name,
-        status: PKG_STATUS_ACTIVE,
-        creator: msg.creator,
-        submit_height: ctx.block_height,
-        enable_height: ctx.block_height,
-        pkg_hash: pkg_hash,
-        storage_bytes: pkg_bytes,
-        deposit_locked: locked_dep,
-        cert_hash: cert_hash,
-        cert_proven_count: proven_cnt,
-        reject_reason: "",
-        files: msg.pkg.files,
+        PkgPath: msg.Pkg.Path,
+        PkgName: msg.Pkg.Name,
+        Status: PKG_STATUS_ACTIVE,
+        Creator: msg.Creator,
+        SubmitHeight: ctx.BlockHeight,
+        EnableHeight: ctx.BlockHeight,
+        PkgHash: pkg_hash,
+        StorageBytes: pkg_bytes,
+        DepositLocked: locked_dep,
+        CertHash: cert_hash,
+        CertProvenCount: proven_cnt,
+        RejectReason: "",
+        Files: msg.Pkg.Files,
     }
     vm_put_meta(mut vmk, meta)
-    vm_store_set(mut ctx, "pkg/status/" + msg.pkg.path, "active")
-    vm_store_set(mut ctx, "pkg/hash/" + msg.pkg.path, pkg_hash)
-    vm_store_set(mut ctx, "pkg/root/" + msg.pkg.path, gnovm.store_root_hash(m.store))
-    vm_store_set(mut ctx, "pkg/deposit/" + msg.pkg.path, i64_to_str(locked_dep))
+    vm_store_set(mut ctx, "pkg/status/" + msg.Pkg.Path, "active")
+    vm_store_set(mut ctx, "pkg/hash/" + msg.Pkg.Path, pkg_hash)
+    vm_store_set(mut ctx, "pkg/root/" + msg.Pkg.Path, gnovm.StoreRootHash(m.Store))
+    vm_store_set(mut ctx, "pkg/deposit/" + msg.Pkg.Path, i64_to_str(locked_dep))
     if cert_hash != "" {
-        vm_store_set(mut ctx, "pkg/cert/" + msg.pkg.path, cert_hash)
+        vm_store_set(mut ctx, "pkg/cert/" + msg.Pkg.Path, cert_hash)
     }
-    return "deployed:" + msg.pkg.path, ""
+    return "deployed:" + msg.Pkg.Path, ""
 }
 
 // =========================================================================
@@ -743,118 +743,118 @@ func vm_enable_package(mut vmk Ref[VMKeeper], mut ctx Ref[Context], msg MsgEnabl
     if is_nil(vmk) || is_nil(ctx) {
         return "", "nil VMKeeper or Context"
     }
-    verr := msg_enable_package_validate(msg)
+    verr := MsgEnablePackageValidate(msg)
     if verr != "" {
         return "", verr
     }
-    if !vmk.params.has_approver || !crypto.address_equals(msg.caller, vmk.params.approver) {
+    if !vmk.Params.HasApprover || !crypto.AddressEquals(msg.Caller, vmk.Params.Approver) {
         return "", "unauthorized approver for MsgEnablePackage"
     }
-    if !vm_has_meta(vmk, msg.pkg_path) {
-        return "", "package not found: " + msg.pkg_path
+    if !VMHasMeta(vmk, msg.PkgPath) {
+        return "", "package not found: " + msg.PkgPath
     }
-    var meta PackageMeta = vm_get_meta(vmk, msg.pkg_path)
-    if !vm_inert_transition_valid(meta.status, PKG_STATUS_ACTIVE) {
-        return "", "package is not in inert state: " + msg.pkg_path
+    var meta PackageMeta = vm_get_meta(vmk, msg.PkgPath)
+    if !VMInertTransitionValid(meta.Status, PKG_STATUS_ACTIVE) {
+        return "", "package is not in inert state: " + msg.PkgPath
     }
-    if msg.pkg_hash != "" && msg.pkg_hash != meta.pkg_hash {
+    if msg.PkgHash != "" && msg.PkgHash != meta.PkgHash {
         return "", "pkg_hash mismatch for MsgEnablePackage"
     }
-    var gm Ref[GasMeter] = ctx.gas_meter
-    gerr := store.gas_consume(mut gm, 3000, "vmEnablePackage")
+    var gm Ref[GasMeter] = ctx.GasMeter
+    gerr := store.GasConsume(mut gm, 3000, "vmEnablePackage")
     if gerr != "" {
         return "", gerr
     }
-    mp := MemPackage{name: meta.pkg_name, path: meta.pkg_path, files: meta.files}
+    mp := MemPackage{Name: meta.PkgName, Path: meta.PkgPath, Files: meta.Files}
     srcs := vm_collect_gno_sources(mp)
     // Checked again here: its imports may have been enabled since it was staged.
-    terr := vm_typecheck(vmk, mut gm, srcs, meta.pkg_path)
+    terr := vm_typecheck(vmk, mut gm, srcs, meta.PkgPath)
     if terr != "" {
         return "", terr
     }
-    gas_budget := store.gas_remaining(gm)
+    gas_budget := store.GasRemaining(gm)
     if gas_budget <= 0 {
         return "", "out of gas before MsgEnablePackage"
     }
-    vm_sync_exec_context(mut vmk, ctx, meta.creator, meta.pkg_path, make([]Coin, 0))
-    var m Ref[GnoMachine] = vmk.machine
-    m.gas_used = 0
-    m.gas_limit = gas_budget
-    snap_avl := gnovm.store_snapshot(m.store)
-    snap_bc := gnovm.bc_tx_begin(mut m)
-    dep_err := gnovm.deploy_package_tx(mut m, snap_bc, meta.pkg_path, srcs)
+    vm_sync_exec_context(mut vmk, ctx, meta.Creator, meta.PkgPath, make([]Coin, 0))
+    var m Ref[GnoMachine] = vmk.Machine
+    m.GasUsed = 0
+    m.GasLimit = gas_budget
+    snap_avl := gnovm.StoreSnapshot(m.Store)
+    snap_bc := gnovm.BcTxBegin(mut m)
+    dep_err := gnovm.DeployPackageTx(mut m, snap_bc, meta.PkgPath, srcs)
     if dep_err != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", "vm enable deploy failed: " + dep_err
     }
-    if m.gas_used > 0 {
-        cg_err := store.gas_consume(mut gm, m.gas_used, "vmEnableExec")
+    if m.GasUsed > 0 {
+        cg_err := store.GasConsume(mut gm, m.GasUsed, "vmEnableExec")
         if cg_err != "" {
-            var rstats Ref[BcRunStats] = empty_bc_stats()
-            _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-            _ = gnovm.store_rollback(mut m.store, snap_avl)
-            gnovm.m_clear_bank_coins(mut m)
+            var rstats Ref[BcRunStats] = EmptyBcStats()
+            _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+            _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+            gnovm.MClearBankCoins(mut m)
             return "", cg_err
         }
     }
-    rec_err := vm_reconcile_post_tx(mut vmk, mut ctx, meta.pkg_path)
+    rec_err := vm_reconcile_post_tx(mut vmk, mut ctx, meta.PkgPath)
     if rec_err != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", rec_err
     }
-    gnovm.bc_tx_finish(mut m, snap_bc)
-    meta.status = PKG_STATUS_ACTIVE
-    meta.enable_height = ctx.block_height
+    gnovm.BcTxFinish(mut m, snap_bc)
+    meta.Status = PKG_STATUS_ACTIVE
+    meta.EnableHeight = ctx.BlockHeight
     vm_put_meta(mut vmk, meta)
-    vm_store_set(mut ctx, "pkg/status/" + msg.pkg_path, "active")
-    vm_store_set(mut ctx, "pkg/root/" + msg.pkg_path, gnovm.store_root_hash(m.store))
-    return "enabled:" + msg.pkg_path, ""
+    vm_store_set(mut ctx, "pkg/status/" + msg.PkgPath, "active")
+    vm_store_set(mut ctx, "pkg/root/" + msg.PkgPath, gnovm.StoreRootHash(m.Store))
+    return "enabled:" + msg.PkgPath, ""
 }
 
 func vm_reject_package(mut vmk Ref[VMKeeper], mut ctx Ref[Context], msg MsgRejectPackage) (str, str) {
     if is_nil(vmk) || is_nil(ctx) {
         return "", "nil VMKeeper or Context"
     }
-    verr := msg_reject_package_validate(msg)
+    verr := MsgRejectPackageValidate(msg)
     if verr != "" {
         return "", verr
     }
-    if !vmk.params.has_approver || !crypto.address_equals(msg.caller, vmk.params.approver) {
+    if !vmk.Params.HasApprover || !crypto.AddressEquals(msg.Caller, vmk.Params.Approver) {
         return "", "unauthorized approver for MsgRejectPackage"
     }
-    if !vm_has_meta(vmk, msg.pkg_path) {
-        return "", "package not found: " + msg.pkg_path
+    if !VMHasMeta(vmk, msg.PkgPath) {
+        return "", "package not found: " + msg.PkgPath
     }
-    var meta PackageMeta = vm_get_meta(vmk, msg.pkg_path)
-    if !vm_inert_transition_valid(meta.status, PKG_STATUS_REJECTED) {
-        return "", "package cannot be rejected from current state: " + msg.pkg_path
+    var meta PackageMeta = vm_get_meta(vmk, msg.PkgPath)
+    if !VMInertTransitionValid(meta.Status, PKG_STATUS_REJECTED) {
+        return "", "package cannot be rejected from current state: " + msg.PkgPath
     }
     // Refund locked storage deposit back to creator!
-    cur_dep := meta.deposit_locked
+    cur_dep := meta.DepositLocked
     if cur_dep > 0 {
         rem, ref_amt := vm_storage_deposit_refund_safe(cur_dep, cur_dep)
         if ref_amt > 0 {
             var rcoins []Coin = make([]Coin, 0)
-            push(mut rcoins, Coin{denom: vmk.params.chain_denom, amount: ref_amt})
-            rerr := sdk.bank_send_coins(mut ctx, vmk.deposit_addr, meta.creator, rcoins)
+            push(mut rcoins, Coin{Denom: vmk.Params.ChainDenom, Amount: ref_amt})
+            rerr := sdk.BankSendCoins(mut ctx, vmk.DepositAddr, meta.Creator, rcoins)
             if rerr != "" {
                 return "", "deposit refund failed: " + rerr
             }
         }
-        meta.deposit_locked = rem
+        meta.DepositLocked = rem
     }
-    meta.status = PKG_STATUS_REJECTED
-    meta.reject_reason = msg.reason
+    meta.Status = PKG_STATUS_REJECTED
+    meta.RejectReason = msg.Reason
     vm_put_meta(mut vmk, meta)
-    vm_store_set(mut ctx, "pkg/status/" + msg.pkg_path, "rejected")
-    vm_store_set(mut ctx, "pkg/deposit/" + msg.pkg_path, "0")
-    return "rejected:" + msg.pkg_path, ""
+    vm_store_set(mut ctx, "pkg/status/" + msg.PkgPath, "rejected")
+    vm_store_set(mut ctx, "pkg/deposit/" + msg.PkgPath, "0")
+    return "rejected:" + msg.PkgPath, ""
 }
 
 // =========================================================================
@@ -865,76 +865,76 @@ func vm_call(mut vmk Ref[VMKeeper], mut ctx Ref[Context], msg VMMsgCall) (str, s
     if is_nil(vmk) || is_nil(ctx) {
         return "", "nil VMKeeper or Context"
     }
-    verr := msg_call_validate(msg)
+    verr := MsgCallValidate(msg)
     if verr != "" {
         return "", verr
     }
-    if !vm_has_meta(vmk, msg.pkg_path) {
-        return "", "package not found: " + msg.pkg_path
+    if !VMHasMeta(vmk, msg.PkgPath) {
+        return "", "package not found: " + msg.PkgPath
     }
-    meta := vm_get_meta(vmk, msg.pkg_path)
-    if meta.status != PKG_STATUS_ACTIVE {
-        return "", "package is not active: " + msg.pkg_path
+    meta := vm_get_meta(vmk, msg.PkgPath)
+    if meta.Status != PKG_STATUS_ACTIVE {
+        return "", "package is not active: " + msg.PkgPath
     }
-    if !is_realm_path(msg.pkg_path) {
-        return "", "cannot call non-realm package: " + msg.pkg_path
+    if !IsRealmPath(msg.PkgPath) {
+        return "", "cannot call non-realm package: " + msg.PkgPath
     }
-    if msg.func_name == "init" || !vm_is_exported_name(msg.func_name) {
-        return "", "cannot call unexported or init function: " + msg.func_name
+    if msg.FuncName == "init" || !vm_is_exported_name(msg.FuncName) {
+        return "", "cannot call unexported or init function: " + msg.FuncName
     }
 
-    var gm Ref[GasMeter] = ctx.gas_meter
-    gerr := store.gas_consume(mut gm, vm_call_base_gas(ctx.rules_version), "vmCall")
+    var gm Ref[GasMeter] = ctx.GasMeter
+    gerr := store.GasConsume(mut gm, vm_call_base_gas(ctx.RulesVersion), "vmCall")
     if gerr != "" {
         return "", gerr
     }
 
     // Transfer attached Send coins to realm address
-    if len(msg.send) > 0 {
-        pkg_addr := derive_pkg_address(msg.pkg_path)
-        serr := sdk.bank_send_coins(mut ctx, msg.caller, pkg_addr, msg.send)
+    if len(msg.Send) > 0 {
+        pkg_addr := DerivePkgAddress(msg.PkgPath)
+        serr := sdk.BankSendCoins(mut ctx, msg.Caller, pkg_addr, msg.Send)
         if serr != "" {
             return "", "send failed: " + serr
         }
     }
 
-    gas_budget := store.gas_remaining(gm)
+    gas_budget := store.GasRemaining(gm)
     if gas_budget <= 0 {
         return "", "out of gas before MsgCall"
     }
-    vm_sync_exec_context(mut vmk, ctx, msg.caller, msg.pkg_path, msg.send)
-    var m Ref[GnoMachine] = vmk.machine
+    vm_sync_exec_context(mut vmk, ctx, msg.Caller, msg.PkgPath, msg.Send)
+    var m Ref[GnoMachine] = vmk.Machine
 
-    snap_avl := gnovm.store_snapshot(m.store)
-    snap_bc := gnovm.bc_tx_begin(mut m)
-    out, cerr := gnovm.call_pkg_tx_in(mut m, snap_bc, msg.pkg_path, msg.func_name, msg.args, gas_budget)
+    snap_avl := gnovm.StoreSnapshot(m.Store)
+    snap_bc := gnovm.BcTxBegin(mut m)
+    out, cerr := gnovm.CallPkgTxIn(mut m, snap_bc, msg.PkgPath, msg.FuncName, msg.Args, gas_budget)
     if cerr != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", cerr
     }
-    if m.gas_used > 0 {
-        cg_err := store.gas_consume(mut gm, m.gas_used, "vmExec")
+    if m.GasUsed > 0 {
+        cg_err := store.GasConsume(mut gm, m.GasUsed, "vmExec")
         if cg_err != "" {
-            var rstats Ref[BcRunStats] = empty_bc_stats()
-            _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-            _ = gnovm.store_rollback(mut m.store, snap_avl)
-            gnovm.m_clear_bank_coins(mut m)
+            var rstats Ref[BcRunStats] = EmptyBcStats()
+            _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+            _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+            gnovm.MClearBankCoins(mut m)
             return "", cg_err
         }
     }
-    rec_err := vm_reconcile_post_tx(mut vmk, mut ctx, msg.pkg_path)
+    rec_err := vm_reconcile_post_tx(mut vmk, mut ctx, msg.PkgPath)
     if rec_err != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", rec_err
     }
-    gnovm.bc_tx_finish(mut m, snap_bc)
-    vm_store_set(mut ctx, "pkg/root/" + msg.pkg_path, gnovm.store_root_hash(m.store))
+    gnovm.BcTxFinish(mut m, snap_bc)
+    vm_store_set(mut ctx, "pkg/root/" + msg.PkgPath, gnovm.StoreRootHash(m.Store))
     return out, ""
 }
 
@@ -942,108 +942,108 @@ func vm_run(mut vmk Ref[VMKeeper], mut ctx Ref[Context], msg VMMsgRun) (str, str
     if is_nil(vmk) || is_nil(ctx) {
         return "", "nil VMKeeper or Context"
     }
-    verr := msg_run_validate(msg)
+    verr := MsgRunValidate(msg)
     if verr != "" {
         return "", verr
     }
-    var gm Ref[GasMeter] = ctx.gas_meter
-    gerr := store.gas_consume(mut gm, 3000, "vmRun")
+    var gm Ref[GasMeter] = ctx.GasMeter
+    gerr := store.GasConsume(mut gm, 3000, "vmRun")
     if gerr != "" {
         return "", gerr
     }
-    srcs := vm_collect_gno_sources(msg.pkg)
+    srcs := vm_collect_gno_sources(msg.Pkg)
     if len(srcs) == 0 {
         return "", "MsgRun has no .gno source files"
     }
     var sri i64 = 0
     for sri < len(srcs) {
-        rf, rerrs := gnovm.parse_gno_file(srcs[sri])
+        rf, rerrs := gnovm.ParseGnoFile(srcs[sri])
         if len(rerrs) > 0 {
             return "", "MsgRun parse error: " + rerrs[0]
         }
         var rii i64 = 0
-        for rii < len(rf.imports) {
-            if rf.imports[rii].path == "testing" {
+        for rii < len(rf.Imports) {
+            if rf.Imports[rii].Path == "testing" {
                 return "", "import of \"testing\" is forbidden in MsgRun"
             }
             rii++
         }
         sri++
     }
-    eph_path := vmk.params.chain_domain + "/e/" + crypto.address_to_bech32(msg.caller) + "/run"
+    eph_path := vmk.Params.ChainDomain + "/e/" + crypto.AddressToBech32(msg.Caller) + "/run"
     terr := vm_typecheck(vmk, mut gm, srcs, eph_path)
     if terr != "" {
         return "", terr
     }
-    if len(msg.send) > 0 {
-        pkg_addr := derive_pkg_address(eph_path)
-        serr := sdk.bank_send_coins(mut ctx, msg.caller, pkg_addr, msg.send)
+    if len(msg.Send) > 0 {
+        pkg_addr := DerivePkgAddress(eph_path)
+        serr := sdk.BankSendCoins(mut ctx, msg.Caller, pkg_addr, msg.Send)
         if serr != "" {
             return "", "MsgRun send failed: " + serr
         }
     }
-    gas_budget := store.gas_remaining(gm)
+    gas_budget := store.GasRemaining(gm)
     if gas_budget <= 0 {
         return "", "out of gas before MsgRun"
     }
-    vm_sync_exec_context(mut vmk, ctx, msg.caller, eph_path, msg.send)
-    var m Ref[GnoMachine] = vmk.machine
-    m.gas_used = 0
-    m.gas_limit = gas_budget
-    snap_avl := gnovm.store_snapshot(m.store)
-    snap_bc := gnovm.bc_tx_begin(mut m)
-    m.stdout = ""
+    vm_sync_exec_context(mut vmk, ctx, msg.Caller, eph_path, msg.Send)
+    var m Ref[GnoMachine] = vmk.Machine
+    m.GasUsed = 0
+    m.GasLimit = gas_budget
+    snap_avl := gnovm.StoreSnapshot(m.Store)
+    snap_bc := gnovm.BcTxBegin(mut m)
+    m.Stdout = ""
     // Deploy ephemeral multi-file package into gno.land/e/<caller>/run & invoke main()
-    derr := gnovm.deploy_package_files(mut m, eph_path, srcs)
+    derr := gnovm.DeployPackageFiles(mut m, eph_path, srcs)
     if derr != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", derr
     }
-    init_gas := m.gas_used
+    init_gas := m.GasUsed
     rem_gas := gas_budget - init_gas
     if rem_gas <= 0 {
-        gnovm.m_evict_pkg(mut m, eph_path)
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        gnovm.MEvictPkg(mut m, eph_path)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", "out of gas during MsgRun init"
     }
-    _, cerr := gnovm.call_pkg_tx_in(mut m, snap_bc, eph_path, "main", make([]str, 0), rem_gas)
+    _, cerr := gnovm.CallPkgTxIn(mut m, snap_bc, eph_path, "main", make([]str, 0), rem_gas)
     if cerr != "" {
-        gnovm.m_evict_pkg(mut m, eph_path)
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        gnovm.MEvictPkg(mut m, eph_path)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", cerr
     }
     // Evict ephemeral package from m.pkgs so repeated MsgRun never collides or pollutes namespace!
-    gnovm.bc_tx_evict_run(mut m, snap_bc, eph_path)
-    total_vm_gas := init_gas + m.gas_used
+    gnovm.BcTxEvictRun(mut m, snap_bc, eph_path)
+    total_vm_gas := init_gas + m.GasUsed
     if total_vm_gas > 0 {
-        cg_err := store.gas_consume(mut gm, total_vm_gas, "vmRunExec")
+        cg_err := store.GasConsume(mut gm, total_vm_gas, "vmRunExec")
         if cg_err != "" {
-            var rstats Ref[BcRunStats] = empty_bc_stats()
-            _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-            _ = gnovm.store_rollback(mut m.store, snap_avl)
-            gnovm.m_clear_bank_coins(mut m)
+            var rstats Ref[BcRunStats] = EmptyBcStats()
+            _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+            _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+            gnovm.MClearBankCoins(mut m)
             return "", cg_err
         }
     }
     rec_err := vm_reconcile_post_tx(mut vmk, mut ctx, eph_path)
     if rec_err != "" {
-        var rstats Ref[BcRunStats] = empty_bc_stats()
-        _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-        _ = gnovm.store_rollback(mut m.store, snap_avl)
-        gnovm.m_clear_bank_coins(mut m)
+        var rstats Ref[BcRunStats] = EmptyBcStats()
+        _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+        _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+        gnovm.MClearBankCoins(mut m)
         return "", rec_err
     }
-    gnovm.bc_tx_finish(mut m, snap_bc)
-    return m.stdout, ""
+    gnovm.BcTxFinish(mut m, snap_bc)
+    return m.Stdout, ""
 }
 
 // =========================================================================
@@ -1059,31 +1059,31 @@ func vm_call_base_gas(rules_version i64) i64 {
     return VM_CALL_GAS_V1
 }
 
-func vm_process_msg(mut vmk Ref[VMKeeper], mut ctx Ref[Context], md MsgData) (str, str) {
-    if md.type_url == TYPE_URL_MSG_ADDPKG {
-        m, err := decode_msg_add_package(md.payload)
+func VMProcessMsg(mut vmk Ref[VMKeeper], mut ctx Ref[Context], md MsgData) (str, str) {
+    if md.TypeURL == TYPE_URL_MSG_ADDPKG {
+        m, err := DecodeMsgAddPackage(md.Payload)
         if err != "" { return "", err }
         return vm_add_package(mut vmk, mut ctx, m)
     }
-    if md.type_url == TYPE_URL_MSG_CALL {
-        m, err := decode_msg_call(md.payload)
+    if md.TypeURL == TYPE_URL_MSG_CALL {
+        m, err := DecodeMsgCall(md.Payload)
         if err != "" { return "", err }
         return vm_call(mut vmk, mut ctx, m)
     }
-    if md.type_url == TYPE_URL_MSG_RUN {
-        m, err := decode_msg_run(md.payload)
+    if md.TypeURL == TYPE_URL_MSG_RUN {
+        m, err := DecodeMsgRun(md.Payload)
         if err != "" { return "", err }
         return vm_run(mut vmk, mut ctx, m)
     }
-    if md.type_url == TYPE_URL_MSG_ENABLEPKG {
-        m, err := decode_msg_enable_package(md.payload)
+    if md.TypeURL == TYPE_URL_MSG_ENABLEPKG {
+        m, err := DecodeMsgEnablePackage(md.Payload)
         if err != "" { return "", err }
         return vm_enable_package(mut vmk, mut ctx, m)
     }
-    if md.type_url == TYPE_URL_MSG_REJECTPKG {
-        m, err := decode_msg_reject_package(md.payload)
+    if md.TypeURL == TYPE_URL_MSG_REJECTPKG {
+        m, err := DecodeMsgRejectPackage(md.Payload)
         if err != "" { return "", err }
         return vm_reject_package(mut vmk, mut ctx, m)
     }
-    return "", "unrecognized vm message type: " + md.type_url
+    return "", "unrecognized vm message type: " + md.TypeURL
 }

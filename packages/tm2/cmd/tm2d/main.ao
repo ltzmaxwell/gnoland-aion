@@ -34,7 +34,7 @@ func cmd_init_cluster() i64 {
     }
     root := args_get(2)
     chain_id := args_get(3)
-    n_vals, ok := storage.parse_i64_dec(args_get(4))
+    n_vals, ok := storage.ParseI64Dec(args_get(4))
     if !ok || n_vals < 1 || n_vals > 16 {
         print_str("invalid num-vals\n")
         return 1
@@ -47,41 +47,41 @@ func cmd_init_cluster() i64 {
         var seed []u8 = make([]u8, 32)
         seed[0] = u8(10 + i)
         seed[1] = 77
-        pv := crypto.ed25519_gen_privkey_from_secret(seed)
+        pv := crypto.Ed25519GenPrivkeyFromSecret(seed)
         push(mut val_pvs, pv)
-        push(mut vals, types.new_validator(crypto.ed25519_privkey_pubkey(pv), 10))
+        push(mut vals, types.NewValidator(crypto.Ed25519PrivkeyPubkey(pv), 10))
         i++
     }
 
     // Deterministic Alice & Bob genesis accounts for live cluster tx verification
     alice_seed := str_to_bytes("alice-live-cluster-seed-00000001")
     bob_seed := str_to_bytes("bob-live-cluster-seed-0000000002")
-    pv_alice := crypto.ed25519_gen_privkey_from_secret(alice_seed)
-    pv_bob := crypto.ed25519_gen_privkey_from_secret(bob_seed)
-    alice_addr := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_alice))
-    bob_addr := crypto.ed25519_pubkey_address(crypto.ed25519_privkey_pubkey(pv_bob))
+    pv_alice := crypto.Ed25519GenPrivkeyFromSecret(alice_seed)
+    pv_bob := crypto.Ed25519GenPrivkeyFromSecret(bob_seed)
+    alice_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_alice))
+    bob_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_bob))
 
     var accs []GenesisAccount = make([]GenesisAccount, 0)
-    push(mut accs, GenesisAccount{address: alice_addr, coins: "1000000ugnot"})
+    push(mut accs, GenesisAccount{Address: alice_addr, Coins: "1000000ugnot"})
 
     gb := GenesisBundle{
-        doc: GenesisDoc{
-            genesis_time_sec: 1700000000,
-            chain_id: chain_id,
-            initial_height: 1,
-            consensus_params: abci.default_consensus_params(),
-            validators: vals,
-            app_hash: make([]u8, 0),
-            app_state_json: "{}",
+        Doc: GenesisDoc{
+            GenesisTimeSec: 1700000000,
+            ChainID: chain_id,
+            InitialHeight: 1,
+            ConsensusParams: abci.DefaultConsensusParams(),
+            Validators: vals,
+            AppHash: make([]u8, 0),
+            AppStateJSON: "{}",
         },
-        accounts: accs,
+        Accounts: accs,
     }
 
     // Write val0..val{n-1} home directories
     i = 0
     for i < n_vals {
         hdir := root + "/val" + i64_to_str(i)
-        e := storage.init_home_dirs(hdir)
+        e := storage.InitHomeDirs(hdir)
         if e != "" {
             print_str("init_home_dirs failed: " + e + "\n")
             return 1
@@ -89,36 +89,36 @@ func cmd_init_cluster() i64 {
         var p2p_seed []u8 = make([]u8, 32)
         p2p_seed[0] = u8(100 + i)
         p2p_seed[1] = 88
-        nk := p2p.node_key_from_seed(p2p_seed)
-        assert(storage.save_node_key(hdir + "/config/node_key.json", nk) == "")
-        assert(storage.save_priv_validator_key(hdir + "/config/priv_validator_key.json", val_pvs[i]) == "")
-        assert(storage.save_genesis_bundle(hdir + "/config/genesis.cfg", gb) == "")
-        assert(storage.save_genesis_json(hdir + "/config/genesis.json", gb) == "")
-        assert(storage.save_config_toml(hdir + "/config/config.toml", storage.default_tm2_config("val" + i64_to_str(i), 26656 + i, 26666 + i, "")) == "")
+        nk := p2p.NodeKeyFromSeed(p2p_seed)
+        assert(storage.SaveNodeKey(hdir + "/config/node_key.json", nk) == "")
+        assert(storage.SavePrivValidatorKey(hdir + "/config/priv_validator_key.json", val_pvs[i]) == "")
+        assert(storage.SaveGenesisBundle(hdir + "/config/genesis.cfg", gb) == "")
+        assert(storage.SaveGenesisJSON(hdir + "/config/genesis.json", gb) == "")
+        assert(storage.SaveConfigToml(hdir + "/config/config.toml", storage.DefaultTM2Config("val" + i64_to_str(i), 26656 + i, 26666 + i, "")) == "")
         i++
     }
 
     // Write non-validator sync0 full node home directory
     sdir := root + "/sync0"
-    assert(storage.init_home_dirs(sdir) == "")
+    assert(storage.InitHomeDirs(sdir) == "")
     var sp_seed []u8 = make([]u8, 32)
     sp_seed[0] = 200
     sp_seed[1] = 99
     var sv_seed []u8 = make([]u8, 32)
     sv_seed[0] = 201
     sv_seed[1] = 99
-    assert(storage.save_node_key(sdir + "/config/node_key.json", p2p.node_key_from_seed(sp_seed)) == "")
-    assert(storage.save_priv_validator_key(sdir + "/config/priv_validator_key.json", crypto.ed25519_gen_privkey_from_secret(sv_seed)) == "")
-    assert(storage.save_genesis_bundle(sdir + "/config/genesis.cfg", gb) == "")
-    assert(storage.save_genesis_json(sdir + "/config/genesis.json", gb) == "")
-    assert(storage.save_config_toml(sdir + "/config/config.toml", storage.default_tm2_config("sync0", 26660, 26670, "")) == "")
+    assert(storage.SaveNodeKey(sdir + "/config/node_key.json", p2p.NodeKeyFromSeed(sp_seed)) == "")
+    assert(storage.SavePrivValidatorKey(sdir + "/config/priv_validator_key.json", crypto.Ed25519GenPrivkeyFromSecret(sv_seed)) == "")
+    assert(storage.SaveGenesisBundle(sdir + "/config/genesis.cfg", gb) == "")
+    assert(storage.SaveGenesisJSON(sdir + "/config/genesis.json", gb) == "")
+    assert(storage.SaveConfigToml(sdir + "/config/config.toml", storage.DefaultTM2Config("sync0", 26660, 26670, "")) == "")
 
     print_str("INIT_OK\n")
-    print_str("ALICE_SEED=" + crypto.bytes_to_hex(pv_alice.seed) + "\n")
-    print_str("ALICE_ADDR=" + crypto.address_to_bech32(alice_addr) + "\n")
-    print_str("ALICE_KEY_HEX=" + crypto.bytes_to_hex(sdk.auth_acct_key(alice_addr)) + "\n")
-    print_str("BOB_ADDR=" + crypto.address_to_bech32(bob_addr) + "\n")
-    print_str("BOB_KEY_HEX=" + crypto.bytes_to_hex(sdk.auth_acct_key(bob_addr)) + "\n")
+    print_str("ALICE_SEED=" + crypto.BytesToHex(pv_alice.Seed) + "\n")
+    print_str("ALICE_ADDR=" + crypto.AddressToBech32(alice_addr) + "\n")
+    print_str("ALICE_KEY_HEX=" + crypto.BytesToHex(sdk.AuthAcctKey(alice_addr)) + "\n")
+    print_str("BOB_ADDR=" + crypto.AddressToBech32(bob_addr) + "\n")
+    print_str("BOB_KEY_HEX=" + crypto.BytesToHex(sdk.AuthAcctKey(bob_addr)) + "\n")
     return 0
 }
 
@@ -134,9 +134,9 @@ func cmd_start() i64 {
         print_str("missing --home\n")
         return 1
     }
-    p2p_port, ok1 := storage.parse_i64_dec(p2p_s)
-    rpc_port, ok2 := storage.parse_i64_dec(rpc_s)
-    max_h, _ := storage.parse_i64_dec(maxh_s)
+    p2p_port, ok1 := storage.ParseI64Dec(p2p_s)
+    rpc_port, ok2 := storage.ParseI64Dec(rpc_s)
+    max_h, _ := storage.ParseI64Dec(maxh_s)
     if !ok1 || !ok2 {
         print_str("invalid ports\n")
         return 1
@@ -144,7 +144,7 @@ func cmd_start() i64 {
 
     var peers []str = make([]str, 0)
     if len(peers_s) > 0 {
-        parts := storage.split_char(peers_s, 44) // ','
+        parts := storage.SplitChar(peers_s, 44) // ','
         var i i64 = 0
         for i < len(parts) {
             if len(parts[i]) > 0 {
@@ -154,15 +154,15 @@ func cmd_start() i64 {
         }
     }
 
-    var cfg DaemonConfig = netnode.default_daemon_config(home, moniker, p2p_port, rpc_port, peers)
-    cfg.max_heights = max_h
-    d0, berr := netnode.boot_live_daemon(cfg)
+    var cfg DaemonConfig = netnode.DefaultDaemonConfig(home, moniker, p2p_port, rpc_port, peers)
+    cfg.MaxHeights = max_h
+    d0, berr := netnode.BootLiveDaemon(cfg)
     if berr != "" {
         print_str("boot_live_daemon failed: " + berr + "\n")
         return 1
     }
     var d Ref[LiveDaemon] = d0
-    print_str("TM2D_STARTED moniker=" + moniker + " p2p=" + p2p_s + " rpc=" + rpc_s + " node_id=" + p2p.node_key_id(d.node_key) + "\n")
+    print_str("TM2D_STARTED moniker=" + moniker + " p2p=" + p2p_s + " rpc=" + rpc_s + " node_id=" + p2p.NodeKeyID(d.NodeKey) + "\n")
     stop_ch := make(Chan[i64], 1)
     rerr := run_live_daemon(mut d, stop_ch)
     if rerr != "" {
@@ -186,36 +186,36 @@ func cmd_tx_send() i64 {
     memo := get_flag("--memo", "")
     mode := get_flag("--mode", "commit")
 
-    rpc_port, okp := storage.parse_i64_dec(rpc_port_s)
-    acc_num, oka := storage.parse_i64_dec(acc_num_s)
-    seq, oks := storage.parse_i64_dec(seq_s)
+    rpc_port, okp := storage.ParseI64Dec(rpc_port_s)
+    acc_num, oka := storage.ParseI64Dec(acc_num_s)
+    seq, oks := storage.ParseI64Dec(seq_s)
     if !okp || !oka || !oks || len(from_seed_hex) != 64 {
         print_str("invalid tx-send arguments\n")
         return 1
     }
-    pv, pve := crypto.ed25519_gen_privkey_from_seed(crypto.hex_to_bytes(from_seed_hex))
+    pv, pve := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(from_seed_hex))
     if pve != "" {
         print_str("invalid from-seed: " + pve + "\n")
         return 1
     }
-    to_addr, te := crypto.address_from_bech32(to_b32)
+    to_addr, te := crypto.AddressFromBech32(to_b32)
     if te != "" {
         print_str("invalid --to address: " + te + "\n")
         return 1
     }
-    amt, ae := std.parse_coins(amt_s)
+    amt, ae := std.ParseCoins(amt_s)
     if ae != "" {
         print_str("invalid --amount: " + ae + "\n")
         return 1
     }
-    fee_coin, fe := std.parse_coin(fee_s)
+    fee_coin, fe := std.ParseCoin(fee_s)
     if fe != "" {
         print_str("invalid --fee: " + fe + "\n")
         return 1
     }
-    fee := Fee{gas_wanted: 100000, gas_fee: fee_coin}
-    tx_bytes := sdk.build_signed_send_tx(pv, chain_id, acc_num, seq, to_addr, amt, fee, memo)
-    tx_hex := crypto.bytes_to_hex(tx_bytes)
+    fee := Fee{GasWanted: 100000, GasFee: fee_coin}
+    tx_bytes := sdk.BuildSignedSendTx(pv, chain_id, acc_num, seq, to_addr, amt, fee, memo)
+    tx_hex := crypto.BytesToHex(tx_bytes)
 
     var method str = "broadcast_tx_commit"
     if mode == "sync" {
@@ -243,25 +243,25 @@ func cmd_sts_interop_server() i64 {
         print_str("usage: tm2d sts-interop-server <port> <seed-hex64>\n")
         return 1
     }
-    port, ok := storage.parse_i64_dec(args_get(2))
+    port, ok := storage.ParseI64Dec(args_get(2))
     seed_hex := args_get(3)
     if !ok || len(seed_hex) != 64 {
         print_str("invalid args\n")
         return 1
     }
-    pv, pe := crypto.ed25519_gen_privkey_from_seed(crypto.hex_to_bytes(seed_hex))
+    pv, pe := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(seed_hex))
     if pe != "" {
         print_str("invalid seed: " + pe + "\n")
         return 1
     }
-    nk := NodeKey{priv_key: pv}
+    nk := NodeKey{PrivKey: pv}
     lfd := tcp_listen(port)
     if lfd < 0 {
         print_str("tcp_listen failed\n")
         return 1
     }
     actual_port := tcp_port(lfd)
-    print_str("STS_READY port=" + i64_to_str(actual_port) + " pubkey=" + crypto.bytes_to_hex(pv.pub) + "\n")
+    print_str("STS_READY port=" + i64_to_str(actual_port) + " pubkey=" + crypto.BytesToHex(pv.Pub) + "\n")
 
     cfd := tcp_accept_timeout(lfd, 10000)
     if cfd < 0 {
@@ -270,7 +270,7 @@ func cmd_sts_interop_server() i64 {
         return 1
     }
     _ = tcp_set_timeout(cfd, 5000)
-    sc0, herr := netnode.tcp_make_secret_connection(cfd, nk)
+    sc0, herr := netnode.TCPMakeSecretConnection(cfd, nk)
     if herr != "" {
         _ = tcp_close(cfd)
         _ = tcp_close(lfd)
@@ -278,7 +278,7 @@ func cmd_sts_interop_server() i64 {
         return 1
     }
     var sc Ref[SecretConnection] = sc0
-    msg, rerr := netnode.tcp_secret_read_chunk(cfd, mut sc)
+    msg, rerr := netnode.TCPSecretReadChunk(cfd, mut sc)
     if rerr != "" {
         _ = tcp_close(cfd)
         _ = tcp_close(lfd)
@@ -286,14 +286,14 @@ func cmd_sts_interop_server() i64 {
         return 1
     }
     reply := str_to_bytes("AION_STS_ACK:" + bytes_to_str(msg))
-    werr := netnode.tcp_secret_write(cfd, mut sc, reply)
+    werr := netnode.TCPSecretWrite(cfd, mut sc, reply)
     _ = tcp_close(cfd)
     _ = tcp_close(lfd)
     if werr != "" {
         print_str("write error: " + werr + "\n")
         return 1
     }
-    print_str("STS_INTEROP_OK remote_pub=" + crypto.bytes_to_hex(sc.rem_pubkey.data) + " msg=" + bytes_to_str(msg) + "\n")
+    print_str("STS_INTEROP_OK remote_pub=" + crypto.BytesToHex(sc.RemPubkey.Data) + " msg=" + bytes_to_str(msg) + "\n")
     return 0
 }
 
@@ -304,15 +304,15 @@ func cmd_mconn_interop_server() i64 {
         print_str("usage: tm2d mconn-interop-server <port> <seed-hex64>\n")
         return 1
     }
-    port, ok := storage.parse_i64_dec(args_get(2))
+    port, ok := storage.ParseI64Dec(args_get(2))
     seed_hex := args_get(3)
     if !ok || len(seed_hex) != 64 {
         print_str("invalid args\n")
         return 1
     }
-    pv, pe := crypto.ed25519_gen_privkey_from_seed(crypto.hex_to_bytes(seed_hex))
+    pv, pe := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(seed_hex))
     if pe != "" { return 1 }
-    nk := NodeKey{priv_key: pv}
+    nk := NodeKey{PrivKey: pv}
     lfd := tcp_listen(port)
     if lfd < 0 { return 1 }
     print_str("MCONN_READY port=" + i64_to_str(tcp_port(lfd)) + "\n")
@@ -323,7 +323,7 @@ func cmd_mconn_interop_server() i64 {
         return 1
     }
     _ = tcp_set_timeout(cfd, 5000)
-    sc0, herr := netnode.tcp_make_secret_connection(cfd, nk)
+    sc0, herr := netnode.TCPMakeSecretConnection(cfd, nk)
     if herr != "" {
         _ = tcp_close(cfd)
         _ = tcp_close(lfd)
@@ -337,15 +337,15 @@ func cmd_mconn_interop_server() i64 {
     push(mut chs, p2p.CH_CONS_STATE)
     push(mut chs, p2p.CH_BLOCKCHAIN)
     loc_ni := NodeInfo{
-        net_address: NetAddress{id: "", ip: "", port: 0},
-        network: "gnoland-interop",
-        software: "tm2-aion",
-        version: "1.0.0",
-        channels: chs,
-        moniker: "aion-tm2d",
-        rpc_address: "",
+        NetAddress: NetAddress{ID: "", IP: "", Port: 0},
+        Network: "gnoland-interop",
+        Software: "tm2-aion",
+        Version: "1.0.0",
+        Channels: chs,
+        Moniker: "aion-tm2d",
+        RPCAddress: "",
     }
-    rem_ni, nierr := netnode.tcp_exchange_node_info(cfd, mut sc, loc_ni)
+    rem_ni, nierr := netnode.TCPExchangeNodeInfo(cfd, mut sc, loc_ni)
     if nierr != "" {
         _ = tcp_close(cfd)
         _ = tcp_close(lfd)
@@ -357,7 +357,7 @@ func cmd_mconn_interop_server() i64 {
     var got_msg []u8 = make([]u8, 0)
     var got_ch u8 = 0
     for true {
-        kind, ch_id, msg, rerr := netnode.tcp_mconn_recv_packet(cfd, mut sc)
+        kind, ch_id, msg, rerr := netnode.TCPMconnRecvPacket(cfd, mut sc)
         if rerr != "" {
             _ = tcp_close(cfd)
             _ = tcp_close(lfd)
@@ -365,7 +365,7 @@ func cmd_mconn_interop_server() i64 {
             return 1
         }
         if kind == p2p.PACKET_KIND_PING {
-            _ = netnode.tcp_mconn_send_pong(cfd, mut sc)
+            _ = netnode.TCPMconnSendPong(cfd, mut sc)
             continue
         }
         if kind == p2p.PACKET_KIND_MSG {
@@ -375,8 +375,8 @@ func cmd_mconn_interop_server() i64 {
         }
     }
     // Reply with exact upstream NewRoundStepMessage over CH_CONS_STATE!
-    nrs := types.encode_new_round_step_any(5, 1, 3, 2, 0)
-    werr := netnode.tcp_mconn_send_msg(cfd, mut sc, p2p.CH_CONS_STATE, nrs)
+    nrs := types.EncodeNewRoundStepAny(5, 1, 3, 2, 0)
+    werr := netnode.TCPMconnSendMsg(cfd, mut sc, p2p.CH_CONS_STATE, nrs)
     sleep_ms(200)
     _ = tcp_close(cfd)
     _ = tcp_close(lfd)
@@ -384,12 +384,12 @@ func cmd_mconn_interop_server() i64 {
         print_str("mconn send error: " + werr + "\n")
         return 1
     }
-    print_str("MCONN_INTEROP_OK remote_moniker=" + rem_ni.moniker + " remote_net=" + rem_ni.network + " got_ch=" + i64_to_str(i64(got_ch)) + " got_msg=" + bytes_to_str(got_msg) + "\n")
+    print_str("MCONN_INTEROP_OK remote_moniker=" + rem_ni.Moniker + " remote_net=" + rem_ni.Network + " got_ch=" + i64_to_str(i64(got_ch)) + " got_msg=" + bytes_to_str(got_msg) + "\n")
     return 0
 }
 
 func send_tx_via_http_rpc(rpc_host str, rpc_port i64, tx_bytes []u8, mode str) i64 {
-    tx_hex := crypto.bytes_to_hex(tx_bytes)
+    tx_hex := crypto.BytesToHex(tx_bytes)
     var method str = "broadcast_tx_commit"
     if mode == "sync" {
         method = "broadcast_tx_sync"
@@ -423,31 +423,31 @@ func cmd_tx_addpkg() i64 {
     memo := get_flag("--memo", "")
     mode := get_flag("--mode", "commit")
 
-    rpc_port, okp := storage.parse_i64_dec(rpc_port_s)
-    acc_num, oka := storage.parse_i64_dec(acc_num_s)
-    seq, oks := storage.parse_i64_dec(seq_s)
+    rpc_port, okp := storage.ParseI64Dec(rpc_port_s)
+    acc_num, oka := storage.ParseI64Dec(acc_num_s)
+    seq, oks := storage.ParseI64Dec(seq_s)
     if !okp || !oka || !oks || len(from_seed_hex) != 64 || len(pkg_path) == 0 || len(src_file) == 0 {
         print_str("invalid tx-addpkg arguments\n")
         return 1
     }
-    pv, pve := crypto.ed25519_gen_privkey_from_seed(crypto.hex_to_bytes(from_seed_hex))
+    pv, pve := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(from_seed_hex))
     if pve != "" {
         print_str("invalid from-seed: " + pve + "\n")
         return 1
     }
-    src_bz, se := storage.read_file_all(src_file)
+    src_bz, se := storage.ReadFileAll(src_file)
     if se != "" {
         print_str("failed to read --src-file: " + se + "\n")
         return 1
     }
-    fee_coin, fe := std.parse_coin(fee_s)
+    fee_coin, fe := std.ParseCoin(fee_s)
     if fe != "" {
         print_str("invalid --fee: " + fe + "\n")
         return 1
     }
 
-    fee := Fee{gas_wanted: 500000, gas_fee: fee_coin}
-    tx_bytes := sdk.build_signed_addpkg_tx(pv, chain_id, acc_num, seq, pkg_path, bytes_to_str(src_bz), fee, memo)
+    fee := Fee{GasWanted: 500000, GasFee: fee_coin}
+    tx_bytes := sdk.BuildSignedAddpkgTx(pv, chain_id, acc_num, seq, pkg_path, bytes_to_str(src_bz), fee, memo)
     return send_tx_via_http_rpc(rpc_host, rpc_port, tx_bytes, mode)
 }
 
@@ -466,19 +466,19 @@ func cmd_tx_call() i64 {
     memo := get_flag("--memo", "")
     mode := get_flag("--mode", "commit")
 
-    rpc_port, okp := storage.parse_i64_dec(rpc_port_s)
-    acc_num, oka := storage.parse_i64_dec(acc_num_s)
-    seq, oks := storage.parse_i64_dec(seq_s)
+    rpc_port, okp := storage.ParseI64Dec(rpc_port_s)
+    acc_num, oka := storage.ParseI64Dec(acc_num_s)
+    seq, oks := storage.ParseI64Dec(seq_s)
     if !okp || !oka || !oks || len(from_seed_hex) != 64 || len(pkg_path) == 0 || len(func_name) == 0 {
         print_str("invalid tx-call arguments\n")
         return 1
     }
-    pv, pve := crypto.ed25519_gen_privkey_from_seed(crypto.hex_to_bytes(from_seed_hex))
+    pv, pve := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(from_seed_hex))
     if pve != "" {
         print_str("invalid from-seed: " + pve + "\n")
         return 1
     }
-    fee_coin, fe := std.parse_coin(fee_s)
+    fee_coin, fe := std.ParseCoin(fee_s)
     if fe != "" {
         print_str("invalid --fee: " + fe + "\n")
         return 1
@@ -486,7 +486,7 @@ func cmd_tx_call() i64 {
 
     var send_cs []Coin = make([]Coin, 0)
     if len(send_s) > 0 {
-        cs, ce := std.parse_coins(send_s)
+        cs, ce := std.ParseCoins(send_s)
         if ce != "" {
             print_str("invalid --send: " + ce + "\n")
             return 1
@@ -495,10 +495,10 @@ func cmd_tx_call() i64 {
     }
     var call_args []str = make([]str, 0)
     if len(args_s) > 0 {
-        call_args = storage.split_char(args_s, 44) // ','
+        call_args = storage.SplitChar(args_s, 44) // ','
     }
-    fee := Fee{gas_wanted: 500000, gas_fee: fee_coin}
-    tx_bytes := sdk.build_signed_call_tx(pv, chain_id, acc_num, seq, pkg_path, func_name, call_args, send_cs, fee, memo)
+    fee := Fee{GasWanted: 500000, GasFee: fee_coin}
+    tx_bytes := sdk.BuildSignedCallTx(pv, chain_id, acc_num, seq, pkg_path, func_name, call_args, send_cs, fee, memo)
     return send_tx_via_http_rpc(rpc_host, rpc_port, tx_bytes, mode)
 }
 
@@ -518,26 +518,26 @@ func cmd_keys() i64 {
             print_str("keys add requires --name, --mnemonic, and --password\n")
             return 1
         }
-        ki, err := storage.keystore_add_key(home, name, mnemonic, passphrase, password)
+        ki, err := storage.KeystoreAddKey(home, name, mnemonic, passphrase, password)
         if err != "" {
             print_str("keys add failed: " + err + "\n")
             return 1
         }
-        print_str("{\"name\":\"" + ki.name + "\",\"algo\":\"" + ki.algo + "\",\"hd_path\":\"" + ki.hd_path + "\",\"address\":\"" + ki.address + "\",\"pubkey\":\"" + ki.pubkey + "\"}\n")
+        print_str("{\"name\":\"" + ki.Name + "\",\"algo\":\"" + ki.Algo + "\",\"hd_path\":\"" + ki.HdPath + "\",\"address\":\"" + ki.Address + "\",\"pubkey\":\"" + ki.Pubkey + "\"}\n")
         return 0
     }
     if action == "show" {
         name := get_flag("--name", "")
-        ki, err := storage.keystore_show_key(home, name)
+        ki, err := storage.KeystoreShowKey(home, name)
         if err != "" {
             print_str("keys show failed: " + err + "\n")
             return 1
         }
-        print_str("{\"name\":\"" + ki.name + "\",\"algo\":\"" + ki.algo + "\",\"hd_path\":\"" + ki.hd_path + "\",\"address\":\"" + ki.address + "\",\"pubkey\":\"" + ki.pubkey + "\"}\n")
+        print_str("{\"name\":\"" + ki.Name + "\",\"algo\":\"" + ki.Algo + "\",\"hd_path\":\"" + ki.HdPath + "\",\"address\":\"" + ki.Address + "\",\"pubkey\":\"" + ki.Pubkey + "\"}\n")
         return 0
     }
     if action == "list" {
-        ks, err := storage.keystore_list_keys(home)
+        ks, err := storage.KeystoreListKeys(home)
         if err != "" {
             print_str("keys list failed: " + err + "\n")
             return 1
@@ -549,7 +549,7 @@ func cmd_keys() i64 {
                 out = out + ","
             }
             ki := ks[i]
-            out = out + "{\"name\":\"" + ki.name + "\",\"address\":\"" + ki.address + "\",\"algo\":\"" + ki.algo + "\"}"
+            out = out + "{\"name\":\"" + ki.Name + "\",\"address\":\"" + ki.Address + "\",\"algo\":\"" + ki.Algo + "\"}"
             i++
         }
         out = out + "]\n"

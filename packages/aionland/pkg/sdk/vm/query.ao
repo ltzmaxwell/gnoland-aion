@@ -29,7 +29,7 @@ const QUERY_BC            str = "qbc"
 
 // Extracts the endpoint segment from "vm/<endpoint>[?query]".
 func vm_query_endpoint(path str) (str, bool) {
-    if !has_prefix_str(path, "vm/") {
+    if !HasPrefixStr(path, "vm/") {
         return "", false
     }
     var rest str = str_slice(path, 3, len(path))
@@ -44,7 +44,7 @@ func vm_query_endpoint(path str) (str, bool) {
 }
 
 // Mirrors abci.CodeExecutionQuerier: endpoints that execute GnoVM code.
-func vm_query_runs_code(path str) bool {
+func VMQueryRunsCode(path str) bool {
     ep, ok := vm_query_endpoint(path)
     if !ok {
         return false
@@ -55,7 +55,7 @@ func vm_query_runs_code(path str) bool {
     return false
 }
 
-func vm_json_escape(s str) str {
+func VMJSONEscape(s str) str {
     var out str = ""
     var i i64 = 0
     n := len(s)
@@ -80,17 +80,17 @@ func vm_json_escape(s str) str {
 }
 
 func vm_cap_query_response(vmk Ref[VMKeeper], resp ResponseQuery) ResponseQuery {
-    var max_out i64 = vmk.params.max_query_output_bytes
+    var max_out i64 = vmk.Params.MaxQueryOutputBytes
     if max_out < 1 {
         return resp
     }
-    if !vm_query_output_within_cap(len(resp.value), max_out) {
+    if !vm_query_output_within_cap(len(resp.Value), max_out) {
         return ResponseQuery{
-            base: abci.response_err(11, "export size exceeded: response exceeds maxQueryOutputBytes"),
-            key: resp.key,
-            value: make([]u8, 0),
-            height: resp.height,
-            proof_ok: false,
+            Base: abci.ResponseErr(11, "export size exceeded: response exceeds maxQueryOutputBytes"),
+            Key: resp.Key,
+            Value: make([]u8, 0),
+            Height: resp.Height,
+            ProofOK: false,
         }
     }
     return resp
@@ -190,15 +190,15 @@ func vm_state_name(st i64) str {
 
 func vm_format_gno_type(ty Ref[GnoType]) str {
     if is_nil(ty) { return "any" }
-    if ty.kind == 1 { return "*" + vm_format_gno_type(ty.elem) }
-    if ty.kind == 2 { return "[]" + vm_format_gno_type(ty.elem) }
-    if ty.kind == 3 { return "[" + i64_to_str(ty.arr_len) + "]" + vm_format_gno_type(ty.elem) }
-    if ty.kind == 4 { return "map[" + vm_format_gno_type(ty.key_ty) + "]" + vm_format_gno_type(ty.elem) }
-    if ty.kind == 5 { return "func" }
-    if ty.kind == 6 { return "struct" }
-    if ty.kind == 7 { return "interface{}" }
-    if len(ty.pkg) > 0 { return ty.pkg + "." + ty.name }
-    if len(ty.name) > 0 { return ty.name }
+    if ty.Kind == 1 { return "*" + vm_format_gno_type(ty.Elem) }
+    if ty.Kind == 2 { return "[]" + vm_format_gno_type(ty.Elem) }
+    if ty.Kind == 3 { return "[" + i64_to_str(ty.ArrLen) + "]" + vm_format_gno_type(ty.Elem) }
+    if ty.Kind == 4 { return "map[" + vm_format_gno_type(ty.KeyTy) + "]" + vm_format_gno_type(ty.Elem) }
+    if ty.Kind == 5 { return "func" }
+    if ty.Kind == 6 { return "struct" }
+    if ty.Kind == 7 { return "interface{}" }
+    if len(ty.Pkg) > 0 { return ty.Pkg + "." + ty.Name }
+    if len(ty.Name) > 0 { return ty.Name }
     return "any"
 }
 
@@ -221,40 +221,40 @@ func vm_infer_amino_type(v str) str {
     return "string"
 }
 
-func vm_readonly_eval_expr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, str) {
+func VMReadonlyEvalExpr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, str) {
     return vm_readonly_eval_expr_with_cms(mut vmk, nil, pkg_path, expr)
 }
 
 func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], pkg_path str, expr str) (str, str) {
-    if !vm_has_meta(vmk, pkg_path) {
+    if !VMHasMeta(vmk, pkg_path) {
         return "", "package not found: " + pkg_path
     }
     meta := vm_get_meta(vmk, pkg_path)
-    if meta.status != PKG_STATUS_ACTIVE {
+    if meta.Status != PKG_STATUS_ACTIVE {
         return "", "package is not active: " + pkg_path
     }
     // 1. Direct package-level variable read (e.g. "count", "totalSupply") — wrapped in read-only gas-bounded rollback!
-    if map_has(vmk.machine.pkgs, pkg_path) {
-        gp := map_get(vmk.machine.pkgs, pkg_path)
-        if !is_nil(gp) && gp.env_id >= 0 {
-            var mm Ref[GnoMachine] = vmk.machine
-            cid := gnovm.env_lookup(mm, gp.env_id, expr)
-            if cid >= 0 && cid < len(mm.heap) {
-                gnovm.m_clear_bank_coins(mut mm)
-                gnovm.set_exec_context(mut mm, "", vmk.params.chain_domain, 0, 0, "", "")
+    if map_has(vmk.Machine.Pkgs, pkg_path) {
+        gp := map_get(vmk.Machine.Pkgs, pkg_path)
+        if !is_nil(gp) && gp.EnvID >= 0 {
+            var mm Ref[GnoMachine] = vmk.Machine
+            cid := gnovm.EnvLookup(mm, gp.EnvID, expr)
+            if cid >= 0 && cid < len(mm.Heap) {
+                gnovm.MClearBankCoins(mut mm)
+                gnovm.SetExecContext(mut mm, "", vmk.Params.ChainDomain, 0, 0, "", "")
                 vm_seed_all_balances(mut mm, cms)
-                mm.gas_used = 0
-                mm.gas_limit = vmk.params.query_max_gas
-                snap_a0 := gnovm.store_snapshot(mm.store)
-                snap_b0 := gnovm.bc_tx_begin(mut mm)
-                hv := mm.heap[cid]
-                out_v := gnovm.fmt_val_to_str(mut mm, hv)
-                var rs0 Ref[BcRunStats] = empty_bc_stats()
-                _ = gnovm.bc_tx_rollback(mut mm, snap_b0, mut rs0)
-                _ = gnovm.store_rollback(mut mm.store, snap_a0)
-                gnovm.m_clear_bank_coins(mut mm)
-                mm.bank_ops = make([]str, 0)
-                mm.emitted_events = make([]str, 0)
+                mm.GasUsed = 0
+                mm.GasLimit = vmk.Params.QueryMaxGas
+                snap_a0 := gnovm.StoreSnapshot(mm.Store)
+                snap_b0 := gnovm.BcTxBegin(mut mm)
+                hv := mm.Heap[cid]
+                out_v := gnovm.FmtValToStr(mut mm, hv)
+                var rs0 Ref[BcRunStats] = EmptyBcStats()
+                _ = gnovm.BcTxRollback(mut mm, snap_b0, mut rs0)
+                _ = gnovm.StoreRollback(mut mm.Store, snap_a0)
+                gnovm.MClearBankCoins(mut mm)
+                mm.BankOps = make([]str, 0)
+                mm.EmittedEvents = make([]str, 0)
                 return out_v, ""
             }
         }
@@ -269,85 +269,85 @@ func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiSto
     if str_find(expr, "func(") >= 0 || str_find(expr, "func ") >= 0 || str_find(expr, "{") >= 0 || str_find(expr, "}") >= 0 || str_find(expr, ";") >= 0 {
         return "", "qeval rejected: closures and statement blocks are not permitted"
     }
-    alias := meta.pkg_name
+    alias := meta.PkgName
     var qualified str = expr
-    if !has_prefix_str(expr, alias + ".") {
+    if !HasPrefixStr(expr, alias + ".") {
         qualified = alias + "." + expr
     }
     wrap_src := "package _qeval\nimport \"" + pkg_path + "\"\nfunc _Eval() any {\n\treturn " + qualified + "\n}\n"
     // Parse and strictly validate the wrapped file BEFORE deploying to prevent Go code injection (e.g. injected init())
-    wf, wperrs := gnovm.parse_gno_file(wrap_src)
+    wf, wperrs := gnovm.ParseGnoFile(wrap_src)
     if len(wperrs) > 0 || is_nil(wf) {
         return "", "invalid qeval expression"
     }
-    if len(wf.funcs) != 1 || wf.funcs[0].name != "_Eval" || len(wf.funcs[0].body) != 1 || wf.funcs[0].body[0].kind != 5 ||
-       len(wf.vars) != 0 || len(wf.types) != 0 || len(wf.structs) != 0 || len(wf.ifaces) != 0 || len(wf.imports) != 1 {
+    if len(wf.Funcs) != 1 || wf.Funcs[0].Name != "_Eval" || len(wf.Funcs[0].Body) != 1 || wf.Funcs[0].Body[0].Kind != 5 ||
+       len(wf.Vars) != 0 || len(wf.Types) != 0 || len(wf.Structs) != 0 || len(wf.Ifaces) != 0 || len(wf.Imports) != 1 {
         return "", "qeval rejected: expression must be a single pure expression"
     }
-    var m Ref[GnoMachine] = vmk.machine
-    prev_max_alloc := m.max_alloc
-    if m.max_alloc <= 0 {
-        m.max_alloc = 16777216
+    var m Ref[GnoMachine] = vmk.Machine
+    prev_max_alloc := m.MaxAlloc
+    if m.MaxAlloc <= 0 {
+        m.MaxAlloc = 16777216
     }
-    gnovm.m_clear_bank_coins(mut m)
-    gnovm.set_exec_context(mut m, "", vmk.params.chain_domain, 0, 0, "", "")
+    gnovm.MClearBankCoins(mut m)
+    gnovm.SetExecContext(mut m, "", vmk.Params.ChainDomain, 0, 0, "", "")
     vm_seed_all_balances(mut m, cms)
-    m.gas_used = 0
-    m.gas_limit = vmk.params.query_max_gas
-    snap_avl := gnovm.store_snapshot(m.store)
-    snap_bc := gnovm.bc_tx_begin(mut m)
+    m.GasUsed = 0
+    m.GasLimit = vmk.Params.QueryMaxGas
+    snap_avl := gnovm.StoreSnapshot(m.Store)
+    snap_bc := gnovm.BcTxBegin(mut m)
     var srcs []str = make([]str, 0)
     push(mut srcs, wrap_src)
     var out str = ""
     var err str = ""
-    derr := gnovm.deploy_package_files(mut m, "_qeval_ephemeral", srcs)
+    derr := gnovm.DeployPackageFiles(mut m, "_qeval_ephemeral", srcs)
     if derr != "" {
         err = derr
     } else {
-        rem_qgas := vmk.params.query_max_gas - m.gas_used
+        rem_qgas := vmk.Params.QueryMaxGas - m.GasUsed
         if rem_qgas <= 0 {
             err = "out of gas in qeval"
         } else {
-            out, err = gnovm.call_pkg_tx_in(mut m, snap_bc, "_qeval_ephemeral", "_Eval", make([]str, 0), rem_qgas)
+            out, err = gnovm.CallPkgTxIn(mut m, snap_bc, "_qeval_ephemeral", "_Eval", make([]str, 0), rem_qgas)
         }
     }
-    gnovm.m_evict_pkg(mut m, "_qeval_ephemeral")
-    var rstats Ref[BcRunStats] = empty_bc_stats()
-    _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-    _ = gnovm.store_rollback(mut m.store, snap_avl)
-    gnovm.m_clear_bank_coins(mut m)
-    m.bank_ops = make([]str, 0)
-    m.emitted_events = make([]str, 0)
-    m.max_alloc = prev_max_alloc
+    gnovm.MEvictPkg(mut m, "_qeval_ephemeral")
+    var rstats Ref[BcRunStats] = EmptyBcStats()
+    _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+    _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+    gnovm.MClearBankCoins(mut m)
+    m.BankOps = make([]str, 0)
+    m.EmittedEvents = make([]str, 0)
+    m.MaxAlloc = prev_max_alloc
     return out, err
 }
 
 // Executes a read-only call inside GnoMachine with guaranteed state rollback!
-func vm_readonly_call(mut vmk Ref[VMKeeper], pkg_path str, fn_name str, args []str) (str, str) {
+func VMReadonlyCall(mut vmk Ref[VMKeeper], pkg_path str, fn_name str, args []str) (str, str) {
     return vm_readonly_call_with_cms(mut vmk, nil, pkg_path, fn_name, args)
 }
 
 func vm_readonly_call_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], pkg_path str, fn_name str, args []str) (str, str) {
-    if !vm_has_meta(vmk, pkg_path) {
+    if !VMHasMeta(vmk, pkg_path) {
         return "", "package not found: " + pkg_path
     }
     meta := vm_get_meta(vmk, pkg_path)
-    if meta.status != PKG_STATUS_ACTIVE {
+    if meta.Status != PKG_STATUS_ACTIVE {
         return "", "package is not active: " + pkg_path
     }
-    var m Ref[GnoMachine] = vmk.machine
-    gnovm.m_clear_bank_coins(mut m)
-    gnovm.set_exec_context(mut m, "", vmk.params.chain_domain, 0, 0, "", "")
+    var m Ref[GnoMachine] = vmk.Machine
+    gnovm.MClearBankCoins(mut m)
+    gnovm.SetExecContext(mut m, "", vmk.Params.ChainDomain, 0, 0, "", "")
     vm_seed_all_balances(mut m, cms)
-    snap_avl := gnovm.store_snapshot(m.store)
-    snap_bc := gnovm.bc_tx_begin(mut m)
-    out, err := gnovm.call_pkg_tx_in(mut m, snap_bc, pkg_path, fn_name, args, vmk.params.query_max_gas)
-    var rstats Ref[BcRunStats] = empty_bc_stats()
-    _ = gnovm.bc_tx_rollback(mut m, snap_bc, mut rstats)
-    _ = gnovm.store_rollback(mut m.store, snap_avl)
-    gnovm.m_clear_bank_coins(mut m)
-    m.bank_ops = make([]str, 0)
-    m.emitted_events = make([]str, 0)
+    snap_avl := gnovm.StoreSnapshot(m.Store)
+    snap_bc := gnovm.BcTxBegin(mut m)
+    out, err := gnovm.CallPkgTxIn(mut m, snap_bc, pkg_path, fn_name, args, vmk.Params.QueryMaxGas)
+    var rstats Ref[BcRunStats] = EmptyBcStats()
+    _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
+    _ = gnovm.StoreRollback(mut m.Store, snap_avl)
+    gnovm.MClearBankCoins(mut m)
+    m.BankOps = make([]str, 0)
+    m.EmittedEvents = make([]str, 0)
     return out, err
 }
 
@@ -364,51 +364,51 @@ func vm_build_funcs_json(meta PackageMeta) str {
     var out str = "["
     var first bool = true
     var fi i64 = 0
-    for fi < len(meta.files) {
-        fnm := meta.files[fi].name
-        if has_suffix_str(fnm, ".gno") && !has_suffix_str(fnm, "_test.gno") && !has_suffix_str(fnm, "_filetest.gno") {
-            f, errs := gnovm.parse_gno_file(meta.files[fi].body)
+    for fi < len(meta.Files) {
+        fnm := meta.Files[fi].Name
+        if HasSuffixStr(fnm, ".gno") && !HasSuffixStr(fnm, "_test.gno") && !HasSuffixStr(fnm, "_filetest.gno") {
+            f, errs := gnovm.ParseGnoFile(meta.Files[fi].Body)
             if len(errs) == 0 && !is_nil(f) {
                 var di i64 = 0
-                for di < len(f.funcs) {
-                    fd := f.funcs[di]
-                    if !is_nil(fd) && fd.recv_name == "" && vm_is_exported_name(fd.name) {
+                for di < len(f.Funcs) {
+                    fd := f.Funcs[di]
+                    if !is_nil(fd) && fd.RecvName == "" && vm_is_exported_name(fd.Name) {
                         if !first {
                             out = out + ","
                         }
                         first = false
-                        var crossing bool = fd.is_crossing == 1
-                        out = out + "{\"FuncName\":\"" + vm_json_escape(fd.name) + "\",\"Params\":["
+                        var crossing bool = fd.IsCrossing == 1
+                        out = out + "{\"FuncName\":\"" + VMJSONEscape(fd.Name) + "\",\"Params\":["
                         var pi i64 = 0
-                        for pi < len(fd.params) {
+                        for pi < len(fd.Params) {
                             if pi > 0 { out = out + "," }
-                            prm := fd.params[pi]
+                            prm := fd.Params[pi]
                             var pname str = ""
                             var ptype str = "any"
                             if !is_nil(prm) {
-                                pname = prm.name
-                                if !is_nil(prm.ty) {
-                                    ptype = vm_format_gno_type(prm.ty)
+                                pname = prm.Name
+                                if !is_nil(prm.Ty) {
+                                    ptype = vm_format_gno_type(prm.Ty)
                                     if ptype == "realm" { crossing = true }
                                 }
                             }
-                            out = out + "{\"Name\":\"" + vm_json_escape(pname) + "\",\"Type\":\"" + vm_json_escape(ptype) + "\"}"
+                            out = out + "{\"Name\":\"" + VMJSONEscape(pname) + "\",\"Type\":\"" + VMJSONEscape(ptype) + "\"}"
                             pi++
                         }
                         out = out + "],\"Results\":["
                         var ri i64 = 0
-                        for ri < len(fd.rets) {
+                        for ri < len(fd.Rets) {
                             if ri > 0 { out = out + "," }
-                            ret := fd.rets[ri]
+                            ret := fd.Rets[ri]
                             var rname str = ""
                             var rtype str = "any"
                             if !is_nil(ret) {
-                                rname = ret.name
-                                if !is_nil(ret.ty) {
-                                    rtype = vm_format_gno_type(ret.ty)
+                                rname = ret.Name
+                                if !is_nil(ret.Ty) {
+                                    rtype = vm_format_gno_type(ret.Ty)
                                 }
                             }
-                            out = out + "{\"Name\":\"" + vm_json_escape(rname) + "\",\"Type\":\"" + vm_json_escape(rtype) + "\"}"
+                            out = out + "{\"Name\":\"" + VMJSONEscape(rname) + "\",\"Type\":\"" + VMJSONEscape(rtype) + "\"}"
                             ri++
                         }
                         var cs str = "false"
@@ -429,18 +429,18 @@ func vm_build_types_json(meta PackageMeta) str {
     var out str = "["
     var first bool = true
     var fi i64 = 0
-    for fi < len(meta.files) {
-        fnm := meta.files[fi].name
-        if has_suffix_str(fnm, ".gno") && !has_suffix_str(fnm, "_test.gno") && !has_suffix_str(fnm, "_filetest.gno") {
-            f, errs := gnovm.parse_gno_file(meta.files[fi].body)
+    for fi < len(meta.Files) {
+        fnm := meta.Files[fi].Name
+        if HasSuffixStr(fnm, ".gno") && !HasSuffixStr(fnm, "_test.gno") && !HasSuffixStr(fnm, "_filetest.gno") {
+            f, errs := gnovm.ParseGnoFile(meta.Files[fi].Body)
             if len(errs) == 0 && !is_nil(f) {
                 var si i64 = 0
-                for si < len(f.structs) {
-                    sd := f.structs[si]
-                    if !is_nil(sd) && vm_is_exported_name(sd.name) {
+                for si < len(f.Structs) {
+                    sd := f.Structs[si]
+                    if !is_nil(sd) && vm_is_exported_name(sd.Name) {
                         if !first { out = out + "," }
                         first = false
-                        out = out + "{\"Name\":\"" + vm_json_escape(sd.name) + "\",\"Kind\":\"struct\"}"
+                        out = out + "{\"Name\":\"" + VMJSONEscape(sd.Name) + "\",\"Kind\":\"struct\"}"
                     }
                     si++
                 }
@@ -464,19 +464,19 @@ func vm_parse_query_limit(req_path str) i64 {
 }
 
 // Dispatches all 14 ABCI VM query endpoints.
-func vm_query(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
-    return vm_query_with_cms(mut vmk, nil, req)
+func VMQuery(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
+    return VMQueryWithCms(mut vmk, nil, req)
 }
 
-func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req RequestQuery) ResponseQuery {
+func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req RequestQuery) ResponseQuery {
     if is_nil(vmk) {
-        return ResponseQuery{base: abci.response_err(1, "nil VMKeeper"), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        return ResponseQuery{Base: abci.ResponseErr(1, "nil VMKeeper"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
     }
-    ep, ok := vm_query_endpoint(req.path)
+    ep, ok := vm_query_endpoint(req.Path)
     if !ok {
-        return ResponseQuery{base: abci.response_err(2, "unknown vm query path: " + req.path), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        return ResponseQuery{Base: abci.ResponseErr(2, "unknown vm query path: " + req.Path), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
     }
-    data_str := bytes_to_str(req.data)
+    data_str := bytes_to_str(req.Data)
 
     // 1. qrender: "<pkgPath>:<renderPath>"
     if ep == QUERY_RENDER {
@@ -485,9 +485,9 @@ func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Requ
         push(mut args, rarg)
         out, err := vm_readonly_call_with_cms(mut vmk, cms, pkg_path, "Render", args)
         if err != "" {
-            return ResponseQuery{base: abci.response_err(3, err), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+            return ResponseQuery{Base: abci.ResponseErr(3, err), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(out)), key: req.data, value: str_to_bytes(out), height: req.height, proof_ok: false})
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
     // 2. qeval / qeval_json: "<pkgPath>.<expr>" or "<pkgPath>\n<expr>" (general exprs, pkg vars, chained calls)
@@ -501,44 +501,44 @@ func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Requ
             pkg_path, expr = split_last_byte_before(data_str, 46, lp)
         }
         if expr == "" {
-            return ResponseQuery{base: abci.response_err(4, "empty qeval expression"), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+            return ResponseQuery{Base: abci.ResponseErr(4, "empty qeval expression"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         out, err := vm_readonly_eval_expr_with_cms(mut vmk, cms, pkg_path, expr)
         if err != "" {
-            return ResponseQuery{base: abci.response_err(5, err), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+            return ResponseQuery{Base: abci.ResponseErr(5, err), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         var payload str = out
         if ep == QUERY_EVAL_JSON {
             atyp := vm_infer_amino_type(out)
-            payload = "{\"results\":[{\"T\":{\"@type\":\"/gno.PrimitiveType\",\"value\":\"" + atyp + "\"},\"V\":\"" + vm_json_escape(out) + "\"}]}"
+            payload = "{\"results\":[{\"T\":{\"@type\":\"/gno.PrimitiveType\",\"value\":\"" + atyp + "\"},\"V\":\"" + VMJSONEscape(out) + "\"}]}"
         }
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(payload)), key: req.data, value: str_to_bytes(payload), height: req.height, proof_ok: false})
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(payload)), Key: req.Data, Value: str_to_bytes(payload), Height: req.Height, ProofOK: false})
     }
 
     // 3. qfuncs: "<pkgPath>"
     if ep == QUERY_FUNCS {
-        if !vm_has_meta(vmk, data_str) {
-            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        if !VMHasMeta(vmk, data_str) {
+            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
         js := vm_build_funcs_json(meta)
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: req.data, value: str_to_bytes(js), height: req.height, proof_ok: false})
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 4. qfile: "<pkgPath>" (lists files) or "<pkgPath>/<filename>" (returns file body)
     if ep == QUERY_FILE {
-        if vm_has_meta(vmk, data_str) {
+        if VMHasMeta(vmk, data_str) {
             meta := vm_get_meta(vmk, data_str)
             var list_str str = ""
             var i i64 = 0
-            for i < len(meta.files) {
+            for i < len(meta.Files) {
                 if i > 0 { list_str = list_str + "\n" }
-                list_str = list_str + meta.files[i].name
+                list_str = list_str + meta.Files[i].Name
                 i++
             }
-            return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(list_str)), key: req.data, value: str_to_bytes(list_str), height: req.height, proof_ok: false})
+            return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(list_str)), Key: req.Data, Value: str_to_bytes(list_str), Height: req.Height, ProofOK: false})
         }
-        // Try splitting last '/' into pkg_path + file_name
+        // Try splitting last '/' into PkgPath + file_name
         var last_slash i64 = -1
         var j i64 = 0
         for j < len(data_str) {
@@ -550,46 +550,46 @@ func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Requ
         if last_slash > 0 {
             pp := str_slice(data_str, 0, last_slash)
             fn := str_slice(data_str, last_slash + 1, len(data_str))
-            if vm_has_meta(vmk, pp) {
+            if VMHasMeta(vmk, pp) {
                 meta := vm_get_meta(vmk, pp)
                 var k i64 = 0
-                for k < len(meta.files) {
-                    if meta.files[k].name == fn {
-                        body := meta.files[k].body
-                        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(body)), key: req.data, value: str_to_bytes(body), height: req.height, proof_ok: false})
+                for k < len(meta.Files) {
+                    if meta.Files[k].Name == fn {
+                        body := meta.Files[k].Body
+                        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(body)), Key: req.Data, Value: str_to_bytes(body), Height: req.Height, ProofOK: false})
                     }
                     k++
                 }
             }
         }
-        return ResponseQuery{base: abci.response_err(6, "file not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        return ResponseQuery{Base: abci.ResponseErr(6, "file not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
     }
 
     // 5. qdoc: "<pkgPath>"
     if ep == QUERY_DOC {
-        if !vm_has_meta(vmk, data_str) {
-            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        if !VMHasMeta(vmk, data_str) {
+            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
-        doc := "{\"package_path\":\"" + vm_json_escape(meta.pkg_path) + "\",\"package_name\":\"" + vm_json_escape(meta.pkg_name) + "\",\"funcs\":" + vm_build_funcs_json(meta) + ",\"types\":" + vm_build_types_json(meta) + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(doc)), key: req.data, value: str_to_bytes(doc), height: req.height, proof_ok: false})
+        doc := "{\"package_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"package_name\":\"" + VMJSONEscape(meta.PkgName) + "\",\"funcs\":" + vm_build_funcs_json(meta) + ",\"types\":" + vm_build_types_json(meta) + "}"
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(doc)), Key: req.Data, Value: str_to_bytes(doc), Height: req.Height, ProofOK: false})
     }
 
     // 6. qpaths: optional prefix filter (supports @username expansion & ?limit=N pagination)
     if ep == QUERY_PATHS {
         var prefix str = data_str
         if len(prefix) > 1 && str_byte(prefix, 0) == 64 { // '@'
-            prefix = vmk.params.chain_domain + "/r/" + str_slice(prefix, 1, len(prefix))
+            prefix = vmk.Params.ChainDomain + "/r/" + str_slice(prefix, 1, len(prefix))
         }
-        lim := vm_parse_query_limit(req.path)
+        lim := vm_parse_query_limit(req.Path)
         var out str = ""
         var first bool = true
         var cnt i64 = 0
         var i i64 = 0
-        for i < len(vmk.pkg_metas) {
-            meta := vmk.pkg_metas[i]
-            pp := meta.pkg_path
-            if meta.status == PKG_STATUS_ACTIVE && (prefix == "" || has_prefix_str(pp, prefix)) {
+        for i < len(vmk.PkgMetas) {
+            meta := vmk.PkgMetas[i]
+            pp := meta.PkgPath
+            if meta.Status == PKG_STATUS_ACTIVE && (prefix == "" || HasPrefixStr(pp, prefix)) {
                 if lim > 0 && cnt >= lim { break }
                 if !first { out = out + "\n" }
                 first = false
@@ -598,20 +598,20 @@ func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Requ
             }
             i++
         }
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(out)), key: req.data, value: str_to_bytes(out), height: req.height, proof_ok: false})
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
     // 7. qinertpaths: optional prefix filter + ?limit=N pagination (inert packages awaiting approval)
     if ep == QUERY_INERT_PATHS {
-        lim := vm_parse_query_limit(req.path)
+        lim := vm_parse_query_limit(req.Path)
         var out str = ""
         var first bool = true
         var cnt i64 = 0
         var i i64 = 0
-        for i < len(vmk.pkg_metas) {
-            meta := vmk.pkg_metas[i]
-            pp := meta.pkg_path
-            if meta.status == PKG_STATUS_INERT && (data_str == "" || has_prefix_str(pp, data_str)) {
+        for i < len(vmk.PkgMetas) {
+            meta := vmk.PkgMetas[i]
+            pp := meta.PkgPath
+            if meta.Status == PKG_STATUS_INERT && (data_str == "" || HasPrefixStr(pp, data_str)) {
                 if lim > 0 && cnt >= lim { break }
                 if !first { out = out + "\n" }
                 first = false
@@ -620,156 +620,156 @@ func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Requ
             }
             i++
         }
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(out)), key: req.data, value: str_to_bytes(out), height: req.height, proof_ok: false})
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
     // 8. qstorage: "<pkgPath>"
     if ep == QUERY_STORAGE {
-        if !vm_has_meta(vmk, data_str) {
-            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        if !VMHasMeta(vmk, data_str) {
+            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
-        js := "{\"pkg_path\":\"" + vm_json_escape(meta.pkg_path) + "\",\"storage_bytes\":" + i64_to_str(meta.storage_bytes) + ",\"deposit_locked\":\"" + i64_to_str(meta.deposit_locked) + vmk.params.chain_denom + "\"}"
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: req.data, value: str_to_bytes(js), height: req.height, proof_ok: false})
+        js := "{\"pkg_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"storage_bytes\":" + i64_to_str(meta.StorageBytes) + ",\"deposit_locked\":\"" + i64_to_str(meta.DepositLocked) + vmk.Params.ChainDenom + "\"}"
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 9. qpkgmeta_json: "<pkgPath>" (includes upstream state="live"|"inert"|"absent" + status)
     if ep == QUERY_PKGMETA_JSON {
-        if !vm_has_meta(vmk, data_str) {
-            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        if !VMHasMeta(vmk, data_str) {
+            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
-        js := "{\"pkg_path\":\"" + vm_json_escape(meta.pkg_path) + "\",\"pkg_name\":\"" + vm_json_escape(meta.pkg_name) + "\",\"state\":\"" + vm_state_name(meta.status) + "\",\"status\":\"" + vm_status_name(meta.status) + "\",\"creator\":\"" + crypto.address_to_bech32(meta.creator) + "\",\"submit_height\":" + i64_to_str(meta.submit_height) + ",\"enable_height\":" + i64_to_str(meta.enable_height) + ",\"pkg_hash\":\"" + meta.pkg_hash + "\",\"cert_hash\":\"" + meta.cert_hash + "\",\"cert_proven_count\":" + i64_to_str(meta.cert_proven_count) + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: req.data, value: str_to_bytes(js), height: req.height, proof_ok: false})
+        js := "{\"pkg_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"pkg_name\":\"" + VMJSONEscape(meta.PkgName) + "\",\"state\":\"" + vm_state_name(meta.Status) + "\",\"status\":\"" + vm_status_name(meta.Status) + "\",\"creator\":\"" + crypto.AddressToBech32(meta.Creator) + "\",\"submit_height\":" + i64_to_str(meta.SubmitHeight) + ",\"enable_height\":" + i64_to_str(meta.EnableHeight) + ",\"pkg_hash\":\"" + meta.PkgHash + "\",\"cert_hash\":\"" + meta.CertHash + "\",\"cert_proven_count\":" + i64_to_str(meta.CertProvenCount) + "}"
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 10. qpkg_json: "<pkgPath>" (Amino-typed live package variables/values snapshot)
     if ep == QUERY_PKG_JSON {
-        if !vm_has_meta(vmk, data_str) {
-            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        if !VMHasMeta(vmk, data_str) {
+            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
         var vars_js str = "[]"
         var values_js str = "{}"
-        if map_has(vmk.machine.pkgs, data_str) {
-            gp := map_get(vmk.machine.pkgs, data_str)
+        if map_has(vmk.Machine.Pkgs, data_str) {
+            gp := map_get(vmk.Machine.Pkgs, data_str)
             if !is_nil(gp) {
-                var mm Ref[GnoMachine] = vmk.machine
-                gnovm.m_clear_bank_coins(mut mm)
-                gnovm.set_exec_context(mut mm, "", vmk.params.chain_domain, 0, 0, "", "")
+                var mm Ref[GnoMachine] = vmk.Machine
+                gnovm.MClearBankCoins(mut mm)
+                gnovm.SetExecContext(mut mm, "", vmk.Params.ChainDomain, 0, 0, "", "")
                 vm_seed_all_balances(mut mm, cms)
-                mm.gas_used = 0
-                mm.gas_limit = vmk.params.query_max_gas
-                snap_ap := gnovm.store_snapshot(mm.store)
-                snap_bp := gnovm.bc_tx_begin(mut mm)
+                mm.GasUsed = 0
+                mm.GasLimit = vmk.Params.QueryMaxGas
+                snap_ap := gnovm.StoreSnapshot(mm.Store)
+                snap_bp := gnovm.BcTxBegin(mut mm)
                 vars_js = "["
                 values_js = "{"
                 var vi i64 = 0
-                for vi < len(gp.var_names) {
+                for vi < len(gp.VarNames) {
                     if vi > 0 {
                         vars_js = vars_js + ","
                         values_js = values_js + ","
                     }
-                    vn := gp.var_names[vi]
-                    vars_js = vars_js + "\"" + vm_json_escape(vn) + "\""
+                    vn := gp.VarNames[vi]
+                    vars_js = vars_js + "\"" + VMJSONEscape(vn) + "\""
                     var vstr str = ""
-                    if gp.env_id >= 0 {
-                        cid := gnovm.env_lookup(mm, gp.env_id, vn)
-                        if cid >= 0 && cid < len(mm.heap) {
-                            hv := mm.heap[cid]
-                            vstr = gnovm.fmt_val_to_str(mut mm, hv)
+                    if gp.EnvID >= 0 {
+                        cid := gnovm.EnvLookup(mm, gp.EnvID, vn)
+                        if cid >= 0 && cid < len(mm.Heap) {
+                            hv := mm.Heap[cid]
+                            vstr = gnovm.FmtValToStr(mut mm, hv)
                         }
                     }
-                    values_js = values_js + "\"" + vm_json_escape(vn) + "\":{\"T\":{\"@type\":\"/gno.PrimitiveType\",\"value\":\"" + vm_infer_amino_type(vstr) + "\"},\"V\":\"" + vm_json_escape(vstr) + "\"}"
+                    values_js = values_js + "\"" + VMJSONEscape(vn) + "\":{\"T\":{\"@type\":\"/gno.PrimitiveType\",\"value\":\"" + vm_infer_amino_type(vstr) + "\"},\"V\":\"" + VMJSONEscape(vstr) + "\"}"
                     vi++
                 }
                 vars_js = vars_js + "]"
                 values_js = values_js + "}"
-                var rsp Ref[BcRunStats] = empty_bc_stats()
-                _ = gnovm.bc_tx_rollback(mut mm, snap_bp, mut rsp)
-                _ = gnovm.store_rollback(mut mm.store, snap_ap)
-                gnovm.m_clear_bank_coins(mut mm)
-                mm.bank_ops = make([]str, 0)
-                mm.emitted_events = make([]str, 0)
+                var rsp Ref[BcRunStats] = EmptyBcStats()
+                _ = gnovm.BcTxRollback(mut mm, snap_bp, mut rsp)
+                _ = gnovm.StoreRollback(mut mm.Store, snap_ap)
+                gnovm.MClearBankCoins(mut mm)
+                mm.BankOps = make([]str, 0)
+                mm.EmittedEvents = make([]str, 0)
             }
         }
-        js := "{\"@type\":\"/gno.PackageValue\",\"pkg_path\":\"" + vm_json_escape(meta.pkg_path) + "\",\"pkg_name\":\"" + vm_json_escape(meta.pkg_name) + "\",\"store_root\":\"" + gnovm.store_root_hash(vmk.machine.store) + "\",\"vars\":" + vars_js + ",\"values\":" + values_js + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: req.data, value: str_to_bytes(js), height: req.height, proof_ok: false})
+        js := "{\"@type\":\"/gno.PackageValue\",\"pkg_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"pkg_name\":\"" + VMJSONEscape(meta.PkgName) + "\",\"store_root\":\"" + gnovm.StoreRootHash(vmk.Machine.Store) + "\",\"vars\":" + vars_js + ",\"values\":" + values_js + "}"
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 11 & 12. qobject_json / qobject_binary: "<objectKey>"
     if ep == QUERY_OBJECT_JSON || ep == QUERY_OBJECT_BINARY {
-        v, ok_obj := gnovm.store_get(vmk.machine.store, data_str)
+        v, ok_obj := gnovm.StoreGet(vmk.Machine.Store, data_str)
         if ok_obj == 0 {
-            return ResponseQuery{base: abci.response_err(7, "object not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+            return ResponseQuery{Base: abci.ResponseErr(7, "object not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         var payload str = v
         if ep == QUERY_OBJECT_JSON {
-            payload = "{\"@type\":\"/gno.Object\",\"key\":\"" + vm_json_escape(data_str) + "\",\"value\":\"" + vm_json_escape(v) + "\"}"
+            payload = "{\"@type\":\"/gno.Object\",\"key\":\"" + VMJSONEscape(data_str) + "\",\"value\":\"" + VMJSONEscape(v) + "\"}"
         }
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(payload)), key: req.data, value: str_to_bytes(payload), height: req.height, proof_ok: false})
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(payload)), Key: req.Data, Value: str_to_bytes(payload), Height: req.Height, ProofOK: false})
     }
 
     // 13. qtype_json: "<pkgPath>.<TypeName>"
     if ep == QUERY_TYPE_JSON {
         pp, tname := split_last_byte_before(data_str, 46, -1)
-        if !map_has(vmk.machine.pkgs, pp) {
-            return ResponseQuery{base: abci.response_err(6, "package not found: " + pp), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        if !map_has(vmk.Machine.Pkgs, pp) {
+            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + pp), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
-        gp := map_get(vmk.machine.pkgs, pp)
-        if is_nil(gp) || (!map_has(gp.structs, tname) && !map_has(gp.types, tname)) {
-            return ResponseQuery{base: abci.response_err(7, "type not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        gp := map_get(vmk.Machine.Pkgs, pp)
+        if is_nil(gp) || (!map_has(gp.Structs, tname) && !map_has(gp.Types, tname)) {
+            return ResponseQuery{Base: abci.ResponseErr(7, "type not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         var fields_js str = "[]"
-        if map_has(gp.structs, tname) {
-            sd := map_get(gp.structs, tname)
+        if map_has(gp.Structs, tname) {
+            sd := map_get(gp.Structs, tname)
             if !is_nil(sd) {
                 fields_js = "["
                 var fi i64 = 0
-                for fi < len(sd.fields) {
+                for fi < len(sd.Fields) {
                     if fi > 0 { fields_js = fields_js + "," }
-                    fld := sd.fields[fi]
-                    fields_js = fields_js + "{\"Name\":\"" + vm_json_escape(fld.name) + "\",\"Type\":\"" + vm_json_escape(vm_format_gno_type(fld.ty)) + "\"}"
+                    fld := sd.Fields[fi]
+                    fields_js = fields_js + "{\"Name\":\"" + VMJSONEscape(fld.Name) + "\",\"Type\":\"" + VMJSONEscape(vm_format_gno_type(fld.Ty)) + "\"}"
                     fi++
                 }
                 fields_js = fields_js + "]"
             }
         }
-        js := "{\"@type\":\"/gno.DeclaredType\",\"type_id\":\"" + vm_json_escape(data_str) + "\",\"pkg_path\":\"" + vm_json_escape(pp) + "\",\"name\":\"" + vm_json_escape(tname) + "\",\"fields\":" + fields_js + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(js)), key: req.data, value: str_to_bytes(js), height: req.height, proof_ok: false})
+        js := "{\"@type\":\"/gno.DeclaredType\",\"type_id\":\"" + VMJSONEscape(data_str) + "\",\"pkg_path\":\"" + VMJSONEscape(pp) + "\",\"name\":\"" + VMJSONEscape(tname) + "\",\"fields\":" + fields_js + "}"
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 14. qbc: "<pkgPath>" (read-only compiled bytecode metadata per BcFunc)
     if ep == QUERY_BC {
-        if !vm_has_meta(vmk, data_str) {
-            return ResponseQuery{base: abci.response_err(6, "package not found: " + data_str), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+        if !VMHasMeta(vmk, data_str) {
+            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
-        prog := vmk.machine.bc_prog
+        prog := vmk.Machine.BcProg
         var out str = "["
         var cnt i64 = 0
         if !is_nil(prog) {
             var fi i64 = 0
-            for fi < len(prog.funcs) {
-                bf := prog.funcs[fi]
-                if !is_nil(bf) && bf.pkg_path == data_str {
+            for fi < len(prog.Funcs) {
+                bf := prog.Funcs[fi]
+                if !is_nil(bf) && bf.PkgPath == data_str {
                     if cnt > 0 { out = out + "," }
                     var ops str = "["
-                    var ip i64 = bf.entry_ip
+                    var ip i64 = bf.EntryIP
                     var oc i64 = 0
-                    for ip < bf.end_ip && ip < len(prog.code) {
+                    for ip < bf.EndIP && ip < len(prog.Code) {
                         if oc > 0 { ops = ops + "," }
-                        ops = ops + "\"" + vm_json_escape(gnovm.bc_op_name(prog.code[ip].op)) + "\""
+                        ops = ops + "\"" + VMJSONEscape(gnovm.BcOpName(prog.Code[ip].Op)) + "\""
                         oc++
                         ip++
                     }
                     ops = ops + "]"
-                    blen := bf.end_ip - bf.entry_ip
-                    out = out + "{\"id\":" + i64_to_str(bf.id) +
-                        ",\"name\":\"" + vm_json_escape(bf.name) + "\"" +
-                        ",\"entry_ip\":" + i64_to_str(bf.entry_ip) +
-                        ",\"end_ip\":" + i64_to_str(bf.end_ip) +
+                    blen := bf.EndIP - bf.EntryIP
+                    out = out + "{\"id\":" + i64_to_str(bf.ID) +
+                        ",\"name\":\"" + VMJSONEscape(bf.Name) + "\"" +
+                        ",\"entry_ip\":" + i64_to_str(bf.EntryIP) +
+                        ",\"end_ip\":" + i64_to_str(bf.EndIP) +
                         ",\"len\":" + i64_to_str(blen) +
-                        ",\"compile_rules\":" + i64_to_str(bf.compile_rules) +
+                        ",\"compile_rules\":" + i64_to_str(bf.CompileRules) +
                         ",\"ops\":" + ops + "}"
                     cnt++
                 }
@@ -777,8 +777,8 @@ func vm_query_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Requ
             }
         }
         out = out + "]"
-        return vm_cap_query_response(vmk, ResponseQuery{base: abci.response_ok(str_to_bytes(out)), key: req.data, value: str_to_bytes(out), height: req.height, proof_ok: false})
+        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
-    return ResponseQuery{base: abci.response_err(2, "unsupported vm query endpoint: " + ep), key: req.data, value: make([]u8, 0), height: req.height, proof_ok: false}
+    return ResponseQuery{Base: abci.ResponseErr(2, "unsupported vm query endpoint: " + ep), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
 }

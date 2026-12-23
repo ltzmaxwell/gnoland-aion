@@ -16,9 +16,9 @@ func twin_send_block(mut app Ref[GnoLandApp], h i64, seq i64) str {
 }
 
 func twin_same_snapshot(a Ref[GnoLandApp], b Ref[GnoLandApp], what str) {
-    ea := encode_non_vm(a)
-    eb := encode_non_vm(b)
-    assert(bytes_to_hex(a.app_hash) == bytes_to_hex(b.app_hash), what + ": app hash")
+    ea := EncodeNonVM(a)
+    eb := EncodeNonVM(b)
+    assert(BytesToHex(a.AppHash) == BytesToHex(b.AppHash), what + ": app hash")
     assert(bytes_to_str(ea) == bytes_to_str(eb), what + ": snapshot bytes differ, lens " + i64_to_str(len(ea)) + "/" + i64_to_str(len(eb)))
 }
 
@@ -26,9 +26,9 @@ func twin_same_snapshot(a Ref[GnoLandApp], b Ref[GnoLandApp], what str) {
 func twin_gap_middle() (Ref[GnoLandApp], Ref[GnoLandApp]) {
     var d Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
     _, _ = snap_test_block(mut d, 1, snap_test_txs(1, 100))
-    base_ver := d.base.rms.last_commit_id.version - 1
-    var rd Ref[RootMultiStore] = d.base.rms
-    fast_forward_rms_version(mut rd, base_ver + 3 - 1, d.app_hash)
+    base_ver := d.Base.Rms.LastCommitID.Version - 1
+    var rd Ref[RootMultiStore] = d.Base.Rms
+    FastForwardRmsVersion(mut rd, base_ver + 3 - 1, d.AppHash)
     _ = twin_send_block(mut d, 3, 1)
     var n Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
     _, _ = snap_test_block(mut n, 1, snap_test_txs(1, 100))
@@ -50,8 +50,8 @@ func test_restore_twin_gap_middle() {
 func test_restore_twin_gap_tip() {
     var d Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
     snap_test_history(mut d, 1, 2, 100)
-    base_ver := d.base.rms.last_commit_id.version - 2
-    restore_app_at_tip(mut d, base_ver + 4, 4, 1700000000 + 4 * 5, true)
+    base_ver := d.Base.Rms.LastCommitID.Version - 2
+    RestoreAppAtTip(mut d, base_ver + 4, 4, 1700000000 + 4 * 5, true)
     var n Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
     snap_test_history(mut n, 1, 2, 100)
     _, _ = snap_test_block(mut n, 3, make([]Bytes, 0))
@@ -63,18 +63,18 @@ func test_restore_twin_gap_tip() {
 }
 
 func twin_proof_str(ep ExistenceProof) str {
-    var s str = bytes_to_hex(ep.leaf.key) + "/" + bytes_to_hex(ep.leaf.value_hash) + "/" + i64_to_str(ep.leaf.version)
+    var s str = BytesToHex(ep.Leaf.Key) + "/" + BytesToHex(ep.Leaf.ValueHash) + "/" + i64_to_str(ep.Leaf.Version)
     var i i64 = 0
-    for i < len(ep.path) {
-        p := ep.path[i]
-        s = s + "|" + i64_to_str(p.height) + "," + i64_to_str(p.size) + "," + i64_to_str(p.version) + "," + bytes_to_hex(p.left) + "," + bytes_to_hex(p.right)
+    for i < len(ep.Path) {
+        p := ep.Path[i]
+        s = s + "|" + i64_to_str(p.Height) + "," + i64_to_str(p.Size) + "," + i64_to_str(p.Version) + "," + BytesToHex(p.Left) + "," + BytesToHex(p.Right)
         i++
     }
     return s
 }
 
 func twin_absence_str(ap AbsenceProof, err str) str {
-    return err + ";" + bool_to_str(ap.has_left) + ":" + i64_to_str(ap.left_idx) + ":" + twin_proof_str(ap.left_proof) + ";" + bool_to_str(ap.has_right) + ":" + i64_to_str(ap.right_idx) + ":" + twin_proof_str(ap.right_proof)
+    return err + ";" + bool_to_str(ap.HasLeft) + ":" + i64_to_str(ap.LeftIdx) + ":" + twin_proof_str(ap.LeftProof) + ";" + bool_to_str(ap.HasRight) + ":" + i64_to_str(ap.RightIdx) + ":" + twin_proof_str(ap.RightProof)
 }
 
 func bool_to_str(b bool) str {
@@ -84,37 +84,37 @@ func bool_to_str(b bool) str {
 
 func test_restore_twin_old_heights() {
     d, n := twin_gap_middle()
-    assert(len(d.base.rms.stores) == len(n.base.rms.stores), "store count")
+    assert(len(d.Base.Rms.Stores) == len(n.Base.Rms.Stores), "store count")
     var si i64 = 0
-    for si < len(d.base.rms.stores) {
-        name := d.base.rms.stores[si].name
-        td := d.base.rms.stores[si].tree
-        tn := n.base.rms.stores[si].tree
-        assert(td.version == tn.version && len(td.versions) == len(tn.versions), "versions of " + name)
-        ks0, _ := iavl.tree_range(td, make([]u8, 0), make([]u8, 0), false)
+    for si < len(d.Base.Rms.Stores) {
+        name := d.Base.Rms.Stores[si].Name
+        td := d.Base.Rms.Stores[si].Tree
+        tn := n.Base.Rms.Stores[si].Tree
+        assert(td.Version == tn.Version && len(td.Versions) == len(tn.Versions), "versions of " + name)
+        ks0, _ := iavl.TreeRange(td, make([]u8, 0), make([]u8, 0), false)
         var ks []HashBytes = ks0
-        push(mut ks, HashBytes{data: str_to_bytes("~twin-missing")})
+        push(mut ks, HashBytes{Data: str_to_bytes("~twin-missing")})
         var v i64 = 0
-        for v <= td.version {
+        for v <= td.Version {
             at := name + " v" + i64_to_str(v)
-            hd, okd := iavl.tree_hash_versioned(td, v)
-            hn, okn := iavl.tree_hash_versioned(tn, v)
-            assert(okd == okn && bytes_to_hex(hd) == bytes_to_hex(hn), "root hash of " + at)
+            hd, okd := iavl.TreeHashVersioned(td, v)
+            hn, okn := iavl.TreeHashVersioned(tn, v)
+            assert(okd == okn && BytesToHex(hd) == BytesToHex(hn), "root hash of " + at)
             var k i64 = 0
             for k < len(ks) {
-                key := ks[k].data
-                vd, fd := iavl.tree_get_versioned(td, key, v)
-                vn, fn := iavl.tree_get_versioned(tn, key, v)
-                assert(fd == fn && bytes_to_hex(vd) == bytes_to_hex(vn), "versioned read of " + at)
-                _, pd, pfd := iavl.tree_get_with_proof(td, key, v)
-                _, pn, pfn := iavl.tree_get_with_proof(tn, key, v)
+                key := ks[k].Data
+                vd, fd := iavl.TreeGetVersioned(td, key, v)
+                vn, fn := iavl.TreeGetVersioned(tn, key, v)
+                assert(fd == fn && BytesToHex(vd) == BytesToHex(vn), "versioned read of " + at)
+                _, pd, pfd := iavl.TreeGetWithProof(td, key, v)
+                _, pn, pfn := iavl.TreeGetWithProof(tn, key, v)
                 assert(pfd == pfn && twin_proof_str(pd) == twin_proof_str(pn), "existence proof of " + at)
-                ad, aed := iavl.tree_prove_absence(td, key, v)
-                an, aen := iavl.tree_prove_absence(tn, key, v)
+                ad, aed := iavl.TreeProveAbsence(td, key, v)
+                an, aen := iavl.TreeProveAbsence(tn, key, v)
                 assert(twin_absence_str(ad, aed) == twin_absence_str(an, aen), "absence proof of " + at)
-                qvd, qpd, qhd, qod := store.rms_query_with_proof(d.base.rms, name, key, v)
-                qvn, qpn, qhn, qon := store.rms_query_with_proof(n.base.rms, name, key, v)
-                assert(qod == qon && bytes_to_hex(qvd) == bytes_to_hex(qvn) && bytes_to_hex(qhd) == bytes_to_hex(qhn) && twin_proof_str(qpd) == twin_proof_str(qpn), "store query of " + at)
+                qvd, qpd, qhd, qod := store.RmsQueryWithProof(d.Base.Rms, name, key, v)
+                qvn, qpn, qhn, qon := store.RmsQueryWithProof(n.Base.Rms, name, key, v)
+                assert(qod == qon && BytesToHex(qvd) == BytesToHex(qvn) && BytesToHex(qhd) == BytesToHex(qhn) && twin_proof_str(qpd) == twin_proof_str(qpn), "store query of " + at)
                 k++
             }
             v++
@@ -129,41 +129,41 @@ func twin_node() Ref[GnoLandNode] {
 }
 
 func twin_node_halt(halt i64, upgrade_halt i64) Ref[GnoLandNode] {
-    var gs GnoGenesisState = default_genesis_state("snap-1")
-    push(mut gs.balances, GenesisBalance{address: snap_test_addr("alice"), amount: vm.ugnot_coins(50000000), lock_until_height: 0})
-    push(mut gs.balances, GenesisBalance{address: snap_test_addr("bob"), amount: vm.ugnot_coins(20000000), lock_until_height: 0})
-    nd0, _, err := new_inmemory_node("snap-1", gs, snap_test_opts("twin", halt))
+    var gs GnoGenesisState = DefaultGenesisState("snap-1")
+    push(mut gs.Balances, GenesisBalance{Address: snap_test_addr("alice"), Amount: vm.UgnotCoins(50000000), LockUntilHeight: 0})
+    push(mut gs.Balances, GenesisBalance{Address: snap_test_addr("bob"), Amount: vm.UgnotCoins(20000000), LockUntilHeight: 0})
+    nd0, _, err := NewInmemoryNode("snap-1", gs, snap_test_opts("twin", halt))
     assert(err == "", "node: " + err)
     var nd Ref[GnoLandNode] = nd0
     if upgrade_halt > 0 {
-        var app Ref[GnoLandApp] = nd.app
-        gnoland_set_upgrade_halt_height(mut app, upgrade_halt)
+        var app Ref[GnoLandApp] = nd.App
+        GnolandSetUpgradeHaltHeight(mut app, upgrade_halt)
     }
     return nd
 }
 
 func twin_produce(mut nd Ref[GnoLandNode], h i64, tx Bytes, with_tx bool) {
     if with_tx {
-        _, serr := gnoland_node_submit_tx(mut nd, tx.data)
+        _, serr := GnoLandNodeSubmitTx(mut nd, tx.Data)
         assert(serr == "", "submit at " + i64_to_str(h) + ": " + serr)
     }
-    blk, _, perr := gnoland_node_produce_block(mut nd, 1700000000 + h * 5)
+    blk, _, perr := GnoLandNodeProduceBlock(mut nd, 1700000000 + h * 5)
     assert(perr == "", "produce " + i64_to_str(h) + ": " + perr)
-    assert(blk.header.height == h && (len(blk.txs) == 1) == with_tx, "block " + i64_to_str(h) + " shape")
+    assert(blk.Header.Height == h && (len(blk.Txs) == 1) == with_tx, "block " + i64_to_str(h) + " shape")
 }
 
 func test_restore_twin_real_path() {
     var a Ref[GnoLandNode] = twin_node()
     twin_produce(mut a, 1, snap_test_send("alice", 0, 0, "bob", 101), true)
-    twin_produce(mut a, 2, Bytes{data: make([]u8, 0)}, false)
+    twin_produce(mut a, 2, Bytes{Data: make([]u8, 0)}, false)
     twin_produce(mut a, 3, snap_test_send("alice", 0, 1, "bob", 103), true)
-    twin_produce(mut a, 4, Bytes{data: make([]u8, 0)}, false)
-    twin_produce(mut a, 5, Bytes{data: make([]u8, 0)}, false)
+    twin_produce(mut a, 4, Bytes{Data: make([]u8, 0)}, false)
+    twin_produce(mut a, 5, Bytes{Data: make([]u8, 0)}, false)
     var b Ref[GnoLandNode] = twin_node()
-    tip, replayed, rerr := gnoland_bft_restore_from_disk_store(mut b, a.block_store, make([]str, 0))
+    tip, replayed, rerr := GnolandBftRestoreFromDiskStore(mut b, a.BlockStore, make([]str, 0))
     assert(rerr == "" && tip == 5 && replayed == 2, "restore from disk: " + rerr)
-    assert(b.app.base.rms.last_commit_id.version == a.app.base.rms.last_commit_id.version, "commit version")
-    twin_same_snapshot(b.app, a.app, "restored node vs never-stopped node")
+    assert(b.App.Base.Rms.LastCommitID.Version == a.App.Base.Rms.LastCommitID.Version, "commit version")
+    twin_same_snapshot(b.App, a.App, "restored node vs never-stopped node")
 }
 
 // Produces blocks 1..len(shape): 't' one alice -> bob send, 'e' empty.
@@ -180,29 +180,29 @@ func twin_run(mut nd Ref[GnoLandNode], shape str) {
 
 // The restart loop of apps/gnoland/main.ao (blocks read from disk, store_in_mem=false).
 func twin_restore_loop(mut nd Ref[GnoLandNode], src Ref[BlockStore]) (i64, i64, str) {
-    var rs Ref[BftRestoreState] = gnoland_bft_restore_init(nd)
+    var rs Ref[BftRestoreState] = GnolandBftRestoreInit(nd)
     var h i64 = 1
-    for h <= blockstore.bs_height(src) {
-        blk, okb := blockstore.bs_load_block(src, h)
-        cm, okc := blockstore.bs_load_seen_commit(src, h)
+    for h <= blockstore.BsHeight(src) {
+        blk, okb := blockstore.BsLoadBlock(src, h)
+        cm, okc := blockstore.BsLoadSeenCommit(src, h)
         assert(okb && okc, "load block " + i64_to_str(h))
-        aerr := gnoland_bft_restore_apply(mut nd, mut rs, blk, cm, "", false)
+        aerr := GnolandBftRestoreApply(mut nd, mut rs, blk, cm, "", false)
         if aerr != "" {
             return 0, 0, aerr
         }
         h++
     }
-    return gnoland_bft_restore_finish(mut nd, rs)
+    return GnolandBftRestoreFinish(mut nd, rs)
 }
 
 func twin_events_str(evs []Event) str {
     var s str = ""
     var i i64 = 0
     for i < len(evs) {
-        s = s + "[" + evs[i].kind
+        s = s + "[" + evs[i].Kind
         var j i64 = 0
-        for j < len(evs[i].attrs) {
-            s = s + " " + evs[i].attrs[j].key + "=" + evs[i].attrs[j].value
+        for j < len(evs[i].Attrs) {
+            s = s + " " + evs[i].Attrs[j].Key + "=" + evs[i].Attrs[j].Value
             j++
         }
         s = s + "]"
@@ -212,19 +212,19 @@ func twin_events_str(evs []Event) str {
 }
 
 func twin_entry_str(e BlockResultsEntry) str {
-    var s str = "h" + i64_to_str(e.height) + " txs"
+    var s str = "h" + i64_to_str(e.Height) + " txs"
     var i i64 = 0
-    for i < len(e.deliver_txs) {
-        d := e.deliver_txs[i]
-        s = s + " " + i64_to_str(d.base.code) + ":" + d.base.log + ":" + bytes_to_hex(d.base.data) + ":" + i64_to_str(d.gas_wanted) + ":" + i64_to_str(d.gas_used) + twin_events_str(d.base.events)
+    for i < len(e.DeliverTxs) {
+        d := e.DeliverTxs[i]
+        s = s + " " + i64_to_str(d.Base.Code) + ":" + d.Base.Log + ":" + BytesToHex(d.Base.Data) + ":" + i64_to_str(d.GasWanted) + ":" + i64_to_str(d.GasUsed) + twin_events_str(d.Base.Events)
         i++
     }
-    eb := e.end_block
-    s = s + " end " + i64_to_str(eb.base.code) + ":" + eb.base.log + ":" + bytes_to_hex(eb.base.data) + twin_events_str(eb.base.events) + " vals"
+    eb := e.EndBlock
+    s = s + " end " + i64_to_str(eb.Base.Code) + ":" + eb.Base.Log + ":" + BytesToHex(eb.Base.Data) + twin_events_str(eb.Base.Events) + " vals"
     var v i64 = 0
-    for v < len(eb.validator_updates) {
-        u := eb.validator_updates[v]
-        s = s + " " + bytes_to_hex(u.address.data) + "/" + bytes_to_hex(u.pub_key.data) + "/" + i64_to_str(u.power)
+    for v < len(eb.ValidatorUpdates) {
+        u := eb.ValidatorUpdates[v]
+        s = s + " " + BytesToHex(u.Address.Data) + "/" + BytesToHex(u.PubKey.Data) + "/" + i64_to_str(u.Power)
         v++
     }
     return s
@@ -233,8 +233,8 @@ func twin_entry_str(e BlockResultsEntry) str {
 func twin_results_str(nd Ref[GnoLandNode]) str {
     var s str = ""
     var i i64 = 0
-    for i < len(nd.rpc_env.block_results) {
-        s = s + twin_entry_str(nd.rpc_env.block_results[i]) + "\n"
+    for i < len(nd.RPCEnv.BlockResults) {
+        s = s + twin_entry_str(nd.RPCEnv.BlockResults[i]) + "\n"
         i++
     }
     return s
@@ -242,24 +242,24 @@ func twin_results_str(nd Ref[GnoLandNode]) str {
 
 // Block results, block store, app and consensus heights, app hash and snapshot.
 func twin_same_node(b Ref[GnoLandNode], c Ref[GnoLandNode], what str) {
-    twin_same_snapshot(b.app, c.app, what)
+    twin_same_snapshot(b.App, c.App, what)
     rb := twin_results_str(b)
     rc := twin_results_str(c)
     assert(rb == rc, what + ": block results\nrestored:\n" + rb + "twin:\n" + rc)
-    assert(blockstore.bs_height(b.block_store) == blockstore.bs_height(c.block_store), what + ": block store height " + i64_to_str(blockstore.bs_height(b.block_store)) + "/" + i64_to_str(blockstore.bs_height(c.block_store)))
-    assert(b.app.height == c.app.height, what + ": app height " + i64_to_str(b.app.height) + "/" + i64_to_str(c.app.height))
-    assert(b.app.base.rms.last_commit_id.version == c.app.base.rms.last_commit_id.version, what + ": store version")
-    sb := b.cs.state
-    sc := c.cs.state
-    assert(sb.last_block_height == sc.last_block_height && b.cs.height == c.cs.height, what + ": consensus height " + i64_to_str(sb.last_block_height) + "/" + i64_to_str(sc.last_block_height))
-    assert(bytes_to_hex(sb.app_hash) == bytes_to_hex(sc.app_hash) && bytes_to_hex(sb.last_results_hash) == bytes_to_hex(sc.last_results_hash), what + ": consensus hashes")
+    assert(blockstore.BsHeight(b.BlockStore) == blockstore.BsHeight(c.BlockStore), what + ": block store height " + i64_to_str(blockstore.BsHeight(b.BlockStore)) + "/" + i64_to_str(blockstore.BsHeight(c.BlockStore)))
+    assert(b.App.Height == c.App.Height, what + ": app height " + i64_to_str(b.App.Height) + "/" + i64_to_str(c.App.Height))
+    assert(b.App.Base.Rms.LastCommitID.Version == c.App.Base.Rms.LastCommitID.Version, what + ": store version")
+    sb := b.Cs.State
+    sc := c.Cs.State
+    assert(sb.LastBlockHeight == sc.LastBlockHeight && b.Cs.Height == c.Cs.Height, what + ": consensus height " + i64_to_str(sb.LastBlockHeight) + "/" + i64_to_str(sc.LastBlockHeight))
+    assert(BytesToHex(sb.AppHash) == BytesToHex(sc.AppHash) && BytesToHex(sb.LastResultsHash) == BytesToHex(sc.LastResultsHash), what + ": consensus hashes")
 }
 
 func twin_restore(mut b Ref[GnoLandNode], a Ref[GnoLandNode], in_mem bool) (i64, i64, str) {
     if in_mem {
-        return gnoland_bft_restore_from_disk_store(mut b, a.block_store, make([]str, 0))
+        return GnolandBftRestoreFromDiskStore(mut b, a.BlockStore, make([]str, 0))
     }
-    return twin_restore_loop(mut b, a.block_store)
+    return twin_restore_loop(mut b, a.BlockStore)
 }
 
 func test_restore_twin_block_results() {
@@ -275,8 +275,8 @@ func test_restore_twin_block_results() {
         tip, _, rerr := twin_restore(mut b, a, in_mem)
         assert(rerr == "" && tip == 5, what + ": restore: " + rerr)
         twin_same_node(b, a, what)
-        twin_produce(mut a, 6, Bytes{data: make([]u8, 0)}, false)
-        twin_produce(mut b, 6, Bytes{data: make([]u8, 0)}, false)
+        twin_produce(mut a, 6, Bytes{Data: make([]u8, 0)}, false)
+        twin_produce(mut b, 6, Bytes{Data: make([]u8, 0)}, false)
         twin_same_node(b, a, what + ", one block later")
         k++
     }
@@ -299,8 +299,8 @@ func twin_halt_case(shape str, halt i64, upgrade bool, in_mem bool, want str) {
     tip, _, rerr := twin_restore(mut b, a, in_mem)
     assert(rerr == "" && tip == halt, what + ": restore tip=" + i64_to_str(tip) + " err=" + rerr)
     twin_same_node(b, c, what)
-    _, _, ec := gnoland_node_produce_block(mut c, 1700000000 + (halt + 1) * 5)
-    _, _, eb := gnoland_node_produce_block(mut b, 1700000000 + (halt + 1) * 5)
+    _, _, ec := GnoLandNodeProduceBlock(mut c, 1700000000 + (halt + 1) * 5)
+    _, _, eb := GnoLandNodeProduceBlock(mut b, 1700000000 + (halt + 1) * 5)
     assert(ec == want && eb == ec, what + ": refusal restored=" + eb + " twin=" + ec)
     twin_same_node(b, c, what + ", after the refused block")
 }
@@ -319,8 +319,8 @@ func test_halt_height_not_in_snapshot_or_responses() {
     var b Ref[GnoLandNode] = twin_node_halt(6, 0)
     twin_run(mut a, "teteee")
     twin_run(mut b, "teteee")
-    sa := bytes_to_str(node_snapshot_encode(a))
-    sb := bytes_to_str(node_snapshot_encode(b))
-    assert(gnoland_node_height(b) == 6 && len(sa) > 0 && sa == sb, "snapshots at 6 differ with halt height 6")
+    sa := bytes_to_str(NodeSnapshotEncode(a))
+    sb := bytes_to_str(NodeSnapshotEncode(b))
+    assert(GnoLandNodeHeight(b) == 6 && len(sa) > 0 && sa == sb, "snapshots at 6 differ with halt height 6")
     assert(str_find(sb, "upgrade_halt") < 0 && str_find(sb, "halt_height") < 0, "no halt event in the snapshot")
 }

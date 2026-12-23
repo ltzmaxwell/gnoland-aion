@@ -15,65 +15,65 @@ import "../crypto/tmhash"
 // - `iavl_inner_size`: overflow-safe subtree size conservation (size == ls + rs >= 2)
 // - `iavl_balance_factor`: exact height difference lh - rh and balanced invariant [-1, 1]
 // - `proof_inner_exclusive`: enforces ProofInnerNode Left XOR Right 32-byte contract
-// - `absence_adjacent_ok`: proves adjacent-leaf index separation (right_idx == left_idx + 1)
+// - `absence_adjacent_ok`: proves adjacent-leaf index separation (RightIdx == LeftIdx + 1)
 
 const IAVL_MAX_HEIGHT  i64 = 126
 const IAVL_MAX_SIZE    i64 = 4611686018427387903 // (MAX_I64 - 1) / 2
 const IAVL_MAX_VERSION i64 = 9223372036854775806
 
 type Node struct {
-    key     []u8
-    value   []u8
-    hash    []u8
-    version i64
-    size    i64
-    height  i64
-    left    Ref[Node]
-    right   Ref[Node]
+    Key     []u8
+    Value   []u8
+    Hash    []u8
+    Version i64
+    Size    i64
+    Height  i64
+    Left    Ref[Node]
+    Right   Ref[Node]
 }
 
 type ProofInnerNode struct {
-    height  i64
-    size    i64
-    version i64
-    left    []u8
-    right   []u8
+    Height  i64
+    Size    i64
+    Version i64
+    Left    []u8
+    Right   []u8
 }
 
 type ProofLeafNode struct {
-    key        []u8
-    value_hash []u8
-    version    i64
+    Key       []u8
+    ValueHash []u8
+    Version   i64
 }
 
 type ExistenceProof struct {
-    leaf ProofLeafNode
-    path []ProofInnerNode // ordered from root down to leaf's parent (matches upstream PathToLeaf)
+    Leaf ProofLeafNode
+    Path []ProofInnerNode // ordered from root down to leaf's parent (matches upstream PathToLeaf)
 }
 
 type AbsenceProof struct {
-    has_left   bool
-    left_proof ExistenceProof
-    left_idx   i64
-    has_right  bool
-    right_proof ExistenceProof
-    right_idx  i64
+    HasLeft   bool
+    LeftProof ExistenceProof
+    LeftIdx   i64
+    HasRight  bool
+    RightProof ExistenceProof
+    RightIdx  i64
 }
 
 // Versioned hash entry (avoids nested [][]u8)
 type HashBytes struct {
-    data []u8
+    Data []u8
 }
 
 type VersionRoot struct {
-    root Ref[Node]
+    Root Ref[Node]
 }
 
 type Tree struct {
-    root           Ref[Node]
-    version        i64
-    versions       []VersionRoot
-    version_hashes []HashBytes
+    Root          Ref[Node]
+    Version       i64
+    Versions      []VersionRoot
+    VersionHashes []HashBytes
 }
 
 // =========================================================================
@@ -196,51 +196,51 @@ func copy_u8(bs []u8) []u8 {
     return out
 }
 
-func leaf_node_hash(key []u8, value []u8, version i64) []u8 {
-    val_hash := tmhash.sum(value)
-    return proof_leaf_hash(key, val_hash, version)
+func LeafNodeHash(key []u8, value []u8, version i64) []u8 {
+    val_hash := tmhash.Sum(value)
+    return ProofLeafHash(key, val_hash, version)
 }
 
-func proof_leaf_hash(key []u8, val_hash []u8, version i64) []u8 {
+func ProofLeafHash(key []u8, val_hash []u8, version i64) []u8 {
     var buf []u8 = make([]u8, 0)
-    amino.encode_varint(mut buf, 0) // height == 0
-    amino.encode_varint(mut buf, 1) // size == 1
-    amino.encode_varint(mut buf, version)
-    amino.encode_byte_slice(mut buf, key)
-    amino.encode_byte_slice(mut buf, val_hash)
-    return tmhash.sum(buf)
+    amino.EncodeVarint(mut buf, 0) // height == 0
+    amino.EncodeVarint(mut buf, 1) // size == 1
+    amino.EncodeVarint(mut buf, version)
+    amino.EncodeByteSlice(mut buf, key)
+    amino.EncodeByteSlice(mut buf, val_hash)
+    return tmhash.Sum(buf)
 }
 
-func inner_node_hash(height i64, size i64, version i64, left_hash []u8, right_hash []u8) []u8 {
+func InnerNodeHash(height i64, size i64, version i64, left_hash []u8, right_hash []u8) []u8 {
     var buf []u8 = make([]u8, 0)
-    amino.encode_varint(mut buf, height)
-    amino.encode_varint(mut buf, size)
-    amino.encode_varint(mut buf, version)
-    amino.encode_byte_slice(mut buf, left_hash)
-    amino.encode_byte_slice(mut buf, right_hash)
-    return tmhash.sum(buf)
+    amino.EncodeVarint(mut buf, height)
+    amino.EncodeVarint(mut buf, size)
+    amino.EncodeVarint(mut buf, version)
+    amino.EncodeByteSlice(mut buf, left_hash)
+    amino.EncodeByteSlice(mut buf, right_hash)
+    return tmhash.Sum(buf)
 }
 
 func proof_inner_step_hash(pin ProofInnerNode, child_hash []u8) ([]u8, str) {
-    if pin.height < 1 || pin.height > IAVL_MAX_HEIGHT + 1 {
+    if pin.Height < 1 || pin.Height > IAVL_MAX_HEIGHT + 1 {
         return make([]u8, 0), "invalid ProofInnerNode: height must be >= 1"
     }
-    if pin.size < 2 {
+    if pin.Size < 2 {
         return make([]u8, 0), "invalid ProofInnerNode: size must be >= 2"
     }
-    if pin.version < 0 {
+    if pin.Version < 0 {
         return make([]u8, 0), "invalid ProofInnerNode: negative version"
     }
-    if !proof_inner_exclusive(len(pin.left), len(pin.right)) {
+    if !proof_inner_exclusive(len(pin.Left), len(pin.Right)) {
         return make([]u8, 0), "invalid ProofInnerNode: must set exactly one of Left or Right (32B)"
     }
     if len(child_hash) != 32 {
         return make([]u8, 0), "invalid child hash length"
     }
-    if len(pin.left) == 0 {
-        return inner_node_hash(pin.height, pin.size, pin.version, child_hash, pin.right), ""
+    if len(pin.Left) == 0 {
+        return InnerNodeHash(pin.Height, pin.Size, pin.Version, child_hash, pin.Right), ""
     }
-    return inner_node_hash(pin.height, pin.size, pin.version, pin.left, child_hash), ""
+    return InnerNodeHash(pin.Height, pin.Size, pin.Version, pin.Left, child_hash), ""
 }
 
 // =========================================================================
@@ -251,39 +251,39 @@ func new_leaf(key []u8, value []u8, version i64) Ref[Node] {
     k := copy_u8(key)
     v := copy_u8(value)
     return new(Node{
-        key: k,
-        value: v,
-        hash: leaf_node_hash(k, v, version),
-        version: version,
-        size: 1,
-        height: 0,
-        left: nil,
-        right: nil,
+        Key: k,
+        Value: v,
+        Hash: LeafNodeHash(k, v, version),
+        Version: version,
+        Size: 1,
+        Height: 0,
+        Left: nil,
+        Right: nil,
     })
 }
 
 func min_leaf_key(n Ref[Node]) []u8 {
     var cur Ref[Node] = n
-    for !is_nil(cur) && cur.height > 0 && !is_nil(cur.left) {
-        cur = cur.left
+    for !is_nil(cur) && cur.Height > 0 && !is_nil(cur.Left) {
+        cur = cur.Left
     }
     if is_nil(cur) {
         return make([]u8, 0)
     }
-    return copy_u8(cur.key)
+    return copy_u8(cur.Key)
 }
 
 func make_inner(left Ref[Node], right Ref[Node], version i64) Ref[Node] {
-    var lh i64 = left.height
-    var rh i64 = right.height
+    var lh i64 = left.Height
+    var rh i64 = right.Height
     if lh < 0 { lh = 0 }
     if lh > IAVL_MAX_HEIGHT { lh = IAVL_MAX_HEIGHT }
     if rh < 0 { rh = 0 }
     if rh > IAVL_MAX_HEIGHT { rh = IAVL_MAX_HEIGHT }
     h := iavl_inner_height(lh, rh)
 
-    var ls i64 = left.size
-    var rs i64 = right.size
+    var ls i64 = left.Size
+    var rs i64 = right.Size
     if ls < 1 { ls = 1 }
     if ls > IAVL_MAX_SIZE { ls = IAVL_MAX_SIZE }
     if rs < 1 { rs = 1 }
@@ -292,53 +292,53 @@ func make_inner(left Ref[Node], right Ref[Node], version i64) Ref[Node] {
 
     // IAVL+ invariant: inner node's split key is the minimum key of its right subtree
     split_k := min_leaf_key(right)
-    nh := inner_node_hash(h, sz, version, left.hash, right.hash)
+    nh := InnerNodeHash(h, sz, version, left.Hash, right.Hash)
     return new(Node{
-        key: split_k,
-        value: make([]u8, 0),
-        hash: nh,
-        version: version,
-        size: sz,
-        height: h,
-        left: left,
-        right: right,
+        Key: split_k,
+        Value: make([]u8, 0),
+        Hash: nh,
+        Version: version,
+        Size: sz,
+        Height: h,
+        Left: left,
+        Right: right,
     })
 }
 
 func node_balance_factor(n Ref[Node]) i64 {
-    if is_nil(n) || n.height == 0 {
+    if is_nil(n) || n.Height == 0 {
         return 0
     }
-    return n.left.height - n.right.height
+    return n.Left.Height - n.Right.Height
 }
 
 func rotate_right(n Ref[Node], version i64) Ref[Node] {
-    l := n.left
-    new_right := make_inner(l.right, n.right, version)
-    return make_inner(l.left, new_right, version)
+    l := n.Left
+    new_right := make_inner(l.Right, n.Right, version)
+    return make_inner(l.Left, new_right, version)
 }
 
 func rotate_left(n Ref[Node], version i64) Ref[Node] {
-    r := n.right
-    new_left := make_inner(n.left, r.left, version)
-    return make_inner(new_left, r.right, version)
+    r := n.Right
+    new_left := make_inner(n.Left, r.Left, version)
+    return make_inner(new_left, r.Right, version)
 }
 
 func balance_node(n Ref[Node], version i64) Ref[Node] {
     bf := node_balance_factor(n)
     if bf > 1 {
-        if node_balance_factor(n.left) >= 0 {
+        if node_balance_factor(n.Left) >= 0 {
             return rotate_right(n, version)
         }
-        new_l := rotate_left(n.left, version)
-        return rotate_right(make_inner(new_l, n.right, version), version)
+        new_l := rotate_left(n.Left, version)
+        return rotate_right(make_inner(new_l, n.Right, version), version)
     }
     if bf < -1 {
-        if node_balance_factor(n.right) <= 0 {
+        if node_balance_factor(n.Right) <= 0 {
             return rotate_left(n, version)
         }
-        new_r := rotate_right(n.right, version)
-        return rotate_left(make_inner(n.left, new_r, version), version)
+        new_r := rotate_right(n.Right, version)
+        return rotate_left(make_inner(n.Left, new_r, version), version)
     }
     return n
 }
@@ -348,8 +348,8 @@ func node_set(n Ref[Node], key []u8, value []u8, version i64) (Ref[Node], bool) 
     if is_nil(n) {
         return new_leaf(key, value, version), false
     }
-    if n.height == 0 {
-        cmp := crypto.bytes_cmp(key, n.key)
+    if n.Height == 0 {
+        cmp := crypto.BytesCmp(key, n.Key)
         if cmp == 0 {
             return new_leaf(key, value, version), true
         }
@@ -359,12 +359,12 @@ func node_set(n Ref[Node], key []u8, value []u8, version i64) (Ref[Node], bool) 
         }
         return make_inner(n, nl, version), false
     }
-    if crypto.bytes_cmp(key, n.key) < 0 {
-        new_l, updated := node_set(n.left, key, value, version)
-        return balance_node(make_inner(new_l, n.right, version), version), updated
+    if crypto.BytesCmp(key, n.Key) < 0 {
+        new_l, updated := node_set(n.Left, key, value, version)
+        return balance_node(make_inner(new_l, n.Right, version), version), updated
     }
-    new_r, updated := node_set(n.right, key, value, version)
-    return balance_node(make_inner(n.left, new_r, version), version), updated
+    new_r, updated := node_set(n.Right, key, value, version)
+    return balance_node(make_inner(n.Left, new_r, version), version), updated
 }
 
 // Persistent recursive delete in IAVL+ tree. Returns (new_node, removed_val, removed_ok).
@@ -372,30 +372,30 @@ func node_remove(n Ref[Node], key []u8, version i64) (Ref[Node], []u8, bool) {
     if is_nil(n) {
         return nil, make([]u8, 0), false
     }
-    if n.height == 0 {
-        if crypto.bytes_cmp(key, n.key) == 0 {
-            return nil, copy_u8(n.value), true
+    if n.Height == 0 {
+        if crypto.BytesCmp(key, n.Key) == 0 {
+            return nil, copy_u8(n.Value), true
         }
         return n, make([]u8, 0), false
     }
-    if crypto.bytes_cmp(key, n.key) < 0 {
-        new_l, rv, ok := node_remove(n.left, key, version)
+    if crypto.BytesCmp(key, n.Key) < 0 {
+        new_l, rv, ok := node_remove(n.Left, key, version)
         if !ok {
             return n, make([]u8, 0), false
         }
         if is_nil(new_l) {
-            return n.right, rv, true
+            return n.Right, rv, true
         }
-        return balance_node(make_inner(new_l, n.right, version), version), rv, true
+        return balance_node(make_inner(new_l, n.Right, version), version), rv, true
     }
-    new_r, rv, ok := node_remove(n.right, key, version)
+    new_r, rv, ok := node_remove(n.Right, key, version)
     if !ok {
         return n, make([]u8, 0), false
     }
     if is_nil(new_r) {
-        return n.left, rv, true
+        return n.Left, rv, true
     }
-    return balance_node(make_inner(n.left, new_r, version), version), rv, true
+    return balance_node(make_inner(n.Left, new_r, version), version), rv, true
 }
 
 // Get value and 0-based sorted leaf index.
@@ -403,81 +403,81 @@ func node_get_with_index(n Ref[Node], key []u8) (i64, []u8, bool) {
     if is_nil(n) {
         return 0, make([]u8, 0), false
     }
-    if n.height == 0 {
-        cmp := crypto.bytes_cmp(key, n.key)
+    if n.Height == 0 {
+        cmp := crypto.BytesCmp(key, n.Key)
         if cmp == 0 {
-            return 0, copy_u8(n.value), true
+            return 0, copy_u8(n.Value), true
         }
         if cmp < 0 {
             return 0, make([]u8, 0), false
         }
         return 1, make([]u8, 0), false
     }
-    if crypto.bytes_cmp(key, n.key) < 0 {
-        return node_get_with_index(n.left, key)
+    if crypto.BytesCmp(key, n.Key) < 0 {
+        return node_get_with_index(n.Left, key)
     }
-    idx, val, found := node_get_with_index(n.right, key)
-    return n.left.size + idx, val, found
+    idx, val, found := node_get_with_index(n.Right, key)
+    return n.Left.Size + idx, val, found
 }
 
 // Get key and value at exact sorted leaf index `idx`.
 func node_get_by_index(n Ref[Node], idx i64) ([]u8, []u8, bool) {
-    if is_nil(n) || idx < 0 || idx >= n.size {
+    if is_nil(n) || idx < 0 || idx >= n.Size {
         return make([]u8, 0), make([]u8, 0), false
     }
-    if n.height == 0 {
-        return copy_u8(n.key), copy_u8(n.value), true
+    if n.Height == 0 {
+        return copy_u8(n.Key), copy_u8(n.Value), true
     }
-    if idx < n.left.size {
-        return node_get_by_index(n.left, idx)
+    if idx < n.Left.Size {
+        return node_get_by_index(n.Left, idx)
     }
-    return node_get_by_index(n.right, idx - n.left.size)
+    return node_get_by_index(n.Right, idx - n.Left.Size)
 }
 
 // Collect all (key, val) leaves in sorted ascending order within [start, end).
 func node_collect_range(n Ref[Node], start []u8, end []u8, has_end bool, mut out_keys []HashBytes, mut out_vals []HashBytes) {
     if !is_nil(n) {
-        if n.height == 0 {
-            ok_lo := crypto.bytes_cmp(n.key, start) >= 0
-            ok_hi := !has_end || crypto.bytes_cmp(n.key, end) < 0
+        if n.Height == 0 {
+            ok_lo := crypto.BytesCmp(n.Key, start) >= 0
+            ok_hi := !has_end || crypto.BytesCmp(n.Key, end) < 0
             if ok_lo && ok_hi {
-                push(mut out_keys, HashBytes{data: copy_u8(n.key)})
-                push(mut out_vals, HashBytes{data: copy_u8(n.value)})
+                push(mut out_keys, HashBytes{Data: copy_u8(n.Key)})
+                push(mut out_vals, HashBytes{Data: copy_u8(n.Value)})
             }
         } else {
-            if crypto.bytes_cmp(start, n.key) < 0 {
-                node_collect_range(n.left, start, end, has_end, mut out_keys, mut out_vals)
+            if crypto.BytesCmp(start, n.Key) < 0 {
+                node_collect_range(n.Left, start, end, has_end, mut out_keys, mut out_vals)
             }
-            if !has_end || crypto.bytes_cmp(n.key, end) < 0 {
-                node_collect_range(n.right, start, end, has_end, mut out_keys, mut out_vals)
+            if !has_end || crypto.BytesCmp(n.Key, end) < 0 {
+                node_collect_range(n.Right, start, end, has_end, mut out_keys, mut out_vals)
             }
         }
     }
 }
 
 // Recursively verifies AVL+ balance invariant across the entire tree (for tests & audits).
-func node_check_invariants(n Ref[Node]) bool {
+func NodeCheckInvariants(n Ref[Node]) bool {
     if is_nil(n) {
         return true
     }
-    if n.height == 0 {
-        return n.size == 1 && is_nil(n.left) && is_nil(n.right)
+    if n.Height == 0 {
+        return n.Size == 1 && is_nil(n.Left) && is_nil(n.Right)
     }
-    if is_nil(n.left) || is_nil(n.right) {
+    if is_nil(n.Left) || is_nil(n.Right) {
         return false
     }
-    lh := n.left.height
-    rh := n.right.height
+    lh := n.Left.Height
+    rh := n.Right.Height
     if lh < 0 || lh > 127 || rh < 0 || rh > 127 {
         return false
     }
     if !iavl_is_balanced(lh, rh) {
         return false
     }
-    if n.size != n.left.size + n.right.size {
+    if n.Size != n.Left.Size + n.Right.Size {
         return false
     }
-    return node_check_invariants(n.left) && node_check_invariants(n.right)
+    return NodeCheckInvariants(n.Left) && NodeCheckInvariants(n.Right)
 }
 
 // =========================================================================
@@ -486,111 +486,111 @@ func node_check_invariants(n Ref[Node]) bool {
 
 func build_existence_proof(n Ref[Node], key []u8) (ExistenceProof, i64, bool) {
     empty_p := ExistenceProof{
-        leaf: ProofLeafNode{key: make([]u8, 0), value_hash: make([]u8, 0), version: 0},
-        path: make([]ProofInnerNode, 0),
+        Leaf: ProofLeafNode{Key: make([]u8, 0), ValueHash: make([]u8, 0), Version: 0},
+        Path: make([]ProofInnerNode, 0),
     }
     if is_nil(n) {
         return empty_p, 0, false
     }
-    if n.height == 0 {
-        if crypto.bytes_cmp(key, n.key) == 0 {
+    if n.Height == 0 {
+        if crypto.BytesCmp(key, n.Key) == 0 {
             return ExistenceProof{
-                leaf: ProofLeafNode{
-                    key: copy_u8(n.key),
-                    value_hash: tmhash.sum(n.value),
-                    version: n.version,
+                Leaf: ProofLeafNode{
+                    Key: copy_u8(n.Key),
+                    ValueHash: tmhash.Sum(n.Value),
+                    Version: n.Version,
                 },
-                path: make([]ProofInnerNode, 0),
+                Path: make([]ProofInnerNode, 0),
             }, 0, true
         }
         return empty_p, 0, false
     }
-    if crypto.bytes_cmp(key, n.key) < 0 {
-        sub, idx, ok := build_existence_proof(n.left, key)
+    if crypto.BytesCmp(key, n.Key) < 0 {
+        sub, idx, ok := build_existence_proof(n.Left, key)
         if !ok {
             return empty_p, 0, false
         }
         var path []ProofInnerNode = make([]ProofInnerNode, 0)
         push(mut path, ProofInnerNode{
-            height: n.height,
-            size: n.size,
-            version: n.version,
-            left: make([]u8, 0),
-            right: copy_u8(n.right.hash),
+            Height: n.Height,
+            Size: n.Size,
+            Version: n.Version,
+            Left: make([]u8, 0),
+            Right: copy_u8(n.Right.Hash),
         })
         var i i64 = 0
-        for i < len(sub.path) {
-            push(mut path, sub.path[i])
+        for i < len(sub.Path) {
+            push(mut path, sub.Path[i])
             i++
         }
-        return ExistenceProof{leaf: sub.leaf, path: path}, idx, true
+        return ExistenceProof{Leaf: sub.Leaf, Path: path}, idx, true
     }
-    sub, idx, ok := build_existence_proof(n.right, key)
+    sub, idx, ok := build_existence_proof(n.Right, key)
     if !ok {
         return empty_p, 0, false
     }
     var path []ProofInnerNode = make([]ProofInnerNode, 0)
     push(mut path, ProofInnerNode{
-        height: n.height,
-        size: n.size,
-        version: n.version,
-        left: copy_u8(n.left.hash),
-        right: make([]u8, 0),
+        Height: n.Height,
+        Size: n.Size,
+        Version: n.Version,
+        Left: copy_u8(n.Left.Hash),
+        Right: make([]u8, 0),
     })
     var i i64 = 0
-    for i < len(sub.path) {
-        push(mut path, sub.path[i])
+    for i < len(sub.Path) {
+        push(mut path, sub.Path[i])
         i++
     }
-    return ExistenceProof{leaf: sub.leaf, path: path}, n.left.size + idx, true
+    return ExistenceProof{Leaf: sub.Leaf, Path: path}, n.Left.Size + idx, true
 }
 
 func existence_proof_compute_root(ep ExistenceProof) ([]u8, str) {
-    if ep.leaf.version < 0 {
+    if ep.Leaf.Version < 0 {
         return make([]u8, 0), "invalid proof leaf version"
     }
-    if len(ep.leaf.value_hash) != 32 {
+    if len(ep.Leaf.ValueHash) != 32 {
         return make([]u8, 0), "invalid proof leaf value hash length"
     }
-    if len(ep.path) > IAVL_MAX_HEIGHT + 1 {
+    if len(ep.Path) > IAVL_MAX_HEIGHT + 1 {
         return make([]u8, 0), "proof path exceeds max height"
     }
-    var h []u8 = proof_leaf_hash(ep.leaf.key, ep.leaf.value_hash, ep.leaf.version)
+    var h []u8 = ProofLeafHash(ep.Leaf.Key, ep.Leaf.ValueHash, ep.Leaf.Version)
     var prev_height i64 = 0
     var prev_size i64 = 1
-    var i i64 = len(ep.path) - 1
+    var i i64 = len(ep.Path) - 1
     for i >= 0 {
-        pin := ep.path[i]
-        if pin.height <= prev_height {
+        pin := ep.Path[i]
+        if pin.Height <= prev_height {
             return make([]u8, 0), "invalid proof path: non-ascending inner node height"
         }
-        if pin.size <= prev_size {
+        if pin.Size <= prev_size {
             return make([]u8, 0), "invalid proof path: non-increasing inner node size"
         }
         nh, err := proof_inner_step_hash(pin, h)
         if err != "" {
             return make([]u8, 0), err
         }
-        prev_height = pin.height
-        prev_size = pin.size
+        prev_height = pin.Height
+        prev_size = pin.Size
         h = nh
         i--
     }
     return h, ""
 }
 
-func verify_existence_proof(ep ExistenceProof, root_hash []u8, key []u8, value []u8) str {
-    if !crypto.bytes_eq_ct(ep.leaf.key, key) {
+func VerifyExistenceProof(ep ExistenceProof, root_hash []u8, key []u8, value []u8) str {
+    if !crypto.BytesEqCt(ep.Leaf.Key, key) {
         return "proof leaf key mismatch"
     }
-    if !crypto.bytes_eq_ct(ep.leaf.value_hash, tmhash.sum(value)) {
+    if !crypto.BytesEqCt(ep.Leaf.ValueHash, tmhash.Sum(value)) {
         return "proof leaf value hash mismatch"
     }
     computed, err := existence_proof_compute_root(ep)
     if err != "" {
         return err
     }
-    if !crypto.bytes_eq_ct(computed, root_hash) {
+    if !crypto.BytesEqCt(computed, root_hash) {
         return "proof root hash mismatch"
     }
     return ""
@@ -598,12 +598,12 @@ func verify_existence_proof(ep ExistenceProof, root_hash []u8, key []u8, value [
 
 func build_absence_proof(n Ref[Node], key []u8) (AbsenceProof, str) {
     empty_ep := ExistenceProof{
-        leaf: ProofLeafNode{key: make([]u8, 0), value_hash: make([]u8, 0), version: 0},
-        path: make([]ProofInnerNode, 0),
+        Leaf: ProofLeafNode{Key: make([]u8, 0), ValueHash: make([]u8, 0), Version: 0},
+        Path: make([]ProofInnerNode, 0),
     }
     empty_ap := AbsenceProof{
-        has_left: false, left_proof: empty_ep, left_idx: 0,
-        has_right: false, right_proof: empty_ep, right_idx: 0,
+        HasLeft: false, LeftProof: empty_ep, LeftIdx: 0,
+        HasRight: false, RightProof: empty_ep, RightIdx: 0,
     }
     if is_nil(n) {
         return empty_ap, ""
@@ -629,7 +629,7 @@ func build_absence_proof(n Ref[Node], key []u8) (AbsenceProof, str) {
     var has_r bool = false
     var r_ep ExistenceProof = empty_ep
     var r_idx i64 = 0
-    if idx < n.size {
+    if idx < n.Size {
         rk, _, rok := node_get_by_index(n, idx)
         if rok {
             ep, ri, eok := build_existence_proof(n, rk)
@@ -641,8 +641,8 @@ func build_absence_proof(n Ref[Node], key []u8) (AbsenceProof, str) {
         }
     }
     return AbsenceProof{
-        has_left: has_l, left_proof: l_ep, left_idx: l_idx,
-        has_right: has_r, right_proof: r_ep, right_idx: r_idx,
+        HasLeft: has_l, LeftProof: l_ep, LeftIdx: l_idx,
+        HasRight: has_r, RightProof: r_ep, RightIdx: r_idx,
     }, ""
 }
 
@@ -651,7 +651,7 @@ func build_absence_proof(n Ref[Node], key []u8) (AbsenceProof, str) {
 func path_is_leftmost(path []ProofInnerNode) bool {
     var i i64 = 0
     for i < len(path) {
-        if len(path[i].left) != 0 {
+        if len(path[i].Left) != 0 {
             return false
         }
         i++
@@ -664,7 +664,7 @@ func path_is_leftmost(path []ProofInnerNode) bool {
 func path_is_rightmost(path []ProofInnerNode) bool {
     var i i64 = 0
     for i < len(path) {
-        if len(path[i].right) != 0 {
+        if len(path[i].Right) != 0 {
             return false
         }
         i++
@@ -673,8 +673,8 @@ func path_is_rightmost(path []ProofInnerNode) bool {
 }
 
 // Cryptographically verifies that two verified existence proofs against the same root
-// are strictly adjacent in-order leaves (left_proof is rightmost leaf of LCA.left,
-// right_proof is leftmost leaf of LCA.right) — never trusting caller-supplied indices.
+// are strictly adjacent in-order leaves (LeftProof is rightmost leaf of LCA.left,
+// RightProof is leftmost leaf of LCA.right) — never trusting caller-supplied indices.
 func paths_are_adjacent(lp []ProofInnerNode, rp []ProofInnerNode) bool {
     var min_len i64 = len(lp)
     if len(rp) < min_len {
@@ -682,15 +682,15 @@ func paths_are_adjacent(lp []ProofInnerNode, rp []ProofInnerNode) bool {
     }
     var lca i64 = 0
     for lca < min_len {
-        l_went_left := len(lp[lca].left) == 0
-        r_went_left := len(rp[lca].left) == 0
+        l_went_left := len(lp[lca].Left) == 0
+        r_went_left := len(rp[lca].Left) == 0
         if l_went_left != r_went_left {
             break
         }
-        if lp[lca].height != rp[lca].height || lp[lca].size != rp[lca].size || lp[lca].version != rp[lca].version {
+        if lp[lca].Height != rp[lca].Height || lp[lca].Size != rp[lca].Size || lp[lca].Version != rp[lca].Version {
             return false
         }
-        if !crypto.bytes_eq_ct(lp[lca].left, rp[lca].left) || !crypto.bytes_eq_ct(lp[lca].right, rp[lca].right) {
+        if !crypto.BytesEqCt(lp[lca].Left, rp[lca].Left) || !crypto.BytesEqCt(lp[lca].Right, rp[lca].Right) {
             return false
         }
         lca++
@@ -698,24 +698,24 @@ func paths_are_adjacent(lp []ProofInnerNode, rp []ProofInnerNode) bool {
     if lca >= min_len {
         return false
     }
-    // At LCA: left_proof MUST branch left (left empty) and right_proof MUST branch right (right empty).
-    if len(lp[lca].left) != 0 || len(rp[lca].right) != 0 {
+    // At LCA: LeftProof MUST branch left (left empty) and RightProof MUST branch right (right empty).
+    if len(lp[lca].Left) != 0 || len(rp[lca].Right) != 0 {
         return false
     }
-    if lp[lca].height != rp[lca].height || lp[lca].size != rp[lca].size || lp[lca].version != rp[lca].version {
+    if lp[lca].Height != rp[lca].Height || lp[lca].Size != rp[lca].Size || lp[lca].Version != rp[lca].Version {
         return false
     }
-    // Below LCA: left_proof must turn strictly RIGHT; right_proof must turn strictly LEFT.
+    // Below LCA: LeftProof must turn strictly RIGHT; RightProof must turn strictly LEFT.
     var i i64 = lca + 1
     for i < len(lp) {
-        if len(lp[i].right) != 0 {
+        if len(lp[i].Right) != 0 {
             return false
         }
         i++
     }
     var j i64 = lca + 1
     for j < len(rp) {
-        if len(rp[j].left) != 0 {
+        if len(rp[j].Left) != 0 {
             return false
         }
         j++
@@ -723,9 +723,9 @@ func paths_are_adjacent(lp []ProofInnerNode, rp []ProofInnerNode) bool {
     return true
 }
 
-// Verifies an absence proof against `root_hash` and `key`.
-func verify_absence_proof(ap AbsenceProof, root_hash []u8, key []u8) str {
-    if !ap.has_left && !ap.has_right {
+// Verifies an absence proof against `root_hash` and `Key`.
+func VerifyAbsenceProof(ap AbsenceProof, root_hash []u8, key []u8) str {
+    if !ap.HasLeft && !ap.HasRight {
         // Only valid if tree is empty
         if len(root_hash) == 0 {
             return ""
@@ -735,37 +735,37 @@ func verify_absence_proof(ap AbsenceProof, root_hash []u8, key []u8) str {
     if len(root_hash) != 32 {
         return "invalid root hash length"
     }
-    if ap.has_left {
-        if crypto.bytes_cmp(ap.left_proof.leaf.key, key) >= 0 {
+    if ap.HasLeft {
+        if crypto.BytesCmp(ap.LeftProof.Leaf.Key, key) >= 0 {
             return "absence left key not strictly less than target"
         }
-        lr, err := existence_proof_compute_root(ap.left_proof)
-        if err != "" || !crypto.bytes_eq_ct(lr, root_hash) {
+        lr, err := existence_proof_compute_root(ap.LeftProof)
+        if err != "" || !crypto.BytesEqCt(lr, root_hash) {
             return "absence left proof invalid"
         }
     }
-    if ap.has_right {
-        if crypto.bytes_cmp(key, ap.right_proof.leaf.key) >= 0 {
+    if ap.HasRight {
+        if crypto.BytesCmp(key, ap.RightProof.Leaf.Key) >= 0 {
             return "absence right key not strictly greater than target"
         }
-        rr, err := existence_proof_compute_root(ap.right_proof)
-        if err != "" || !crypto.bytes_eq_ct(rr, root_hash) {
+        rr, err := existence_proof_compute_root(ap.RightProof)
+        if err != "" || !crypto.BytesEqCt(rr, root_hash) {
             return "absence right proof invalid"
         }
     }
-    if ap.has_left && !ap.has_right {
-        if !path_is_rightmost(ap.left_proof.path) {
+    if ap.HasLeft && !ap.HasRight {
+        if !path_is_rightmost(ap.LeftProof.Path) {
             return "absence left proof is not rightmost leaf in tree"
         }
-    } else if !ap.has_left && ap.has_right {
-        if !path_is_leftmost(ap.right_proof.path) {
+    } else if !ap.HasLeft && ap.HasRight {
+        if !path_is_leftmost(ap.RightProof.Path) {
             return "absence right proof is not leftmost leaf in tree"
         }
     } else {
-        if !paths_are_adjacent(ap.left_proof.path, ap.right_proof.path) {
+        if !paths_are_adjacent(ap.LeftProof.Path, ap.RightProof.Path) {
             return "absence bounding leaves are not cryptographically adjacent"
         }
-        if ap.left_idx < 0 || !absence_adjacent_ok(ap.left_idx, ap.right_idx) {
+        if ap.LeftIdx < 0 || !absence_adjacent_ok(ap.LeftIdx, ap.RightIdx) {
             return "absence bounding leaf indices are not adjacent"
         }
     }
@@ -776,45 +776,45 @@ func verify_absence_proof(ap AbsenceProof, root_hash []u8, key []u8) str {
 // 5. Multi-Version IAVL+ Tree API (1:1 MutableTree / ImmutableTree Parity)
 // =========================================================================
 
-func new_tree() Ref[Tree] {
+func NewTree() Ref[Tree] {
     var vers []VersionRoot = make([]VersionRoot, 0)
     var hashes []HashBytes = make([]HashBytes, 0)
-    push(mut vers, VersionRoot{root: nil})
-    push(mut hashes, HashBytes{data: make([]u8, 0)})
+    push(mut vers, VersionRoot{Root: nil})
+    push(mut hashes, HashBytes{Data: make([]u8, 0)})
     return new(Tree{
-        root: nil,
-        version: 0,
-        versions: vers,
-        version_hashes: hashes,
+        Root: nil,
+        Version: 0,
+        Versions: vers,
+        VersionHashes: hashes,
     })
 }
 
-func tree_version(t Ref[Tree]) i64 {
+func TreeVersion(t Ref[Tree]) i64 {
     if is_nil(t) {
         return 0
     }
-    return t.version
+    return t.Version
 }
 
-func tree_size(t Ref[Tree]) i64 {
-    if is_nil(t) || is_nil(t.root) {
+func TreeSize(t Ref[Tree]) i64 {
+    if is_nil(t) || is_nil(t.Root) {
         return 0
     }
-    return t.root.size
+    return t.Root.Size
 }
 
-func tree_working_hash(t Ref[Tree]) []u8 {
-    if is_nil(t) || is_nil(t.root) {
+func TreeWorkingHash(t Ref[Tree]) []u8 {
+    if is_nil(t) || is_nil(t.Root) {
         return make([]u8, 0)
     }
-    return copy_u8(t.root.hash)
+    return copy_u8(t.Root.Hash)
 }
 
-func tree_set(mut t Ref[Tree], key []u8, value []u8) bool {
+func TreeSet(mut t Ref[Tree], key []u8, value []u8) bool {
     if is_nil(t) {
         return false
     }
-    cur_v := t.version
+    cur_v := t.Version
     var next_v i64 = 1
     if cur_v >= 0 {
         nv, ok := iavl_next_version(cur_v)
@@ -822,16 +822,16 @@ func tree_set(mut t Ref[Tree], key []u8, value []u8) bool {
             next_v = nv
         }
     }
-    nr, updated := node_set(t.root, key, value, next_v)
-    t.root = nr
+    nr, updated := node_set(t.Root, key, value, next_v)
+    t.Root = nr
     return updated
 }
 
-func tree_remove(mut t Ref[Tree], key []u8) ([]u8, bool) {
+func TreeRemove(mut t Ref[Tree], key []u8) ([]u8, bool) {
     if is_nil(t) {
         return make([]u8, 0), false
     }
-    cur_v := t.version
+    cur_v := t.Version
     var next_v i64 = 1
     if cur_v >= 0 {
         nv, ok := iavl_next_version(cur_v)
@@ -839,40 +839,40 @@ func tree_remove(mut t Ref[Tree], key []u8) ([]u8, bool) {
             next_v = nv
         }
     }
-    nr, rv, removed := node_remove(t.root, key, next_v)
+    nr, rv, removed := node_remove(t.Root, key, next_v)
     if removed {
-        t.root = nr
+        t.Root = nr
     }
     return rv, removed
 }
 
-func tree_get(t Ref[Tree], key []u8) ([]u8, bool) {
+func TreeGet(t Ref[Tree], key []u8) ([]u8, bool) {
     if is_nil(t) {
         return make([]u8, 0), false
     }
-    _, val, found := node_get_with_index(t.root, key)
+    _, val, found := node_get_with_index(t.Root, key)
     return val, found
 }
 
-func tree_has(t Ref[Tree], key []u8) bool {
-    _, found := tree_get(t, key)
+func TreeHas(t Ref[Tree], key []u8) bool {
+    _, found := TreeGet(t, key)
     return found
 }
 
-func tree_rollback(mut t Ref[Tree]) {
+func TreeRollback(mut t Ref[Tree]) {
     if is_nil(t) {
         return
     }
-    if t.version >= 0 && t.version < len(t.versions) {
-        t.root = t.versions[t.version].root
+    if t.Version >= 0 && t.Version < len(t.Versions) {
+        t.Root = t.Versions[t.Version].Root
     }
 }
 
-func tree_save_version(mut t Ref[Tree]) ([]u8, i64, str) {
+func TreeSaveVersion(mut t Ref[Tree]) ([]u8, i64, str) {
     if is_nil(t) {
         return make([]u8, 0), 0, "nil tree"
     }
-    cur_v := t.version
+    cur_v := t.Version
     if cur_v < 0 {
         return make([]u8, 0), 0, "negative version"
     }
@@ -880,74 +880,74 @@ func tree_save_version(mut t Ref[Tree]) ([]u8, i64, str) {
     if !ok {
         return make([]u8, 0), 0, "version overflow"
     }
-    t.version = nv
-    h := tree_working_hash(t)
-    var vers []VersionRoot = t.versions
-    push(mut vers, VersionRoot{root: t.root})
-    t.versions = vers
-    var hashes []HashBytes = t.version_hashes
-    push(mut hashes, HashBytes{data: h})
-    t.version_hashes = hashes
+    t.Version = nv
+    h := TreeWorkingHash(t)
+    var vers []VersionRoot = t.Versions
+    push(mut vers, VersionRoot{Root: t.Root})
+    t.Versions = vers
+    var hashes []HashBytes = t.VersionHashes
+    push(mut hashes, HashBytes{Data: h})
+    t.VersionHashes = hashes
     return h, nv, ""
 }
 
-func tree_get_versioned(t Ref[Tree], key []u8, ver i64) ([]u8, bool) {
-    if is_nil(t) || ver < 0 || ver >= len(t.versions) {
+func TreeGetVersioned(t Ref[Tree], key []u8, ver i64) ([]u8, bool) {
+    if is_nil(t) || ver < 0 || ver >= len(t.Versions) {
         return make([]u8, 0), false
     }
-    _, val, found := node_get_with_index(t.versions[ver].root, key)
+    _, val, found := node_get_with_index(t.Versions[ver].Root, key)
     return val, found
 }
 
-func tree_hash_versioned(t Ref[Tree], ver i64) ([]u8, bool) {
-    if is_nil(t) || ver < 0 || ver >= len(t.version_hashes) {
+func TreeHashVersioned(t Ref[Tree], ver i64) ([]u8, bool) {
+    if is_nil(t) || ver < 0 || ver >= len(t.VersionHashes) {
         return make([]u8, 0), false
     }
-    return copy_u8(t.version_hashes[ver].data), true
+    return copy_u8(t.VersionHashes[ver].Data), true
 }
 
 // Clears historical roots/hashes below `min_ver` while keeping `len(versions)` and `versions[0] == nil`.
-func tree_prune_below(mut t Ref[Tree], min_ver i64) {
+func TreePruneBelow(mut t Ref[Tree], min_ver i64) {
     if is_nil(t) || min_ver <= 1 {
         return
     }
     var limit i64 = min_ver
-    if limit > t.version {
-        limit = t.version
+    if limit > t.Version {
+        limit = t.Version
     }
-    if limit > len(t.versions) {
-        limit = len(t.versions)
+    if limit > len(t.Versions) {
+        limit = len(t.Versions)
     }
-    var vers []VersionRoot = t.versions
-    var hashes []HashBytes = t.version_hashes
+    var vers []VersionRoot = t.Versions
+    var hashes []HashBytes = t.VersionHashes
     var changed bool = false
     var v i64 = 1
     for v < limit {
-        if !is_nil(vers[v].root) {
-            vers[v] = VersionRoot{root: nil}
+        if !is_nil(vers[v].Root) {
+            vers[v] = VersionRoot{Root: nil}
             changed = true
         }
-        if v < len(hashes) && len(hashes[v].data) > 0 {
-            hashes[v] = HashBytes{data: make([]u8, 0)}
+        if v < len(hashes) && len(hashes[v].Data) > 0 {
+            hashes[v] = HashBytes{Data: make([]u8, 0)}
             changed = true
         }
         v++
     }
     if changed {
-        t.versions = vers
-        t.version_hashes = hashes
+        t.Versions = vers
+        t.VersionHashes = hashes
     }
 }
 
-func tree_get_with_proof(t Ref[Tree], key []u8, ver i64) ([]u8, ExistenceProof, bool) {
+func TreeGetWithProof(t Ref[Tree], key []u8, ver i64) ([]u8, ExistenceProof, bool) {
     empty_ep := ExistenceProof{
-        leaf: ProofLeafNode{key: make([]u8, 0), value_hash: make([]u8, 0), version: 0},
-        path: make([]ProofInnerNode, 0),
+        Leaf: ProofLeafNode{Key: make([]u8, 0), ValueHash: make([]u8, 0), Version: 0},
+        Path: make([]ProofInnerNode, 0),
     }
-    if is_nil(t) || ver < 0 || ver >= len(t.versions) {
+    if is_nil(t) || ver < 0 || ver >= len(t.Versions) {
         return make([]u8, 0), empty_ep, false
     }
-    r := t.versions[ver].root
+    r := t.Versions[ver].Root
     _, val, found := node_get_with_index(r, key)
     if !found {
         return make([]u8, 0), empty_ep, false
@@ -959,26 +959,26 @@ func tree_get_with_proof(t Ref[Tree], key []u8, ver i64) ([]u8, ExistenceProof, 
     return val, ep, true
 }
 
-func tree_prove_absence(t Ref[Tree], key []u8, ver i64) (AbsenceProof, str) {
+func TreeProveAbsence(t Ref[Tree], key []u8, ver i64) (AbsenceProof, str) {
     empty_ep := ExistenceProof{
-        leaf: ProofLeafNode{key: make([]u8, 0), value_hash: make([]u8, 0), version: 0},
-        path: make([]ProofInnerNode, 0),
+        Leaf: ProofLeafNode{Key: make([]u8, 0), ValueHash: make([]u8, 0), Version: 0},
+        Path: make([]ProofInnerNode, 0),
     }
     empty_ap := AbsenceProof{
-        has_left: false, left_proof: empty_ep, left_idx: 0,
-        has_right: false, right_proof: empty_ep, right_idx: 0,
+        HasLeft: false, LeftProof: empty_ep, LeftIdx: 0,
+        HasRight: false, RightProof: empty_ep, RightIdx: 0,
     }
-    if is_nil(t) || ver < 0 || ver >= len(t.versions) {
+    if is_nil(t) || ver < 0 || ver >= len(t.Versions) {
         return empty_ap, "invalid version"
     }
-    return build_absence_proof(t.versions[ver].root, key)
+    return build_absence_proof(t.Versions[ver].Root, key)
 }
 
-func tree_range(t Ref[Tree], start []u8, end []u8, has_end bool) ([]HashBytes, []HashBytes) {
+func TreeRange(t Ref[Tree], start []u8, end []u8, has_end bool) ([]HashBytes, []HashBytes) {
     var ks []HashBytes = make([]HashBytes, 0)
     var vs []HashBytes = make([]HashBytes, 0)
-    if !is_nil(t) && !is_nil(t.root) {
-        node_collect_range(t.root, start, end, has_end, mut ks, mut vs)
+    if !is_nil(t) && !is_nil(t.Root) {
+        node_collect_range(t.Root, start, end, has_end, mut ks, mut vs)
     }
     return ks, vs
 }

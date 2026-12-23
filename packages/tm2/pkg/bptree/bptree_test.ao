@@ -35,181 +35,181 @@ func bptree_pad4(n i64) str {
 // empty, 1-key, 3-keys, 33-key 90/10 append split, 33-key 50/50 reverse split,
 // 1,200-key multi-level inner split, 400 in-place updates, and 1,180 removals (redistribute + merge + collapse).
 func test_upstream_go_bptree_exact_hash_parity() {
-    var t Ref[BPTree] = new_bptree()
-    h0, v0 := bp_save_version(mut t)
+    var t Ref[BPTree] = NewBPTree()
+    h0, v0 := BpSaveVersion(mut t)
     assert(v0 == 1)
     assert(bptree_hex_of(h0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
 
-    _ = bp_set(mut t, str_to_bytes("alpha"), str_to_bytes("1"))
-    h1, v1 := bp_save_version(mut t)
+    _ = BpSet(mut t, str_to_bytes("alpha"), str_to_bytes("1"))
+    h1, v1 := BpSaveVersion(mut t)
     assert(v1 == 2)
     assert(bptree_hex_of(h1) == "93d81df22f7adb4a59097f381cf3187aaf36a1a9ff80d43f24229acc47859c94")
 
-    _ = bp_set(mut t, str_to_bytes("beta"), str_to_bytes("2"))
-    _ = bp_set(mut t, str_to_bytes("gamma"), str_to_bytes("3"))
-    h2, v2 := bp_save_version(mut t)
+    _ = BpSet(mut t, str_to_bytes("beta"), str_to_bytes("2"))
+    _ = BpSet(mut t, str_to_bytes("gamma"), str_to_bytes("3"))
+    h2, v2 := BpSaveVersion(mut t)
     assert(v2 == 3)
     assert(bptree_hex_of(h2) == "bbbd4ff5a855f374b3224b6495d5c137ef67e7a3852dceecef4b92cd5e6a481d")
 
     // Verify CoW historical reads at v1 vs v2 vs v3
-    _, ok_v1 := bp_get_versioned(t, str_to_bytes("alpha"), 1)
+    _, ok_v1 := BpGetVersioned(t, str_to_bytes("alpha"), 1)
     assert(!ok_v1)
-    va_v2, ok_v2 := bp_get_versioned(t, str_to_bytes("alpha"), 2)
+    va_v2, ok_v2 := BpGetVersioned(t, str_to_bytes("alpha"), 2)
     assert(ok_v2 && bytes_to_str(va_v2) == "1")
-    _, ok_b_v2 := bp_get_versioned(t, str_to_bytes("beta"), 2)
+    _, ok_b_v2 := BpGetVersioned(t, str_to_bytes("beta"), 2)
     assert(!ok_b_v2)
-    vb_v3, ok_b_v3 := bp_get_versioned(t, str_to_bytes("beta"), 3)
+    vb_v3, ok_b_v3 := BpGetVersioned(t, str_to_bytes("beta"), 3)
     assert(ok_b_v3 && bytes_to_str(vb_v3) == "2")
 
     // 90/10 append split: sequential insert k00..k32 (33 keys)
-    var t_seq Ref[BPTree] = new_bptree()
+    var t_seq Ref[BPTree] = NewBPTree()
     var i i64 = 0
     for i < 33 {
-        _ = bp_set(mut t_seq, str_to_bytes("k" + bptree_pad2(i)), str_to_bytes("v" + bptree_pad2(i)))
+        _ = BpSet(mut t_seq, str_to_bytes("k" + bptree_pad2(i)), str_to_bytes("v" + bptree_pad2(i)))
         i++
     }
-    hs, _ := bp_save_version(mut t_seq)
+    hs, _ := BpSaveVersion(mut t_seq)
     assert(bptree_hex_of(hs) == "e7ee62812db5ff6084159ca7046b10e339f3a71918843f99dc390d148614aea5")
-    assert(bp_size(t_seq) == 33)
+    assert(BpSize(t_seq) == 33)
 
     // 50/50 split: reverse insert k32..k00 (33 keys)
-    var t_rev Ref[BPTree] = new_bptree()
+    var t_rev Ref[BPTree] = NewBPTree()
     i = 32
     for i >= 0 {
-        _ = bp_set(mut t_rev, str_to_bytes("k" + bptree_pad2(i)), str_to_bytes("v" + bptree_pad2(i)))
+        _ = BpSet(mut t_rev, str_to_bytes("k" + bptree_pad2(i)), str_to_bytes("v" + bptree_pad2(i)))
         i = i - 1
     }
-    hr, _ := bp_save_version(mut t_rev)
+    hr, _ := BpSaveVersion(mut t_rev)
     assert(bptree_hex_of(hr) == "3939e68327cd47474395d96299d76464320cc036300b92178b1ae185bb267676")
-    assert(bp_size(t_rev) == 33)
+    assert(BpSize(t_rev) == 33)
 
     // 1,200-key multi-level inner splits + updates + 1,180 removals (redistribute + merge + root collapse)
-    var t_big Ref[BPTree] = new_bptree()
+    var t_big Ref[BPTree] = NewBPTree()
     i = 0
     for i < 1200 {
-        _ = bp_set(mut t_big, str_to_bytes("key/" + bptree_pad4(i)), str_to_bytes("val/" + bptree_pad4(i)))
+        _ = BpSet(mut t_big, str_to_bytes("key/" + bptree_pad4(i)), str_to_bytes("val/" + bptree_pad4(i)))
         i++
     }
-    hb1, _ := bp_save_version(mut t_big)
-    assert(bp_size(t_big) == 1200)
+    hb1, _ := BpSaveVersion(mut t_big)
+    assert(BpSize(t_big) == 1200)
     assert(bptree_hex_of(hb1) == "eef131683086875086f61d4a69697b3639d1b0ef87c671ba0c6e03cd48dcd14c")
 
     i = 0
     for i < 1200 {
-        _ = bp_set(mut t_big, str_to_bytes("key/" + bptree_pad4(i)), str_to_bytes("upd/" + bptree_pad4(i)))
+        _ = BpSet(mut t_big, str_to_bytes("key/" + bptree_pad4(i)), str_to_bytes("upd/" + bptree_pad4(i)))
         i = i + 3
     }
-    hb2, _ := bp_save_version(mut t_big)
-    assert(bp_size(t_big) == 1200)
+    hb2, _ := BpSaveVersion(mut t_big)
+    assert(BpSize(t_big) == 1200)
     assert(bptree_hex_of(hb2) == "58cf50369bfbc5babc94587537be780803c1e19a8dad34a724513e522e5e5889")
 
     i = 0
     for i < 1180 {
-        _, removed := bp_remove(mut t_big, str_to_bytes("key/" + bptree_pad4(i)))
+        _, removed := BpRemove(mut t_big, str_to_bytes("key/" + bptree_pad4(i)))
         assert(removed)
         i++
     }
-    hb3, _ := bp_save_version(mut t_big)
-    assert(bp_size(t_big) == 20)
+    hb3, _ := BpSaveVersion(mut t_big)
+    assert(BpSize(t_big) == 20)
     assert(bptree_hex_of(hb3) == "540126902baf60fadaafd1a37360f0f8e770276ad69efede3b5f9e51909d4454")
 
     // Verify range scan returns exact 20 remaining sorted keys
-    rem := bp_iterate_range(t_big, make([]u8, 0), make([]u8, 0))
+    rem := BpIterateRange(t_big, make([]u8, 0), make([]u8, 0))
     assert(len(rem) == 20)
-    assert(bytes_to_str(rem[0].key) == "key/1180")
-    assert(bytes_to_str(rem[19].key) == "key/1199")
+    assert(bytes_to_str(rem[0].Key) == "key/1180")
+    assert(bytes_to_str(rem[19].Key) == "key/1199")
 }
 
 func test_bptree_ics23_membership_and_non_membership_proofs() {
-    var t Ref[BPTree] = new_bptree()
+    var t Ref[BPTree] = NewBPTree()
     var i i64 = 0
     for i < 80 {
         k := "item/" + bptree_pad4(i * 2) // even keys: 0000, 0002, ..., 0158
         v := "payload-" + i64_to_str(i)
-        _ = bp_set(mut t, str_to_bytes(k), str_to_bytes(v))
+        _ = BpSet(mut t, str_to_bytes(k), str_to_bytes(v))
         i++
     }
-    root_h, _ := bp_save_version(mut t)
+    root_h, _ := BpSaveVersion(mut t)
 
     // 1. Existence proofs on first, middle (across split boundary), and last key
-    p0, e0 := bp_get_membership_proof(t, str_to_bytes("item/0000"))
+    p0, e0 := BpGetMembershipProof(t, str_to_bytes("item/0000"))
     assert(e0 == "")
-    assert(bp_verify_membership(root_h, p0, str_to_bytes("item/0000"), str_to_bytes("payload-0")))
-    assert(!bp_verify_membership(root_h, p0, str_to_bytes("item/0000"), str_to_bytes("tampered")))
+    assert(BpVerifyMembership(root_h, p0, str_to_bytes("item/0000"), str_to_bytes("payload-0")))
+    assert(!BpVerifyMembership(root_h, p0, str_to_bytes("item/0000"), str_to_bytes("tampered")))
 
-    p40, e40 := bp_get_membership_proof(t, str_to_bytes("item/0080"))
+    p40, e40 := BpGetMembershipProof(t, str_to_bytes("item/0080"))
     assert(e40 == "")
-    assert(bp_verify_membership(root_h, p40, str_to_bytes("item/0080"), str_to_bytes("payload-40")))
+    assert(BpVerifyMembership(root_h, p40, str_to_bytes("item/0080"), str_to_bytes("payload-40")))
 
-    p79, e79 := bp_get_membership_proof(t, str_to_bytes("item/0158"))
+    p79, e79 := BpGetMembershipProof(t, str_to_bytes("item/0158"))
     assert(e79 == "")
-    assert(bp_verify_membership(root_h, p79, str_to_bytes("item/0158"), str_to_bytes("payload-79")))
+    assert(BpVerifyMembership(root_h, p79, str_to_bytes("item/0158"), str_to_bytes("payload-79")))
 
     // 2. Non-existence proofs: before first, interior gap (including across leaf boundary!), after last
-    np_lo, nelo := bp_get_non_membership_proof(t, str_to_bytes("item/000"))
+    np_lo, nelo := BpGetNonMembershipProof(t, str_to_bytes("item/000"))
     assert(nelo == "")
     assert(!np_lo.has_left && np_lo.has_right)
-    assert(bp_verify_non_membership(root_h, np_lo, str_to_bytes("item/000")))
+    assert(BpVerifyNonMembership(root_h, np_lo, str_to_bytes("item/000")))
 
-    np_mid, nemid := bp_get_non_membership_proof(t, str_to_bytes("item/0061"))
+    np_mid, nemid := BpGetNonMembershipProof(t, str_to_bytes("item/0061"))
     assert(nemid == "")
     assert(np_mid.has_left && np_mid.has_right)
-    assert(bp_verify_non_membership(root_h, np_mid, str_to_bytes("item/0061")))
+    assert(BpVerifyNonMembership(root_h, np_mid, str_to_bytes("item/0061")))
     // Forged non-existence key outside [left, right] MUST fail!
-    assert(!bp_verify_non_membership(root_h, np_mid, str_to_bytes("item/0063")))
+    assert(!BpVerifyNonMembership(root_h, np_mid, str_to_bytes("item/0063")))
 
-    np_hi, nehi := bp_get_non_membership_proof(t, str_to_bytes("item/9999"))
+    np_hi, nehi := BpGetNonMembershipProof(t, str_to_bytes("item/9999"))
     assert(nehi == "")
     assert(np_hi.has_left && !np_hi.has_right)
-    assert(bp_verify_non_membership(root_h, np_hi, str_to_bytes("item/9999")))
+    assert(BpVerifyNonMembership(root_h, np_hi, str_to_bytes("item/9999")))
 }
 
 func test_bptree_depth_and_verified_kernels() {
-    assert(bptree_expected_depth_100(0) == 100)
-    assert(bptree_expected_depth_100(1) == 100)
-    assert(bptree_expected_depth_100(32) == 120)
-    assert(bptree_expected_depth_100(1024) == 220)
-    assert(bptree_leaf_split_point(33, 32) == 31)
-    assert(bptree_leaf_split_point(33, 5) == 17)
-    assert(bptree_inner_split_point(32) == 16)
+    assert(BPTreeExpectedDepth100(0) == 100)
+    assert(BPTreeExpectedDepth100(1) == 100)
+    assert(BPTreeExpectedDepth100(32) == 120)
+    assert(BPTreeExpectedDepth100(1024) == 220)
+    assert(BPTreeLeafSplitPoint(33, 32) == 31)
+    assert(BPTreeLeafSplitPoint(33, 5) == 17)
+    assert(BPTreeInnerSplitPoint(32) == 16)
     _ = tmhash.SIZE
 }
 
 func test_hardening_bptree_committed_proofs_and_key_bounds() {
-    var t Ref[BPTree] = new_bptree()
+    var t Ref[BPTree] = NewBPTree()
     // B-H8: empty key MUST be rejected
-    _, empty_err := bp_set_checked(mut t, make([]u8, 0), str_to_bytes("bad"))
+    _, empty_err := BpSetChecked(mut t, make([]u8, 0), str_to_bytes("bad"))
     assert(empty_err != "", "empty key must be rejected")
     // B-H6: proof on uncommitted tree (version == 0) MUST fail
-    assert(bp_set(mut t, str_to_bytes("a"), str_to_bytes("1")) == false)
-    _, e0 := bp_get_membership_proof(t, str_to_bytes("a"))
+    assert(BpSet(mut t, str_to_bytes("a"), str_to_bytes("1")) == false)
+    _, e0 := BpGetMembershipProof(t, str_to_bytes("a"))
     assert(e0 != "", "proof before first save_version must fail")
 
     // Save v1, then dirty working tree with uncommitted key "b"
-    h1, v1, se1 := bp_save_version_checked(mut t)
+    h1, v1, se1 := BpSaveVersionChecked(mut t)
     assert(se1 == "" && v1 == 1 && len(h1) == 32)
-    _ = bp_set(mut t, str_to_bytes("b"), str_to_bytes("2"))
-    // bp_hash(t) is still h1; proof for "a" MUST prove against last_saved (h1), NOT dirty root!
-    pa, epa := bp_get_membership_proof(t, str_to_bytes("a"))
+    _ = BpSet(mut t, str_to_bytes("b"), str_to_bytes("2"))
+    // BpHash(t) is still h1; proof for "a" MUST prove against LastSaved (h1), NOT dirty root!
+    pa, epa := BpGetMembershipProof(t, str_to_bytes("a"))
     assert(epa == "", "committed key 'a' proof succeeds")
-    assert(bp_verify_membership(bp_hash(t), pa, str_to_bytes("a"), str_to_bytes("1")), "proof verifies against bp_hash(t)")
+    assert(BpVerifyMembership(BpHash(t), pa, str_to_bytes("a"), str_to_bytes("1")), "proof verifies against bp_hash(t)")
     // Uncommitted key "b" MUST NOT have a membership proof yet!
-    _, epb := bp_get_membership_proof(t, str_to_bytes("b"))
+    _, epb := BpGetMembershipProof(t, str_to_bytes("b"))
     assert(epb != "", "uncommitted key 'b' must not verify in committed proof")
-    // bp_rollback discards uncommitted "b"
-    bp_rollback(mut t)
-    assert(!bp_has(t, str_to_bytes("b")), "rollback discards uncommitted writes")
-    assert(bp_has(t, str_to_bytes("a")), "rollback preserves committed state")
+    // BpRollback discards uncommitted "b"
+    BpRollback(mut t)
+    assert(!BpHas(t, str_to_bytes("b")), "rollback discards uncommitted writes")
+    assert(BpHas(t, str_to_bytes("a")), "rollback preserves committed state")
 
     // Red-Team H-8: empty-value key MUST prove membership AND support adjacent non-existence proofs!
-    _, ev_err := bp_set_checked(mut t, str_to_bytes("empty_val_key"), make([]u8, 0))
+    _, ev_err := BpSetChecked(mut t, str_to_bytes("empty_val_key"), make([]u8, 0))
     assert(ev_err == "", "empty value write allowed")
-    h2, _, se2 := bp_save_version_checked(mut t)
+    h2, _, se2 := BpSaveVersionChecked(mut t)
     assert(se2 == "" && len(h2) == 32)
-    pe, epe := bp_get_membership_proof(t, str_to_bytes("empty_val_key"))
+    pe, epe := BpGetMembershipProof(t, str_to_bytes("empty_val_key"))
     assert(epe == "", "empty-value membership proof generation ok")
-    assert(bp_verify_membership(h2, pe, str_to_bytes("empty_val_key"), make([]u8, 0)), "empty-value membership proof MUST verify")
-    pne, epne := bp_get_non_membership_proof(t, str_to_bytes("empty_val_key_neighbor"))
+    assert(BpVerifyMembership(h2, pe, str_to_bytes("empty_val_key"), make([]u8, 0)), "empty-value membership proof MUST verify")
+    pne, epne := BpGetNonMembershipProof(t, str_to_bytes("empty_val_key_neighbor"))
     assert(epne == "", "non-membership proof adjacent to empty-value key ok")
-    assert(bp_verify_non_membership(h2, pne, str_to_bytes("empty_val_key_neighbor")), "non-membership proof adjacent to empty-value key MUST verify")
+    assert(BpVerifyNonMembership(h2, pne, str_to_bytes("empty_val_key_neighbor")), "non-membership proof adjacent to empty-value key MUST verify")
 }

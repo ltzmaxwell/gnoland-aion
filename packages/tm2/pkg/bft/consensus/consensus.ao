@@ -13,12 +13,12 @@ import "../wal"
 //  Prevote -> PrevoteWait -> Precommit -> PrecommitWait -> Commit, locking/POL, WAL & FilePV).
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `round_step_valid`: enforces RoundStep in [1..8]
-// - `bft_step_transition_ok`: proves monotonic step order within a round or reset to NewRound on round++
-// - `bft_lock_safety_can_prevote`: core Tendermint locking & POL safety lemma:
-//     if locked (locked_round >= 0) and proposal differs from locked block, MUST NOT prevote
-//     unless justified by a strictly higher Proof-of-Lock round (pol_round > locked_round)
-// - `hvs_commit_majority`: a reported commit always names a real round
+// - `RoundStepValid`: enforces RoundStep in [1..8]
+// - `BftStepTransitionOK`: proves monotonic step order within a round or reset to NewRound on round++
+// - `BftLockSafetyCanPrevote`: core Tendermint locking & POL safety lemma:
+//     if locked (LockedRound >= 0) and proposal differs from locked block, MUST NOT prevote
+//     unless justified by a strictly higher Proof-of-Lock round (pol_round > LockedRound)
+// - `HvsCommitMajority`: a reported commit always names a real round
 // - `bft_lock_round_monotonic`: lock round only increases or stays equal on lock acquisition
 // - `bft_valid_round_monotonic`: valid round never regresses within a height
 
@@ -33,49 +33,49 @@ const ROUND_STEP_PRECOMMIT_WAIT i64 = 7
 const ROUND_STEP_COMMIT         i64 = 8
 
 type RoundVoteSetPair struct {
-    round      i64
-    prevotes   Ref[VoteSet]
-    precommits Ref[VoteSet]
+    Round      i64
+    Prevotes   Ref[VoteSet]
+    Precommits Ref[VoteSet]
 }
 
 type HeightVoteSet struct {
-    chain_id str
-    height   i64
-    val_set  Ref[ValidatorSet]
-    rounds   []RoundVoteSetPair
+    ChainID str
+    Height  i64
+    ValSet  Ref[ValidatorSet]
+    Rounds  []RoundVoteSetPair
 }
 
 type ConsensusState struct {
-    state              State
-    height             i64
-    round              i64
-    step               i64
-    has_proposal       bool
-    proposal           Proposal
-    has_proposal_block bool
-    proposal_block     Block
-    proposal_parts     Ref[PartSet]
-    locked_round       i64
-    has_locked_block   bool
-    locked_block       Block
-    locked_parts       Ref[PartSet]
-    valid_round        i64
-    has_valid_block    bool
-    valid_block        Block
-    valid_parts        Ref[PartSet]
-    commit_round       i64
-    votes              Ref[HeightVoteSet]
-    priv_val           Ref[FilePV]
-    block_store        Ref[BlockStore]
-    cwal               Ref[ConsensusWAL]
-    last_commit        Commit
+    State            State
+    Height           i64
+    Round            i64
+    Step             i64
+    HasProposal      bool
+    Proposal         Proposal
+    HasProposalBlock bool
+    ProposalBlock    Block
+    ProposalParts    Ref[PartSet]
+    LockedRound      i64
+    HasLockedBlock   bool
+    LockedBlock      Block
+    LockedParts      Ref[PartSet]
+    ValidRound       i64
+    HasValidBlock    bool
+    ValidBlock       Block
+    ValidParts       Ref[PartSet]
+    CommitRound      i64
+    Votes            Ref[HeightVoteSet]
+    PrivVal          Ref[FilePV]
+    BlockStore       Ref[BlockStore]
+    Cwal             Ref[ConsensusWAL]
+    LastCommit       Commit
 }
 
 // =========================================================================
 // 1. Formally Verified Tendermint BFT2 Safety & Locking Theorems (nopanic)
 // =========================================================================
 
-func round_step_valid(step i64) bool
+func RoundStepValid(step i64) bool
     nopanic
     ensures result ==> (step >= ROUND_STEP_NEW_HEIGHT && step <= ROUND_STEP_COMMIT)
     ensures (step < ROUND_STEP_NEW_HEIGHT) ==> !result
@@ -92,7 +92,7 @@ func round_step_valid(step i64) bool
 
 // Proves valid consensus round/step transition: either strictly higher step in same round,
 // or strictly higher round entering NewRound.
-func bft_step_transition_ok(cur_round i64, cur_step i64, next_round i64, next_step i64) bool
+func BftStepTransitionOK(cur_round i64, cur_step i64, next_round i64, next_step i64) bool
     nopanic
     requires cur_round >= 0 && next_round >= 0
     requires cur_step >= 1 && cur_step <= 8
@@ -121,10 +121,10 @@ func bft_step_transition_ok(cur_round i64, cur_step i64, next_round i64, next_st
 
 // CORE TENDERMINT LOCKING SAFETY LEMMA:
 // Determines whether a validator is permitted to prevote for a candidate proposal block:
-// - Unlocked (locked_round == -1): permitted.
-// - Locked (locked_round >= 0): permitted ONLY if proposal equals locked block (same_as_locked == 1)
-//   OR proposal carries a verified +2/3 POL from a strictly newer round (pol_round > locked_round).
-func bft_lock_safety_can_prevote(locked_round i64, pol_round i64, same_as_locked i64) bool
+// - Unlocked (LockedRound == -1): permitted.
+// - Locked (LockedRound >= 0): permitted ONLY if proposal equals locked block (same_as_locked == 1)
+//   OR proposal carries a verified +2/3 POL from a strictly newer round (pol_round > LockedRound).
+func BftLockSafetyCanPrevote(locked_round i64, pol_round i64, same_as_locked i64) bool
     nopanic
     requires locked_round >= -1
     requires pol_round >= -1
@@ -189,12 +189,12 @@ func bft_valid_round_monotonic(cur_valid_round i64, new_valid_round i64) bool
 // 2. HeightVoteSet (Per-Round Prevote & Precommit Collection)
 // =========================================================================
 
-func new_height_vote_set(chain_id str, height i64, vs Ref[ValidatorSet]) Ref[HeightVoteSet] {
+func NewHeightVoteSet(chain_id str, height i64, vs Ref[ValidatorSet]) Ref[HeightVoteSet] {
     return new(HeightVoteSet{
-        chain_id: chain_id,
-        height: height,
-        val_set: vs,
-        rounds: make([]RoundVoteSetPair, 0),
+        ChainID: chain_id,
+        Height: height,
+        ValSet: vs,
+        Rounds: make([]RoundVoteSetPair, 0),
     })
 }
 
@@ -203,37 +203,37 @@ func hvs_ensure_round(mut hvs Ref[HeightVoteSet], round i64) i64 {
         return -1
     }
     var i i64 = 0
-    for i < len(hvs.rounds) {
-        if hvs.rounds[i].round == round {
+    for i < len(hvs.Rounds) {
+        if hvs.Rounds[i].Round == round {
             return i
         }
         i++
     }
-    pv, e1 := types.new_vote_set(hvs.chain_id, hvs.height, round, types.PREVOTE_TYPE, hvs.val_set)
-    pc, e2 := types.new_vote_set(hvs.chain_id, hvs.height, round, types.PRECOMMIT_TYPE, hvs.val_set)
+    pv, e1 := types.NewVoteSet(hvs.ChainID, hvs.Height, round, types.PREVOTE_TYPE, hvs.ValSet)
+    pc, e2 := types.NewVoteSet(hvs.ChainID, hvs.Height, round, types.PRECOMMIT_TYPE, hvs.ValSet)
     if e1 != "" || e2 != "" {
         return -1
     }
-    var rs []RoundVoteSetPair = hvs.rounds
-    push(mut rs, RoundVoteSetPair{round: round, prevotes: pv, precommits: pc})
-    hvs.rounds = rs
+    var rs []RoundVoteSetPair = hvs.Rounds
+    push(mut rs, RoundVoteSetPair{Round: round, Prevotes: pv, Precommits: pc})
+    hvs.Rounds = rs
     return len(rs) - 1
 }
 
-func hvs_prevotes(mut hvs Ref[HeightVoteSet], round i64) Ref[VoteSet] {
+func HvsPrevotes(mut hvs Ref[HeightVoteSet], round i64) Ref[VoteSet] {
     idx := hvs_ensure_round(mut hvs, round)
     if idx < 0 {
         return nil
     }
-    return hvs.rounds[idx].prevotes
+    return hvs.Rounds[idx].Prevotes
 }
 
-func hvs_precommits(mut hvs Ref[HeightVoteSet], round i64) Ref[VoteSet] {
+func HvsPrecommits(mut hvs Ref[HeightVoteSet], round i64) Ref[VoteSet] {
     idx := hvs_ensure_round(mut hvs, round)
     if idx < 0 {
         return nil
     }
-    return hvs.rounds[idx].precommits
+    return hvs.Rounds[idx].Precommits
 }
 
 func hvs_find_round(hvs Ref[HeightVoteSet], round i64) i64 {
@@ -241,8 +241,8 @@ func hvs_find_round(hvs Ref[HeightVoteSet], round i64) i64 {
         return -1
     }
     var i i64 = 0
-    for i < len(hvs.rounds) {
-        if hvs.rounds[i].round == round {
+    for i < len(hvs.Rounds) {
+        if hvs.Rounds[i].Round == round {
             return i
         }
         i++
@@ -256,9 +256,9 @@ func hvs_commit_index(hvs Ref[HeightVoteSet]) i64 {
         return -1
     }
     var i i64 = 0
-    for i < len(hvs.rounds) {
-        bid, ok := types.vote_set_two_thirds_majority(hvs.rounds[i].precommits)
-        if ok && !types.block_id_is_zero(bid) {
+    for i < len(hvs.Rounds) {
+        bid, ok := types.VoteSetTwoThirdsMajority(hvs.Rounds[i].Precommits)
+        if ok && !types.BlockIDIsZero(bid) {
             return i
         }
         i++
@@ -268,327 +268,327 @@ func hvs_commit_index(hvs Ref[HeightVoteSet]) i64 {
 
 // Decides the height's commit as (round, block_id, true), or (-1, zero, false). Every round
 // counts: late precommits can complete an earlier round after the node has moved on.
-func hvs_commit_majority(hvs Ref[HeightVoteSet]) (i64, BlockID, bool)
+func HvsCommitMajority(hvs Ref[HeightVoteSet]) (i64, BlockID, bool)
     ensures r2 ==> r0 >= 0
     ensures !r2 ==> r0 == -1
 {
-    none := types.zero_block_id()
+    none := types.ZeroBlockID()
     idx := hvs_commit_index(hvs)
     if idx < 0 {
         return -1, none, false
     }
-    r := hvs.rounds[idx].round
+    r := hvs.Rounds[idx].Round
     if r < 0 {
         return -1, none, false
     }
-    bid, _ := types.vote_set_two_thirds_majority(hvs.rounds[idx].precommits)
+    bid, _ := types.VoteSetTwoThirdsMajority(hvs.Rounds[idx].Precommits)
     return r, bid, true
 }
 
-func hvs_add_vote(mut hvs Ref[HeightVoteSet], v Vote) (bool, bool, str) {
-    if is_nil(hvs) || is_nil(hvs.val_set) {
+func HvsAddVote(mut hvs Ref[HeightVoteSet], v Vote) (bool, bool, str) {
+    if is_nil(hvs) || is_nil(hvs.ValSet) {
         return false, false, "nil HeightVoteSet"
     }
-    if v.height != hvs.height {
+    if v.Height != hvs.Height {
         return false, false, "vote height mismatch"
     }
-    if v.round < 0 || v.round > 10000 {
+    if v.Round < 0 || v.Round > 10000 {
         return false, false, "vote round out of bounds"
     }
-    if v.vote_type != types.PREVOTE_TYPE && v.vote_type != types.PRECOMMIT_TYPE {
+    if v.VoteType != types.PREVOTE_TYPE && v.VoteType != types.PRECOMMIT_TYPE {
         return false, false, "unknown vote type"
     }
     // Pre-verify validator index, address, block_id, and Ed25519 signature BEFORE allocating a new round!
-    var idx i64 = hvs_find_round(hvs, v.round)
+    var idx i64 = hvs_find_round(hvs, v.Round)
     if idx < 0 {
-        n_vals := len(hvs.val_set.validators)
-        if v.validator_index < 0 || v.validator_index >= n_vals {
+        n_vals := len(hvs.ValSet.Validators)
+        if v.ValidatorIndex < 0 || v.ValidatorIndex >= n_vals {
             return false, false, "invalid validator index"
         }
-        val := hvs.val_set.validators[v.validator_index]
-        if !crypto.address_equals(val.address, v.validator_address) {
+        val := hvs.ValSet.Validators[v.ValidatorIndex]
+        if !crypto.AddressEquals(val.Address, v.ValidatorAddress) {
             return false, false, "validator address mismatch"
         }
-        if !types.block_id_valid(v.block_id) {
+        if !types.BlockIDValid(v.BlockID) {
             return false, false, "invalid partial block_id in vote"
         }
-        sb, sberr := types.vote_sign_bytes(hvs.chain_id, v)
+        sb, sberr := types.VoteSignBytes(hvs.ChainID, v)
         if sberr != "" {
             return false, false, sberr
         }
-        if !crypto.ed25519_pubkey_verify(val.pub_key, sb, v.signature) {
+        if !crypto.Ed25519PubkeyVerify(val.PubKey, sb, v.Signature) {
             return false, false, "invalid vote Ed25519 signature"
         }
-        idx = hvs_ensure_round(mut hvs, v.round)
+        idx = hvs_ensure_round(mut hvs, v.Round)
         if idx < 0 {
             return false, false, "failed to allocate round vote sets"
         }
     }
-    if v.vote_type == types.PREVOTE_TYPE {
-        var pv Ref[VoteSet] = hvs.rounds[idx].prevotes
-        return types.vote_set_add_vote(mut pv, v)
+    if v.VoteType == types.PREVOTE_TYPE {
+        var pv Ref[VoteSet] = hvs.Rounds[idx].Prevotes
+        return types.VoteSetAddVote(mut pv, v)
     }
-    var pc Ref[VoteSet] = hvs.rounds[idx].precommits
-    return types.vote_set_add_vote(mut pc, v)
+    var pc Ref[VoteSet] = hvs.Rounds[idx].Precommits
+    return types.VoteSetAddVote(mut pc, v)
 }
 
 // =========================================================================
 // 3. ConsensusState Engine (NewHeight, NewRound, Propose, Prevote, Precommit, Commit)
 // =========================================================================
 
-func empty_block_val() Block {
+func EmptyBlockVal() Block {
     return Block{
-        header: Header{
-            version: "", chain_id: "", height: 0, time_sec: 0, num_txs: 0, total_txs: 0,
-            app_version: "", last_block_id: types.zero_block_id(),
-            last_commit_hash: make([]u8, 0), data_hash: make([]u8, 0),
-            validators_hash: make([]u8, 0), next_validators_hash: make([]u8, 0),
-            consensus_hash: make([]u8, 0), app_hash: make([]u8, 0),
-            last_results_hash: make([]u8, 0), proposer_address: crypto.zero_address(),
+        Header: Header{
+            Version: "", ChainID: "", Height: 0, TimeSec: 0, NumTxs: 0, TotalTxs: 0,
+            AppVersion: "", LastBlockID: types.ZeroBlockID(),
+            LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),
+            ValidatorsHash: make([]u8, 0), NextValidatorsHash: make([]u8, 0),
+            ConsensusHash: make([]u8, 0), AppHash: make([]u8, 0),
+            LastResultsHash: make([]u8, 0), ProposerAddress: crypto.ZeroAddress(),
         },
-        txs: make([]Bytes, 0),
-        last_commit: types.empty_commit(),
+        Txs: make([]Bytes, 0),
+        LastCommit: types.EmptyCommit(),
     }
 }
 
-func empty_proposal_val() Proposal {
+func EmptyProposalVal() Proposal {
     return Proposal{
-        height: 0, round: 0, pol_round: -1,
-        block_id: types.zero_block_id(),
-        timestamp_sec: 0,
-        signature: make([]u8, 0),
+        Height: 0, Round: 0, PolRound: -1,
+        BlockID: types.ZeroBlockID(),
+        TimestampSec: 0,
+        Signature: make([]u8, 0),
     }
 }
 
-func new_consensus_state(st State, fpv Ref[FilePV], bs Ref[BlockStore], cw Ref[ConsensusWAL]) Ref[ConsensusState] {
-    h := st.last_block_height + 1
+func NewConsensusState(st State, fpv Ref[FilePV], bs Ref[BlockStore], cw Ref[ConsensusWAL]) Ref[ConsensusState] {
+    h := st.LastBlockHeight + 1
     return new(ConsensusState{
-        state: st,
-        height: h,
-        round: 0,
-        step: ROUND_STEP_NEW_HEIGHT,
-        has_proposal: false,
-        proposal: empty_proposal_val(),
-        has_proposal_block: false,
-        proposal_block: empty_block_val(),
-        proposal_parts: nil,
-        locked_round: -1,
-        has_locked_block: false,
-        locked_block: empty_block_val(),
-        locked_parts: nil,
-        valid_round: -1,
-        has_valid_block: false,
-        valid_block: empty_block_val(),
-        valid_parts: nil,
-        commit_round: -1,
-        votes: new_height_vote_set(st.chain_id, h, st.validators),
-        priv_val: fpv,
-        block_store: bs,
-        cwal: cw,
-        last_commit: types.empty_commit(),
+        State: st,
+        Height: h,
+        Round: 0,
+        Step: ROUND_STEP_NEW_HEIGHT,
+        HasProposal: false,
+        Proposal: EmptyProposalVal(),
+        HasProposalBlock: false,
+        ProposalBlock: EmptyBlockVal(),
+        ProposalParts: nil,
+        LockedRound: -1,
+        HasLockedBlock: false,
+        LockedBlock: EmptyBlockVal(),
+        LockedParts: nil,
+        ValidRound: -1,
+        HasValidBlock: false,
+        ValidBlock: EmptyBlockVal(),
+        ValidParts: nil,
+        CommitRound: -1,
+        Votes: NewHeightVoteSet(st.ChainID, h, st.Validators),
+        PrivVal: fpv,
+        BlockStore: bs,
+        Cwal: cw,
+        LastCommit: types.EmptyCommit(),
     })
 }
 
-// Returns the deterministic proposer for `round` without mutating `val_set`.
+// Returns the deterministic proposer for `Round` without mutating `ValSet`.
 func valset_proposer_for_round(val_set Ref[ValidatorSet], round i64) (Validator, bool) {
     if is_nil(val_set) || round < 0 {
-        return types.valset_get_by_index(nil, -1)
+        return types.ValsetGetByIndex(nil, -1)
     }
-    var vs Ref[ValidatorSet] = types.valset_copy(val_set)
+    var vs Ref[ValidatorSet] = types.ValsetCopy(val_set)
     if round > 0 {
-        types.valset_increment_proposer_priority(mut vs, round)
+        types.ValsetIncrementProposerPriority(mut vs, round)
     }
-    return types.valset_get_proposer(vs)
+    return types.ValsetGetProposer(vs)
 }
 
-func cs_proposer_for_round(cs Ref[ConsensusState], round i64) (Validator, bool) {
+func CsProposerForRound(cs Ref[ConsensusState], round i64) (Validator, bool) {
     if is_nil(cs) {
-        return types.valset_get_by_index(nil, -1)
+        return types.ValsetGetByIndex(nil, -1)
     }
-    return valset_proposer_for_round(cs.state.validators, round)
+    return valset_proposer_for_round(cs.State.Validators, round)
 }
 
-func cs_is_proposer(cs Ref[ConsensusState], round i64) bool {
-    if is_nil(cs) || is_nil(cs.priv_val) {
+func CsIsProposer(cs Ref[ConsensusState], round i64) bool {
+    if is_nil(cs) || is_nil(cs.PrivVal) {
         return false
     }
-    prop, ok := valset_proposer_for_round(cs.state.validators, round)
+    prop, ok := valset_proposer_for_round(cs.State.Validators, round)
     if !ok {
         return false
     }
-    return crypto.address_equals(prop.address, cs.priv_val.address)
+    return crypto.AddressEquals(prop.Address, cs.PrivVal.Address)
 }
 
 // Transitions to NewRound(round). Preserves LockedBlock/LockedRound and ValidBlock/ValidRound.
-func cs_enter_new_round(mut cs Ref[ConsensusState], round i64) str {
+func CsEnterNewRound(mut cs Ref[ConsensusState], round i64) str {
     if is_nil(cs) {
         return "nil ConsensusState"
     }
     if round < 0 {
         return "negative round"
     }
-    if round < cs.round {
+    if round < cs.Round {
         return "cannot regress round"
     }
-    if round == cs.round && cs.step >= ROUND_STEP_NEW_ROUND {
+    if round == cs.Round && cs.Step >= ROUND_STEP_NEW_ROUND {
         return ""
     }
-    cs.round = round
-    cs.step = ROUND_STEP_NEW_ROUND
-    cs.has_proposal = false
-    cs.proposal = empty_proposal_val()
-    cs.has_proposal_block = false
-    cs.proposal_block = empty_block_val()
-    cs.proposal_parts = nil
-    var hvs Ref[HeightVoteSet] = cs.votes
+    cs.Round = round
+    cs.Step = ROUND_STEP_NEW_ROUND
+    cs.HasProposal = false
+    cs.Proposal = EmptyProposalVal()
+    cs.HasProposalBlock = false
+    cs.ProposalBlock = EmptyBlockVal()
+    cs.ProposalParts = nil
+    var hvs Ref[HeightVoteSet] = cs.Votes
     _ = hvs_ensure_round(mut hvs, round)
     return ""
 }
 
 // Enters Propose step. If this validator is the round proposer, creates and signs Proposal + Block.
-func cs_enter_propose(mut cs Ref[ConsensusState], round i64, txs []Bytes, time_sec i64) (Proposal, Block, Ref[PartSet], bool, str) {
-    empty_p := empty_proposal_val()
-    empty_b := empty_block_val()
+func CsEnterPropose(mut cs Ref[ConsensusState], round i64, txs []Bytes, time_sec i64) (Proposal, Block, Ref[PartSet], bool, str) {
+    empty_p := EmptyProposalVal()
+    empty_b := EmptyBlockVal()
     if is_nil(cs) {
         return empty_p, empty_b, nil, false, "nil ConsensusState"
     }
-    if round != cs.round {
+    if round != cs.Round {
         return empty_p, empty_b, nil, false, "round mismatch in enter_propose"
     }
-    cs.step = ROUND_STEP_PROPOSE
-    if is_nil(cs.priv_val) {
+    cs.Step = ROUND_STEP_PROPOSE
+    if is_nil(cs.PrivVal) {
         return empty_p, empty_b, nil, false, ""
     }
-    prop_v, prop_ok := valset_proposer_for_round(cs.state.validators, round)
-    if !prop_ok || !crypto.address_equals(prop_v.address, cs.priv_val.address) {
+    prop_v, prop_ok := valset_proposer_for_round(cs.State.Validators, round)
+    if !prop_ok || !crypto.AddressEquals(prop_v.Address, cs.PrivVal.Address) {
         return empty_p, empty_b, nil, false, ""
     }
-    // Tendermint rule: if we have a ValidBlock from an earlier POL round, re-propose it with pol_round = valid_round!
+    // Tendermint rule: if we have a ValidBlock from an earlier POL round, re-propose it with pol_round = ValidRound!
     var blk Block = empty_b
     var ps Ref[PartSet] = nil
     var pol_r i64 = -1
-    if cs.has_valid_block {
-        blk = cs.valid_block
-        ps = cs.valid_parts
-        pol_r = cs.valid_round
+    if cs.HasValidBlock {
+        blk = cs.ValidBlock
+        ps = cs.ValidParts
+        pol_r = cs.ValidRound
     } else {
-        blk = state.state_make_block(cs.state, cs.height, txs, cs.last_commit, cs.priv_val.address, time_sec)
-        ps = types.block_make_part_set(blk, types.BLOCK_PART_SIZE_BYTES)
+        blk = state.StateMakeBlock(cs.State, cs.Height, txs, cs.LastCommit, cs.PrivVal.Address, time_sec)
+        ps = types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
         pol_r = -1
     }
-    bid := BlockID{hash: types.block_hash(blk), parts_header: types.part_set_header(ps)}
+    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
     raw_prop := Proposal{
-        height: cs.height,
-        round: round,
-        pol_round: pol_r,
-        block_id: bid,
-        timestamp_sec: time_sec,
-        signature: make([]u8, 0),
+        Height: cs.Height,
+        Round: round,
+        PolRound: pol_r,
+        BlockID: bid,
+        TimestampSec: time_sec,
+        Signature: make([]u8, 0),
     }
-    var fpv Ref[FilePV] = cs.priv_val
-    signed_prop, serr := privval.privval_sign_proposal(mut fpv, cs.state.chain_id, raw_prop)
+    var fpv Ref[FilePV] = cs.PrivVal
+    signed_prop, serr := privval.PrivvalSignProposal(mut fpv, cs.State.ChainID, raw_prop)
     if serr != "" {
         return empty_p, empty_b, nil, false, serr
     }
-    cs.has_proposal = true
-    cs.proposal = signed_prop
-    cs.has_proposal_block = true
-    cs.proposal_block = blk
-    cs.proposal_parts = ps
-    if !is_nil(cs.cwal) {
-        var cw Ref[ConsensusWAL] = cs.cwal
-        _ = wal.wal_write(mut cw, wal.WAL_MSG_PROPOSAL, cs.height, bid.hash)
+    cs.HasProposal = true
+    cs.Proposal = signed_prop
+    cs.HasProposalBlock = true
+    cs.ProposalBlock = blk
+    cs.ProposalParts = ps
+    if !is_nil(cs.Cwal) {
+        var cw Ref[ConsensusWAL] = cs.Cwal
+        _ = wal.WalWrite(mut cw, wal.WAL_MSG_PROPOSAL, cs.Height, bid.Hash)
     }
     return signed_prop, blk, ps, true, ""
 }
 
 // Receives and verifies a peer's Proposal + Block + PartSet for (cs.height, cs.round).
-func cs_receive_proposal(mut cs Ref[ConsensusState], prop Proposal, blk Block, ps Ref[PartSet]) str {
+func CsReceiveProposal(mut cs Ref[ConsensusState], prop Proposal, blk Block, ps Ref[PartSet]) str {
     if is_nil(cs) {
         return "nil ConsensusState"
     }
-    if prop.height != cs.height || prop.round != cs.round {
+    if prop.Height != cs.Height || prop.Round != cs.Round {
         return "proposal height/round mismatch"
     }
-    if cs.has_proposal {
+    if cs.HasProposal {
         return "already received proposal for this round"
     }
-    if prop.pol_round < -1 || prop.pol_round >= prop.round {
+    if prop.PolRound < -1 || prop.PolRound >= prop.Round {
         return "invalid proposal pol_round (must be -1 or in [0, round))"
     }
-    proposer, ok := valset_proposer_for_round(cs.state.validators, prop.round)
+    proposer, ok := valset_proposer_for_round(cs.State.Validators, prop.Round)
     if !ok {
         return "cannot determine proposer"
     }
-    sb, sberr := types.proposal_sign_bytes(cs.state.chain_id, prop)
+    sb, sberr := types.ProposalSignBytes(cs.State.ChainID, prop)
     if sberr != "" {
         return sberr
     }
-    if !crypto.ed25519_pubkey_verify(proposer.pub_key, sb, prop.signature) {
+    if !crypto.Ed25519PubkeyVerify(proposer.PubKey, sb, prop.Signature) {
         return "invalid proposal Ed25519 signature"
     }
-    if !types.part_set_is_complete(ps) {
+    if !types.PartSetIsComplete(ps) {
         return "incomplete proposal PartSet"
     }
-    bid := BlockID{hash: types.block_hash(blk), parts_header: types.part_set_header(ps)}
-    if !types.block_id_equals(bid, prop.block_id) {
+    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+    if !types.BlockIDEquals(bid, prop.BlockID) {
         return "proposal BlockID does not match Block/PartSet"
     }
-    verr := state.validate_block(cs.state, blk)
+    verr := state.ValidateBlock(cs.State, blk)
     if verr != "" {
         return "proposed block failed ValidateBlock: " + verr
     }
-    cs.has_proposal = true
-    cs.proposal = prop
-    cs.has_proposal_block = true
-    cs.proposal_block = blk
-    cs.proposal_parts = ps
-    // If +2/3 prevotes for this block already arrived before the proposal, record valid_block now (Tendermint Alg 1 L36).
-    var hvs Ref[HeightVoteSet] = cs.votes
+    cs.HasProposal = true
+    cs.Proposal = prop
+    cs.HasProposalBlock = true
+    cs.ProposalBlock = blk
+    cs.ProposalParts = ps
+    // If +2/3 prevotes for this block already arrived before the proposal, record ValidBlock now (Tendermint Alg 1 L36).
+    var hvs Ref[HeightVoteSet] = cs.Votes
     if !is_nil(hvs) {
-        pv := hvs_prevotes(mut hvs, cs.round)
-        maj, has_maj := types.vote_set_two_thirds_majority(pv)
-        if has_maj && !types.block_id_is_zero(maj) && types.block_id_equals(maj, bid) {
-            vr := cs.valid_round
-            nr := cs.round
+        pv := HvsPrevotes(mut hvs, cs.Round)
+        maj, has_maj := types.VoteSetTwoThirdsMajority(pv)
+        if has_maj && !types.BlockIDIsZero(maj) && types.BlockIDEquals(maj, bid) {
+            vr := cs.ValidRound
+            nr := cs.Round
             if vr >= -1 && nr >= 0 && bft_valid_round_monotonic(vr, nr) {
-                cs.valid_round = nr
-                cs.has_valid_block = true
-                cs.valid_block = blk
-                cs.valid_parts = ps
+                cs.ValidRound = nr
+                cs.HasValidBlock = true
+                cs.ValidBlock = blk
+                cs.ValidParts = ps
             }
         }
     }
     return ""
 }
 
-// Enters Prevote step and signs this validator's Prevote strictly enforcing `bft_lock_safety_can_prevote`!
-func cs_enter_prevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, bool, str) {
-    empty_v := types.empty_vote()
-    if is_nil(cs) || is_nil(cs.priv_val) {
+// Enters Prevote step and signs this validator's Prevote strictly enforcing `BftLockSafetyCanPrevote`!
+func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, bool, str) {
+    empty_v := types.EmptyVote()
+    if is_nil(cs) || is_nil(cs.PrivVal) {
         return empty_v, false, "nil ConsensusState or FilePV"
     }
-    if round != cs.round {
+    if round != cs.Round {
         return empty_v, false, "round mismatch in enter_prevote"
     }
-    cs.step = ROUND_STEP_PREVOTE
+    cs.Step = ROUND_STEP_PREVOTE
 
-    var target_bid BlockID = types.zero_block_id()
-    lr := cs.locked_round
-    if cs.has_locked_block && lr >= 0 {
+    var target_bid BlockID = types.ZeroBlockID()
+    lr := cs.LockedRound
+    if cs.HasLockedBlock && lr >= 0 {
         // Locked! Check if proposal unlocks via verified POL in a strictly higher round
         var unlocked_by_pol bool = false
-        pr := cs.proposal.pol_round
-        if cs.has_proposal && cs.has_proposal_block && pr > lr && pr < cs.round {
-            var hvs Ref[HeightVoteSet] = cs.votes
-            pol_vs := hvs_prevotes(mut hvs, pr)
-            pol_bid, has_pol := types.vote_set_two_thirds_majority(pol_vs)
-            if has_pol && !types.block_id_is_zero(pol_bid) && types.block_id_equals(pol_bid, cs.proposal.block_id) {
+        pr := cs.Proposal.PolRound
+        if cs.HasProposal && cs.HasProposalBlock && pr > lr && pr < cs.Round {
+            var hvs Ref[HeightVoteSet] = cs.Votes
+            pol_vs := HvsPrevotes(mut hvs, pr)
+            pol_bid, has_pol := types.VoteSetTwoThirdsMajority(pol_vs)
+            if has_pol && !types.BlockIDIsZero(pol_bid) && types.BlockIDEquals(pol_bid, cs.Proposal.BlockID) {
                 if lr >= -1 {
                     if pr >= -1 {
-                        if bft_lock_safety_can_prevote(lr, pr, 0) {
+                        if BftLockSafetyCanPrevote(lr, pr, 0) {
                             unlocked_by_pol = true
-                            target_bid = cs.proposal.block_id
+                            target_bid = cs.Proposal.BlockID
                         }
                     }
                 }
@@ -597,71 +597,71 @@ func cs_enter_prevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote
         if !unlocked_by_pol {
             // Stay loyal to locked block!
             if lr >= -1 {
-                if bft_lock_safety_can_prevote(lr, -1, 1) {
+                if BftLockSafetyCanPrevote(lr, -1, 1) {
                     target_bid = BlockID{
-                        hash: types.block_hash(cs.locked_block),
-                        parts_header: types.part_set_header(cs.locked_parts),
+                        Hash: types.BlockHash(cs.LockedBlock),
+                        PartsHeader: types.PartSetHeaderOf(cs.LockedParts),
                     }
                 }
             }
         }
-    } else if cs.has_proposal && cs.has_proposal_block {
-        if bft_lock_safety_can_prevote(-1, -1, 0) {
-            target_bid = cs.proposal.block_id
+    } else if cs.HasProposal && cs.HasProposalBlock {
+        if BftLockSafetyCanPrevote(-1, -1, 0) {
+            target_bid = cs.Proposal.BlockID
         }
     }
 
-    vidx, _, in_set := types.valset_get_by_address(cs.state.validators, cs.priv_val.address)
+    vidx, _, in_set := types.ValsetGetByAddress(cs.State.Validators, cs.PrivVal.Address)
     if !in_set {
         return empty_v, false, ""
     }
     raw_v := Vote{
-        vote_type: types.PREVOTE_TYPE,
-        height: cs.height,
-        round: round,
-        block_id: target_bid,
-        timestamp_sec: time_sec,
-        validator_address: cs.priv_val.address,
-        validator_index: vidx,
-        signature: make([]u8, 0),
+        VoteType: types.PREVOTE_TYPE,
+        Height: cs.Height,
+        Round: round,
+        BlockID: target_bid,
+        TimestampSec: time_sec,
+        ValidatorAddress: cs.PrivVal.Address,
+        ValidatorIndex: vidx,
+        Signature: make([]u8, 0),
     }
-    var fpv Ref[FilePV] = cs.priv_val
-    signed_v, serr := privval.privval_sign_vote(mut fpv, cs.state.chain_id, raw_v)
+    var fpv Ref[FilePV] = cs.PrivVal
+    signed_v, serr := privval.PrivvalSignVote(mut fpv, cs.State.ChainID, raw_v)
     if serr != "" {
         return empty_v, false, serr
     }
-    var hvs Ref[HeightVoteSet] = cs.votes
-    _, _, _ = hvs_add_vote(mut hvs, signed_v)
-    if !is_nil(cs.cwal) {
-        var cw Ref[ConsensusWAL] = cs.cwal
-        _ = wal.wal_write(mut cw, wal.WAL_MSG_VOTE, cs.height, signed_v.block_id.hash)
+    var hvs Ref[HeightVoteSet] = cs.Votes
+    _, _, _ = HvsAddVote(mut hvs, signed_v)
+    if !is_nil(cs.Cwal) {
+        var cw Ref[ConsensusWAL] = cs.Cwal
+        _ = wal.WalWrite(mut cw, wal.WAL_MSG_VOTE, cs.Height, signed_v.BlockID.Hash)
     }
     return signed_v, true, ""
 }
 
 // Adds a peer vote and updates ValidBlock/ValidRound if +2/3 prevote POL is observed.
-func cs_add_vote(mut cs Ref[ConsensusState], v Vote) (bool, bool, str) {
+func CsAddVote(mut cs Ref[ConsensusState], v Vote) (bool, bool, str) {
     if is_nil(cs) {
         return false, false, "nil ConsensusState"
     }
-    var hvs Ref[HeightVoteSet] = cs.votes
-    added, conf, err := hvs_add_vote(mut hvs, v)
+    var hvs Ref[HeightVoteSet] = cs.Votes
+    added, conf, err := HvsAddVote(mut hvs, v)
     if err != "" {
         return added, conf, err
     }
-    if v.vote_type == types.PREVOTE_TYPE && v.round == cs.round {
-        pv := hvs_prevotes(mut hvs, v.round)
-        maj, has_maj := types.vote_set_two_thirds_majority(pv)
-        if has_maj && !types.block_id_is_zero(maj) && cs.has_proposal_block {
-            pbid := BlockID{hash: types.block_hash(cs.proposal_block), parts_header: types.part_set_header(cs.proposal_parts)}
-            if types.block_id_equals(maj, pbid) {
-                vr := cs.valid_round
-                nr := v.round
+    if v.VoteType == types.PREVOTE_TYPE && v.Round == cs.Round {
+        pv := HvsPrevotes(mut hvs, v.Round)
+        maj, has_maj := types.VoteSetTwoThirdsMajority(pv)
+        if has_maj && !types.BlockIDIsZero(maj) && cs.HasProposalBlock {
+            pbid := BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
+            if types.BlockIDEquals(maj, pbid) {
+                vr := cs.ValidRound
+                nr := v.Round
                 if vr >= -1 && nr >= 0 && bft_valid_round_monotonic(vr, nr) {
-                    cs.valid_round = nr
-                    cs.has_valid_block = true
-                    cs.valid_block = cs.proposal_block
-                    cs.valid_parts = cs.proposal_parts
+                    cs.ValidRound = nr
+                    cs.HasValidBlock = true
+                    cs.ValidBlock = cs.ProposalBlock
+                    cs.ValidParts = cs.ProposalParts
                 }
             }
         }
@@ -673,57 +673,57 @@ func cs_add_vote(mut cs Ref[ConsensusState], v Vote) (bool, bool, str) {
 // - If +2/3 prevotes for nil -> unlock and precommit nil
 // - If +2/3 prevotes for proposal block -> lock on (round, block) and precommit block
 // - Otherwise -> precommit nil without unlocking
-func cs_enter_precommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, bool, str) {
-    empty_v := types.empty_vote()
-    if is_nil(cs) || is_nil(cs.priv_val) {
+func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, bool, str) {
+    empty_v := types.EmptyVote()
+    if is_nil(cs) || is_nil(cs.PrivVal) {
         return empty_v, false, "nil ConsensusState or FilePV"
     }
-    if round != cs.round {
+    if round != cs.Round {
         return empty_v, false, "round mismatch in enter_precommit"
     }
-    cs.step = ROUND_STEP_PRECOMMIT
+    cs.Step = ROUND_STEP_PRECOMMIT
 
-    var hvs Ref[HeightVoteSet] = cs.votes
-    pv := hvs_prevotes(mut hvs, round)
-    maj, has_maj := types.vote_set_two_thirds_majority(pv)
+    var hvs Ref[HeightVoteSet] = cs.Votes
+    pv := HvsPrevotes(mut hvs, round)
+    maj, has_maj := types.VoteSetTwoThirdsMajority(pv)
 
-    var target_bid BlockID = types.zero_block_id()
+    var target_bid BlockID = types.ZeroBlockID()
     if has_maj {
-        if types.block_id_is_zero(maj) {
+        if types.BlockIDIsZero(maj) {
             // +2/3 prevotes for nil -> UNLOCK!
-            cs.locked_round = -1
-            cs.has_locked_block = false
-            cs.locked_block = empty_block_val()
-            cs.locked_parts = nil
-            target_bid = types.zero_block_id()
+            cs.LockedRound = -1
+            cs.HasLockedBlock = false
+            cs.LockedBlock = EmptyBlockVal()
+            cs.LockedParts = nil
+            target_bid = types.ZeroBlockID()
         } else {
             var matched_locked bool = false
-            if cs.has_locked_block {
-                lbid := BlockID{hash: types.block_hash(cs.locked_block), parts_header: types.part_set_header(cs.locked_parts)}
-                if types.block_id_equals(maj, lbid) {
-                    cs.locked_round = round
+            if cs.HasLockedBlock {
+                lbid := BlockID{Hash: types.BlockHash(cs.LockedBlock), PartsHeader: types.PartSetHeaderOf(cs.LockedParts)}
+                if types.BlockIDEquals(maj, lbid) {
+                    cs.LockedRound = round
                     target_bid = maj
                     matched_locked = true
                 }
             }
             if !matched_locked {
                 var matched_prop bool = false
-                if cs.has_proposal_block {
-                    pbid := BlockID{hash: types.block_hash(cs.proposal_block), parts_header: types.part_set_header(cs.proposal_parts)}
-                    if types.block_id_equals(maj, pbid) {
-                        lr := cs.locked_round
+                if cs.HasProposalBlock {
+                    pbid := BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
+                    if types.BlockIDEquals(maj, pbid) {
+                        lr := cs.LockedRound
                         if lr >= -1 && round >= 0 && bft_lock_round_monotonic(lr, round) {
-                            cs.locked_round = round
-                            cs.has_locked_block = true
-                            cs.locked_block = cs.proposal_block
-                            cs.locked_parts = cs.proposal_parts
+                            cs.LockedRound = round
+                            cs.HasLockedBlock = true
+                            cs.LockedBlock = cs.ProposalBlock
+                            cs.LockedParts = cs.ProposalParts
                         }
-                        vr2 := cs.valid_round
+                        vr2 := cs.ValidRound
                         if vr2 >= -1 && round >= 0 && bft_valid_round_monotonic(vr2, round) {
-                            cs.valid_round = round
-                            cs.has_valid_block = true
-                            cs.valid_block = cs.proposal_block
-                            cs.valid_parts = cs.proposal_parts
+                            cs.ValidRound = round
+                            cs.HasValidBlock = true
+                            cs.ValidBlock = cs.ProposalBlock
+                            cs.ValidParts = cs.ProposalParts
                         }
                         target_bid = maj
                         matched_prop = true
@@ -731,131 +731,131 @@ func cs_enter_precommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vo
                 }
                 if !matched_prop {
                     // +2/3 prevotes for an unknown non-nil block -> UNLOCK and precommit nil (Tendermint state.go:1215-1253)
-                    cs.locked_round = -1
-                    cs.has_locked_block = false
-                    cs.locked_block = empty_block_val()
-                    cs.locked_parts = nil
-                    target_bid = types.zero_block_id()
+                    cs.LockedRound = -1
+                    cs.HasLockedBlock = false
+                    cs.LockedBlock = EmptyBlockVal()
+                    cs.LockedParts = nil
+                    target_bid = types.ZeroBlockID()
                 }
             }
         }
     }
 
-    vidx, _, in_set := types.valset_get_by_address(cs.state.validators, cs.priv_val.address)
+    vidx, _, in_set := types.ValsetGetByAddress(cs.State.Validators, cs.PrivVal.Address)
     if !in_set {
         return empty_v, false, ""
     }
     raw_v := Vote{
-        vote_type: types.PRECOMMIT_TYPE,
-        height: cs.height,
-        round: round,
-        block_id: target_bid,
-        timestamp_sec: time_sec,
-        validator_address: cs.priv_val.address,
-        validator_index: vidx,
-        signature: make([]u8, 0),
+        VoteType: types.PRECOMMIT_TYPE,
+        Height: cs.Height,
+        Round: round,
+        BlockID: target_bid,
+        TimestampSec: time_sec,
+        ValidatorAddress: cs.PrivVal.Address,
+        ValidatorIndex: vidx,
+        Signature: make([]u8, 0),
     }
-    var fpv Ref[FilePV] = cs.priv_val
-    signed_v, serr := privval.privval_sign_vote(mut fpv, cs.state.chain_id, raw_v)
+    var fpv Ref[FilePV] = cs.PrivVal
+    signed_v, serr := privval.PrivvalSignVote(mut fpv, cs.State.ChainID, raw_v)
     if serr != "" {
         return empty_v, false, serr
     }
-    _, _, _ = hvs_add_vote(mut hvs, signed_v)
-    if !is_nil(cs.cwal) {
-        var cw Ref[ConsensusWAL] = cs.cwal
-        _ = wal.wal_write(mut cw, wal.WAL_MSG_VOTE, cs.height, signed_v.block_id.hash)
+    _, _, _ = HvsAddVote(mut hvs, signed_v)
+    if !is_nil(cs.Cwal) {
+        var cw Ref[ConsensusWAL] = cs.Cwal
+        _ = wal.WalWrite(mut cw, wal.WAL_MSG_VOTE, cs.Height, signed_v.BlockID.Hash)
     }
     return signed_v, true, ""
 }
 
-// Finalizes commit for `round` once +2/3 precommits for a non-nil block exist:
+// Finalizes commit for `Round` once +2/3 precommits for a non-nil block exist:
 // Verifies Commit, saves block to BlockStore, writes WAL EndHeight, updates State, and advances to height+1.
-func cs_finalize_commit(
+func CsFinalizeCommit(
     mut cs Ref[ConsensusState],
     round i64,
     deliver_res []ResponseDeliverTx,
     val_updates []ValidatorUpdate,
     new_app_hash []u8
 ) (Commit, Block, str) {
-    empty_c := types.empty_commit()
-    empty_b := empty_block_val()
+    empty_c := types.EmptyCommit()
+    empty_b := EmptyBlockVal()
     if is_nil(cs) {
         return empty_c, empty_b, "nil ConsensusState"
     }
-    var hvs Ref[HeightVoteSet] = cs.votes
-    pc := hvs_precommits(mut hvs, round)
-    maj, has_maj := types.vote_set_two_thirds_majority(pc)
-    if !has_maj || types.block_id_is_zero(maj) {
+    var hvs Ref[HeightVoteSet] = cs.Votes
+    pc := HvsPrecommits(mut hvs, round)
+    maj, has_maj := types.VoteSetTwoThirdsMajority(pc)
+    if !has_maj || types.BlockIDIsZero(maj) {
         return empty_c, empty_b, "no +2/3 non-nil precommit majority"
     }
-    commit, cerr := types.vote_set_make_commit(pc)
+    commit, cerr := types.VoteSetMakeCommit(pc)
     if cerr != "" {
         return empty_c, empty_b, cerr
     }
     var blk Block = empty_b
     var ps Ref[PartSet] = nil
-    if cs.has_proposal_block {
-        pbid := BlockID{hash: types.block_hash(cs.proposal_block), parts_header: types.part_set_header(cs.proposal_parts)}
-        if types.block_id_equals(maj, pbid) {
-            blk = cs.proposal_block
-            ps = cs.proposal_parts
+    if cs.HasProposalBlock {
+        pbid := BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
+        if types.BlockIDEquals(maj, pbid) {
+            blk = cs.ProposalBlock
+            ps = cs.ProposalParts
         }
     }
-    if is_nil(ps) && cs.has_locked_block {
-        lbid := BlockID{hash: types.block_hash(cs.locked_block), parts_header: types.part_set_header(cs.locked_parts)}
-        if types.block_id_equals(maj, lbid) {
-            blk = cs.locked_block
-            ps = cs.locked_parts
+    if is_nil(ps) && cs.HasLockedBlock {
+        lbid := BlockID{Hash: types.BlockHash(cs.LockedBlock), PartsHeader: types.PartSetHeaderOf(cs.LockedParts)}
+        if types.BlockIDEquals(maj, lbid) {
+            blk = cs.LockedBlock
+            ps = cs.LockedParts
         }
     }
     if is_nil(ps) {
         return empty_c, empty_b, "missing block for committed BlockID"
     }
-    verr := types.verify_commit(cs.state.validators, cs.state.chain_id, maj, cs.height, commit)
+    verr := types.VerifyCommit(cs.State.Validators, cs.State.ChainID, maj, cs.Height, commit)
     if verr != "" {
         return empty_c, empty_b, "commit verification failed: " + verr
     }
-    cs.step = ROUND_STEP_COMMIT
-    cs.commit_round = round
+    cs.Step = ROUND_STEP_COMMIT
+    cs.CommitRound = round
 
-    if !is_nil(cs.block_store) {
-        var bs Ref[BlockStore] = cs.block_store
-        serr := blockstore.bs_save_block(mut bs, blk, ps, commit)
+    if !is_nil(cs.BlockStore) {
+        var bs Ref[BlockStore] = cs.BlockStore
+        serr := blockstore.BsSaveBlock(mut bs, blk, ps, commit)
         if serr != "" {
             return empty_c, empty_b, serr
         }
     }
-    if !is_nil(cs.cwal) {
-        var cw Ref[ConsensusWAL] = cs.cwal
-        _ = wal.wal_write_end_height(mut cw, cs.height)
+    if !is_nil(cs.Cwal) {
+        var cw Ref[ConsensusWAL] = cs.Cwal
+        _ = wal.WalWriteEndHeight(mut cw, cs.Height)
     }
 
-    next_st, uerr := state.update_state(cs.state, maj, blk.header, deliver_res, val_updates, new_app_hash)
+    next_st, uerr := state.UpdateState(cs.State, maj, blk.Header, deliver_res, val_updates, new_app_hash)
     if uerr != "" {
         return empty_c, empty_b, uerr
     }
 
     // Reset RoundState cleanly for height + 1
-    next_h := next_st.last_block_height + 1
-    cs.state = next_st
-    cs.height = next_h
-    cs.round = 0
-    cs.step = ROUND_STEP_NEW_HEIGHT
-    cs.has_proposal = false
-    cs.proposal = empty_proposal_val()
-    cs.has_proposal_block = false
-    cs.proposal_block = empty_block_val()
-    cs.proposal_parts = nil
-    cs.locked_round = -1
-    cs.has_locked_block = false
-    cs.locked_block = empty_block_val()
-    cs.locked_parts = nil
-    cs.valid_round = -1
-    cs.has_valid_block = false
-    cs.valid_block = empty_block_val()
-    cs.valid_parts = nil
-    cs.commit_round = -1
-    cs.votes = new_height_vote_set(next_st.chain_id, next_h, next_st.validators)
-    cs.last_commit = commit
+    next_h := next_st.LastBlockHeight + 1
+    cs.State = next_st
+    cs.Height = next_h
+    cs.Round = 0
+    cs.Step = ROUND_STEP_NEW_HEIGHT
+    cs.HasProposal = false
+    cs.Proposal = EmptyProposalVal()
+    cs.HasProposalBlock = false
+    cs.ProposalBlock = EmptyBlockVal()
+    cs.ProposalParts = nil
+    cs.LockedRound = -1
+    cs.HasLockedBlock = false
+    cs.LockedBlock = EmptyBlockVal()
+    cs.LockedParts = nil
+    cs.ValidRound = -1
+    cs.HasValidBlock = false
+    cs.ValidBlock = EmptyBlockVal()
+    cs.ValidParts = nil
+    cs.CommitRound = -1
+    cs.Votes = NewHeightVoteSet(next_st.ChainID, next_h, next_st.Validators)
+    cs.LastCommit = commit
     return commit, blk, ""
 }

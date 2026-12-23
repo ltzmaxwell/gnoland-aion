@@ -42,9 +42,9 @@ type VsEnc struct {
 }
 
 type VsRd struct {
-    bz  []u8
-    pos i64
-    err str
+    Bz  []u8
+    Pos i64
+    Err str
 }
 
 type VsDec struct {
@@ -154,25 +154,25 @@ func vs_w_map_ss(mut b []u8, m Map[str, str]) {
 }
 
 func vs_fail(mut r Ref[VsRd], msg str) {
-    if r.err == "" {
-        r.err = msg + " at byte " + i64_to_str(r.pos)
+    if r.Err == "" {
+        r.Err = msg + " at byte " + i64_to_str(r.Pos)
     }
 }
 
-func vs_r_i64(mut r Ref[VsRd]) i64 {
-    if r.err != "" { return 0 }
-    n := len(r.bz)
+func VsRI64(mut r Ref[VsRd]) i64 {
+    if r.Err != "" { return 0 }
+    n := len(r.Bz)
     var neg bool = false
-    if r.pos < n && i64(r.bz[r.pos]) == 45 {
+    if r.Pos < n && i64(r.Bz[r.Pos]) == 45 {
         neg = true
-        r.pos = r.pos + 1
+        r.Pos = r.Pos + 1
     }
     var max u64 = u64(9223372036854775807)
     if neg { max = u64(9223372036854775808) }
     var v u64 = u64(0)
     var digits i64 = 0
-    for r.pos < n && i64(r.bz[r.pos]) != 59 {
-        d := i64(r.bz[r.pos]) - 48
+    for r.Pos < n && i64(r.Bz[r.Pos]) != 59 {
+        d := i64(r.Bz[r.Pos]) - 48
         if d < 0 || d > 9 || (digits == 1 && v == u64(0)) {
             vs_fail(mut r, "bad number in snapshot vm body")
             return 0
@@ -184,13 +184,13 @@ func vs_r_i64(mut r Ref[VsRd]) i64 {
         }
         v = v * u64(10) + du
         digits++
-        r.pos = r.pos + 1
+        r.Pos = r.Pos + 1
     }
-    if r.pos >= n || digits == 0 {
+    if r.Pos >= n || digits == 0 {
         vs_fail(mut r, "truncated snapshot vm body")
         return 0
     }
-    r.pos = r.pos + 1
+    r.Pos = r.Pos + 1
     if neg && v == u64(0) {
         vs_fail(mut r, "bad number in snapshot vm body")
         return 0
@@ -201,25 +201,25 @@ func vs_r_i64(mut r Ref[VsRd]) i64 {
 
 func vs_r_str(mut r Ref[VsRd]) str {
     var out []u8 = make([]u8, 0)
-    ln := vs_r_i64(mut r)
-    if r.err != "" { return "" }
-    if ln < 0 || ln > len(r.bz) - r.pos {
+    ln := VsRI64(mut r)
+    if r.Err != "" { return "" }
+    if ln < 0 || ln > len(r.Bz) - r.Pos {
         vs_fail(mut r, "bad length in snapshot vm body")
         return ""
     }
     var i i64 = 0
     for i < ln {
-        push(mut out, r.bz[r.pos + i])
+        push(mut out, r.Bz[r.Pos + i])
         i++
     }
-    r.pos = r.pos + ln
+    r.Pos = r.Pos + ln
     return bytes_to_str(out)
 }
 
 func vs_r_f64(mut r Ref[VsRd]) f64 {
-    flag := vs_r_i64(mut r)
-    v := vs_r_i64(mut r)
-    if r.err != "" { return f64_from_bits(0) }
+    flag := VsRI64(mut r)
+    v := VsRI64(mut r)
+    if r.Err != "" { return f64_from_bits(0) }
     if flag == 1 { return f64_from_bits((v - VS_MAX_I64) - 1) }
     if flag != 0 { vs_fail(mut r, "bad float in snapshot vm body") }
     return f64_from_bits(v)
@@ -227,9 +227,9 @@ func vs_r_f64(mut r Ref[VsRd]) f64 {
 
 // A count never larger than the bytes left (each element takes at least one byte).
 func vs_r_count(mut r Ref[VsRd]) i64 {
-    c := vs_r_i64(mut r)
-    if r.err != "" { return 0 }
-    if c < 0 || c > len(r.bz) - r.pos {
+    c := VsRI64(mut r)
+    if r.Err != "" { return 0 }
+    if c < 0 || c > len(r.Bz) - r.Pos {
         vs_fail(mut r, "bad count in snapshot vm body")
         return 0
     }
@@ -240,8 +240,8 @@ func vs_r_i64s(mut r Ref[VsRd]) []i64 {
     var out []i64 = make([]i64, 0)
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
-        push(mut out, vs_r_i64(mut r))
+    for i < c && r.Err == "" {
+        push(mut out, VsRI64(mut r))
         i++
     }
     return out
@@ -251,7 +251,7 @@ func vs_r_strs(mut r Ref[VsRd]) []str {
     var out []str = make([]str, 0)
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
+    for i < c && r.Err == "" {
         push(mut out, vs_r_str(mut r))
         i++
     }
@@ -262,9 +262,9 @@ func vs_r_map_si(mut r Ref[VsRd]) Map[str, i64] {
     var m Map[str, i64] = make(Map[str, i64])
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
+    for i < c && r.Err == "" {
         k := vs_r_str(mut r)
-        v := vs_r_i64(mut r)
+        v := VsRI64(mut r)
         if map_has(m, k) { vs_fail(mut r, "duplicate map key in snapshot vm body") }
         map_set(mut m, k, v)
         i++
@@ -276,7 +276,7 @@ func vs_r_map_ss(mut r Ref[VsRd]) Map[str, str] {
     var m Map[str, str] = make(Map[str, str])
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
+    for i < c && r.Err == "" {
         k := vs_r_str(mut r)
         v := vs_r_str(mut r)
         if map_has(m, k) { vs_fail(mut r, "duplicate map key in snapshot vm body") }
@@ -307,14 +307,14 @@ func vs_e_avl(mut e Ref[VsEnc], mut b []u8, x Ref[AvlNode]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    li := vs_e_avl(mut e, mut b, x.left)
-    ri := vs_e_avl(mut e, mut b, x.right)
+    li := vs_e_avl(mut e, mut b, x.Left)
+    ri := vs_e_avl(mut e, mut b, x.Right)
     vs_w_i64(mut b, VS_K_AVL)
-    vs_w_str(mut b, x.key)
-    vs_w_str(mut b, x.val)
-    vs_w_i64(mut b, x.height)
-    vs_w_i64(mut b, x.size)
-    vs_w_str(mut b, x.hash)
+    vs_w_str(mut b, x.Key)
+    vs_w_str(mut b, x.Val)
+    vs_w_i64(mut b, x.Height)
+    vs_w_i64(mut b, x.Size)
+    vs_w_str(mut b, x.Hash)
     vs_w_i64(mut b, li)
     vs_w_i64(mut b, ri)
     id := vs_next(mut e)
@@ -328,7 +328,7 @@ func vs_e_store(mut e Ref[VsEnc], mut b []u8, x Ref[GnoStore]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    ri := vs_e_avl(mut e, mut b, x.root)
+    ri := vs_e_avl(mut e, mut b, x.Root)
     vs_w_i64(mut b, VS_K_STORE)
     vs_w_i64(mut b, ri)
     id := vs_next(mut e)
@@ -411,21 +411,21 @@ func vs_e_type(mut e Ref[VsEnc], mut b []u8, x Ref[GnoType]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    ale := vs_e_expr(mut e, mut b, x.arr_len_expr)
-    el := vs_e_type(mut e, mut b, x.elem)
-    kt := vs_e_type(mut e, mut b, x.key_ty)
-    ps := vs_e_types(mut e, mut b, x.params)
-    rs := vs_e_types(mut e, mut b, x.rets)
-    fps := vs_e_params(mut e, mut b, x.fn_params)
-    frs := vs_e_params(mut e, mut b, x.fn_rets)
-    fs := vs_e_fields(mut e, mut b, x.fields)
+    ale := vs_e_expr(mut e, mut b, x.ArrLenExpr)
+    el := vs_e_type(mut e, mut b, x.Elem)
+    kt := vs_e_type(mut e, mut b, x.KeyTy)
+    ps := vs_e_types(mut e, mut b, x.Params)
+    rs := vs_e_types(mut e, mut b, x.Rets)
+    fps := vs_e_params(mut e, mut b, x.FnParams)
+    frs := vs_e_params(mut e, mut b, x.FnRets)
+    fs := vs_e_fields(mut e, mut b, x.Fields)
     vs_w_i64(mut b, VS_K_TYPE)
-    vs_w_i64(mut b, x.kind)
-    vs_w_i64(mut b, x.is_mut)
-    vs_w_i64(mut b, x.is_scoped)
-    vs_w_str(mut b, x.pkg)
-    vs_w_str(mut b, x.name)
-    vs_w_i64(mut b, x.arr_len)
+    vs_w_i64(mut b, x.Kind)
+    vs_w_i64(mut b, x.IsMut)
+    vs_w_i64(mut b, x.IsScoped)
+    vs_w_str(mut b, x.Pkg)
+    vs_w_str(mut b, x.Name)
+    vs_w_i64(mut b, x.ArrLen)
     vs_w_i64(mut b, ale)
     vs_w_i64(mut b, el)
     vs_w_i64(mut b, kt)
@@ -444,13 +444,13 @@ func vs_e_field(mut e Ref[VsEnc], mut b []u8, x Ref[GnoField]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    t := vs_e_type(mut e, mut b, x.ty)
+    t := vs_e_type(mut e, mut b, x.Ty)
     vs_w_i64(mut b, VS_K_FIELD)
-    vs_w_str(mut b, x.name)
+    vs_w_str(mut b, x.Name)
     vs_w_i64(mut b, t)
-    vs_w_i64(mut b, x.is_embedded)
-    vs_w_i64(mut b, x.line)
-    vs_w_str(mut b, x.tag)
+    vs_w_i64(mut b, x.IsEmbedded)
+    vs_w_i64(mut b, x.Line)
+    vs_w_str(mut b, x.Tag)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -461,11 +461,11 @@ func vs_e_param(mut e Ref[VsEnc], mut b []u8, x Ref[GnoParam]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    t := vs_e_type(mut e, mut b, x.ty)
+    t := vs_e_type(mut e, mut b, x.Ty)
     vs_w_i64(mut b, VS_K_PARAM)
-    vs_w_str(mut b, x.name)
+    vs_w_str(mut b, x.Name)
     vs_w_i64(mut b, t)
-    vs_w_i64(mut b, x.line)
+    vs_w_i64(mut b, x.Line)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -476,33 +476,33 @@ func vs_e_expr(mut e Ref[VsEnc], mut b []u8, x Ref[GnoExpr]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    xi := vs_e_expr(mut e, mut b, x.x)
-    yi := vs_e_expr(mut e, mut b, x.y)
-    zi := vs_e_expr(mut e, mut b, x.z)
-    ti := vs_e_type(mut e, mut b, x.ty)
-    rti := vs_e_type(mut e, mut b, x.resolved_ty)
-    ai := vs_e_exprs(mut e, mut b, x.args)
-    kei := vs_e_exprs(mut e, mut b, x.key_exprs)
-    fpi := vs_e_params(mut e, mut b, x.fn_params)
-    fri := vs_e_params(mut e, mut b, x.fn_rets)
-    bi := vs_e_stmts(mut e, mut b, x.body)
+    xi := vs_e_expr(mut e, mut b, x.X)
+    yi := vs_e_expr(mut e, mut b, x.Y)
+    zi := vs_e_expr(mut e, mut b, x.Z)
+    ti := vs_e_type(mut e, mut b, x.Ty)
+    rti := vs_e_type(mut e, mut b, x.ResolvedTy)
+    ai := vs_e_exprs(mut e, mut b, x.Args)
+    kei := vs_e_exprs(mut e, mut b, x.KeyExprs)
+    fpi := vs_e_params(mut e, mut b, x.FnParams)
+    fri := vs_e_params(mut e, mut b, x.FnRets)
+    bi := vs_e_stmts(mut e, mut b, x.Body)
     vs_w_i64(mut b, VS_K_EXPR)
-    vs_w_i64(mut b, x.kind)
-    vs_w_i64(mut b, x.line)
-    vs_w_str(mut b, x.name)
-    vs_w_str(mut b, x.op)
-    vs_w_str(mut b, x.text)
-    vs_w_i64(mut b, x.ival)
-    vs_w_i64(mut b, x.has_ellipsis)
-    vs_w_i64(mut b, x.is_crossing)
-    vs_w_i64(mut b, x.call_flags)
+    vs_w_i64(mut b, x.Kind)
+    vs_w_i64(mut b, x.Line)
+    vs_w_str(mut b, x.Name)
+    vs_w_str(mut b, x.Op)
+    vs_w_str(mut b, x.Text)
+    vs_w_i64(mut b, x.Ival)
+    vs_w_i64(mut b, x.HasEllipsis)
+    vs_w_i64(mut b, x.IsCrossing)
+    vs_w_i64(mut b, x.CallFlags)
     vs_w_i64(mut b, xi)
     vs_w_i64(mut b, yi)
     vs_w_i64(mut b, zi)
     vs_w_i64(mut b, ti)
     vs_w_i64(mut b, rti)
     vs_w_i64s(mut b, ai)
-    vs_w_strs(mut b, x.keys)
+    vs_w_strs(mut b, x.Keys)
     vs_w_i64s(mut b, kei)
     vs_w_i64s(mut b, fpi)
     vs_w_i64s(mut b, fri)
@@ -517,22 +517,22 @@ func vs_e_stmt(mut e Ref[VsEnc], mut b []u8, x Ref[GnoStmt]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    ti := vs_e_type(mut e, mut b, x.ty)
-    ei := vs_e_expr(mut e, mut b, x.expr)
-    ci := vs_e_expr(mut e, mut b, x.cond)
-    li := vs_e_exprs(mut e, mut b, x.lhs)
-    ri := vs_e_exprs(mut e, mut b, x.rhs)
-    ii := vs_e_stmt(mut e, mut b, x.init_stmt)
-    pi := vs_e_stmt(mut e, mut b, x.post_stmt)
-    eli := vs_e_stmt(mut e, mut b, x.else_stmt)
-    bi := vs_e_stmts(mut e, mut b, x.body)
-    csi := vs_e_stmts(mut e, mut b, x.cases)
+    ti := vs_e_type(mut e, mut b, x.Ty)
+    ei := vs_e_expr(mut e, mut b, x.Expr)
+    ci := vs_e_expr(mut e, mut b, x.Cond)
+    li := vs_e_exprs(mut e, mut b, x.Lhs)
+    ri := vs_e_exprs(mut e, mut b, x.Rhs)
+    ii := vs_e_stmt(mut e, mut b, x.InitStmt)
+    pi := vs_e_stmt(mut e, mut b, x.PostStmt)
+    eli := vs_e_stmt(mut e, mut b, x.ElseStmt)
+    bi := vs_e_stmts(mut e, mut b, x.Body)
+    csi := vs_e_stmts(mut e, mut b, x.Cases)
     vs_w_i64(mut b, VS_K_STMT)
-    vs_w_i64(mut b, x.kind)
-    vs_w_i64(mut b, x.line)
-    vs_w_str(mut b, x.op)
-    vs_w_str(mut b, x.name)
-    vs_w_strs(mut b, x.names)
+    vs_w_i64(mut b, x.Kind)
+    vs_w_i64(mut b, x.Line)
+    vs_w_str(mut b, x.Op)
+    vs_w_str(mut b, x.Name)
+    vs_w_strs(mut b, x.Names)
     vs_w_i64(mut b, ti)
     vs_w_i64(mut b, ei)
     vs_w_i64(mut b, ci)
@@ -553,9 +553,9 @@ func vs_e_import(mut e Ref[VsEnc], mut b []u8, x Ref[GnoImport]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     vs_w_i64(mut b, VS_K_IMPORT)
-    vs_w_str(mut b, x.alias)
-    vs_w_str(mut b, x.path)
-    vs_w_i64(mut b, x.line)
+    vs_w_str(mut b, x.Alias)
+    vs_w_str(mut b, x.Path)
+    vs_w_i64(mut b, x.Line)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -566,11 +566,11 @@ func vs_e_sdecl(mut e Ref[VsEnc], mut b []u8, x Ref[GnoStructDecl]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    fs := vs_e_fields(mut e, mut b, x.fields)
+    fs := vs_e_fields(mut e, mut b, x.Fields)
     vs_w_i64(mut b, VS_K_SDECL)
-    vs_w_str(mut b, x.name)
+    vs_w_str(mut b, x.Name)
     vs_w_i64s(mut b, fs)
-    vs_w_i64(mut b, x.line)
+    vs_w_i64(mut b, x.Line)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -632,23 +632,23 @@ func vs_e_fdecl(mut e Ref[VsEnc], mut b []u8, x Ref[GnoFuncDecl]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    rt := vs_e_type(mut e, mut b, x.recv_ty)
-    ps := vs_e_params(mut e, mut b, x.params)
-    rs := vs_e_params(mut e, mut b, x.rets)
-    bd := vs_e_stmts(mut e, mut b, x.body)
+    rt := vs_e_type(mut e, mut b, x.RecvTy)
+    ps := vs_e_params(mut e, mut b, x.Params)
+    rs := vs_e_params(mut e, mut b, x.Rets)
+    bd := vs_e_stmts(mut e, mut b, x.Body)
     vs_w_i64(mut b, VS_K_FDECL)
-    vs_w_str(mut b, x.name)
-    vs_w_str(mut b, x.recv_name)
+    vs_w_str(mut b, x.Name)
+    vs_w_str(mut b, x.RecvName)
     vs_w_i64(mut b, rt)
-    vs_w_i64(mut b, x.has_recv)
-    vs_w_i64(mut b, x.is_crossing)
+    vs_w_i64(mut b, x.HasRecv)
+    vs_w_i64(mut b, x.IsCrossing)
     vs_w_i64s(mut b, ps)
     vs_w_i64s(mut b, rs)
     vs_w_i64s(mut b, bd)
-    vs_w_i64s(mut b, x.nonesc_params)
-    vs_w_i64(mut b, x.has_body)
-    vs_w_i64(mut b, x.line)
-    vs_w_i64(mut b, x.end_line)
+    vs_w_i64s(mut b, x.NonescParams)
+    vs_w_i64(mut b, x.HasBody)
+    vs_w_i64(mut b, x.Line)
+    vs_w_i64(mut b, x.EndLine)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -661,40 +661,40 @@ func vs_e_file(mut e Ref[VsEnc], mut b []u8, x Ref[GnoFile]) i64 {
     _ = idmap_put(mut e.ids, x, -2)
     var ims []i64 = make([]i64, 0)
     var i i64 = 0
-    for i < len(x.imports) {
-        push(mut ims, vs_e_import(mut e, mut b, x.imports[i]))
+    for i < len(x.Imports) {
+        push(mut ims, vs_e_import(mut e, mut b, x.Imports[i]))
         i++
     }
     var sds []i64 = make([]i64, 0)
     i = 0
-    for i < len(x.structs) {
-        push(mut sds, vs_e_sdecl(mut e, mut b, x.structs[i]))
+    for i < len(x.Structs) {
+        push(mut sds, vs_e_sdecl(mut e, mut b, x.Structs[i]))
         i++
     }
     var ids []i64 = make([]i64, 0)
     i = 0
-    for i < len(x.ifaces) {
-        push(mut ids, vs_e_idecl(mut e, mut b, x.ifaces[i]))
+    for i < len(x.Ifaces) {
+        push(mut ids, vs_e_idecl(mut e, mut b, x.Ifaces[i]))
         i++
     }
     var tds []i64 = make([]i64, 0)
     i = 0
-    for i < len(x.types) {
-        push(mut tds, vs_e_tdecl(mut e, mut b, x.types[i]))
+    for i < len(x.Types) {
+        push(mut tds, vs_e_tdecl(mut e, mut b, x.Types[i]))
         i++
     }
     var vds []i64 = make([]i64, 0)
     i = 0
-    for i < len(x.vars) {
-        push(mut vds, vs_e_vdecl(mut e, mut b, x.vars[i]))
+    for i < len(x.Vars) {
+        push(mut vds, vs_e_vdecl(mut e, mut b, x.Vars[i]))
         i++
     }
-    fds := vs_e_fdecls(mut e, mut b, x.funcs)
+    fds := vs_e_fdecls(mut e, mut b, x.Funcs)
     vs_w_i64(mut b, VS_K_FILE)
-    vs_w_str(mut b, x.pkg_name)
-    vs_w_i64(mut b, x.pkg_line)
-    vs_w_str(mut b, x.pkgpath)
-    vs_w_str(mut b, x.gno_version)
+    vs_w_str(mut b, x.PkgName)
+    vs_w_i64(mut b, x.PkgLine)
+    vs_w_str(mut b, x.Pkgpath)
+    vs_w_str(mut b, x.GnoVersion)
     vs_w_i64s(mut b, ims)
     vs_w_i64s(mut b, sds)
     vs_w_i64s(mut b, ids)
@@ -761,59 +761,59 @@ func vs_e_val(mut e Ref[VsEnc], mut b []u8, x Ref[GnoVal]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    fd := vs_e_fdecl(mut e, mut b, x.fn_decl)
-    fl := vs_e_expr(mut e, mut b, x.fn_lit)
+    fd := vs_e_fdecl(mut e, mut b, x.FnDecl)
+    fl := vs_e_expr(mut e, mut b, x.FnLit)
     vs_w_i64(mut b, VS_K_VAL)
-    vs_w_i64(mut b, x.kind)
-    vs_w_str(mut b, x.type_name)
-    vs_w_str(mut b, x.elem_type)
-    vs_w_str(mut b, x.key_type)
-    vs_w_i64(mut b, x.ival)
-    vs_w_f64(mut b, x.fval)
-    vs_w_str(mut b, x.sval)
-    vs_w_i64s(mut b, x.elems)
-    vs_w_i64(mut b, x.arr_cell)
-    vs_w_i64(mut b, x.offset)
-    vs_w_i64(mut b, x.length)
-    vs_w_i64(mut b, x.capacity)
-    vs_w_i64(mut b, x.target_cell)
-    vs_w_strs(mut b, x.field_names)
-    vs_w_map_si(mut b, x.field_cells)
-    vs_w_map_ss(mut b, x.field_tags)
-    vs_w_map_si(mut b, x.field_embedded)
-    vs_w_map_si(mut b, x.map_entries)
-    vs_w_map_si(mut b, x.map_key_cells)
-    vs_w_strs(mut b, x.map_keys)
-    vs_w_str(mut b, x.pkg_name)
+    vs_w_i64(mut b, x.Kind)
+    vs_w_str(mut b, x.TypeName)
+    vs_w_str(mut b, x.ElemType)
+    vs_w_str(mut b, x.KeyType)
+    vs_w_i64(mut b, x.Ival)
+    vs_w_f64(mut b, x.Fval)
+    vs_w_str(mut b, x.Sval)
+    vs_w_i64s(mut b, x.Elems)
+    vs_w_i64(mut b, x.ArrCell)
+    vs_w_i64(mut b, x.Offset)
+    vs_w_i64(mut b, x.Length)
+    vs_w_i64(mut b, x.Capacity)
+    vs_w_i64(mut b, x.TargetCell)
+    vs_w_strs(mut b, x.FieldNames)
+    vs_w_map_si(mut b, x.FieldCells)
+    vs_w_map_ss(mut b, x.FieldTags)
+    vs_w_map_si(mut b, x.FieldEmbedded)
+    vs_w_map_si(mut b, x.MapEntries)
+    vs_w_map_si(mut b, x.MapKeyCells)
+    vs_w_strs(mut b, x.MapKeys)
+    vs_w_str(mut b, x.PkgName)
     vs_w_i64(mut b, fd)
     vs_w_i64(mut b, fl)
-    vs_w_i64(mut b, x.env_id)
-    vs_w_i64(mut b, x.bound_recv)
-    vs_w_i64(mut b, x.fn_id)
-    vs_w_i64(mut b, x.is_method_val)
-    vs_w_i64(mut b, x.is_method_expr)
-    vs_w_str(mut b, x.bind_pkg)
-    vs_w_str(mut b, x.owner_pkg)
-    vs_w_str(mut b, x.def_pkg)
-    vs_w_i64(mut b, x.is_readonly)
-    vs_w_i64(mut b, x.is_global)
-    vs_w_i64(mut b, x.ro_tainted)
-    vs_w_str(mut b, x.ro_written_pkg)
-    vs_w_i64(mut b, x.alloc_gen)
-    vs_w_str(mut b, x.maker_pkg)
-    vs_w_i64(mut b, x.maker_ro)
-    vs_w_i64(mut b, x.has_unexported)
-    vs_w_i64(mut b, x.crossing_stamp)
-    vs_w_str(mut b, x.object_id)
-    vs_w_i64(mut b, x.iface_slot)
-    vs_w_i64(mut b, x.is_const)
-    vs_w_str(mut b, x.realm_addr)
-    vs_w_i64(mut b, x.realm_prev)
-    vs_w_i64(mut b, x.realm_cross_id)
-    vs_w_i64(mut b, x.is_pinned)
-    vs_w_i64(mut b, x.is_subrealm)
-    vs_w_i64(mut b, x.bc_fn_id)
-    vs_w_i64s(mut b, x.bc_upvals)
+    vs_w_i64(mut b, x.EnvID)
+    vs_w_i64(mut b, x.BoundRecv)
+    vs_w_i64(mut b, x.FnID)
+    vs_w_i64(mut b, x.IsMethodVal)
+    vs_w_i64(mut b, x.IsMethodExpr)
+    vs_w_str(mut b, x.BindPkg)
+    vs_w_str(mut b, x.OwnerPkg)
+    vs_w_str(mut b, x.DefPkg)
+    vs_w_i64(mut b, x.IsReadonly)
+    vs_w_i64(mut b, x.IsGlobal)
+    vs_w_i64(mut b, x.RoTainted)
+    vs_w_str(mut b, x.RoWrittenPkg)
+    vs_w_i64(mut b, x.AllocGen)
+    vs_w_str(mut b, x.MakerPkg)
+    vs_w_i64(mut b, x.MakerRo)
+    vs_w_i64(mut b, x.HasUnexported)
+    vs_w_i64(mut b, x.CrossingStamp)
+    vs_w_str(mut b, x.ObjectID)
+    vs_w_i64(mut b, x.IfaceSlot)
+    vs_w_i64(mut b, x.IsConst)
+    vs_w_str(mut b, x.RealmAddr)
+    vs_w_i64(mut b, x.RealmPrev)
+    vs_w_i64(mut b, x.RealmCrossID)
+    vs_w_i64(mut b, x.IsPinned)
+    vs_w_i64(mut b, x.IsSubrealm)
+    vs_w_i64(mut b, x.BcFnID)
+    vs_w_i64s(mut b, x.BcUpvals)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -824,9 +824,9 @@ func vs_e_env(mut e Ref[VsEnc], mut b []u8, x Ref[GnoEnv]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     vs_w_i64(mut b, VS_K_ENV)
-    vs_w_i64(mut b, x.parent_id)
-    vs_w_map_si(mut b, x.vars)
-    vs_w_str(mut b, x.pkg_path)
+    vs_w_i64(mut b, x.ParentID)
+    vs_w_map_si(mut b, x.Vars)
+    vs_w_str(mut b, x.PkgPath)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -870,48 +870,48 @@ func vs_e_pkg(mut e Ref[VsEnc], mut b []u8, x Ref[GnoPkg]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    fi := vs_e_file(mut e, mut b, x.file)
-    fns := vs_e_map_fdecl(mut e, mut b, x.funcs)
-    mts := vs_e_map_fdecl(mut e, mut b, x.methods)
-    sks := map_keys(x.structs)
+    fi := vs_e_file(mut e, mut b, x.File)
+    fns := vs_e_map_fdecl(mut e, mut b, x.Funcs)
+    mts := vs_e_map_fdecl(mut e, mut b, x.Methods)
+    sks := map_keys(x.Structs)
     var sts []i64 = make([]i64, 0)
     var i i64 = 0
     for i < len(sks) {
-        push(mut sts, vs_e_sdecl(mut e, mut b, map_get(x.structs, sks[i])))
+        push(mut sts, vs_e_sdecl(mut e, mut b, map_get(x.Structs, sks[i])))
         i++
     }
-    iks := map_keys(x.ifaces)
+    iks := map_keys(x.Ifaces)
     var ifs []i64 = make([]i64, 0)
     i = 0
     for i < len(iks) {
-        push(mut ifs, vs_e_idecl(mut e, mut b, map_get(x.ifaces, iks[i])))
+        push(mut ifs, vs_e_idecl(mut e, mut b, map_get(x.Ifaces, iks[i])))
         i++
     }
-    tys := vs_e_map_type(mut e, mut b, x.types)
-    als := vs_e_map_type(mut e, mut b, x.aliases)
-    cks := map_keys(x.const_vals)
+    tys := vs_e_map_type(mut e, mut b, x.Types)
+    als := vs_e_map_type(mut e, mut b, x.Aliases)
+    cks := map_keys(x.ConstVals)
     var cvs []i64 = make([]i64, 0)
     i = 0
     for i < len(cks) {
-        push(mut cvs, vs_e_const(mut e, mut b, map_get(x.const_vals, cks[i])))
+        push(mut cvs, vs_e_const(mut e, mut b, map_get(x.ConstVals, cks[i])))
         i++
     }
     vs_w_i64(mut b, VS_K_PKG)
-    vs_w_str(mut b, x.pkgpath)
-    vs_w_str(mut b, x.pkg_name)
-    vs_w_str(mut b, x.gno_version)
+    vs_w_str(mut b, x.Pkgpath)
+    vs_w_str(mut b, x.PkgName)
+    vs_w_str(mut b, x.GnoVersion)
     vs_w_i64(mut b, fi)
-    vs_w_i64(mut b, x.env_id)
-    vs_w_keyed(mut b, map_keys(x.funcs), fns)
-    vs_w_keyed(mut b, map_keys(x.methods), mts)
+    vs_w_i64(mut b, x.EnvID)
+    vs_w_keyed(mut b, map_keys(x.Funcs), fns)
+    vs_w_keyed(mut b, map_keys(x.Methods), mts)
     vs_w_keyed(mut b, sks, sts)
     vs_w_keyed(mut b, iks, ifs)
-    vs_w_keyed(mut b, map_keys(x.types), tys)
-    vs_w_keyed(mut b, map_keys(x.aliases), als)
+    vs_w_keyed(mut b, map_keys(x.Types), tys)
+    vs_w_keyed(mut b, map_keys(x.Aliases), als)
     vs_w_keyed(mut b, cks, cvs)
-    vs_w_map_ss(mut b, x.imports)
-    vs_w_strs(mut b, x.var_names)
-    vs_w_i64(mut b, x.init_done)
+    vs_w_map_ss(mut b, x.Imports)
+    vs_w_strs(mut b, x.VarNames)
+    vs_w_i64(mut b, x.InitDone)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -922,41 +922,41 @@ func vs_e_bcfn(mut e Ref[VsEnc], mut b []u8, x Ref[BcFunc]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    pts := vs_e_types(mut e, mut b, x.param_types)
-    rts := vs_e_types(mut e, mut b, x.ret_types)
-    fd := vs_e_fdecl(mut e, mut b, x.fn_decl)
+    pts := vs_e_types(mut e, mut b, x.ParamTypes)
+    rts := vs_e_types(mut e, mut b, x.RetTypes)
+    fd := vs_e_fdecl(mut e, mut b, x.FnDecl)
     vs_w_i64(mut b, VS_K_BCFN)
-    vs_w_i64(mut b, x.id)
-    vs_w_str(mut b, x.name)
-    vs_w_str(mut b, x.pkg_path)
-    vs_w_str(mut b, x.file_name)
-    vs_w_i64(mut b, x.entry_ip)
-    vs_w_i64(mut b, x.end_ip)
-    vs_w_i64(mut b, x.num_params)
-    vs_w_i64(mut b, x.num_locals)
-    vs_w_i64(mut b, x.num_rets)
-    vs_w_i64(mut b, x.has_named_ret)
-    vs_w_i64(mut b, x.is_crossing)
-    vs_w_i64(mut b, x.has_recv)
-    vs_w_i64(mut b, x.recv_slot)
-    vs_w_i64(mut b, x.recv_is_ptr)
-    vs_w_str(mut b, x.recv_type)
-    vs_w_i64(mut b, x.is_variadic)
-    vs_w_i64s(mut b, x.param_slots)
+    vs_w_i64(mut b, x.ID)
+    vs_w_str(mut b, x.Name)
+    vs_w_str(mut b, x.PkgPath)
+    vs_w_str(mut b, x.FileName)
+    vs_w_i64(mut b, x.EntryIP)
+    vs_w_i64(mut b, x.EndIP)
+    vs_w_i64(mut b, x.NumParams)
+    vs_w_i64(mut b, x.NumLocals)
+    vs_w_i64(mut b, x.NumRets)
+    vs_w_i64(mut b, x.HasNamedRet)
+    vs_w_i64(mut b, x.IsCrossing)
+    vs_w_i64(mut b, x.HasRecv)
+    vs_w_i64(mut b, x.RecvSlot)
+    vs_w_i64(mut b, x.RecvIsPtr)
+    vs_w_str(mut b, x.RecvType)
+    vs_w_i64(mut b, x.IsVariadic)
+    vs_w_i64s(mut b, x.ParamSlots)
     vs_w_i64s(mut b, pts)
-    vs_w_i64s(mut b, x.ret_slots)
+    vs_w_i64s(mut b, x.RetSlots)
     vs_w_i64s(mut b, rts)
-    vs_w_i64(mut b, len(x.upvals))
+    vs_w_i64(mut b, len(x.Upvals))
     var i i64 = 0
-    for i < len(x.upvals) {
-        vs_w_i64(mut b, x.upvals[i].is_local)
-        vs_w_i64(mut b, x.upvals[i].parent_idx)
-        vs_w_str(mut b, x.upvals[i].name)
+    for i < len(x.Upvals) {
+        vs_w_i64(mut b, x.Upvals[i].is_local)
+        vs_w_i64(mut b, x.Upvals[i].parent_idx)
+        vs_w_str(mut b, x.Upvals[i].name)
         i++
     }
     vs_w_i64(mut b, fd)
     if e.fmt >= VM_SNAP_FMT_V2 {
-        vs_w_i64(mut b, x.compile_rules)
+        vs_w_i64(mut b, x.CompileRules)
     }
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
@@ -970,37 +970,37 @@ func vs_e_prog(mut e Ref[VsEnc], mut b []u8, x Ref[BcProgram]) i64 {
     _ = idmap_put(mut e.ids, x, -2)
     var tys []i64 = make([]i64, 0)
     var i i64 = 0
-    for i < len(x.code) {
-        push(mut tys, vs_e_type(mut e, mut b, x.code[i].ty))
+    for i < len(x.Code) {
+        push(mut tys, vs_e_type(mut e, mut b, x.Code[i].Ty))
         i++
     }
     var fns []i64 = make([]i64, 0)
     i = 0
-    for i < len(x.funcs) {
-        push(mut fns, vs_e_bcfn(mut e, mut b, x.funcs[i]))
+    for i < len(x.Funcs) {
+        push(mut fns, vs_e_bcfn(mut e, mut b, x.Funcs[i]))
         i++
     }
     vs_w_i64(mut b, VS_K_PROG)
-    vs_w_i64(mut b, len(x.code))
+    vs_w_i64(mut b, len(x.Code))
     i = 0
-    for i < len(x.code) {
-        c := x.code[i]
-        vs_w_i64(mut b, c.op)
-        vs_w_i64(mut b, c.a)
-        vs_w_i64(mut b, c.b)
-        vs_w_i64(mut b, c.c)
-        vs_w_i64(mut b, c.d)
-        vs_w_str(mut b, c.sval)
-        vs_w_str(mut b, c.sval2)
-        vs_w_f64(mut b, c.fval)
+    for i < len(x.Code) {
+        c := x.Code[i]
+        vs_w_i64(mut b, c.Op)
+        vs_w_i64(mut b, c.A)
+        vs_w_i64(mut b, c.B)
+        vs_w_i64(mut b, c.C)
+        vs_w_i64(mut b, c.D)
+        vs_w_str(mut b, c.Sval)
+        vs_w_str(mut b, c.Sval2)
+        vs_w_f64(mut b, c.Fval)
         vs_w_i64(mut b, tys[i])
-        vs_w_strs(mut b, c.keys)
-        vs_w_i64(mut b, c.line)
+        vs_w_strs(mut b, c.Keys)
+        vs_w_i64(mut b, c.Line)
         i++
     }
     vs_w_i64s(mut b, fns)
-    vs_w_map_si(mut b, x.func_by_key)
-    vs_w_str(mut b, x.err)
+    vs_w_map_si(mut b, x.FuncByKey)
+    vs_w_str(mut b, x.Err)
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
@@ -1037,73 +1037,73 @@ func vs_e_machine(mut e Ref[VsEnc], mut b []u8, x Ref[GnoMachine]) i64 {
     s0, ok := idmap_get(e.ids, x)
     if ok { return vs_seen(s0, ok) }
     _ = idmap_put(mut e.ids, x, -2)
-    st := vs_e_store(mut e, mut b, x.store)
-    hp := vs_e_vals(mut e, mut b, x.heap)
+    st := vs_e_store(mut e, mut b, x.Store)
+    hp := vs_e_vals(mut e, mut b, x.Heap)
     var evs []i64 = make([]i64, 0)
     var i i64 = 0
-    for i < len(x.envs) {
-        push(mut evs, vs_e_env(mut e, mut b, x.envs[i]))
+    for i < len(x.Envs) {
+        push(mut evs, vs_e_env(mut e, mut b, x.Envs[i]))
         i++
     }
-    pks := map_keys(x.pkgs)
+    pks := map_keys(x.Pkgs)
     var pis []i64 = make([]i64, 0)
     i = 0
     for i < len(pks) {
-        push(mut pis, vs_e_pkg(mut e, mut b, map_get(x.pkgs, pks[i])))
+        push(mut pis, vs_e_pkg(mut e, mut b, map_get(x.Pkgs, pks[i])))
         i++
     }
-    pv := vs_e_val(mut e, mut b, x.panic_val)
-    dpv := vs_e_val(mut e, mut b, x.defer_panic_val)
-    rv := vs_e_val(mut e, mut b, x.ret_val)
-    lks := map_keys(x.lends)
+    pv := vs_e_val(mut e, mut b, x.PanicVal)
+    dpv := vs_e_val(mut e, mut b, x.DeferPanicVal)
+    rv := vs_e_val(mut e, mut b, x.RetVal)
+    lks := map_keys(x.Lends)
     var lis []i64 = make([]i64, 0)
     i = 0
     for i < len(lks) {
-        push(mut lis, vs_e_lend(mut e, mut b, map_get(x.lends, lks[i])))
+        push(mut lis, vs_e_lend(mut e, mut b, map_get(x.Lends, lks[i])))
         i++
     }
-    crv := vs_e_val(mut e, mut b, x.cur_realm_val)
-    pg := vs_e_prog(mut e, mut b, x.bc_prog)
-    tsv := vs_e_val(mut e, mut b, x.tmp_store_val)
-    tav := vs_e_val(mut e, mut b, x.tmp_attach_val)
+    crv := vs_e_val(mut e, mut b, x.CurRealmVal)
+    pg := vs_e_prog(mut e, mut b, x.BcProg)
+    tsv := vs_e_val(mut e, mut b, x.TmpStoreVal)
+    tav := vs_e_val(mut e, mut b, x.TmpAttachVal)
     vs_w_i64(mut b, VS_K_MACHINE)
     vs_w_i64(mut b, st)
     vs_w_i64s(mut b, hp)
     vs_w_i64s(mut b, evs)
     vs_w_keyed(mut b, pks, pis)
-    vs_w_str(mut b, x.cur_pkg)
-    vs_w_str(mut b, x.cur_realm)
-    vs_w_str(mut b, x.frame_realm)
-    vs_w_i64(mut b, x.frame_ro_mode)
-    vs_w_str(mut b, x.frame_ro_pkg)
-    vs_w_i64(mut b, x.frame_cross_depth)
-    vs_w_i64(mut b, x.frame_alloc_gen)
-    vs_w_i64(mut b, x.next_alloc_gen)
-    vs_w_i64(mut b, x.panic_cross_depth)
-    vs_w_i64(mut b, x.in_init)
-    vs_w_i64(mut b, x.gas_used)
-    vs_w_i64(mut b, x.gas_limit)
-    vs_w_i64(mut b, x.oog)
-    vs_w_i64(mut b, x.panicking)
+    vs_w_str(mut b, x.CurPkg)
+    vs_w_str(mut b, x.CurRealm)
+    vs_w_str(mut b, x.FrameRealm)
+    vs_w_i64(mut b, x.FrameRoMode)
+    vs_w_str(mut b, x.FrameRoPkg)
+    vs_w_i64(mut b, x.FrameCrossDepth)
+    vs_w_i64(mut b, x.FrameAllocGen)
+    vs_w_i64(mut b, x.NextAllocGen)
+    vs_w_i64(mut b, x.PanicCrossDepth)
+    vs_w_i64(mut b, x.InInit)
+    vs_w_i64(mut b, x.GasUsed)
+    vs_w_i64(mut b, x.GasLimit)
+    vs_w_i64(mut b, x.Oog)
+    vs_w_i64(mut b, x.Panicking)
     vs_w_i64(mut b, pv)
-    vs_w_str(mut b, x.panic_msg)
-    vs_w_i64(mut b, x.defer_panicking)
+    vs_w_str(mut b, x.PanicMsg)
+    vs_w_i64(mut b, x.DeferPanicking)
     vs_w_i64(mut b, dpv)
-    vs_w_str(mut b, x.defer_panic_msg)
-    vs_w_i64(mut b, x.returned)
+    vs_w_str(mut b, x.DeferPanicMsg)
+    vs_w_i64(mut b, x.Returned)
     vs_w_i64(mut b, rv)
-    vs_w_i64(mut b, x.breaking)
-    vs_w_i64(mut b, x.continuing)
-    vs_w_i64(mut b, x.falling_through)
-    vs_w_str(mut b, x.break_label)
-    vs_w_str(mut b, x.continue_label)
-    vs_w_str(mut b, x.cur_stmt_label)
-    vs_w_str(mut b, x.goto_label)
-    vs_w_str(mut b, x.stdout)
-    vs_w_i64(mut b, x.call_depth)
-    vs_w_i64(mut b, x.max_depth)
-    vs_w_i64(mut b, x.next_fn_id)
-    vs_w_i64(mut b, x.next_frame_tok)
+    vs_w_i64(mut b, x.Breaking)
+    vs_w_i64(mut b, x.Continuing)
+    vs_w_i64(mut b, x.FallingThrough)
+    vs_w_str(mut b, x.BreakLabel)
+    vs_w_str(mut b, x.ContinueLabel)
+    vs_w_str(mut b, x.CurStmtLabel)
+    vs_w_str(mut b, x.GotoLabel)
+    vs_w_str(mut b, x.Stdout)
+    vs_w_i64(mut b, x.CallDepth)
+    vs_w_i64(mut b, x.MaxDepth)
+    vs_w_i64(mut b, x.NextFnID)
+    vs_w_i64(mut b, x.NextFrameTok)
     vs_w_i64(mut b, len(lks))
     i = 0
     for i < len(lks) {
@@ -1111,48 +1111,48 @@ func vs_e_machine(mut e Ref[VsEnc], mut b []u8, x Ref[GnoMachine]) i64 {
         vs_w_i64(mut b, lis[i])
         i++
     }
-    vs_w_i64s(mut b, x.frame_toks)
-    vs_w_i64(mut b, x.v3_ro)
-    vs_w_i64(mut b, x.cur_cross_id)
-    vs_w_i64(mut b, x.next_cross_id)
+    vs_w_i64s(mut b, x.FrameToks)
+    vs_w_i64(mut b, x.V3Ro)
+    vs_w_i64(mut b, x.CurCrossID)
+    vs_w_i64(mut b, x.NextCrossID)
     vs_w_i64(mut b, crv)
-    vs_w_str(mut b, x.origin_addr)
-    vs_w_str(mut b, x.cur_file_name)
-    vs_w_i64(mut b, x.cur_line)
-    vs_w_frames(mut b, x.call_stack)
-    vs_w_frames(mut b, x.panic_stack)
-    vs_w_map_si(mut b, x.bank_coins)
+    vs_w_str(mut b, x.OriginAddr)
+    vs_w_str(mut b, x.CurFileName)
+    vs_w_i64(mut b, x.CurLine)
+    vs_w_frames(mut b, x.CallStack)
+    vs_w_frames(mut b, x.PanicStack)
+    vs_w_map_si(mut b, x.BankCoins)
     vs_w_i64(mut b, pg)
-    vs_w_i64(mut b, x.ast_engine)
-    vs_w_str(mut b, x.deploy_file_name)
-    vs_w_i64(mut b, x.max_alloc)
-    vs_w_i64(mut b, x.alloc_bytes)
-    vs_w_i64(mut b, x.cell_limit)
-    vs_w_i64(mut b, x.cells_used)
-    vs_w_i64s(mut b, x.free_cells)
-    vs_w_i64(mut b, x.gc_live)
-    vs_w_str(mut b, x.chain_id)
-    vs_w_str(mut b, x.chain_domain)
-    vs_w_i64(mut b, x.block_height)
-    vs_w_i64(mut b, x.block_time_sec)
-    vs_w_str(mut b, x.origin_send_str)
-    vs_w_map_si(mut b, x.origin_send_rem)
-    vs_w_i64(mut b, x.allow_testing)
-    vs_w_strs(mut b, x.emitted_events)
-    vs_w_strs(mut b, x.bank_ops)
+    vs_w_i64(mut b, x.AstEngine)
+    vs_w_str(mut b, x.DeployFileName)
+    vs_w_i64(mut b, x.MaxAlloc)
+    vs_w_i64(mut b, x.AllocBytes)
+    vs_w_i64(mut b, x.CellLimit)
+    vs_w_i64(mut b, x.CellsUsed)
+    vs_w_i64s(mut b, x.FreeCells)
+    vs_w_i64(mut b, x.GcLive)
+    vs_w_str(mut b, x.ChainID)
+    vs_w_str(mut b, x.ChainDomain)
+    vs_w_i64(mut b, x.BlockHeight)
+    vs_w_i64(mut b, x.BlockTimeSec)
+    vs_w_str(mut b, x.OriginSendStr)
+    vs_w_map_si(mut b, x.OriginSendRem)
+    vs_w_i64(mut b, x.AllowTesting)
+    vs_w_strs(mut b, x.EmittedEvents)
+    vs_w_strs(mut b, x.BankOps)
     vs_w_i64(mut b, tsv)
     vs_w_i64(mut b, tav)
     if e.fmt >= VM_SNAP_FMT_V2 {
-        vs_w_i64(mut b, x.rules_version)
+        vs_w_i64(mut b, x.RulesVersion)
     }
     id := vs_next(mut e)
     _ = idmap_put(mut e.ids, x, id)
     return id
 }
 
-// Appends the VM section for the given machines (in order) to `b`: records, then
+// Appends the VM section for the given machines (in order) to `B`: records, then
 // `0;`, then the machine count and their record ids.
-func vm_snapshot_encode_ver(mut b []u8, ms []Ref[GnoMachine], fmt i64) {
+func VMSnapshotEncodeVer(mut b []u8, ms []Ref[GnoMachine], fmt i64) {
     var e Ref[VsEnc] = new(VsEnc{fmt: fmt, ids: idmap_new(), n: 0})
     var roots []i64 = make([]i64, 0)
     var i i64 = 0
@@ -1164,12 +1164,12 @@ func vm_snapshot_encode_ver(mut b []u8, ms []Ref[GnoMachine], fmt i64) {
     vs_w_i64s(mut b, roots)
 }
 
-func vm_snapshot_encode(mut b []u8, ms []Ref[GnoMachine]) {
-    vm_snapshot_encode_ver(mut b, ms, VM_SNAP_FMT_V2)
+func VMSnapshotEncode(mut b []u8, ms []Ref[GnoMachine]) {
+    VMSnapshotEncodeVer(mut b, ms, VM_SNAP_FMT_V2)
 }
 
 // Number of records the encoder writes for `ms`: each shared object counts once.
-func vm_snapshot_object_count(ms []Ref[GnoMachine]) i64 {
+func VMSnapshotObjectCount(ms []Ref[GnoMachine]) i64 {
     var b []u8 = make([]u8, 0)
     var e Ref[VsEnc] = new(VsEnc{fmt: VM_SNAP_FMT_V2, ids: idmap_new(), n: 0})
     var i i64 = 0
@@ -1185,8 +1185,8 @@ func vm_snapshot_object_count(ms []Ref[GnoMachine]) i64 {
 // =========================================================================
 
 func vs_ref(mut r Ref[VsRd], d Ref[VsDec], kind i64) i64 {
-    id := vs_r_i64(mut r)
-    if r.err != "" || id == -1 { return -1 }
+    id := VsRI64(mut r)
+    if r.Err != "" || id == -1 { return -1 }
     if id < 0 || id >= len(d.kinds) || d.kinds[id] != kind {
         vs_fail(mut r, "bad object reference in snapshot vm body")
         return -1
@@ -1198,7 +1198,7 @@ func vs_refs(mut r Ref[VsRd], d Ref[VsDec], kind i64) []i64 {
     var out []i64 = make([]i64, 0)
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
+    for i < c && r.Err == "" {
         push(mut out, vs_ref(mut r, d, kind))
         i++
     }
@@ -1316,7 +1316,7 @@ func vs_r_keyed(mut r Ref[VsRd], d Ref[VsDec], kind i64) ([]str, []i64) {
     var seen Map[str, i64] = make(Map[str, i64])
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
+    for i < c && r.Err == "" {
         k := vs_r_str(mut r)
         s := vs_ref(mut r, d, kind)
         if map_has(seen, k) { vs_fail(mut r, "duplicate map key in snapshot vm body") }
@@ -1332,106 +1332,106 @@ func vs_d_record(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     if kind == VS_K_AVL {
         k := vs_r_str(mut r)
         v := vs_r_str(mut r)
-        ht := vs_r_i64(mut r)
-        sz := vs_r_i64(mut r)
+        ht := VsRI64(mut r)
+        sz := VsRI64(mut r)
         h := vs_r_str(mut r)
         l := vs_g_avl(d, vs_ref(mut r, d, VS_K_AVL))
         rt := vs_g_avl(d, vs_ref(mut r, d, VS_K_AVL))
         var xs []Ref[AvlNode] = d.avls
         vs_add(mut d, kind, len(xs))
-        push(mut xs, new(AvlNode{key: k, val: v, height: ht, size: sz, hash: h, left: l, right: rt}))
+        push(mut xs, new(AvlNode{Key: k, Val: v, Height: ht, Size: sz, Hash: h, Left: l, Right: rt}))
         d.avls = xs
     } else if kind == VS_K_STORE {
         root := vs_g_avl(d, vs_ref(mut r, d, VS_K_AVL))
         var x Ref[GnoStore] = new_store()
-        x.root = root
+        x.Root = root
         var xs []Ref[GnoStore] = d.stores
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
         d.stores = xs
     } else if kind == VS_K_TYPE {
         var x Ref[GnoType] = new(GnoType{})
-        x.kind = vs_r_i64(mut r)
-        x.is_mut = vs_r_i64(mut r)
-        x.is_scoped = vs_r_i64(mut r)
-        x.pkg = vs_r_str(mut r)
-        x.name = vs_r_str(mut r)
-        x.arr_len = vs_r_i64(mut r)
-        x.arr_len_expr = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-        x.elem = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.key_ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.params = vs_r_types(mut r, d)
-        x.rets = vs_r_types(mut r, d)
-        x.fn_params = vs_r_params(mut r, d)
-        x.fn_rets = vs_r_params(mut r, d)
-        x.fields = vs_r_fields(mut r, d)
+        x.Kind = VsRI64(mut r)
+        x.IsMut = VsRI64(mut r)
+        x.IsScoped = VsRI64(mut r)
+        x.Pkg = vs_r_str(mut r)
+        x.Name = vs_r_str(mut r)
+        x.ArrLen = VsRI64(mut r)
+        x.ArrLenExpr = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
+        x.Elem = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.KeyTy = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.Params = vs_r_types(mut r, d)
+        x.Rets = vs_r_types(mut r, d)
+        x.FnParams = vs_r_params(mut r, d)
+        x.FnRets = vs_r_params(mut r, d)
+        x.Fields = vs_r_fields(mut r, d)
         var xs []Ref[GnoType] = d.types
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
         d.types = xs
     } else if kind == VS_K_FIELD {
         var x Ref[GnoField] = new(GnoField{})
-        x.name = vs_r_str(mut r)
-        x.ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.is_embedded = vs_r_i64(mut r)
-        x.line = vs_r_i64(mut r)
-        x.tag = vs_r_str(mut r)
+        x.Name = vs_r_str(mut r)
+        x.Ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.IsEmbedded = VsRI64(mut r)
+        x.Line = VsRI64(mut r)
+        x.Tag = vs_r_str(mut r)
         var xs []Ref[GnoField] = d.fields
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
         d.fields = xs
     } else if kind == VS_K_PARAM {
         var x Ref[GnoParam] = new(GnoParam{})
-        x.name = vs_r_str(mut r)
-        x.ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.line = vs_r_i64(mut r)
+        x.Name = vs_r_str(mut r)
+        x.Ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.Line = VsRI64(mut r)
         var xs []Ref[GnoParam] = d.params
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
         d.params = xs
     } else if kind == VS_K_EXPR {
         var x Ref[GnoExpr] = new(GnoExpr{})
-        x.kind = vs_r_i64(mut r)
-        x.line = vs_r_i64(mut r)
-        x.name = vs_r_str(mut r)
-        x.op = vs_r_str(mut r)
-        x.text = vs_r_str(mut r)
-        x.ival = vs_r_i64(mut r)
-        x.has_ellipsis = vs_r_i64(mut r)
-        x.is_crossing = vs_r_i64(mut r)
-        x.call_flags = vs_r_i64(mut r)
-        x.x = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-        x.y = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-        x.z = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-        x.ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.resolved_ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.args = vs_r_exprs(mut r, d)
-        x.keys = vs_r_strs(mut r)
-        x.key_exprs = vs_r_exprs(mut r, d)
-        x.fn_params = vs_r_params(mut r, d)
-        x.fn_rets = vs_r_params(mut r, d)
-        x.body = vs_r_stmts(mut r, d)
+        x.Kind = VsRI64(mut r)
+        x.Line = VsRI64(mut r)
+        x.Name = vs_r_str(mut r)
+        x.Op = vs_r_str(mut r)
+        x.Text = vs_r_str(mut r)
+        x.Ival = VsRI64(mut r)
+        x.HasEllipsis = VsRI64(mut r)
+        x.IsCrossing = VsRI64(mut r)
+        x.CallFlags = VsRI64(mut r)
+        x.X = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
+        x.Y = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
+        x.Z = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
+        x.Ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.ResolvedTy = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.Args = vs_r_exprs(mut r, d)
+        x.Keys = vs_r_strs(mut r)
+        x.KeyExprs = vs_r_exprs(mut r, d)
+        x.FnParams = vs_r_params(mut r, d)
+        x.FnRets = vs_r_params(mut r, d)
+        x.Body = vs_r_stmts(mut r, d)
         var xs []Ref[GnoExpr] = d.exprs
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
         d.exprs = xs
     } else if kind == VS_K_STMT {
         var x Ref[GnoStmt] = new(GnoStmt{})
-        x.kind = vs_r_i64(mut r)
-        x.line = vs_r_i64(mut r)
-        x.op = vs_r_str(mut r)
-        x.name = vs_r_str(mut r)
-        x.names = vs_r_strs(mut r)
-        x.ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.expr = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-        x.cond = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-        x.lhs = vs_r_exprs(mut r, d)
-        x.rhs = vs_r_exprs(mut r, d)
-        x.init_stmt = vs_g_stmt(d, vs_ref(mut r, d, VS_K_STMT))
-        x.post_stmt = vs_g_stmt(d, vs_ref(mut r, d, VS_K_STMT))
-        x.else_stmt = vs_g_stmt(d, vs_ref(mut r, d, VS_K_STMT))
-        x.body = vs_r_stmts(mut r, d)
-        x.cases = vs_r_stmts(mut r, d)
+        x.Kind = VsRI64(mut r)
+        x.Line = VsRI64(mut r)
+        x.Op = vs_r_str(mut r)
+        x.Name = vs_r_str(mut r)
+        x.Names = vs_r_strs(mut r)
+        x.Ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.Expr = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
+        x.Cond = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
+        x.Lhs = vs_r_exprs(mut r, d)
+        x.Rhs = vs_r_exprs(mut r, d)
+        x.InitStmt = vs_g_stmt(d, vs_ref(mut r, d, VS_K_STMT))
+        x.PostStmt = vs_g_stmt(d, vs_ref(mut r, d, VS_K_STMT))
+        x.ElseStmt = vs_g_stmt(d, vs_ref(mut r, d, VS_K_STMT))
+        x.Body = vs_r_stmts(mut r, d)
+        x.Cases = vs_r_stmts(mut r, d)
         var xs []Ref[GnoStmt] = d.stmts
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
@@ -1439,10 +1439,10 @@ func vs_d_record(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     } else if kind == VS_K_IMPORT {
         a := vs_r_str(mut r)
         p := vs_r_str(mut r)
-        ln := vs_r_i64(mut r)
+        ln := VsRI64(mut r)
         var xs []Ref[GnoImport] = d.imports
         vs_add(mut d, kind, len(xs))
-        push(mut xs, new(GnoImport{alias: a, path: p, line: ln}))
+        push(mut xs, new(GnoImport{Alias: a, Path: p, Line: ln}))
         d.imports = xs
     } else {
         vs_d_record2(mut r, mut d, kind)
@@ -1452,9 +1452,9 @@ func vs_d_record(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
 func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     if kind == VS_K_SDECL {
         var x Ref[GnoStructDecl] = new(GnoStructDecl{})
-        x.name = vs_r_str(mut r)
-        x.fields = vs_r_fields(mut r, d)
-        x.line = vs_r_i64(mut r)
+        x.Name = vs_r_str(mut r)
+        x.Fields = vs_r_fields(mut r, d)
+        x.Line = VsRI64(mut r)
         var xs []Ref[GnoStructDecl] = d.sdecls
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
@@ -1463,7 +1463,7 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
         var x Ref[GnoIfaceDecl] = new(GnoIfaceDecl{})
         x.name = vs_r_str(mut r)
         x.methods = vs_r_fdecls(mut r, d)
-        x.line = vs_r_i64(mut r)
+        x.line = VsRI64(mut r)
         var xs []Ref[GnoIfaceDecl] = d.idecls
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
@@ -1471,9 +1471,9 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     } else if kind == VS_K_TDECL {
         var x Ref[GnoTypeDecl] = new(GnoTypeDecl{})
         x.name = vs_r_str(mut r)
-        x.is_alias = vs_r_i64(mut r)
+        x.is_alias = VsRI64(mut r)
         x.ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.line = vs_r_i64(mut r)
+        x.line = VsRI64(mut r)
         var xs []Ref[GnoTypeDecl] = d.tdecls
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
@@ -1482,29 +1482,29 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
         var x Ref[GnoVarDecl] = new(GnoVarDecl{})
         x.name = vs_r_str(mut r)
         x.multi_names = vs_r_strs(mut r)
-        x.is_const = vs_r_i64(mut r)
-        x.const_iota = vs_r_i64(mut r)
+        x.is_const = VsRI64(mut r)
+        x.const_iota = VsRI64(mut r)
         x.ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
         x.init = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-        x.line = vs_r_i64(mut r)
+        x.line = VsRI64(mut r)
         var xs []Ref[GnoVarDecl] = d.vdecls
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
         d.vdecls = xs
     } else if kind == VS_K_FDECL {
         var x Ref[GnoFuncDecl] = new(GnoFuncDecl{})
-        x.name = vs_r_str(mut r)
-        x.recv_name = vs_r_str(mut r)
-        x.recv_ty = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
-        x.has_recv = vs_r_i64(mut r)
-        x.is_crossing = vs_r_i64(mut r)
-        x.params = vs_r_params(mut r, d)
-        x.rets = vs_r_params(mut r, d)
-        x.body = vs_r_stmts(mut r, d)
-        x.nonesc_params = vs_r_i64s(mut r)
-        x.has_body = vs_r_i64(mut r)
-        x.line = vs_r_i64(mut r)
-        x.end_line = vs_r_i64(mut r)
+        x.Name = vs_r_str(mut r)
+        x.RecvName = vs_r_str(mut r)
+        x.RecvTy = vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
+        x.HasRecv = VsRI64(mut r)
+        x.IsCrossing = VsRI64(mut r)
+        x.Params = vs_r_params(mut r, d)
+        x.Rets = vs_r_params(mut r, d)
+        x.Body = vs_r_stmts(mut r, d)
+        x.NonescParams = vs_r_i64s(mut r)
+        x.HasBody = VsRI64(mut r)
+        x.Line = VsRI64(mut r)
+        x.EndLine = VsRI64(mut r)
         var xs []Ref[GnoFuncDecl] = d.fdecls
         vs_add(mut d, kind, len(xs))
         push(mut xs, x)
@@ -1512,7 +1512,7 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     } else if kind == VS_K_FILE {
         vs_d_file(mut r, mut d)
     } else if kind == VS_K_BIGINT {
-        sg := vs_r_i64(mut r)
+        sg := VsRI64(mut r)
         lb := vs_r_i64s(mut r)
         var xs []Ref[GnoBigInt] = d.bigints
         vs_add(mut d, kind, len(xs))
@@ -1521,21 +1521,21 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     } else if kind == VS_K_BIGRAT {
         nu := vs_g_bigint(d, vs_ref(mut r, d, VS_K_BIGINT))
         de := vs_g_bigint(d, vs_ref(mut r, d, VS_K_BIGINT))
-        ex := vs_r_i64(mut r)
+        ex := VsRI64(mut r)
         var xs []Ref[GnoBigRat] = d.bigrats
         vs_add(mut d, kind, len(xs))
         push(mut xs, new(GnoBigRat{num: nu, den: de, exp10: ex}))
         d.bigrats = xs
     } else if kind == VS_K_CONST {
         var x Ref[GnoConstVal] = new(GnoConstVal{})
-        x.kind = vs_r_i64(mut r)
-        x.is_typed = vs_r_i64(mut r)
+        x.kind = VsRI64(mut r)
+        x.is_typed = VsRI64(mut r)
         x.type_name = vs_r_str(mut r)
         x.bi = vs_g_bigint(d, vs_ref(mut r, d, VS_K_BIGINT))
         brs := vs_ref(mut r, d, VS_K_BIGRAT)
         if brs >= 0 { x.br = d.bigrats[brs] }
         x.sval = vs_r_str(mut r)
-        x.bval = vs_r_i64(mut r)
+        x.bval = VsRI64(mut r)
         x.err = vs_r_str(mut r)
         x.code = vs_r_str(mut r)
         var xs []Ref[GnoConstVal] = d.consts
@@ -1545,12 +1545,12 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     } else if kind == VS_K_VAL {
         vs_d_val(mut r, mut d)
     } else if kind == VS_K_ENV {
-        pid := vs_r_i64(mut r)
+        pid := VsRI64(mut r)
         vs := vs_r_map_si(mut r)
         pp := vs_r_str(mut r)
         var xs []Ref[GnoEnv] = d.envs
         vs_add(mut d, kind, len(xs))
-        push(mut xs, new(GnoEnv{parent_id: pid, vars: vs, pkg_path: pp}))
+        push(mut xs, new(GnoEnv{ParentID: pid, Vars: vs, PkgPath: pp}))
         d.envs = xs
     } else if kind == VS_K_PKG {
         vs_d_pkg(mut r, mut d)
@@ -1559,10 +1559,10 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
     } else if kind == VS_K_PROG {
         vs_d_prog(mut r, mut d)
     } else if kind == VS_K_LEND {
-        ft := vs_r_i64(mut r)
-        dp := vs_r_i64(mut r)
+        ft := VsRI64(mut r)
+        dp := VsRI64(mut r)
         rl := vs_r_str(mut r)
-        cd := vs_r_i64(mut r)
+        cd := VsRI64(mut r)
         var xs []Ref[GnoLend] = d.lends
         vs_add(mut d, kind, len(xs))
         push(mut xs, new(GnoLend{frame_tok: ft, depth: dp, realm: rl, cross_depth: cd}))
@@ -1576,10 +1576,10 @@ func vs_d_record2(mut r Ref[VsRd], mut d Ref[VsDec], kind i64) {
 
 func vs_d_file(mut r Ref[VsRd], mut d Ref[VsDec]) {
     var x Ref[GnoFile] = new(GnoFile{})
-    x.pkg_name = vs_r_str(mut r)
-    x.pkg_line = vs_r_i64(mut r)
-    x.pkgpath = vs_r_str(mut r)
-    x.gno_version = vs_r_str(mut r)
+    x.PkgName = vs_r_str(mut r)
+    x.PkgLine = VsRI64(mut r)
+    x.Pkgpath = vs_r_str(mut r)
+    x.GnoVersion = vs_r_str(mut r)
     ims := vs_refs(mut r, d, VS_K_IMPORT)
     var il []Ref[GnoImport] = make([]Ref[GnoImport], 0)
     var i i64 = 0
@@ -1587,7 +1587,7 @@ func vs_d_file(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if ims[i] < 0 { push(mut il, nil) } else { push(mut il, d.imports[ims[i]]) }
         i++
     }
-    x.imports = il
+    x.Imports = il
     sds := vs_refs(mut r, d, VS_K_SDECL)
     var sl []Ref[GnoStructDecl] = make([]Ref[GnoStructDecl], 0)
     i = 0
@@ -1595,7 +1595,7 @@ func vs_d_file(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if sds[i] < 0 { push(mut sl, nil) } else { push(mut sl, d.sdecls[sds[i]]) }
         i++
     }
-    x.structs = sl
+    x.Structs = sl
     ids := vs_refs(mut r, d, VS_K_IDECL)
     var dl []Ref[GnoIfaceDecl] = make([]Ref[GnoIfaceDecl], 0)
     i = 0
@@ -1603,7 +1603,7 @@ func vs_d_file(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if ids[i] < 0 { push(mut dl, nil) } else { push(mut dl, d.idecls[ids[i]]) }
         i++
     }
-    x.ifaces = dl
+    x.Ifaces = dl
     tds := vs_refs(mut r, d, VS_K_TDECL)
     var tl []Ref[GnoTypeDecl] = make([]Ref[GnoTypeDecl], 0)
     i = 0
@@ -1611,7 +1611,7 @@ func vs_d_file(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if tds[i] < 0 { push(mut tl, nil) } else { push(mut tl, d.tdecls[tds[i]]) }
         i++
     }
-    x.types = tl
+    x.Types = tl
     vds := vs_refs(mut r, d, VS_K_VDECL)
     var vl []Ref[GnoVarDecl] = make([]Ref[GnoVarDecl], 0)
     i = 0
@@ -1619,8 +1619,8 @@ func vs_d_file(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if vds[i] < 0 { push(mut vl, nil) } else { push(mut vl, d.vdecls[vds[i]]) }
         i++
     }
-    x.vars = vl
-    x.funcs = vs_r_fdecls(mut r, d)
+    x.Vars = vl
+    x.Funcs = vs_r_fdecls(mut r, d)
     var xs []Ref[GnoFile] = d.files
     vs_add(mut d, VS_K_FILE, len(xs))
     push(mut xs, x)
@@ -1628,57 +1628,57 @@ func vs_d_file(mut r Ref[VsRd], mut d Ref[VsDec]) {
 }
 
 func vs_d_val(mut r Ref[VsRd], mut d Ref[VsDec]) {
-    var x Ref[GnoVal] = val_nil()
-    x.kind = vs_r_i64(mut r)
-    x.type_name = vs_r_str(mut r)
-    x.elem_type = vs_r_str(mut r)
-    x.key_type = vs_r_str(mut r)
-    x.ival = vs_r_i64(mut r)
-    x.fval = vs_r_f64(mut r)
-    x.sval = vs_r_str(mut r)
-    x.elems = vs_r_i64s(mut r)
-    x.arr_cell = vs_r_i64(mut r)
-    x.offset = vs_r_i64(mut r)
-    x.length = vs_r_i64(mut r)
-    x.capacity = vs_r_i64(mut r)
-    x.target_cell = vs_r_i64(mut r)
-    x.field_names = vs_r_strs(mut r)
-    x.field_cells = vs_r_map_si(mut r)
-    x.field_tags = vs_r_map_ss(mut r)
-    x.field_embedded = vs_r_map_si(mut r)
-    x.map_entries = vs_r_map_si(mut r)
-    x.map_key_cells = vs_r_map_si(mut r)
-    x.map_keys = vs_r_strs(mut r)
-    x.pkg_name = vs_r_str(mut r)
-    x.fn_decl = vs_g_fdecl(d, vs_ref(mut r, d, VS_K_FDECL))
-    x.fn_lit = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
-    x.env_id = vs_r_i64(mut r)
-    x.bound_recv = vs_r_i64(mut r)
-    x.fn_id = vs_r_i64(mut r)
-    x.is_method_val = vs_r_i64(mut r)
-    x.is_method_expr = vs_r_i64(mut r)
-    x.bind_pkg = vs_r_str(mut r)
-    x.owner_pkg = vs_r_str(mut r)
-    x.def_pkg = vs_r_str(mut r)
-    x.is_readonly = vs_r_i64(mut r)
-    x.is_global = vs_r_i64(mut r)
-    x.ro_tainted = vs_r_i64(mut r)
-    x.ro_written_pkg = vs_r_str(mut r)
-    x.alloc_gen = vs_r_i64(mut r)
-    x.maker_pkg = vs_r_str(mut r)
-    x.maker_ro = vs_r_i64(mut r)
-    x.has_unexported = vs_r_i64(mut r)
-    x.crossing_stamp = vs_r_i64(mut r)
-    x.object_id = vs_r_str(mut r)
-    x.iface_slot = vs_r_i64(mut r)
-    x.is_const = vs_r_i64(mut r)
-    x.realm_addr = vs_r_str(mut r)
-    x.realm_prev = vs_r_i64(mut r)
-    x.realm_cross_id = vs_r_i64(mut r)
-    x.is_pinned = vs_r_i64(mut r)
-    x.is_subrealm = vs_r_i64(mut r)
-    x.bc_fn_id = vs_r_i64(mut r)
-    x.bc_upvals = vs_r_i64s(mut r)
+    var x Ref[GnoVal] = ValNil()
+    x.Kind = VsRI64(mut r)
+    x.TypeName = vs_r_str(mut r)
+    x.ElemType = vs_r_str(mut r)
+    x.KeyType = vs_r_str(mut r)
+    x.Ival = VsRI64(mut r)
+    x.Fval = vs_r_f64(mut r)
+    x.Sval = vs_r_str(mut r)
+    x.Elems = vs_r_i64s(mut r)
+    x.ArrCell = VsRI64(mut r)
+    x.Offset = VsRI64(mut r)
+    x.Length = VsRI64(mut r)
+    x.Capacity = VsRI64(mut r)
+    x.TargetCell = VsRI64(mut r)
+    x.FieldNames = vs_r_strs(mut r)
+    x.FieldCells = vs_r_map_si(mut r)
+    x.FieldTags = vs_r_map_ss(mut r)
+    x.FieldEmbedded = vs_r_map_si(mut r)
+    x.MapEntries = vs_r_map_si(mut r)
+    x.MapKeyCells = vs_r_map_si(mut r)
+    x.MapKeys = vs_r_strs(mut r)
+    x.PkgName = vs_r_str(mut r)
+    x.FnDecl = vs_g_fdecl(d, vs_ref(mut r, d, VS_K_FDECL))
+    x.FnLit = vs_g_expr(d, vs_ref(mut r, d, VS_K_EXPR))
+    x.EnvID = VsRI64(mut r)
+    x.BoundRecv = VsRI64(mut r)
+    x.FnID = VsRI64(mut r)
+    x.IsMethodVal = VsRI64(mut r)
+    x.IsMethodExpr = VsRI64(mut r)
+    x.BindPkg = vs_r_str(mut r)
+    x.OwnerPkg = vs_r_str(mut r)
+    x.DefPkg = vs_r_str(mut r)
+    x.IsReadonly = VsRI64(mut r)
+    x.IsGlobal = VsRI64(mut r)
+    x.RoTainted = VsRI64(mut r)
+    x.RoWrittenPkg = vs_r_str(mut r)
+    x.AllocGen = VsRI64(mut r)
+    x.MakerPkg = vs_r_str(mut r)
+    x.MakerRo = VsRI64(mut r)
+    x.HasUnexported = VsRI64(mut r)
+    x.CrossingStamp = VsRI64(mut r)
+    x.ObjectID = vs_r_str(mut r)
+    x.IfaceSlot = VsRI64(mut r)
+    x.IsConst = VsRI64(mut r)
+    x.RealmAddr = vs_r_str(mut r)
+    x.RealmPrev = VsRI64(mut r)
+    x.RealmCrossID = VsRI64(mut r)
+    x.IsPinned = VsRI64(mut r)
+    x.IsSubrealm = VsRI64(mut r)
+    x.BcFnID = VsRI64(mut r)
+    x.BcUpvals = vs_r_i64s(mut r)
     var xs []Ref[GnoVal] = d.vals
     vs_add(mut d, VS_K_VAL, len(xs))
     push(mut xs, x)
@@ -1687,12 +1687,12 @@ func vs_d_val(mut r Ref[VsRd], mut d Ref[VsDec]) {
 
 func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
     var x Ref[GnoPkg] = new(GnoPkg{})
-    x.pkgpath = vs_r_str(mut r)
-    x.pkg_name = vs_r_str(mut r)
-    x.gno_version = vs_r_str(mut r)
+    x.Pkgpath = vs_r_str(mut r)
+    x.PkgName = vs_r_str(mut r)
+    x.GnoVersion = vs_r_str(mut r)
     fs := vs_ref(mut r, d, VS_K_FILE)
-    if fs >= 0 { x.file = d.files[fs] }
-    x.env_id = vs_r_i64(mut r)
+    if fs >= 0 { x.File = d.files[fs] }
+    x.EnvID = VsRI64(mut r)
     var i i64 = 0
     fks, fss := vs_r_keyed(mut r, d, VS_K_FDECL)
     var fm Map[str, Ref[GnoFuncDecl]] = make(Map[str, Ref[GnoFuncDecl]])
@@ -1700,7 +1700,7 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
         map_set(mut fm, fks[i], vs_g_fdecl(d, fss[i]))
         i++
     }
-    x.funcs = fm
+    x.Funcs = fm
     mks, mss := vs_r_keyed(mut r, d, VS_K_FDECL)
     var mm Map[str, Ref[GnoFuncDecl]] = make(Map[str, Ref[GnoFuncDecl]])
     i = 0
@@ -1708,7 +1708,7 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
         map_set(mut mm, mks[i], vs_g_fdecl(d, mss[i]))
         i++
     }
-    x.methods = mm
+    x.Methods = mm
     sks, sss := vs_r_keyed(mut r, d, VS_K_SDECL)
     var sm Map[str, Ref[GnoStructDecl]] = make(Map[str, Ref[GnoStructDecl]])
     i = 0
@@ -1716,7 +1716,7 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if sss[i] < 0 { map_set(mut sm, sks[i], nil) } else { map_set(mut sm, sks[i], d.sdecls[sss[i]]) }
         i++
     }
-    x.structs = sm
+    x.Structs = sm
     iks, iss := vs_r_keyed(mut r, d, VS_K_IDECL)
     var im Map[str, Ref[GnoIfaceDecl]] = make(Map[str, Ref[GnoIfaceDecl]])
     i = 0
@@ -1724,7 +1724,7 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if iss[i] < 0 { map_set(mut im, iks[i], nil) } else { map_set(mut im, iks[i], d.idecls[iss[i]]) }
         i++
     }
-    x.ifaces = im
+    x.Ifaces = im
     tks, tss := vs_r_keyed(mut r, d, VS_K_TYPE)
     var tm Map[str, Ref[GnoType]] = make(Map[str, Ref[GnoType]])
     i = 0
@@ -1732,7 +1732,7 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
         map_set(mut tm, tks[i], vs_g_type(d, tss[i]))
         i++
     }
-    x.types = tm
+    x.Types = tm
     aks, ass := vs_r_keyed(mut r, d, VS_K_TYPE)
     var am Map[str, Ref[GnoType]] = make(Map[str, Ref[GnoType]])
     i = 0
@@ -1740,7 +1740,7 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
         map_set(mut am, aks[i], vs_g_type(d, ass[i]))
         i++
     }
-    x.aliases = am
+    x.Aliases = am
     cks, css := vs_r_keyed(mut r, d, VS_K_CONST)
     var cm Map[str, Ref[GnoConstVal]] = make(Map[str, Ref[GnoConstVal]])
     i = 0
@@ -1748,62 +1748,62 @@ func vs_d_pkg(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if css[i] < 0 { map_set(mut cm, cks[i], nil) } else { map_set(mut cm, cks[i], d.consts[css[i]]) }
         i++
     }
-    x.const_vals = cm
-    x.imports = vs_r_map_ss(mut r)
-    x.var_names = vs_r_strs(mut r)
-    x.init_done = vs_r_i64(mut r)
+    x.ConstVals = cm
+    x.Imports = vs_r_map_ss(mut r)
+    x.VarNames = vs_r_strs(mut r)
+    x.InitDone = VsRI64(mut r)
     var xs []Ref[GnoPkg] = d.pkgs
     vs_add(mut d, VS_K_PKG, len(xs))
     push(mut xs, x)
     d.pkgs = xs
 }
 
-// Format 1 -> 2 migration: every format-1 writer compiled bytecode under rules_version 1.
+// Format 1 -> 2 migration: every format-1 writer compiled bytecode under RulesVersion 1.
 func vs_migrate_bcfn_v1(mut x Ref[BcFunc]) {
-    x.compile_rules = 1
+    x.CompileRules = 1
 }
 
 func vs_d_bcfn(mut r Ref[VsRd], mut d Ref[VsDec]) {
     var x Ref[BcFunc] = new(BcFunc{})
-    x.id = vs_r_i64(mut r)
-    x.name = vs_r_str(mut r)
-    x.pkg_path = vs_r_str(mut r)
-    x.file_name = vs_r_str(mut r)
-    x.entry_ip = vs_r_i64(mut r)
-    x.end_ip = vs_r_i64(mut r)
-    x.num_params = vs_r_i64(mut r)
-    x.num_locals = vs_r_i64(mut r)
-    x.num_rets = vs_r_i64(mut r)
-    x.has_named_ret = vs_r_i64(mut r)
-    x.is_crossing = vs_r_i64(mut r)
-    x.has_recv = vs_r_i64(mut r)
-    x.recv_slot = vs_r_i64(mut r)
-    x.recv_is_ptr = vs_r_i64(mut r)
-    x.recv_type = vs_r_str(mut r)
-    x.is_variadic = vs_r_i64(mut r)
-    x.param_slots = vs_r_i64s(mut r)
-    x.param_types = vs_r_types(mut r, d)
-    x.ret_slots = vs_r_i64s(mut r)
-    x.ret_types = vs_r_types(mut r, d)
+    x.ID = VsRI64(mut r)
+    x.Name = vs_r_str(mut r)
+    x.PkgPath = vs_r_str(mut r)
+    x.FileName = vs_r_str(mut r)
+    x.EntryIP = VsRI64(mut r)
+    x.EndIP = VsRI64(mut r)
+    x.NumParams = VsRI64(mut r)
+    x.NumLocals = VsRI64(mut r)
+    x.NumRets = VsRI64(mut r)
+    x.HasNamedRet = VsRI64(mut r)
+    x.IsCrossing = VsRI64(mut r)
+    x.HasRecv = VsRI64(mut r)
+    x.RecvSlot = VsRI64(mut r)
+    x.RecvIsPtr = VsRI64(mut r)
+    x.RecvType = vs_r_str(mut r)
+    x.IsVariadic = VsRI64(mut r)
+    x.ParamSlots = vs_r_i64s(mut r)
+    x.ParamTypes = vs_r_types(mut r, d)
+    x.RetSlots = vs_r_i64s(mut r)
+    x.RetTypes = vs_r_types(mut r, d)
     var ups []BcUpvalSpec = make([]BcUpvalSpec, 0)
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
-        il := vs_r_i64(mut r)
-        pi := vs_r_i64(mut r)
+    for i < c && r.Err == "" {
+        il := VsRI64(mut r)
+        pi := VsRI64(mut r)
         nm := vs_r_str(mut r)
         push(mut ups, BcUpvalSpec{is_local: il, parent_idx: pi, name: nm})
         i++
     }
-    x.upvals = ups
-    x.fn_decl = vs_g_fdecl(d, vs_ref(mut r, d, VS_K_FDECL))
+    x.Upvals = ups
+    x.FnDecl = vs_g_fdecl(d, vs_ref(mut r, d, VS_K_FDECL))
     if d.fmt >= VM_SNAP_FMT_V2 {
-        cr := vs_r_i64(mut r)
-        if r.err == "" && cr < 1 {
+        cr := VsRI64(mut r)
+        if r.Err == "" && cr < 1 {
             vs_fail(mut r, "bad compile_rules in snapshot body")
             return
         }
-        x.compile_rules = cr
+        x.CompileRules = cr
     } else {
         vs_migrate_bcfn_v1(mut x)
     }
@@ -1817,19 +1817,19 @@ func vs_d_prog(mut r Ref[VsRd], mut d Ref[VsDec]) {
     var code []BcInstr = make([]BcInstr, 0)
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
-        op := vs_r_i64(mut r)
-        a := vs_r_i64(mut r)
-        bb := vs_r_i64(mut r)
-        cc := vs_r_i64(mut r)
-        dd := vs_r_i64(mut r)
+    for i < c && r.Err == "" {
+        op := VsRI64(mut r)
+        a := VsRI64(mut r)
+        bb := VsRI64(mut r)
+        cc := VsRI64(mut r)
+        dd := VsRI64(mut r)
         s1 := vs_r_str(mut r)
         s2 := vs_r_str(mut r)
         fv := vs_r_f64(mut r)
         ty := vs_g_type(d, vs_ref(mut r, d, VS_K_TYPE))
         ks := vs_r_strs(mut r)
-        ln := vs_r_i64(mut r)
-        push(mut code, BcInstr{op: op, a: a, b: bb, c: cc, d: dd, sval: s1, sval2: s2, fval: fv, ty: ty, keys: ks, line: ln})
+        ln := VsRI64(mut r)
+        push(mut code, BcInstr{Op: op, A: a, B: bb, C: cc, D: dd, Sval: s1, Sval2: s2, Fval: fv, Ty: ty, Keys: ks, Line: ln})
         i++
     }
     fss := vs_refs(mut r, d, VS_K_BCFN)
@@ -1843,7 +1843,7 @@ func vs_d_prog(mut r Ref[VsRd], mut d Ref[VsDec]) {
     er := vs_r_str(mut r)
     var xs []Ref[BcProgram] = d.progs
     vs_add(mut d, VS_K_PROG, len(xs))
-    push(mut xs, new(BcProgram{code: code, funcs: fns, func_by_key: fbk, err: er}))
+    push(mut xs, new(BcProgram{Code: code, Funcs: fns, FuncByKey: fbk, Err: er}))
     d.progs = xs
 }
 
@@ -1851,11 +1851,11 @@ func vs_r_frames(mut r Ref[VsRd]) []GnoStackFrame {
     var out []GnoStackFrame = make([]GnoStackFrame, 0)
     c := vs_r_count(mut r)
     var i i64 = 0
-    for i < c && r.err == "" {
+    for i < c && r.Err == "" {
         fnm := vs_r_str(mut r)
         pp := vs_r_str(mut r)
         fl := vs_r_str(mut r)
-        ln := vs_r_i64(mut r)
+        ln := VsRI64(mut r)
         push(mut out, GnoStackFrame{fn_name: fnm, pkg_path: pp, file_name: fl, line: ln})
         i++
     }
@@ -1863,9 +1863,9 @@ func vs_r_frames(mut r Ref[VsRd]) []GnoStackFrame {
 }
 
 func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
-    var x Ref[GnoMachine] = new_machine(0)
+    var x Ref[GnoMachine] = NewMachine(0)
     sts := vs_ref(mut r, d, VS_K_STORE)
-    if sts >= 0 { x.store = d.stores[sts] } else { x.store = nil }
+    if sts >= 0 { x.Store = d.stores[sts] } else { x.Store = nil }
     hs := vs_refs(mut r, d, VS_K_VAL)
     var hp []Ref[GnoVal] = make([]Ref[GnoVal], 0)
     var i i64 = 0
@@ -1873,7 +1873,7 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
         push(mut hp, vs_g_val(d, hs[i]))
         i++
     }
-    x.heap = hp
+    x.Heap = hp
     es := vs_refs(mut r, d, VS_K_ENV)
     var ev []Ref[GnoEnv] = make([]Ref[GnoEnv], 0)
     i = 0
@@ -1881,7 +1881,7 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if es[i] < 0 { push(mut ev, nil) } else { push(mut ev, d.envs[es[i]]) }
         i++
     }
-    x.envs = ev
+    x.Envs = ev
     pks, pss := vs_r_keyed(mut r, d, VS_K_PKG)
     var pm Map[str, Ref[GnoPkg]] = make(Map[str, Ref[GnoPkg]])
     i = 0
@@ -1889,103 +1889,103 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
         if pss[i] < 0 { map_set(mut pm, pks[i], nil) } else { map_set(mut pm, pks[i], d.pkgs[pss[i]]) }
         i++
     }
-    x.pkgs = pm
-    x.cur_pkg = vs_r_str(mut r)
-    x.cur_realm = vs_r_str(mut r)
-    x.frame_realm = vs_r_str(mut r)
-    x.frame_ro_mode = vs_r_i64(mut r)
-    x.frame_ro_pkg = vs_r_str(mut r)
-    x.frame_cross_depth = vs_r_i64(mut r)
-    x.frame_alloc_gen = vs_r_i64(mut r)
-    x.next_alloc_gen = vs_r_i64(mut r)
-    x.panic_cross_depth = vs_r_i64(mut r)
-    x.in_init = vs_r_i64(mut r)
-    x.gas_used = vs_r_i64(mut r)
-    x.gas_limit = vs_r_i64(mut r)
-    x.oog = vs_r_i64(mut r)
-    x.panicking = vs_r_i64(mut r)
-    x.panic_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
-    x.panic_msg = vs_r_str(mut r)
-    x.defer_panicking = vs_r_i64(mut r)
-    x.defer_panic_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
-    x.defer_panic_msg = vs_r_str(mut r)
-    x.returned = vs_r_i64(mut r)
-    x.ret_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
-    x.breaking = vs_r_i64(mut r)
-    x.continuing = vs_r_i64(mut r)
-    x.falling_through = vs_r_i64(mut r)
-    x.break_label = vs_r_str(mut r)
-    x.continue_label = vs_r_str(mut r)
-    x.cur_stmt_label = vs_r_str(mut r)
-    x.goto_label = vs_r_str(mut r)
-    x.stdout = vs_r_str(mut r)
-    x.call_depth = vs_r_i64(mut r)
-    x.max_depth = vs_r_i64(mut r)
-    x.next_fn_id = vs_r_i64(mut r)
-    x.next_frame_tok = vs_r_i64(mut r)
+    x.Pkgs = pm
+    x.CurPkg = vs_r_str(mut r)
+    x.CurRealm = vs_r_str(mut r)
+    x.FrameRealm = vs_r_str(mut r)
+    x.FrameRoMode = VsRI64(mut r)
+    x.FrameRoPkg = vs_r_str(mut r)
+    x.FrameCrossDepth = VsRI64(mut r)
+    x.FrameAllocGen = VsRI64(mut r)
+    x.NextAllocGen = VsRI64(mut r)
+    x.PanicCrossDepth = VsRI64(mut r)
+    x.InInit = VsRI64(mut r)
+    x.GasUsed = VsRI64(mut r)
+    x.GasLimit = VsRI64(mut r)
+    x.Oog = VsRI64(mut r)
+    x.Panicking = VsRI64(mut r)
+    x.PanicVal = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
+    x.PanicMsg = vs_r_str(mut r)
+    x.DeferPanicking = VsRI64(mut r)
+    x.DeferPanicVal = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
+    x.DeferPanicMsg = vs_r_str(mut r)
+    x.Returned = VsRI64(mut r)
+    x.RetVal = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
+    x.Breaking = VsRI64(mut r)
+    x.Continuing = VsRI64(mut r)
+    x.FallingThrough = VsRI64(mut r)
+    x.BreakLabel = vs_r_str(mut r)
+    x.ContinueLabel = vs_r_str(mut r)
+    x.CurStmtLabel = vs_r_str(mut r)
+    x.GotoLabel = vs_r_str(mut r)
+    x.Stdout = vs_r_str(mut r)
+    x.CallDepth = VsRI64(mut r)
+    x.MaxDepth = VsRI64(mut r)
+    x.NextFnID = VsRI64(mut r)
+    x.NextFrameTok = VsRI64(mut r)
     var lm Map[i64, Ref[GnoLend]] = make(Map[i64, Ref[GnoLend]])
     lc := vs_r_count(mut r)
     i = 0
-    for i < lc && r.err == "" {
-        k := vs_r_i64(mut r)
+    for i < lc && r.Err == "" {
+        k := VsRI64(mut r)
         ls := vs_ref(mut r, d, VS_K_LEND)
         if map_has(lm, k) { vs_fail(mut r, "duplicate map key in snapshot vm body") }
         if ls < 0 { map_set(mut lm, k, nil) } else { map_set(mut lm, k, d.lends[ls]) }
         i++
     }
-    x.lends = lm
-    x.frame_toks = vs_r_i64s(mut r)
-    x.v3_ro = vs_r_i64(mut r)
-    x.cur_cross_id = vs_r_i64(mut r)
-    x.next_cross_id = vs_r_i64(mut r)
-    x.cur_realm_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
-    x.origin_addr = vs_r_str(mut r)
-    x.cur_file_name = vs_r_str(mut r)
-    x.cur_line = vs_r_i64(mut r)
-    x.call_stack = vs_r_frames(mut r)
-    x.panic_stack = vs_r_frames(mut r)
-    x.bank_coins = vs_r_map_si(mut r)
-    x.bank_totals = make(Map[str, i64])
+    x.Lends = lm
+    x.FrameToks = vs_r_i64s(mut r)
+    x.V3Ro = VsRI64(mut r)
+    x.CurCrossID = VsRI64(mut r)
+    x.NextCrossID = VsRI64(mut r)
+    x.CurRealmVal = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
+    x.OriginAddr = vs_r_str(mut r)
+    x.CurFileName = vs_r_str(mut r)
+    x.CurLine = VsRI64(mut r)
+    x.CallStack = vs_r_frames(mut r)
+    x.PanicStack = vs_r_frames(mut r)
+    x.BankCoins = vs_r_map_si(mut r)
+    x.BankTotals = make(Map[str, i64])
     pgs := vs_ref(mut r, d, VS_K_PROG)
-    if pgs >= 0 { x.bc_prog = d.progs[pgs] } else { x.bc_prog = nil }
-    x.ast_engine = vs_r_i64(mut r)
-    x.deploy_file_name = vs_r_str(mut r)
-    x.max_alloc = vs_r_i64(mut r)
-    x.alloc_bytes = vs_r_i64(mut r)
-    x.cell_limit = vs_r_i64(mut r)
-    x.cells_used = vs_r_i64(mut r)
-    x.free_cells = vs_r_i64s(mut r)
-    x.gc_live = vs_r_i64(mut r)
-    x.chain_id = vs_r_str(mut r)
-    x.chain_domain = vs_r_str(mut r)
-    x.block_height = vs_r_i64(mut r)
-    x.block_time_sec = vs_r_i64(mut r)
-    x.origin_send_str = vs_r_str(mut r)
-    x.origin_send_rem = vs_r_map_si(mut r)
-    x.allow_testing = vs_r_i64(mut r)
-    x.emitted_events = vs_r_strs(mut r)
-    x.bank_ops = vs_r_strs(mut r)
-    x.tmp_store_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
-    x.tmp_attach_val = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
+    if pgs >= 0 { x.BcProg = d.progs[pgs] } else { x.BcProg = nil }
+    x.AstEngine = VsRI64(mut r)
+    x.DeployFileName = vs_r_str(mut r)
+    x.MaxAlloc = VsRI64(mut r)
+    x.AllocBytes = VsRI64(mut r)
+    x.CellLimit = VsRI64(mut r)
+    x.CellsUsed = VsRI64(mut r)
+    x.FreeCells = vs_r_i64s(mut r)
+    x.GcLive = VsRI64(mut r)
+    x.ChainID = vs_r_str(mut r)
+    x.ChainDomain = vs_r_str(mut r)
+    x.BlockHeight = VsRI64(mut r)
+    x.BlockTimeSec = VsRI64(mut r)
+    x.OriginSendStr = vs_r_str(mut r)
+    x.OriginSendRem = vs_r_map_si(mut r)
+    x.AllowTesting = VsRI64(mut r)
+    x.EmittedEvents = vs_r_strs(mut r)
+    x.BankOps = vs_r_strs(mut r)
+    x.TmpStoreVal = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
+    x.TmpAttachVal = vs_g_val(d, vs_ref(mut r, d, VS_K_VAL))
     if d.fmt >= VM_SNAP_FMT_V2 {
-        mrv := vs_r_i64(mut r)
-        if r.err == "" && mrv < 1 {
+        mrv := VsRI64(mut r)
+        if r.Err == "" && mrv < 1 {
             vs_fail(mut r, "bad machine rules_version in snapshot body")
             return
         }
-        x.rules_version = mrv
+        x.RulesVersion = mrv
     } else {
-        x.rules_version = 1
+        x.RulesVersion = 1
     }
-    x.tx_stack = make([]Ref[BcTxFrame], 0)
-    x.tx_next_id = 0
-    x.tx_idx_inited = 0
-    x.tx_idx_realms = make(Map[str, Ref[BcRealmIdx]])
-    x.tx_cell_realms = make(Map[i64, Ref[BcRealmSet]])
-    x.tx_ref_ids = idmap_new()
-    x.tx_ref_realms = make([]Ref[BcRealmSet], 0)
-    x.tx_in_rollback = 0
-    x.last_reencoded = 0
+    x.TxStack = make([]Ref[BcTxFrame], 0)
+    x.TxNextID = 0
+    x.TxIdxInited = 0
+    x.TxIdxRealms = make(Map[str, Ref[BcRealmIdx]])
+    x.TxCellRealms = make(Map[i64, Ref[BcRealmSet]])
+    x.TxRefIDs = idmap_new()
+    x.TxRefRealms = make([]Ref[BcRealmSet], 0)
+    x.TxInRollback = 0
+    x.LastReencoded = 0
     var xs []Ref[GnoMachine] = d.machines
     vs_add(mut d, VS_K_MACHINE, len(xs))
     push(mut xs, x)
@@ -1995,33 +1995,33 @@ func vs_d_machine(mut r Ref[VsRd], mut d Ref[VsDec]) {
 const VS_MAX_LAZY_LEN i64 = 1000000000
 
 func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i64, nfuncs i64, max_alloc i64) {
-    if is_nil(v) || r.err != "" { return }
+    if is_nil(v) || r.Err != "" { return }
     nheap := len(heap)
-    if v.arr_cell < -2 || v.arr_cell >= nheap {
+    if v.ArrCell < -2 || v.ArrCell >= nheap {
         vs_fail(mut r, "val arr_cell out of range in snapshot vm body")
         return
     }
-    if v.arr_cell == -2 && v.kind != 3 && v.kind != 4 && v.kind != 5 {
+    if v.ArrCell == -2 && v.Kind != 3 && v.Kind != 4 && v.Kind != 5 {
         vs_fail(mut r, "val arr_cell -2 sentinel invalid for kind in snapshot vm body")
         return
     }
-    if v.target_cell < -2 || v.target_cell >= nheap {
+    if v.TargetCell < -2 || v.TargetCell >= nheap {
         vs_fail(mut r, "val target_cell out of range in snapshot vm body")
         return
     }
-    if v.realm_prev < -2 || v.realm_prev >= nheap {
+    if v.RealmPrev < -2 || v.RealmPrev >= nheap {
         vs_fail(mut r, "val realm_prev out of range in snapshot vm body")
         return
     }
-    if v.bound_recv < -1 || v.bound_recv >= nheap {
+    if v.BoundRecv < -1 || v.BoundRecv >= nheap {
         vs_fail(mut r, "val bound_recv out of range in snapshot vm body")
         return
     }
-    if v.env_id < -1 || v.env_id >= nenvs {
+    if v.EnvID < -1 || v.EnvID >= nenvs {
         vs_fail(mut r, "val env_id out of range in snapshot vm body")
         return
     }
-    if v.offset < 0 || v.length < 0 || v.capacity < 0 {
+    if v.Offset < 0 || v.Length < 0 || v.Capacity < 0 {
         vs_fail(mut r, "val slice bounds negative in snapshot vm body")
         return
     }
@@ -2029,68 +2029,68 @@ func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i
     if max_alloc > 0 && max_alloc < lazy_cap {
         lazy_cap = max_alloc
     }
-    if v.kind == 3 {
-        if v.arr_cell == -2 {
-            if v.length > lazy_cap || len(v.sval) != 0 {
+    if v.Kind == 3 {
+        if v.ArrCell == -2 {
+            if v.Length > lazy_cap || len(v.Sval) != 0 {
                 vs_fail(mut r, "lazy string bounds invalid in snapshot vm body")
                 return
             }
-        } else if v.arr_cell != -1 {
+        } else if v.ArrCell != -1 {
             vs_fail(mut r, "string arr_cell invalid in snapshot vm body")
             return
         }
     }
-    if v.kind == 4 {
-        if v.arr_cell == -2 {
-            if v.length > lazy_cap || len(v.elems) != 0 {
+    if v.Kind == 4 {
+        if v.ArrCell == -2 {
+            if v.Length > lazy_cap || len(v.Elems) != 0 {
                 vs_fail(mut r, "lazy array bounds invalid in snapshot vm body")
                 return
             }
         } else {
-            if v.arr_cell != -1 || len(v.elems) != v.length {
+            if v.ArrCell != -1 || len(v.Elems) != v.Length {
                 vs_fail(mut r, "array elems length mismatch in snapshot vm body")
                 return
             }
         }
     }
-    if v.kind == 5 {
-        if v.length > v.capacity {
+    if v.Kind == 5 {
+        if v.Length > v.Capacity {
             vs_fail(mut r, "slice length exceeds capacity in snapshot vm body")
             return
         }
-        if v.arr_cell == -1 {
-            if v.offset != 0 || v.length != 0 || v.capacity != 0 {
+        if v.ArrCell == -1 {
+            if v.Offset != 0 || v.Length != 0 || v.Capacity != 0 {
                 vs_fail(mut r, "nil slice has non-zero bounds in snapshot vm body")
                 return
             }
-        } else if v.arr_cell == -2 {
-            if v.offset != 0 || (v.elem_type != "byte" && v.elem_type != "uint8") || v.capacity > lazy_cap {
+        } else if v.ArrCell == -2 {
+            if v.Offset != 0 || (v.ElemType != "byte" && v.ElemType != "uint8") || v.Capacity > lazy_cap {
                 vs_fail(mut r, "lazy slice bounds invalid in snapshot vm body")
                 return
             }
         } else {
-            arr := heap[v.arr_cell]
-            if is_nil(arr) || arr.kind != 4 {
+            arr := heap[v.ArrCell]
+            if is_nil(arr) || arr.Kind != 4 {
                 vs_fail(mut r, "slice backing cell is not an array in snapshot vm body")
                 return
             }
-            var backed_len i64 = len(arr.elems)
-            if arr.arr_cell == -2 {
-                backed_len = arr.length
+            var backed_len i64 = len(arr.Elems)
+            if arr.ArrCell == -2 {
+                backed_len = arr.Length
             }
-            if backed_len < 0 || v.offset > backed_len || v.capacity > backed_len - v.offset {
+            if backed_len < 0 || v.Offset > backed_len || v.Capacity > backed_len - v.Offset {
                 vs_fail(mut r, "slice bounds exceed backing array in snapshot vm body")
                 return
             }
         }
     }
-    if v.bc_fn_id < -1 || v.bc_fn_id >= nfuncs {
+    if v.BcFnID < -1 || v.BcFnID >= nfuncs {
         vs_fail(mut r, "val bc_fn_id out of range in snapshot vm body")
         return
     }
     var i i64 = 0
-    for i < len(v.elems) {
-        c := v.elems[i]
+    for i < len(v.Elems) {
+        c := v.Elems[i]
         if c < -1 || c >= nheap {
             vs_fail(mut r, "val elems cell out of range in snapshot vm body")
             return
@@ -2098,38 +2098,38 @@ func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i
         i++
     }
     i = 0
-    for i < len(v.bc_upvals) {
-        c := v.bc_upvals[i]
+    for i < len(v.BcUpvals) {
+        c := v.BcUpvals[i]
         if c < -1 || c >= nheap {
             vs_fail(mut r, "val bc_upvals cell out of range in snapshot vm body")
             return
         }
         i++
     }
-    fks := map_keys(v.field_cells)
+    fks := map_keys(v.FieldCells)
     i = 0
     for i < len(fks) {
-        c := map_get(v.field_cells, fks[i])
+        c := map_get(v.FieldCells, fks[i])
         if c < -1 || c >= nheap {
             vs_fail(mut r, "val field_cells out of range in snapshot vm body")
             return
         }
         i++
     }
-    mks := map_keys(v.map_entries)
+    mks := map_keys(v.MapEntries)
     i = 0
     for i < len(mks) {
-        c := map_get(v.map_entries, mks[i])
+        c := map_get(v.MapEntries, mks[i])
         if c < -1 || c >= nheap {
             vs_fail(mut r, "val map_entries out of range in snapshot vm body")
             return
         }
         i++
     }
-    mkcs := map_keys(v.map_key_cells)
+    mkcs := map_keys(v.MapKeyCells)
     i = 0
     for i < len(mkcs) {
-        c := map_get(v.map_key_cells, mkcs[i])
+        c := map_get(v.MapKeyCells, mkcs[i])
         if c < -1 || c >= nheap {
             vs_fail(mut r, "val map_key_cells out of range in snapshot vm body")
             return
@@ -2139,47 +2139,47 @@ func vs_validate_val(mut r Ref[VsRd], v Ref[GnoVal], heap []Ref[GnoVal], nenvs i
 }
 
 func vs_validate_prog(mut r Ref[VsRd], p Ref[BcProgram]) {
-    if is_nil(p) || r.err != "" { return }
-    ncode := len(p.code)
-    nfuncs := len(p.funcs)
+    if is_nil(p) || r.Err != "" { return }
+    ncode := len(p.Code)
+    nfuncs := len(p.Funcs)
     var i i64 = 0
     for i < nfuncs {
-        bf := p.funcs[i]
+        bf := p.Funcs[i]
         if is_nil(bf) {
             vs_fail(mut r, "nil bcfn entry in snapshot vm body")
             return
         }
-        if bf.entry_ip < 0 || bf.end_ip < bf.entry_ip || bf.end_ip > ncode {
+        if bf.EntryIP < 0 || bf.EndIP < bf.EntryIP || bf.EndIP > ncode {
             vs_fail(mut r, "bcfn ip bounds out of range in snapshot vm body")
             return
         }
-        if bf.num_params < 0 || bf.num_locals < 0 || bf.num_rets < 0 || bf.compile_rules < 1 {
+        if bf.NumParams < 0 || bf.NumLocals < 0 || bf.NumRets < 0 || bf.CompileRules < 1 {
             vs_fail(mut r, "bcfn scalar bounds invalid in snapshot vm body")
             return
         }
-        if bf.has_recv == 1 && (bf.recv_slot < 0 || bf.recv_slot >= bf.num_locals) {
+        if bf.HasRecv == 1 && (bf.RecvSlot < 0 || bf.RecvSlot >= bf.NumLocals) {
             vs_fail(mut r, "bcfn recv_slot out of range in snapshot vm body")
             return
         }
-        if len(bf.param_slots) < bf.num_params || len(bf.param_types) < bf.num_params {
+        if len(bf.ParamSlots) < bf.NumParams || len(bf.ParamTypes) < bf.NumParams {
             vs_fail(mut r, "bcfn param_slots/types shorter than num_params in snapshot vm body")
             return
         }
         var pi i64 = 0
-        for pi < len(bf.param_slots) {
-            if bf.param_slots[pi] < 0 || bf.param_slots[pi] >= bf.num_locals {
+        for pi < len(bf.ParamSlots) {
+            if bf.ParamSlots[pi] < 0 || bf.ParamSlots[pi] >= bf.NumLocals {
                 vs_fail(mut r, "bcfn param_slot out of range in snapshot vm body")
                 return
             }
             pi++
         }
-        if len(bf.ret_types) < len(bf.ret_slots) {
+        if len(bf.RetTypes) < len(bf.RetSlots) {
             vs_fail(mut r, "bcfn ret_types shorter than ret_slots in snapshot vm body")
             return
         }
         var ri i64 = 0
-        for ri < len(bf.ret_slots) {
-            if bf.ret_slots[ri] < 0 || bf.ret_slots[ri] >= bf.num_locals {
+        for ri < len(bf.RetSlots) {
+            if bf.RetSlots[ri] < 0 || bf.RetSlots[ri] >= bf.NumLocals {
                 vs_fail(mut r, "bcfn ret_slot out of range in snapshot vm body")
                 return
             }
@@ -2195,18 +2195,18 @@ func vs_validate_prog(mut r Ref[VsRd], p Ref[BcProgram]) {
     }
     i = 0
     for i < ncode {
-        if p.code[i].op == BC_MAKE_CLOSURE {
-            if p.code[i].a < 0 || p.code[i].a >= nfuncs {
+        if p.Code[i].Op == BC_MAKE_CLOSURE {
+            if p.Code[i].A < 0 || p.Code[i].A >= nfuncs {
                 vs_fail(mut r, "bc_make_closure fn_id out of range in snapshot vm body")
                 return
             }
         }
         i++
     }
-    fbks := map_keys(p.func_by_key)
+    fbks := map_keys(p.FuncByKey)
     i = 0
     for i < len(fbks) {
-        fid := map_get(p.func_by_key, fbks[i])
+        fid := map_get(p.FuncByKey, fbks[i])
         if fid < 0 || fid >= nfuncs {
             vs_fail(mut r, "bc_prog func_by_key id out of range in snapshot vm body")
             return
@@ -2217,28 +2217,28 @@ func vs_validate_prog(mut r Ref[VsRd], p Ref[BcProgram]) {
 
 // D12 value-range validation for a decoded GnoMachine (rejects OOB cell/env/fn/slot indices).
 func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
-    if is_nil(x) || r.err != "" { return }
-    nheap := len(x.heap)
-    nenvs := len(x.envs)
+    if is_nil(x) || r.Err != "" { return }
+    nheap := len(x.Heap)
+    nenvs := len(x.Envs)
     var nfuncs i64 = 0
-    if !is_nil(x.bc_prog) {
-        vs_validate_prog(mut r, x.bc_prog)
-        if r.err != "" { return }
-        nfuncs = len(x.bc_prog.funcs)
+    if !is_nil(x.BcProg) {
+        vs_validate_prog(mut r, x.BcProg)
+        if r.Err != "" { return }
+        nfuncs = len(x.BcProg.Funcs)
     }
-    if x.cells_used < 0 || x.gc_live < 0 || x.gc_live > nheap ||
-        x.alloc_bytes < 0 || x.max_alloc < 0 || x.cell_limit < 0 ||
-        x.max_depth < 0 || x.call_depth < 0 || x.gas_used < 0 || x.gas_limit < 0 ||
-        x.block_height < 0 || x.block_time_sec < 0 || x.next_fn_id < 0 ||
-        x.next_alloc_gen < 0 || x.next_cross_id < 0 || x.next_frame_tok < 0 ||
-        x.rules_version < 1 {
+    if x.CellsUsed < 0 || x.GcLive < 0 || x.GcLive > nheap ||
+        x.AllocBytes < 0 || x.MaxAlloc < 0 || x.CellLimit < 0 ||
+        x.MaxDepth < 0 || x.CallDepth < 0 || x.GasUsed < 0 || x.GasLimit < 0 ||
+        x.BlockHeight < 0 || x.BlockTimeSec < 0 || x.NextFnID < 0 ||
+        x.NextAllocGen < 0 || x.NextCrossID < 0 || x.NextFrameTok < 0 ||
+        x.RulesVersion < 1 {
         vs_fail(mut r, "machine scalar out of range in snapshot vm body")
         return
     }
     var seen_fc Map[i64, bool] = make(Map[i64, bool])
     var i i64 = 0
-    for i < len(x.free_cells) {
-        fc := x.free_cells[i]
+    for i < len(x.FreeCells) {
+        fc := x.FreeCells[i]
         if fc < 0 || fc >= nheap {
             vs_fail(mut r, "free_cells index out of range in snapshot vm body")
             return
@@ -2251,36 +2251,36 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
         i++
     }
     i = 0
-    for i < nheap && r.err == "" {
-        if is_nil(x.heap[i]) {
+    for i < nheap && r.Err == "" {
+        if is_nil(x.Heap[i]) {
             vs_fail(mut r, "nil heap cell in snapshot vm body")
             return
         }
-        vs_validate_val(mut r, x.heap[i], x.heap, nenvs, nfuncs, x.max_alloc)
+        vs_validate_val(mut r, x.Heap[i], x.Heap, nenvs, nfuncs, x.MaxAlloc)
         i++
     }
-    vs_validate_val(mut r, x.panic_val, x.heap, nenvs, nfuncs, x.max_alloc)
-    vs_validate_val(mut r, x.defer_panic_val, x.heap, nenvs, nfuncs, x.max_alloc)
-    vs_validate_val(mut r, x.ret_val, x.heap, nenvs, nfuncs, x.max_alloc)
-    vs_validate_val(mut r, x.cur_realm_val, x.heap, nenvs, nfuncs, x.max_alloc)
-    vs_validate_val(mut r, x.tmp_store_val, x.heap, nenvs, nfuncs, x.max_alloc)
-    vs_validate_val(mut r, x.tmp_attach_val, x.heap, nenvs, nfuncs, x.max_alloc)
-    if r.err != "" { return }
+    vs_validate_val(mut r, x.PanicVal, x.Heap, nenvs, nfuncs, x.MaxAlloc)
+    vs_validate_val(mut r, x.DeferPanicVal, x.Heap, nenvs, nfuncs, x.MaxAlloc)
+    vs_validate_val(mut r, x.RetVal, x.Heap, nenvs, nfuncs, x.MaxAlloc)
+    vs_validate_val(mut r, x.CurRealmVal, x.Heap, nenvs, nfuncs, x.MaxAlloc)
+    vs_validate_val(mut r, x.TmpStoreVal, x.Heap, nenvs, nfuncs, x.MaxAlloc)
+    vs_validate_val(mut r, x.TmpAttachVal, x.Heap, nenvs, nfuncs, x.MaxAlloc)
+    if r.Err != "" { return }
     i = 0
     for i < nenvs {
-        env := x.envs[i]
+        env := x.Envs[i]
         if is_nil(env) {
             vs_fail(mut r, "nil env entry in snapshot vm body")
             return
         }
-        if env.parent_id < -1 || env.parent_id >= nenvs {
+        if env.ParentID < -1 || env.ParentID >= nenvs {
             vs_fail(mut r, "env parent_id out of range in snapshot vm body")
             return
         }
-        vks := map_keys(env.vars)
+        vks := map_keys(env.Vars)
         var j i64 = 0
         for j < len(vks) {
-            c := map_get(env.vars, vks[j])
+            c := map_get(env.Vars, vks[j])
             if c < -1 || c >= nheap {
                 vs_fail(mut r, "env var cell out of range in snapshot vm body")
                 return
@@ -2289,7 +2289,7 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
         }
         i++
     }
-    // Reject any cycle in env.parent_id chains (O(N) 3-color traversal).
+    // Reject any cycle in env.ParentID chains (O(N) 3-color traversal).
     var env_vis []i64 = make([]i64, nenvs)
     i = 0
     for i < nenvs {
@@ -2306,7 +2306,7 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
                 }
                 env_vis[cur_e] = 1
                 push(mut path, cur_e)
-                cur_e = x.envs[cur_e].parent_id
+                cur_e = x.Envs[cur_e].ParentID
             }
             var pi_e i64 = 0
             for pi_e < len(path) {
@@ -2316,24 +2316,24 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
         }
         i++
     }
-    pks := map_keys(x.pkgs)
+    pks := map_keys(x.Pkgs)
     i = 0
     for i < len(pks) {
-        pkg := map_get(x.pkgs, pks[i])
+        pkg := map_get(x.Pkgs, pks[i])
         if is_nil(pkg) {
             vs_fail(mut r, "nil pkg entry in snapshot vm body")
             return
         }
-        if pkg.env_id < -1 || pkg.env_id >= nenvs {
+        if pkg.EnvID < -1 || pkg.EnvID >= nenvs {
             vs_fail(mut r, "pkg env_id out of range in snapshot vm body")
             return
         }
         i++
     }
-    bks := map_keys(x.bank_coins)
+    bks := map_keys(x.BankCoins)
     i = 0
     for i < len(bks) {
-        if map_get(x.bank_coins, bks[i]) < 0 {
+        if map_get(x.BankCoins, bks[i]) < 0 {
             vs_fail(mut r, "negative bank_coins balance in snapshot vm body")
             return
         }
@@ -2342,20 +2342,20 @@ func vs_validate_machine(mut r Ref[VsRd], x Ref[GnoMachine]) {
 }
 
 // Reads the VM section at r.pos for snapshot app format `fmt`; returns the machines (all or nothing).
-func vm_snapshot_decode_ver(mut r Ref[VsRd], fmt i64) []Ref[GnoMachine] {
+func VMSnapshotDecodeVer(mut r Ref[VsRd], fmt i64) []Ref[GnoMachine] {
     var none []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
     if fmt < VM_SNAP_FMT_V1 || fmt > VM_SNAP_FMT_V2 {
         vs_fail(mut r, "unsupported vm snapshot format")
         return none
     }
     var d Ref[VsDec] = new(VsDec{fmt: fmt})
-    for r.err == "" {
-        kind := vs_r_i64(mut r)
-        if r.err != "" || kind == VS_K_END { break }
+    for r.Err == "" {
+        kind := VsRI64(mut r)
+        if r.Err != "" || kind == VS_K_END { break }
         vs_d_record(mut r, mut d, kind)
     }
     ms := vs_refs(mut r, d, VS_K_MACHINE)
-    if r.err != "" { return none }
+    if r.Err != "" { return none }
     var out []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
     var i i64 = 0
     for i < len(ms) {
@@ -2365,7 +2365,7 @@ func vm_snapshot_decode_ver(mut r Ref[VsRd], fmt i64) []Ref[GnoMachine] {
         }
         m := d.machines[ms[i]]
         vs_validate_machine(mut r, m)
-        if r.err != "" { return none }
+        if r.Err != "" { return none }
         push(mut out, m)
         i++
     }
@@ -2373,41 +2373,41 @@ func vm_snapshot_decode_ver(mut r Ref[VsRd], fmt i64) []Ref[GnoMachine] {
 }
 
 // Reads the VM section at r.pos in the current format (VM_SNAP_FMT_V2).
-func vm_snapshot_decode(mut r Ref[VsRd]) []Ref[GnoMachine] {
-    return vm_snapshot_decode_ver(mut r, VM_SNAP_FMT_V2)
+func VMSnapshotDecode(mut r Ref[VsRd]) []Ref[GnoMachine] {
+    return VMSnapshotDecodeVer(mut r, VM_SNAP_FMT_V2)
 }
 
 // =========================================================================
 // 4. Test probes (read only)
 // =========================================================================
 
-// Encodes `ms` and decodes the result: how many function-decl records carry `name`.
-func vm_snapshot_fdecl_records(ms []Ref[GnoMachine], name str) i64 {
+// Encodes `ms` and decodes the result: how many function-decl records carry `Name`.
+func VMSnapshotFdeclRecords(ms []Ref[GnoMachine], name str) i64 {
     var b []u8 = make([]u8, 0)
-    vm_snapshot_encode(mut b, ms)
-    var r Ref[VsRd] = new(VsRd{bz: b, pos: 0, err: ""})
+    VMSnapshotEncode(mut b, ms)
+    var r Ref[VsRd] = new(VsRd{Bz: b, Pos: 0, Err: ""})
     var d Ref[VsDec] = new(VsDec{fmt: VM_SNAP_FMT_V2})
-    for r.err == "" {
-        kind := vs_r_i64(mut r)
-        if r.err != "" || kind == VS_K_END { break }
+    for r.Err == "" {
+        kind := VsRI64(mut r)
+        if r.Err != "" || kind == VS_K_END { break }
         vs_d_record(mut r, mut d, kind)
     }
     var n i64 = 0
     var i i64 = 0
     for i < len(d.fdecls) {
-        if d.fdecls[i].name == name { n++ }
+        if d.fdecls[i].Name == name { n++ }
         i++
     }
     return n
 }
 
 // Pairs (first cell, later cell) of heap cells that hold the same value object.
-func vm_heap_shared_pairs(m Ref[GnoMachine]) []i64 {
+func VMHeapSharedPairs(m Ref[GnoMachine]) []i64 {
     var ids IdMap = idmap_new()
     var out []i64 = make([]i64, 0)
     var i i64 = 0
-    for i < len(m.heap) {
-        v := m.heap[i]
+    for i < len(m.Heap) {
+        v := m.Heap[i]
         if !is_nil(v) {
             first, ok := idmap_get(ids, v)
             if ok {

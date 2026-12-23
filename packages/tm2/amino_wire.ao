@@ -23,9 +23,9 @@ func bytes_to_hex(bs []u8) str {
 
 // Exact Tendermint2 Amino NameToDisfix 4-byte prefix:
 // SHA256(name) -> drop leading 0x00 bytes -> skip 3 disamb bytes -> drop leading 0x00 bytes -> 4 prefix bytes.
-func amino_disamb_prefix(name str) []u8 {
+func AminoDisambPrefix(name str) []u8 {
     hhex := sha256_hex(name)
-    h := crypto.hex_to_bytes(hhex)
+    h := crypto.HexToBytes(hhex)
     n := len(h)
     var i i64 = 0
     for i < n && h[i] == 0 {
@@ -49,15 +49,15 @@ func amino_disamb_prefix(name str) []u8 {
     return pref
 }
 
-func amino_disamb_prefix_hex(name str) str {
-    return bytes_to_hex(amino_disamb_prefix(name))
+func AminoDisambPrefixHex(name str) str {
+    return bytes_to_hex(AminoDisambPrefix(name))
 }
 
 // Marshals an Ed25519 public key into exact TM2 Amino wire format:
 // [4-byte prefix 1624de64][0x20 length byte][32-byte raw pubkey] = 37 bytes.
-func amino_marshal_pubkey_ed25519(pub_hex str) []u8 {
-    pref := amino_disamb_prefix("tendermint/PubKeyEd25519")
-    raw := crypto.hex_to_bytes(pub_hex)
+func AminoMarshalPubkeyEd25519(pub_hex str) []u8 {
+    pref := AminoDisambPrefix("tendermint/PubKeyEd25519")
+    raw := crypto.HexToBytes(pub_hex)
     var out []u8 = make([]u8, 0)
     var i i64 = 0
     for i < len(pref) {
@@ -66,7 +66,7 @@ func amino_marshal_pubkey_ed25519(pub_hex str) []u8 {
     }
     var rlen i64 = len(raw)
     if rlen >= 0 {
-        _ = binary.append_uvarint(mut out, rlen)
+        _ = binary.AppendUvarint(mut out, rlen)
     }
     var j i64 = 0
     for j < len(raw) {
@@ -77,83 +77,83 @@ func amino_marshal_pubkey_ed25519(pub_hex str) []u8 {
 }
 
 // Canonical Amino binary wire encoding for a TM2 Tx.
-func amino_encode_tx(tx Tx) []u8 {
+func AminoEncodeTx(tx Tx) []u8 {
     var buf []u8 = make([]u8, 0)
-    pref := amino_disamb_prefix("std/Tx")
+    pref := AminoDisambPrefix("std/Tx")
     var i i64 = 0
     for i < len(pref) {
         push(mut buf, pref[i])
         i++
     }
-    _ = binary.append_str_field(mut buf, 1, tx.chain_id)
-    var nonce i64 = tx.nonce
+    _ = binary.AppendStrField(mut buf, 1, tx.ChainID)
+    var nonce i64 = tx.Nonce
     if nonce < 0 { nonce = 0 }
-    _ = binary.append_uvarint_field(mut buf, 2, nonce)
-    var gw i64 = tx.gas_wanted
+    _ = binary.AppendUvarintField(mut buf, 2, nonce)
+    var gw i64 = tx.GasWanted
     if gw < 0 { gw = 0 }
-    _ = binary.append_uvarint_field(mut buf, 3, gw)
-    var gf i64 = tx.gas_fee
+    _ = binary.AppendUvarintField(mut buf, 3, gw)
+    var gf i64 = tx.GasFee
     if gf < 0 { gf = 0 }
-    _ = binary.append_uvarint_field(mut buf, 4, gf)
-    _ = binary.append_str_field(mut buf, 5, tx.pkg_path)
-    _ = binary.append_str_field(mut buf, 6, tx.func_name)
-    _ = binary.append_str_field(mut buf, 7, tx.args)
-    _ = binary.append_str_field(mut buf, 8, tx.pub_hex)
-    _ = binary.append_str_field(mut buf, 9, tx.sig_hex)
+    _ = binary.AppendUvarintField(mut buf, 4, gf)
+    _ = binary.AppendStrField(mut buf, 5, tx.PkgPath)
+    _ = binary.AppendStrField(mut buf, 6, tx.FuncName)
+    _ = binary.AppendStrField(mut buf, 7, tx.Args)
+    _ = binary.AppendStrField(mut buf, 8, tx.PubHex)
+    _ = binary.AppendStrField(mut buf, 9, tx.SigHex)
     return buf
 }
 
-func amino_decode_tx(buf []u8) (Tx, i64) {
+func AminoDecodeTx(buf []u8) (Tx, i64) {
     var tx Tx = Tx{
-        chain_id: "", nonce: 0, gas_wanted: 0, gas_fee: 0,
-        pkg_path: "", func_name: "", args: "", pub_hex: "", sig_hex: "",
+        ChainID: "", Nonce: 0, GasWanted: 0, GasFee: 0,
+        PkgPath: "", FuncName: "", Args: "", PubHex: "", SigHex: "",
     }
     if len(buf) < 4 {
         return tx, 0
     }
-    f1, s1, p1 := binary.read_str_field(buf, 4)
+    f1, s1, p1 := binary.ReadStrField(buf, 4)
     if p1 < 0 { return tx, 0 }
     if f1 != 1 { return tx, 0 }
-    tx.chain_id = s1
+    tx.ChainID = s1
 
-    f2, v2, p2 := binary.read_uvarint_field(buf, p1)
+    f2, v2, p2 := binary.ReadUvarintField(buf, p1)
     if p2 < 0 { return tx, 0 }
     if f2 != 2 { return tx, 0 }
-    tx.nonce = v2
+    tx.Nonce = v2
 
-    f3, v3, p3 := binary.read_uvarint_field(buf, p2)
+    f3, v3, p3 := binary.ReadUvarintField(buf, p2)
     if p3 < 0 { return tx, 0 }
     if f3 != 3 { return tx, 0 }
-    tx.gas_wanted = v3
+    tx.GasWanted = v3
 
-    f4, v4, p4 := binary.read_uvarint_field(buf, p3)
+    f4, v4, p4 := binary.ReadUvarintField(buf, p3)
     if p4 < 0 { return tx, 0 }
     if f4 != 4 { return tx, 0 }
-    tx.gas_fee = v4
+    tx.GasFee = v4
 
-    f5, s5, p5 := binary.read_str_field(buf, p4)
+    f5, s5, p5 := binary.ReadStrField(buf, p4)
     if p5 < 0 { return tx, 0 }
     if f5 != 5 { return tx, 0 }
-    tx.pkg_path = s5
+    tx.PkgPath = s5
 
-    f6, s6, p6 := binary.read_str_field(buf, p5)
+    f6, s6, p6 := binary.ReadStrField(buf, p5)
     if p6 < 0 { return tx, 0 }
     if f6 != 6 { return tx, 0 }
-    tx.func_name = s6
+    tx.FuncName = s6
 
-    f7, s7, p7 := binary.read_str_field(buf, p6)
+    f7, s7, p7 := binary.ReadStrField(buf, p6)
     if p7 < 0 { return tx, 0 }
     if f7 != 7 { return tx, 0 }
-    tx.args = s7
+    tx.Args = s7
 
-    f8, s8, p8 := binary.read_str_field(buf, p7)
+    f8, s8, p8 := binary.ReadStrField(buf, p7)
     if p8 < 0 { return tx, 0 }
     if f8 != 8 { return tx, 0 }
-    tx.pub_hex = s8
+    tx.PubHex = s8
 
-    f9, s9, p9 := binary.read_str_field(buf, p8)
+    f9, s9, p9 := binary.ReadStrField(buf, p8)
     if p9 < 0 { return tx, 0 }
     if f9 != 9 { return tx, 0 }
-    tx.sig_hex = s9
+    tx.SigHex = s9
     return tx, 1
 }

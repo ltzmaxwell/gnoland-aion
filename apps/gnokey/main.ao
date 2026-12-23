@@ -28,7 +28,7 @@ const GNOKEY_VERSION str = "aionkey-v1.2.0 (1:1 gno.land/cmd/gnokey pure-Aion + 
 
 func parse_host_port(remote str) (str, i64) {
     var s str = remote
-    if vm.has_prefix_str(s, "http://") {
+    if vm.HasPrefixStr(s, "http://") {
         s = str_slice(s, 7, len(s))
     }
     c := str_find(s, ":")
@@ -173,9 +173,9 @@ func json_extract_str_after(js str, key str) (str, bool) {
 
 // Standard Tendermint2 JSON-RPC 2.0 `abci_query` over POST / (works against BOTH upstream Go gnoland & aion.land!).
 func rpc_jsonrpc_abci_query(host str, port i64, qpath str, qdata str) (str, str) {
-    d_b64 := gnoland.gnoland_encode_base64(str_to_bytes(qdata))
+    d_b64 := gnoland.GnolandEncodeBase64(str_to_bytes(qdata))
     req_js := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"abci_query\",\"params\":{\"path\":\"" +
-        vm.vm_json_escape(qpath) + "\",\"data\":\"" + d_b64 + "\",\"height\":\"0\",\"prove\":false}}"
+        vm.VMJSONEscape(qpath) + "\",\"data\":\"" + d_b64 + "\",\"height\":\"0\",\"prove\":false}}"
     code, body := http_call_ct(host, port, "POST", "/", "application/json", req_js)
     if code != 200 {
         return "", "rpc http " + i64_to_str(code) + ": " + body
@@ -197,18 +197,18 @@ func rpc_jsonrpc_abci_query(host str, port i64, qpath str, qdata str) (str, str)
     // Auth/Bank queries put result in ResponseQuery.Value; VM queries put result in ResponseBase.Data (or both!).
     val_b64, ok_v := json_extract_str_after(body, "Value")
     if ok_v && len(val_b64) > 0 {
-        return bytes_to_str(gnoland.gnoland_decode_base64(val_b64)), ""
+        return bytes_to_str(gnoland.GnolandDecodeBase64(val_b64)), ""
     }
     data_b64, ok_d := json_extract_str_after(body, "Data")
     if ok_d && len(data_b64) > 0 {
-        return bytes_to_str(gnoland.gnoland_decode_base64(data_b64)), ""
+        return bytes_to_str(gnoland.GnolandDecodeBase64(data_b64)), ""
     }
     return "", ""
 }
 
 // Standard Tendermint2 JSON-RPC 2.0 `broadcast_tx_commit` over POST / with base64-encoded Amino std.Tx!
 func rpc_jsonrpc_broadcast_tx_commit(host str, port i64, raw_tx []u8) (i64, str) {
-    tx_b64 := gnoland.gnoland_encode_base64(raw_tx)
+    tx_b64 := gnoland.GnolandEncodeBase64(raw_tx)
     req_js := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"broadcast_tx_commit\",\"params\":{\"tx\":\"" + tx_b64 + "\"}}"
     return http_call_ct(host, port, "POST", "/", "application/json", req_js)
 }
@@ -248,8 +248,8 @@ func fetch_account_num_seq(host str, port i64, bech32_addr str, use_jsonrpc bool
             body = rbody
         }
     }
-    an := gnoclient.parse_json_i64_field(body, "account_number")
-    sq := gnoclient.parse_json_i64_field(body, "sequence")
+    an := gnoclient.ParseJSONI64Field(body, "account_number")
+    sq := gnoclient.ParseJSONI64Field(body, "sequence")
     return an, sq, ""
 }
 
@@ -316,7 +316,7 @@ func sort_mem_files(files []MemFile) []MemFile {
     for a < len(out) {
         key := out[a]
         var b i64 = a - 1
-        for b >= 0 && str_lt(key.name, out[b].name) {
+        for b >= 0 && str_lt(key.Name, out[b].Name) {
             out[b + 1] = out[b]
             b = b - 1
         }
@@ -367,16 +367,16 @@ func load_pkgdir_mem_files(dir_path str, pkg_path str) ([]MemFile, str, str) {
         if nm == "gnomod.toml" {
             body := file_read_text(dir_path + "/" + nm)
             if len(body) > 0 {
-                push(mut files, MemFile{name: nm, body: body})
+                push(mut files, MemFile{Name: nm, Body: body})
                 has_mod = true
             }
-        } else if vm.has_suffix_str(nm, ".gno") && !vm.has_suffix_str(nm, "_test.gno") && !vm.has_suffix_str(nm, "_filetest.gno") {
+        } else if vm.HasSuffixStr(nm, ".gno") && !vm.HasSuffixStr(nm, "_test.gno") && !vm.HasSuffixStr(nm, "_filetest.gno") {
             body := file_read_text(dir_path + "/" + nm)
             if len(body) > 0 {
                 if pkg_name == "" {
                     pkg_name = extract_pkg_name_from_gno(body)
                 }
-                push(mut files, MemFile{name: nm, body: body})
+                push(mut files, MemFile{Name: nm, Body: body})
             }
         }
         i++
@@ -385,7 +385,7 @@ func load_pkgdir_mem_files(dir_path str, pkg_path str) ([]MemFile, str, str) {
         return empty, "", "no .gno files found in directory: " + dir_path
     }
     if !has_mod {
-        push(mut files, MemFile{name: "gnomod.toml", body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
+        push(mut files, MemFile{Name: "gnomod.toml", Body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
     }
     if pkg_name == "" { pkg_name = "main" }
     return sort_mem_files(files), pkg_name, ""
@@ -426,16 +426,16 @@ func load_tx_bytes_arg(arg str) []u8 {
         j++
     }
     if is_hex {
-        return gnoland.hex_to_bytes(s)
+        return gnoland.HexToBytes(s)
     }
-    return gnoland.gnoland_decode_base64(s)
+    return gnoland.GnolandDecodeBase64(s)
 }
 
 func parse_fee_coin(fee_s str) (Coin, str) {
     if fee_s == "" {
-        return Coin{denom: "ugnot", amount: 1000000}, ""
+        return Coin{Denom: "ugnot", Amount: 1000000}, ""
     }
-    return std.parse_coin(fee_s)
+    return std.ParseCoin(fee_s)
 }
 
 func main() i64 {
@@ -449,13 +449,13 @@ func main() i64 {
         return 0
     }
     if cmd == "addr" && args_len() >= 4 {
-        var kb Ref[KeyBase] = keyscli.new_keybase()
-        rec, err := keyscli.keybase_add_from_secret(mut kb, args_get(2), args_get(3))
+        var kb Ref[KeyBase] = keyscli.NewKeyBase()
+        rec, err := keyscli.KeyBaseAddFromSecret(mut kb, args_get(2), args_get(3))
         if err != "" {
             print_str("error: " + err + "\n")
             return 1
         }
-        print_str("name=" + rec.name + " g1=" + rec.bech32_g1 + " aion1=" + rec.bech32_aion1 + "\n")
+        print_str("name=" + rec.Name + " g1=" + rec.Bech32G1 + " aion1=" + rec.Bech32Aion1 + "\n")
         return 0
     }
 
@@ -552,16 +552,16 @@ func main() i64 {
             print_str("error: --mnemonic \"<12/24 BIP-39 words>\" is required\n")
             return 1
         }
-        ki, err := storage.keystore_add_key(home_dir, pos_args[0], mnemonic, "", password)
+        ki, err := storage.KeystoreAddKey(home_dir, pos_args[0], mnemonic, "", password)
         if err != "" {
             print_str("error: " + err + "\n")
             return 1
         }
-        print_str("name=" + ki.name + " algo=" + ki.algo + " hd_path=" + ki.hd_path + " address=" + ki.address + " pubkey=" + ki.pubkey + "\n")
+        print_str("name=" + ki.Name + " algo=" + ki.Algo + " hd_path=" + ki.HdPath + " address=" + ki.Address + " pubkey=" + ki.Pubkey + "\n")
         return 0
     }
     if cmd == "list" {
-        keys, err := storage.keystore_list_keys(home_dir)
+        keys, err := storage.KeystoreListKeys(home_dir)
         if err != "" {
             print_str("error: " + err + "\n")
             return 1
@@ -569,22 +569,22 @@ func main() i64 {
         var ki i64 = 0
         for ki < len(keys) {
             k := keys[ki]
-            print_str(i64_to_str(ki) + ". " + k.name + " (" + k.algo + ") - addr: " + k.address + " pub: " + k.pubkey + "\n")
+            print_str(i64_to_str(ki) + ". " + k.Name + " (" + k.Algo + ") - addr: " + k.Address + " pub: " + k.Pubkey + "\n")
             ki++
         }
         return 0
     }
     if cmd == "show" && len(pos_args) >= 1 {
-        ki, err := storage.keystore_show_key(home_dir, pos_args[0])
+        ki, err := storage.KeystoreShowKey(home_dir, pos_args[0])
         if err != "" {
             print_str("error: " + err + "\n")
             return 1
         }
-        print_str("name=" + ki.name + " algo=" + ki.algo + " hd_path=" + ki.hd_path + " address=" + ki.address + " pubkey=" + ki.pubkey + "\n")
+        print_str("name=" + ki.Name + " algo=" + ki.Algo + " hd_path=" + ki.HdPath + " address=" + ki.Address + " pubkey=" + ki.Pubkey + "\n")
         return 0
     }
     if cmd == "delete" && len(pos_args) >= 1 {
-        derr := storage.keystore_delete_key(home_dir, pos_args[0])
+        derr := storage.KeystoreDeleteKey(home_dir, pos_args[0])
         if derr != "" {
             print_str("error: " + derr + "\n")
             return 1
@@ -593,13 +593,13 @@ func main() i64 {
         return 0
     }
     if cmd == "export" && len(pos_args) >= 1 {
-        armor, eerr := storage.keystore_export_armor(home_dir, pos_args[0], password)
+        armor, eerr := storage.KeystoreExportArmor(home_dir, pos_args[0], password)
         if eerr != "" {
             print_str("error: " + eerr + "\n")
             return 1
         }
         if out_file_flag != "" {
-            werr := storage.write_file_atomic(out_file_flag, str_to_bytes(armor))
+            werr := storage.WriteFileAtomic(out_file_flag, str_to_bytes(armor))
             if werr != "" {
                 print_str("error: " + werr + "\n")
                 return 1
@@ -616,16 +616,16 @@ func main() i64 {
             print_str("error: cannot read armor file: " + pos_args[1] + "\n")
             return 1
         }
-        ki, ierr := storage.keystore_import_armor(home_dir, pos_args[0], armor, password)
+        ki, ierr := storage.KeystoreImportArmor(home_dir, pos_args[0], armor, password)
         if ierr != "" {
             print_str("error: " + ierr + "\n")
             return 1
         }
-        print_str("imported name=" + ki.name + " address=" + ki.address + " pubkey=" + ki.pubkey + "\n")
+        print_str("imported name=" + ki.Name + " address=" + ki.Address + " pubkey=" + ki.Pubkey + "\n")
         return 0
     }
     if cmd == "generate" {
-        print_str(storage.keystore_generate_mnemonic() + "\n")
+        print_str(storage.KeystoreGenerateMnemonic() + "\n")
         return 0
     }
     if cmd == "sign" && len(pos_args) >= 1 {
@@ -633,7 +633,7 @@ func main() i64 {
             print_str("error: --key <name> is required for gnokey sign\n")
             return 1
         }
-        priv32, _, kerr := storage.keystore_load_privkey(home_dir, key_name, password)
+        priv32, _, kerr := storage.KeystoreLoadPrivkey(home_dir, key_name, password)
         if kerr != "" {
             print_str("error: " + kerr + "\n")
             return 1
@@ -643,28 +643,28 @@ func main() i64 {
             print_str("error: empty or unreadable tx input\n")
             return 1
         }
-        tx0, derr := gnoland.gnoland_decode_tx(raw_in)
+        tx0, derr := gnoland.GnolandDecodeTx(raw_in)
         if derr != "" {
             print_str("error: decode tx failed: " + derr + "\n")
             return 1
         }
-        tx, herr := gnoland.gnoland_hydrate_tx_signers(tx0)
+        tx, herr := gnoland.GnolandHydrateTxSigners(tx0)
         if herr != "" {
             print_str("error: hydrate tx signers failed: " + herr + "\n")
             return 1
         }
         var cid str = chain_id_flag
         if cid == "" { cid = "dev" }
-        signed_raw, serr := gnoland.build_upstream_secp256k1_tx(priv32, cid, acc_num_flag, seq_flag, tx.msgs, tx.fee, tx.memo)
+        signed_raw, serr := gnoland.BuildUpstreamSecp256k1Tx(priv32, cid, acc_num_flag, seq_flag, tx.Msgs, tx.Fee, tx.Memo)
         if serr != "" {
             print_str("error: sign failed: " + serr + "\n")
             return 1
         }
-        b64 := gnoland.gnoland_encode_base64(signed_raw)
+        b64 := gnoland.GnolandEncodeBase64(signed_raw)
         if out_file_flag != "" {
-            _ = storage.write_file_atomic(out_file_flag, str_to_bytes(b64 + "\n"))
+            _ = storage.WriteFileAtomic(out_file_flag, str_to_bytes(b64 + "\n"))
         }
-        print_str("signed tx_hash=" + tmhash.sum_hex(signed_raw) + " wire_bytes=" + i64_to_str(len(signed_raw)) + " tx_b64=" + b64 + "\n")
+        print_str("signed tx_hash=" + tmhash.SumHex(signed_raw) + " wire_bytes=" + i64_to_str(len(signed_raw)) + " tx_b64=" + b64 + "\n")
         return 0
     }
     if cmd == "verify" && len(pos_args) >= 1 {
@@ -673,42 +673,42 @@ func main() i64 {
             print_str("error: empty or unreadable tx input\n")
             return 1
         }
-        tx0, derr := gnoland.gnoland_decode_tx(raw_in)
+        tx0, derr := gnoland.GnolandDecodeTx(raw_in)
         if derr != "" {
             print_str("error: decode tx failed: " + derr + "\n")
             return 1
         }
-        tx, herr := gnoland.gnoland_hydrate_tx_signers(tx0)
+        tx, herr := gnoland.GnolandHydrateTxSigners(tx0)
         if herr != "" {
             print_str("error: hydrate tx signers failed: " + herr + "\n")
             return 1
         }
-        signers := std.tx_get_signers(tx)
-        if len(signers) == 0 || len(tx.signatures) != len(signers) {
+        signers := std.TxGetSigners(tx)
+        if len(signers) == 0 || len(tx.Signatures) != len(signers) {
             print_str("verified=0 error=signature_count_mismatch\n")
             return 1
         }
         var cid str = chain_id_flag
         if cid == "" { cid = "dev" }
-        sd1, sd2 := gnoland.gnoland_build_amino_sign_docs(cid, acc_num_flag, seq_flag, tx)
-        sb := sdk.tx_sign_doc_bytes(cid, acc_num_flag, seq_flag, tx.fee, tx.msgs, tx.memo)
+        sd1, sd2 := gnoland.GnolandBuildAminoSignDocs(cid, acc_num_flag, seq_flag, tx)
+        sb := sdk.TxSignDocBytes(cid, acc_num_flag, seq_flag, tx.Fee, tx.Msgs, tx.Memo)
         var all_ok bool = true
         var si i64 = 0
-        for si < len(tx.signatures) {
-            sg := tx.signatures[si]
+        for si < len(tx.Signatures) {
+            sg := tx.Signatures[si]
             expected_signer := signers[si]
-            var derived Address = crypto.zero_address()
+            var derived Address = crypto.ZeroAddress()
             var ok_i bool = false
-            if len(sg.pub_key.data) == 33 {
-                pk_s := PubKeySecp256k1{data: sg.pub_key.data}
-                derived = crypto.secp256k1_pubkey_address(pk_s)
-                if crypto.address_equals(derived, expected_signer) {
-                    ok_i = crypto.secp256k1_pubkey_verify(pk_s, sd1, sg.signature) || crypto.secp256k1_pubkey_verify(pk_s, sd2, sg.signature) || crypto.secp256k1_pubkey_verify(pk_s, sb, sg.signature)
+            if len(sg.PubKey.Data) == 33 {
+                pk_s := PubKeySecp256k1{Data: sg.PubKey.Data}
+                derived = crypto.Secp256k1PubkeyAddress(pk_s)
+                if crypto.AddressEquals(derived, expected_signer) {
+                    ok_i = crypto.Secp256k1PubkeyVerify(pk_s, sd1, sg.Signature) || crypto.Secp256k1PubkeyVerify(pk_s, sd2, sg.Signature) || crypto.Secp256k1PubkeyVerify(pk_s, sb, sg.Signature)
                 }
-            } else if len(sg.pub_key.data) == 32 {
-                derived = crypto.ed25519_pubkey_address(sg.pub_key)
-                if crypto.address_equals(derived, expected_signer) {
-                    ok_i = crypto.ed25519_pubkey_verify(sg.pub_key, sb, sg.signature) || crypto.ed25519_pubkey_verify(sg.pub_key, sd1, sg.signature) || crypto.ed25519_pubkey_verify(sg.pub_key, sd2, sg.signature)
+            } else if len(sg.PubKey.Data) == 32 {
+                derived = crypto.Ed25519PubkeyAddress(sg.PubKey)
+                if crypto.AddressEquals(derived, expected_signer) {
+                    ok_i = crypto.Ed25519PubkeyVerify(sg.PubKey, sb, sg.Signature) || crypto.Ed25519PubkeyVerify(sg.PubKey, sd1, sg.Signature) || crypto.Ed25519PubkeyVerify(sg.PubKey, sd2, sg.Signature)
                 }
             }
             if !ok_i {
@@ -718,7 +718,7 @@ func main() i64 {
             si++
         }
         if all_ok {
-            print_str("verified=1 tx_hash=" + tmhash.sum_hex(raw_in) + " sigs=" + i64_to_str(len(tx.signatures)) + "\n")
+            print_str("verified=1 tx_hash=" + tmhash.SumHex(raw_in) + " sigs=" + i64_to_str(len(tx.Signatures)) + "\n")
             return 0
         }
         print_str("verified=0 error=invalid_signature\n")
@@ -823,12 +823,12 @@ func main() i64 {
         // Speaks natively to BOTH real upstream Go `gnoland` AND pure-Aion `aion.land`!
         // =========================================================================
         if key_name != "" {
-            priv32, ki, kerr := storage.keystore_load_privkey(home_dir, key_name, password)
+            priv32, ki, kerr := storage.KeystoreLoadPrivkey(home_dir, key_name, password)
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
                 return 1
             }
-            from_addr, faerr := crypto.address_from_bech32(ki.address)
+            from_addr, faerr := crypto.AddressFromBech32(ki.Address)
             if faerr != "" {
                 print_str("error: " + faerr + "\n")
                 return 1
@@ -840,7 +840,7 @@ func main() i64 {
                 var to_b32 str = ""
                 var amt_s str = ""
                 if broadcast {
-                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.address, true)
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.Address, true)
                     if aerr != "" {
                         print_str("error: " + aerr + "\n")
                         return 1
@@ -858,12 +858,12 @@ func main() i64 {
                     print_str("usage: gnokey maketx send --key <name> --broadcast <chain_id> <to_g1> <amount>\n")
                     return 1
                 }
-                to_addr, taerr := crypto.address_from_bech32(to_b32)
+                to_addr, taerr := crypto.AddressFromBech32(to_b32)
                 if taerr != "" {
                     print_str("error: " + taerr + "\n")
                     return 1
                 }
-                amt_cs, aerr := std.parse_coins(amt_s)
+                amt_cs, aerr := std.ParseCoins(amt_s)
                 if aerr != "" {
                     print_str("error: " + aerr + "\n")
                     return 1
@@ -875,12 +875,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                ms := MsgSend{from_address: from_addr, to_address: to_addr, amount: amt_cs}
+                ms := MsgSend{FromAddress: from_addr, ToAddress: to_addr, Amount: amt_cs}
                 var signers []Address = make([]Address, 0)
                 push(mut signers, from_addr)
                 var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{type_url: sdk.TYPE_URL_MSG_SEND, signers: signers, payload: gnoland.encode_upstream_msg_send(ms)})
-                raw, terr := gnoland.build_upstream_secp256k1_tx(priv32, chain_id, acc_num, seq, msgs, Fee{gas_wanted: gw, gas_fee: fc}, memo_flag)
+                push(mut msgs, MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers, Payload: gnoland.EncodeUpstreamMsgSend(ms)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -890,7 +890,7 @@ func main() i64 {
                     print_str(bresp + "\n")
                     return jsonrpc_broadcast_exit_code(hcode, bresp)
                 }
-                print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.gnoland_encode_base64(raw) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+                print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.GnolandEncodeBase64(raw) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
                 return 0
             }
 
@@ -902,7 +902,7 @@ func main() i64 {
                 var fn_name str = ""
                 var cargs []str = make([]str, 0)
                 if broadcast {
-                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.address, true)
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.Address, true)
                     if aerr != "" {
                         print_str("error: " + aerr + "\n")
                         return 1
@@ -912,7 +912,7 @@ func main() i64 {
                     pkg_path = pos_args[2]
                     fn_name = pos_args[3]
                     if len(pos_args) >= 5 && pos_args[4] != "-" && pos_args[4] != "" {
-                        cargs = gnoland.split_char(pos_args[4], 44)
+                        cargs = gnoland.SplitChar(pos_args[4], 44)
                     }
                 } else if len(pos_args) >= 6 {
                     acc_num = str_to_i64(pos_args[2])
@@ -920,7 +920,7 @@ func main() i64 {
                     pkg_path = pos_args[4]
                     fn_name = pos_args[5]
                     if len(pos_args) >= 7 && pos_args[6] != "-" && pos_args[6] != "" {
-                        cargs = gnoland.split_char(pos_args[6], 44)
+                        cargs = gnoland.SplitChar(pos_args[6], 44)
                     }
                 } else {
                     print_str("usage: gnokey maketx call --key <name> --broadcast <chain_id> <pkg_path> <func> [args_csv|-]\n")
@@ -931,7 +931,7 @@ func main() i64 {
                 }
                 var send_cs []Coin = make([]Coin, 0)
                 if send_flag != "" {
-                    sc, sce := std.parse_coins(send_flag)
+                    sc, sce := std.ParseCoins(send_flag)
                     if sce != "" {
                         print_str("error: " + sce + "\n")
                         return 1
@@ -940,7 +940,7 @@ func main() i64 {
                 }
                 var dep_cs []Coin = make([]Coin, 0)
                 if max_deposit_flag != "" {
-                    dc, dce := std.parse_coins(max_deposit_flag)
+                    dc, dce := std.ParseCoins(max_deposit_flag)
                     if dce != "" {
                         print_str("error: " + dce + "\n")
                         return 1
@@ -954,12 +954,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                mc := VMMsgCall{caller: from_addr, send: send_cs, max_deposit: dep_cs, pkg_path: pkg_path, func_name: fn_name, args: cargs}
+                mc := VMMsgCall{Caller: from_addr, Send: send_cs, MaxDeposit: dep_cs, PkgPath: pkg_path, FuncName: fn_name, Args: cargs}
                 var signers []Address = make([]Address, 0)
                 push(mut signers, from_addr)
                 var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{type_url: vm.TYPE_URL_MSG_CALL, signers: signers, payload: vm.encode_msg_call(mc)})
-                raw, terr := gnoland.build_upstream_secp256k1_tx(priv32, chain_id, acc_num, seq, msgs, Fee{gas_wanted: gw, gas_fee: fc}, memo_flag)
+                push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_CALL, Signers: signers, Payload: vm.EncodeMsgCall(mc)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -969,7 +969,7 @@ func main() i64 {
                     print_str(bresp + "\n")
                     return jsonrpc_broadcast_exit_code(hcode, bresp)
                 }
-                print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.gnoland_encode_base64(raw) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+                print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.GnolandEncodeBase64(raw) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
                 return 0
             }
 
@@ -980,7 +980,7 @@ func main() i64 {
                 var pkg_path str = ""
                 var file_path str = ""
                 if broadcast {
-                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.address, true)
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.Address, true)
                     if aerr != "" {
                         print_str("error: " + aerr + "\n")
                         return 1
@@ -1019,20 +1019,20 @@ func main() i64 {
                         return 1
                     }
                     var files []MemFile = make([]MemFile, 0)
-                    push(mut files, MemFile{name: basename_of(file_path), body: src})
+                    push(mut files, MemFile{Name: basename_of(file_path), Body: src})
                     mod_path := dirname_of(file_path) + "/gnomod.toml"
                     if file_exists(mod_path) {
-                        push(mut files, MemFile{name: "gnomod.toml", body: file_read_text(mod_path)})
+                        push(mut files, MemFile{Name: "gnomod.toml", Body: file_read_text(mod_path)})
                     } else {
-                        push(mut files, MemFile{name: "gnomod.toml", body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
+                        push(mut files, MemFile{Name: "gnomod.toml", Body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
                     }
                     sorted_files = sort_mem_files(files)
                     pkg_name = extract_pkg_name_from_gno(src)
                 }
-                mp := MemPackage{name: pkg_name, path: pkg_path, files: sorted_files}
+                mp := MemPackage{Name: pkg_name, Path: pkg_path, Files: sorted_files}
                 var send_cs []Coin = make([]Coin, 0)
                 if send_flag != "" {
-                    sc, sce := std.parse_coins(send_flag)
+                    sc, sce := std.ParseCoins(send_flag)
                     if sce != "" {
                         print_str("error: " + sce + "\n")
                         return 1
@@ -1041,7 +1041,7 @@ func main() i64 {
                 }
                 var dep_s str = max_deposit_flag
                 if dep_s == "" { dep_s = "10000000ugnot" }
-                dep_cs, dce := std.parse_coins(dep_s)
+                dep_cs, dce := std.ParseCoins(dep_s)
                 if dce != "" {
                     print_str("error: " + dce + "\n")
                     return 1
@@ -1053,12 +1053,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                ma := VMMsgAddPackage{creator: from_addr, pkg: mp, send: send_cs, max_deposit: dep_cs}
+                ma := VMMsgAddPackage{Creator: from_addr, Pkg: mp, Send: send_cs, MaxDeposit: dep_cs}
                 var signers []Address = make([]Address, 0)
                 push(mut signers, from_addr)
                 var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{type_url: vm.TYPE_URL_MSG_ADDPKG, signers: signers, payload: vm.encode_msg_add_package(ma)})
-                raw, terr := gnoland.build_upstream_secp256k1_tx(priv32, chain_id, acc_num, seq, msgs, Fee{gas_wanted: gw, gas_fee: fc}, memo_flag)
+                push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_ADDPKG, Signers: signers, Payload: vm.EncodeMsgAddPackage(ma)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1068,7 +1068,7 @@ func main() i64 {
                     print_str(bresp + "\n")
                     return jsonrpc_broadcast_exit_code(hcode, bresp)
                 }
-                print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.gnoland_encode_base64(raw) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+                print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.GnolandEncodeBase64(raw) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
                 return 0
             }
 
@@ -1078,7 +1078,7 @@ func main() i64 {
                 var seq i64 = 0
                 var file_path str = ""
                 if broadcast {
-                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.address, true)
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.Address, true)
                     if aerr != "" {
                         print_str("error: " + aerr + "\n")
                         return 1
@@ -1100,8 +1100,8 @@ func main() i64 {
                     return 1
                 }
                 var rfiles []MemFile = make([]MemFile, 0)
-                push(mut rfiles, MemFile{name: "main.gno", body: src})
-                mp := MemPackage{name: "main", path: "", files: rfiles}
+                push(mut rfiles, MemFile{Name: "main.gno", Body: src})
+                mp := MemPackage{Name: "main", Path: "", Files: rfiles}
                 var gw i64 = 3000000
                 if gas_wanted_flag > 0 { gw = gas_wanted_flag }
                 fc, fcerr := parse_fee_coin(gas_fee_flag)
@@ -1109,12 +1109,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                mr := VMMsgRun{caller: from_addr, send: make([]Coin, 0), max_deposit: make([]Coin, 0), pkg: mp}
+                mr := VMMsgRun{Caller: from_addr, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0), Pkg: mp}
                 var signers []Address = make([]Address, 0)
                 push(mut signers, from_addr)
                 var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{type_url: vm.TYPE_URL_MSG_RUN, signers: signers, payload: vm.encode_msg_run(mr)})
-                raw, terr := gnoland.build_upstream_secp256k1_tx(priv32, chain_id, acc_num, seq, msgs, Fee{gas_wanted: gw, gas_fee: fc}, memo_flag)
+                push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_RUN, Signers: signers, Payload: vm.EncodeMsgRun(mr)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1124,7 +1124,7 @@ func main() i64 {
                     print_str(bresp + "\n")
                     return jsonrpc_broadcast_exit_code(hcode, bresp)
                 }
-                print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.gnoland_encode_base64(raw) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+                print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.GnolandEncodeBase64(raw) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
                 return 0
             }
 
@@ -1135,7 +1135,7 @@ func main() i64 {
                 var pkg_path str = ""
                 var extra_arg str = ""
                 if broadcast {
-                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.address, true)
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.Address, true)
                     if aerr != "" {
                         print_str("error: " + aerr + "\n")
                         return 1
@@ -1164,13 +1164,13 @@ func main() i64 {
                 push(mut signers, from_addr)
                 var msgs []MsgData = make([]MsgData, 0)
                 if sub == "enablepkg" {
-                    me := MsgEnablePackage{caller: from_addr, pkg_path: pkg_path, pkg_hash: extra_arg}
-                    push(mut msgs, MsgData{type_url: vm.TYPE_URL_MSG_ENABLEPKG, signers: signers, payload: vm.encode_msg_enable_package(me)})
+                    me := MsgEnablePackage{Caller: from_addr, PkgPath: pkg_path, PkgHash: extra_arg}
+                    push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_ENABLEPKG, Signers: signers, Payload: vm.EncodeMsgEnablePackage(me)})
                 } else {
-                    mrj := MsgRejectPackage{caller: from_addr, pkg_path: pkg_path, reason: extra_arg}
-                    push(mut msgs, MsgData{type_url: vm.TYPE_URL_MSG_REJECTPKG, signers: signers, payload: vm.encode_msg_reject_package(mrj)})
+                    mrj := MsgRejectPackage{Caller: from_addr, PkgPath: pkg_path, Reason: extra_arg}
+                    push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_REJECTPKG, Signers: signers, Payload: vm.EncodeMsgRejectPackage(mrj)})
                 }
-                raw, terr := gnoland.build_upstream_secp256k1_tx(priv32, chain_id, acc_num, seq, msgs, Fee{gas_wanted: gw, gas_fee: fc}, memo_flag)
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1180,7 +1180,7 @@ func main() i64 {
                     print_str(bresp + "\n")
                     return jsonrpc_broadcast_exit_code(hcode, bresp)
                 }
-                print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.gnoland_encode_base64(raw) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+                print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.GnolandEncodeBase64(raw) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
                 return 0
             }
 
@@ -1191,7 +1191,7 @@ func main() i64 {
                 var up_h i64 = 0
                 var up_v i64 = 0
                 if broadcast {
-                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.address, true)
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, ki.Address, true)
                     if aerr != "" {
                         print_str("error: " + aerr + "\n")
                         return 1
@@ -1218,8 +1218,8 @@ func main() i64 {
                     return 1
                 }
                 var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, gnoland.make_msg_schedule_upgrade_data(MsgScheduleUpgrade{authority: from_addr, height: up_h, rules_version: up_v}))
-                raw, terr := gnoland.build_upstream_secp256k1_tx(priv32, chain_id, acc_num, seq, msgs, Fee{gas_wanted: gw, gas_fee: fc}, memo_flag)
+                push(mut msgs, gnoland.MakeMsgScheduleUpgradeData(MsgScheduleUpgrade{Authority: from_addr, Height: up_h, RulesVersion: up_v}))
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1229,7 +1229,7 @@ func main() i64 {
                     print_str(bresp + "\n")
                     return jsonrpc_broadcast_exit_code(hcode, bresp)
                 }
-                print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.gnoland_encode_base64(raw) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+                print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.GnolandEncodeBase64(raw) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
                 return 0
             }
 
@@ -1241,8 +1241,8 @@ func main() i64 {
         // Legacy Dev-Secret Mode (backward-compatible with testchain.sh & scripts)
         // =========================================================================
         if sub == "send" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, kerr := keyscli.keybase_add_from_secret(mut kb, "signer", pos_args[1])
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
                 return 1
@@ -1255,7 +1255,7 @@ func main() i64 {
             var gas i64 = 200000
             var fee i64 = 1000
             if broadcast {
-                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.bech32_g1, false)
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
                 if aerr != "" {
                     print_str("error: " + aerr + "\n")
                     return 1
@@ -1277,28 +1277,28 @@ func main() i64 {
                 print_str("usage: gnokey maketx send --broadcast <secret> <chain_id> <to_g1> <amount> [gas] [fee]\n")
                 return 1
             }
-            raw, err := keyscli.keyscli_maketx_send(kb, "signer", chain_id, acc_num, seq, to_b32, amt_s, gas, fee, memo_flag)
+            raw, err := keyscli.KeyscliMaketxSend(kb, "signer", chain_id, acc_num, seq, to_b32, amt_s, gas, fee, memo_flag)
             if err != "" {
                 print_str("error: " + err + "\n")
                 return 1
             }
             if broadcast {
-                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.bytes_to_hex(raw))
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
                 print_str(bresp + "\n")
                 return broadcast_exit_code(hcode, bresp)
             }
-            _, derr := sdk.decode_tx(raw)
+            _, derr := sdk.DecodeTx(raw)
             if derr != "" {
                 print_str("decode error: " + derr + "\n")
                 return 1
             }
-            print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
             return 0
         }
 
         if sub == "addpkg" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, kerr := keyscli.keybase_add_from_secret(mut kb, "signer", pos_args[1])
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
                 return 1
@@ -1318,7 +1318,7 @@ func main() i64 {
             var acc_num i64 = 0
             var seq i64 = 0
             if broadcast {
-                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.bech32_g1, false)
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
                 if aerr != "" {
                     print_str("error: " + aerr + "\n")
                     return 1
@@ -1327,25 +1327,25 @@ func main() i64 {
                 seq = sq
             }
             var files []MemFile = make([]MemFile, 0)
-            push(mut files, MemFile{name: basename_of(file_path), body: src})
-            mp := MemPackage{name: extract_pkg_name_from_gno(src), path: pkg_path, files: files}
-            raw, err := keyscli.keyscli_maketx_addpkg(kb, "signer", chain_id, acc_num, seq, mp, "", "10000000ugnot", gas, fee, memo_flag)
+            push(mut files, MemFile{Name: basename_of(file_path), Body: src})
+            mp := MemPackage{Name: extract_pkg_name_from_gno(src), Path: pkg_path, Files: files}
+            raw, err := keyscli.KeyscliMaketxAddpkg(kb, "signer", chain_id, acc_num, seq, mp, "", "10000000ugnot", gas, fee, memo_flag)
             if err != "" {
                 print_str("error: " + err + "\n")
                 return 1
             }
             if broadcast {
-                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.bytes_to_hex(raw))
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
                 print_str(bresp + "\n")
                 return broadcast_exit_code(hcode, bresp)
             }
-            print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
             return 0
         }
 
         if sub == "call" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, kerr := keyscli.keybase_add_from_secret(mut kb, "signer", pos_args[1])
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
                 return 1
@@ -1359,7 +1359,7 @@ func main() i64 {
             var gas i64 = 2000000
             var fee i64 = 1000
             if broadcast {
-                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.bech32_g1, false)
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
                 if aerr != "" {
                     print_str("error: " + aerr + "\n")
                     return 1
@@ -1369,7 +1369,7 @@ func main() i64 {
                 pkg_path = pos_args[3]
                 fn_name = pos_args[4]
                 if len(pos_args) >= 6 && pos_args[5] != "-" && pos_args[5] != "" {
-                    cargs = gnoland.split_char(pos_args[5], 44)
+                    cargs = gnoland.SplitChar(pos_args[5], 44)
                 }
                 if len(pos_args) >= 7 { gas = str_to_i64(pos_args[6]) }
                 if len(pos_args) >= 8 { fee = str_to_i64(pos_args[7]) }
@@ -1385,23 +1385,23 @@ func main() i64 {
                 print_str("usage: gnokey maketx call --broadcast <secret> <chain_id> <pkg_path> <func> <args_csv|-> [gas] [fee]\n")
                 return 1
             }
-            raw, err := keyscli.keyscli_maketx_call(kb, "signer", chain_id, acc_num, seq, pkg_path, fn_name, cargs, send_flag, gas, fee, memo_flag)
+            raw, err := keyscli.KeyscliMaketxCall(kb, "signer", chain_id, acc_num, seq, pkg_path, fn_name, cargs, send_flag, gas, fee, memo_flag)
             if err != "" {
                 print_str("error: " + err + "\n")
                 return 1
             }
             if broadcast {
-                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.bytes_to_hex(raw))
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
                 print_str(bresp + "\n")
                 return broadcast_exit_code(hcode, bresp)
             }
-            print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
             return 0
         }
 
         if sub == "run" && len(pos_args) >= 4 {
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, kerr := keyscli.keybase_add_from_secret(mut kb, "signer", pos_args[1])
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
                 return 1
@@ -1416,7 +1416,7 @@ func main() i64 {
             var acc_num i64 = 0
             var seq i64 = 0
             if broadcast {
-                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.bech32_g1, false)
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
                 if aerr != "" {
                     print_str("error: " + aerr + "\n")
                     return 1
@@ -1425,26 +1425,26 @@ func main() i64 {
                 seq = sq
             }
             var files []MemFile = make([]MemFile, 0)
-            push(mut files, MemFile{name: "main.gno", body: src})
-            mp := MemPackage{name: "main", path: "", files: files}
-            raw, err := keyscli.keyscli_maketx_run(kb, "signer", chain_id, acc_num, seq, mp, 3000000, 1000, memo_flag)
+            push(mut files, MemFile{Name: "main.gno", Body: src})
+            mp := MemPackage{Name: "main", Path: "", Files: files}
+            raw, err := keyscli.KeyscliMaketxRun(kb, "signer", chain_id, acc_num, seq, mp, 3000000, 1000, memo_flag)
             if err != "" {
                 print_str("error: " + err + "\n")
                 return 1
             }
             if broadcast {
-                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.bytes_to_hex(raw))
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
                 print_str(bresp + "\n")
                 return broadcast_exit_code(hcode, bresp)
             }
-            print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
             return 0
         }
 
         // MsgScheduleUpgrade (D5): only the genesis upgrade_authority may sign it.
         if sub == "schedule-upgrade" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.new_keybase()
-            rec, kerr := keyscli.keybase_add_from_secret(mut kb, "signer", pos_args[1])
+            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
                 return 1
@@ -1455,7 +1455,7 @@ func main() i64 {
             var acc_num i64 = 0
             var seq i64 = 0
             if broadcast {
-                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.bech32_g1, false)
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
                 if aerr != "" {
                     print_str("error: " + aerr + "\n")
                     return 1
@@ -1471,18 +1471,18 @@ func main() i64 {
                 return 1
             }
             var msgs []MsgData = make([]MsgData, 0)
-            push(mut msgs, gnoland.make_msg_schedule_upgrade_data(MsgScheduleUpgrade{authority: rec.address, height: up_h, rules_version: up_v}))
-            raw, err := keyscli.keyscli_sign_msgs(kb, "signer", chain_id, acc_num, seq, 200000, 1000, memo_flag, msgs)
+            push(mut msgs, gnoland.MakeMsgScheduleUpgradeData(MsgScheduleUpgrade{Authority: rec.Address, Height: up_h, RulesVersion: up_v}))
+            raw, err := keyscli.KeyscliSignMsgs(kb, "signer", chain_id, acc_num, seq, 200000, 1000, memo_flag, msgs)
             if err != "" {
                 print_str("error: " + err + "\n")
                 return 1
             }
             if broadcast {
-                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.bytes_to_hex(raw))
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
                 print_str(bresp + "\n")
                 return broadcast_exit_code(hcode, bresp)
             }
-            print_str("tx_hash=" + tmhash.sum_hex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.bytes_to_hex(raw) + "\n")
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
             return 0
         }
 
@@ -1491,21 +1491,21 @@ func main() i64 {
     }
 
     if cmd == "cla" && len(pos_args) >= 3 && pos_args[0] == "sign" {
-        var kb Ref[KeyBase] = keyscli.new_keybase()
-        _, kerr := keyscli.keybase_add_from_secret(mut kb, "signer", pos_args[1])
+        var kb Ref[KeyBase] = keyscli.NewKeyBase()
+        _, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
         if kerr != "" {
             print_str("error: " + kerr + "\n")
             return 1
         }
-        cla, err := keyscli.keyscli_sign_cla(kb, "signer", pos_args[2])
+        cla, err := keyscli.KeyscliSignCla(kb, "signer", pos_args[2])
         if err != "" {
             print_str("error: " + err + "\n")
             return 1
         }
-        ok := keyscli.keyscli_verify_cla(cla, pos_args[2])
+        ok := keyscli.KeyscliVerifyCla(cla, pos_args[2])
         var v_num i64 = 0
         if ok { v_num = 1 }
-        print_str("signer=" + cla.signer_bech32 + " doc_hash=" + cla.doc_hash + " verified=" + i64_to_str(v_num) + "\n")
+        print_str("signer=" + cla.SignerBech32 + " doc_hash=" + cla.DocHash + " verified=" + i64_to_str(v_num) + "\n")
         return 0
     }
 

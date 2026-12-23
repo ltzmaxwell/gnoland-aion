@@ -14,20 +14,20 @@ import "../abci"
 // - UpdateWithChangeSet (add/update/remove validators with atomic validation)
 
 type Validator struct {
-    address           Address
-    pub_key           PubKeyEd25519
-    voting_power      i64
-    proposer_priority i64
+    Address          Address
+    PubKey           PubKeyEd25519
+    VotingPower      i64
+    ProposerPriority i64
 }
 
 type ValidatorSet struct {
-    validators         []Validator
-    proposer_idx       i64
-    total_voting_power i64
+    Validators       []Validator
+    ProposerIdx      i64
+    TotalVotingPower i64
 }
 
 func safe_add_clip(a i64, b i64) i64 {
-    c, ok := overflow.add_i64(a, b)
+    c, ok := overflow.AddI64(a, b)
     if ok {
         return c
     }
@@ -38,7 +38,7 @@ func safe_add_clip(a i64, b i64) i64 {
 }
 
 func safe_sub_clip(a i64, b i64) i64 {
-    c, ok := overflow.sub_i64(a, b)
+    c, ok := overflow.SubI64(a, b)
     if ok {
         return c
     }
@@ -48,24 +48,24 @@ func safe_sub_clip(a i64, b i64) i64 {
     return -9223372036854775807 - 1
 }
 
-func new_validator(pk PubKeyEd25519, voting_power i64) Validator {
+func NewValidator(pk PubKeyEd25519, voting_power i64) Validator {
     return Validator{
-        address: crypto.ed25519_pubkey_address(pk),
-        pub_key: pk,
-        voting_power: voting_power,
-        proposer_priority: 0,
+        Address: crypto.Ed25519PubkeyAddress(pk),
+        PubKey: pk,
+        VotingPower: voting_power,
+        ProposerPriority: 0,
     }
 }
 
 // 1:1 upstream gnolang/gno/tm2/pkg/bft/types Validator.Bytes() (Amino SimpleValidator):
 // field 1 = PubKey (Any "/tm.PubKeyEd25519"), field 2 = VotingPower (sint64 zigzag varint)
-func validator_bytes(v Validator) []u8 {
+func ValidatorBytes(v Validator) []u8 {
     var buf []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-    amino.encode_byte_slice(mut buf, crypto.ed25519_pubkey_amino_bytes(v.pub_key))
-    if v.voting_power != 0 {
-        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_VARINT)
-        amino.encode_varint(mut buf, v.voting_power)
+    _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, crypto.Ed25519PubkeyAminoBytes(v.PubKey))
+    if v.VotingPower != 0 {
+        _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_VARINT)
+        amino.EncodeVarint(mut buf, v.VotingPower)
     }
     return buf
 }
@@ -81,7 +81,7 @@ func sort_validators_by_addr(vals []Validator) []Validator {
     for i < len(out) {
         cur := out[i]
         var j i64 = i - 1
-        for j >= 0 && crypto.address_compare(out[j].address, cur.address) > 0 {
+        for j >= 0 && crypto.AddressCompare(out[j].Address, cur.Address) > 0 {
             out[j + 1] = out[j]
             j--
         }
@@ -95,11 +95,11 @@ func valset_compute_total_power(vals []Validator) (i64, str) {
     var tot i64 = 0
     var i i64 = 0
     for i < len(vals) {
-        vp := vals[i].voting_power
+        vp := vals[i].VotingPower
         if vp <= 0 {
             return 0, "validator voting power must be positive"
         }
-        nt, ok := voting_power_add_safe(tot, vp)
+        nt, ok := VotingPowerAddSafe(tot, vp)
         if !ok {
             return 0, "total voting power exceeds MAX_TOTAL_VOTING_POWER"
         }
@@ -120,10 +120,10 @@ func valset_most_priority_idx(vals []Validator) i64 {
     for i < n {
         cur := vals[i]
         bv := vals[best]
-        if cur.proposer_priority > bv.proposer_priority {
+        if cur.ProposerPriority > bv.ProposerPriority {
             best = i
-        } else if cur.proposer_priority == bv.proposer_priority {
-            if crypto.address_compare(cur.address, bv.address) < 0 {
+        } else if cur.ProposerPriority == bv.ProposerPriority {
+            if crypto.AddressCompare(cur.Address, bv.Address) < 0 {
                 best = i
             }
         }
@@ -133,13 +133,13 @@ func valset_most_priority_idx(vals []Validator) i64 {
 }
 
 func valset_rescale_priorities(mut vs Ref[ValidatorSet], diff_max i64) {
-    if !is_nil(vs) && len(vs.validators) > 0 && diff_max > 0 {
-        var vals []Validator = vs.validators
-        var min_p i64 = vals[0].proposer_priority
-        var max_p i64 = vals[0].proposer_priority
+    if !is_nil(vs) && len(vs.Validators) > 0 && diff_max > 0 {
+        var vals []Validator = vs.Validators
+        var min_p i64 = vals[0].ProposerPriority
+        var max_p i64 = vals[0].ProposerPriority
         var i i64 = 1
         for i < len(vals) {
-            p := vals[i].proposer_priority
+            p := vals[i].ProposerPriority
             if p < min_p { min_p = p }
             if p > max_p { max_p = p }
             i++
@@ -155,61 +155,61 @@ func valset_rescale_priorities(mut vs Ref[ValidatorSet], diff_max i64) {
                 i = 0
                 for i < len(vals) {
                     var v Validator = vals[i]
-                    v.proposer_priority = v.proposer_priority / ratio
+                    v.ProposerPriority = v.ProposerPriority / ratio
                     vals[i] = v
                     i++
                 }
-                vs.validators = vals
+                vs.Validators = vals
             }
         }
     }
 }
 
 func valset_shift_by_avg(mut vs Ref[ValidatorSet]) {
-    if !is_nil(vs) && len(vs.validators) > 0 {
-        var vals []Validator = vs.validators
+    if !is_nil(vs) && len(vs.Validators) > 0 {
+        var vals []Validator = vs.Validators
         n := len(vals)
         var sum i64 = 0
         var i i64 = 0
         for i < n {
-            sum = safe_add_clip(sum, vals[i].proposer_priority)
+            sum = safe_add_clip(sum, vals[i].ProposerPriority)
             i++
         }
         avg := sum / n
         i = 0
         for i < n {
             var v Validator = vals[i]
-            v.proposer_priority = safe_sub_clip(v.proposer_priority, avg)
+            v.ProposerPriority = safe_sub_clip(v.ProposerPriority, avg)
             vals[i] = v
             i++
         }
-        vs.validators = vals
+        vs.Validators = vals
     }
 }
 
 func valset_advance_once(mut vs Ref[ValidatorSet]) i64 {
-    var vals []Validator = vs.validators
+    var vals []Validator = vs.Validators
     var i i64 = 0
     for i < len(vals) {
         var v Validator = vals[i]
-        v.proposer_priority = safe_add_clip(v.proposer_priority, v.voting_power)
+        v.ProposerPriority = safe_add_clip(v.ProposerPriority, v.VotingPower)
         vals[i] = v
         i++
     }
     best := valset_most_priority_idx(vals)
     if best >= 0 && best < len(vals) {
         var bv Validator = vals[best]
-        bv.proposer_priority = safe_sub_clip(bv.proposer_priority, vs.total_voting_power)
+        bv.ProposerPriority = safe_sub_clip(bv.ProposerPriority, vs.TotalVotingPower)
         vals[best] = bv
     }
-    vs.validators = vals
-    vs.proposer_idx = best
+    vs.Validators = vals
+    vs.ProposerIdx = best
     return best
 }
 
-func valset_increment_proposer_priority(mut vs Ref[ValidatorSet], times i64) {
-    if !is_nil(vs) && len(vs.validators) > 0 && times > 0 {
-        diff_max := PRIORITY_WINDOW_SIZE_FACTOR * vs.total_voting_power
+func ValsetIncrementProposerPriority(mut vs Ref[ValidatorSet], times i64) {
+    if !is_nil(vs) && len(vs.Validators) > 0 && times > 0 {
+        diff_max := PRIORITY_WINDOW_SIZE_FACTOR * vs.TotalVotingPower
         valset_rescale_priorities(mut vs, diff_max)
         valset_shift_by_avg(mut vs)
         var t i64 = 0
@@ -220,7 +220,7 @@ func valset_increment_proposer_priority(mut vs Ref[ValidatorSet], times i64) {
     }
 }
 
-func new_validator_set(raw_vals []Validator) (Ref[ValidatorSet], str) {
+func NewValidatorSet(raw_vals []Validator) (Ref[ValidatorSet], str) {
     if len(raw_vals) == 0 {
         return nil, "validator set cannot be empty"
     }
@@ -228,7 +228,7 @@ func new_validator_set(raw_vals []Validator) (Ref[ValidatorSet], str) {
     // Reject duplicate validator addresses
     var i i64 = 1
     for i < len(sorted) {
-        if crypto.address_equals(sorted[i - 1].address, sorted[i].address) {
+        if crypto.AddressEquals(sorted[i - 1].Address, sorted[i].Address) {
             return nil, "duplicate validator address in set"
         }
         i++
@@ -238,96 +238,96 @@ func new_validator_set(raw_vals []Validator) (Ref[ValidatorSet], str) {
         return nil, err
     }
     var vs Ref[ValidatorSet] = new(ValidatorSet{
-        validators: sorted,
-        proposer_idx: 0,
-        total_voting_power: tot,
+        Validators: sorted,
+        ProposerIdx: 0,
+        TotalVotingPower: tot,
     })
-    valset_increment_proposer_priority(mut vs, 1)
+    ValsetIncrementProposerPriority(mut vs, 1)
     return vs, ""
 }
 
-func valset_copy(vs Ref[ValidatorSet]) Ref[ValidatorSet] {
+func ValsetCopy(vs Ref[ValidatorSet]) Ref[ValidatorSet] {
     if is_nil(vs) {
         return nil
     }
     var cp []Validator = make([]Validator, 0)
     var i i64 = 0
-    for i < len(vs.validators) {
-        push(mut cp, vs.validators[i])
+    for i < len(vs.Validators) {
+        push(mut cp, vs.Validators[i])
         i++
     }
     return new(ValidatorSet{
-        validators: cp,
-        proposer_idx: vs.proposer_idx,
-        total_voting_power: vs.total_voting_power,
+        Validators: cp,
+        ProposerIdx: vs.ProposerIdx,
+        TotalVotingPower: vs.TotalVotingPower,
     })
 }
 
-func valset_size(vs Ref[ValidatorSet]) i64 {
+func ValsetSize(vs Ref[ValidatorSet]) i64 {
     if is_nil(vs) {
         return 0
     }
-    return len(vs.validators)
+    return len(vs.Validators)
 }
 
-func valset_get_by_address(vs Ref[ValidatorSet], addr Address) (i64, Validator, bool) {
+func ValsetGetByAddress(vs Ref[ValidatorSet], addr Address) (i64, Validator, bool) {
     empty_v := Validator{
-        address: crypto.zero_address(),
-        pub_key: PubKeyEd25519{data: make([]u8, 0)},
-        voting_power: 0,
-        proposer_priority: 0,
+        Address: crypto.ZeroAddress(),
+        PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+        VotingPower: 0,
+        ProposerPriority: 0,
     }
     if is_nil(vs) {
         return -1, empty_v, false
     }
     var i i64 = 0
-    for i < len(vs.validators) {
-        if crypto.address_equals(vs.validators[i].address, addr) {
-            return i, vs.validators[i], true
+    for i < len(vs.Validators) {
+        if crypto.AddressEquals(vs.Validators[i].Address, addr) {
+            return i, vs.Validators[i], true
         }
         i++
     }
     return -1, empty_v, false
 }
 
-func valset_get_by_index(vs Ref[ValidatorSet], idx i64) (Validator, bool) {
+func ValsetGetByIndex(vs Ref[ValidatorSet], idx i64) (Validator, bool) {
     empty_v := Validator{
-        address: crypto.zero_address(),
-        pub_key: PubKeyEd25519{data: make([]u8, 0)},
-        voting_power: 0,
-        proposer_priority: 0,
+        Address: crypto.ZeroAddress(),
+        PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+        VotingPower: 0,
+        ProposerPriority: 0,
     }
     if is_nil(vs) {
         return empty_v, false
     }
-    if !vote_val_index_valid(idx, len(vs.validators)) {
+    if !vote_val_index_valid(idx, len(vs.Validators)) {
         return empty_v, false
     }
-    return vs.validators[idx], true
+    return vs.Validators[idx], true
 }
 
-func valset_get_proposer(vs Ref[ValidatorSet]) (Validator, bool) {
+func ValsetGetProposer(vs Ref[ValidatorSet]) (Validator, bool) {
     if is_nil(vs) {
-        return valset_get_by_index(vs, -1)
+        return ValsetGetByIndex(vs, -1)
     }
-    return valset_get_by_index(vs, vs.proposer_idx)
+    return ValsetGetByIndex(vs, vs.ProposerIdx)
 }
 
-func valset_hash(vs Ref[ValidatorSet]) []u8 {
-    if is_nil(vs) || len(vs.validators) == 0 {
+func ValsetHash(vs Ref[ValidatorSet]) []u8 {
+    if is_nil(vs) || len(vs.Validators) == 0 {
         return make([]u8, 0)
     }
     var bzs []Bytes = make([]Bytes, 0)
     var i i64 = 0
-    for i < len(vs.validators) {
-        push(mut bzs, merkle.bytes_of(validator_bytes(vs.validators[i])))
+    for i < len(vs.Validators) {
+        push(mut bzs, merkle.BytesOf(ValidatorBytes(vs.Validators[i])))
         i++
     }
-    return merkle.simple_hash_from_byte_slices(bzs)
+    return merkle.SimpleHashFromByteSlices(bzs)
 }
 
 // Applies ABCI ValidatorUpdates (power == 0 removes, power > 0 inserts/updates) and re-centers priorities.
-func valset_update_with_changes(vs Ref[ValidatorSet], updates []ValidatorUpdate) (Ref[ValidatorSet], str) {
+func ValsetUpdateWithChanges(vs Ref[ValidatorSet], updates []ValidatorUpdate) (Ref[ValidatorSet], str) {
     if is_nil(vs) {
         return nil, "nil validator set"
     }
@@ -335,15 +335,15 @@ func valset_update_with_changes(vs Ref[ValidatorSet], updates []ValidatorUpdate)
     var ui i64 = 0
     for ui < len(updates) {
         u := updates[ui]
-        if !abci.validator_update_power_valid(u.power) {
+        if !abci.ValidatorUpdatePowerValid(u.Power) {
             return nil, "invalid validator update power"
         }
-        if len(u.pub_key.data) != 32 || crypto.ed25519_is_small_order(u.pub_key.data) {
+        if len(u.PubKey.Data) != 32 || crypto.Ed25519IsSmallOrder(u.PubKey.Data) {
             return nil, "invalid or small-order Ed25519 validator pubkey"
         }
         var uj i64 = ui + 1
         for uj < len(updates) {
-            if crypto.bytes_eq_ct(u.pub_key.data, updates[uj].pub_key.data) {
+            if crypto.BytesEqCt(u.PubKey.Data, updates[uj].PubKey.Data) {
                 return nil, "duplicate validator pubkey in updates"
             }
             uj++
@@ -352,8 +352,8 @@ func valset_update_with_changes(vs Ref[ValidatorSet], updates []ValidatorUpdate)
     }
     var cur []Validator = make([]Validator, 0)
     var i i64 = 0
-    for i < len(vs.validators) {
-        push(mut cur, vs.validators[i])
+    for i < len(vs.Validators) {
+        push(mut cur, vs.Validators[i])
         i++
     }
     // Pass 1: apply removals and power updates on existing validators first (matches TM2 UpdateWithChangeSet).
@@ -361,17 +361,17 @@ func valset_update_with_changes(vs Ref[ValidatorSet], updates []ValidatorUpdate)
     i = 0
     for i < len(updates) {
         u := updates[i]
-        u_addr := crypto.ed25519_pubkey_address(u.pub_key)
+        u_addr := crypto.Ed25519PubkeyAddress(u.PubKey)
         var found_idx i64 = -1
         var j i64 = 0
         for j < len(cur) {
-            if crypto.address_equals(cur[j].address, u_addr) {
+            if crypto.AddressEquals(cur[j].Address, u_addr) {
                 found_idx = j
                 break
             }
             j++
         }
-        if u.power == 0 {
+        if u.Power == 0 {
             if found_idx < 0 {
                 return nil, "cannot remove non-existent validator"
             }
@@ -386,7 +386,7 @@ func valset_update_with_changes(vs Ref[ValidatorSet], updates []ValidatorUpdate)
             cur = next_cur
         } else if found_idx >= 0 {
             var v Validator = cur[found_idx]
-            v.voting_power = u.power
+            v.VotingPower = u.Power
             cur[found_idx] = v
         } else {
             push(mut added_updates, u)
@@ -398,38 +398,38 @@ func valset_update_with_changes(vs Ref[ValidatorSet], updates []ValidatorUpdate)
     var updated_tot i64 = 0
     i = 0
     for i < len(cur) {
-        nt, ok := voting_power_add_safe(updated_tot, cur[i].voting_power)
+        nt, ok := VotingPowerAddSafe(updated_tot, cur[i].VotingPower)
         if !ok { return nil, "updated validator voting power overflow" }
         updated_tot = nt
         i++
     }
     i = 0
     for i < len(added_updates) {
-        nt, ok := voting_power_add_safe(updated_tot, added_updates[i].power)
+        nt, ok := VotingPowerAddSafe(updated_tot, added_updates[i].Power)
         if !ok { return nil, "updated validator voting power overflow" }
         updated_tot = nt
         i++
     }
     if len(cur) > 0 && updated_tot > 0 {
         var tmp_vs Ref[ValidatorSet] = new(ValidatorSet{
-            validators: cur,
-            proposer_idx: 0,
-            total_voting_power: updated_tot,
+            Validators: cur,
+            ProposerIdx: 0,
+            TotalVotingPower: updated_tot,
         })
         valset_rescale_priorities(mut tmp_vs, updated_tot * 2)
         valset_shift_by_avg(mut tmp_vs)
-        cur = tmp_vs.validators
+        cur = tmp_vs.Validators
     }
     init_p := 0 - (updated_tot + updated_tot / 8)
     i = 0
     for i < len(added_updates) {
         u := added_updates[i]
-        u_addr := crypto.ed25519_pubkey_address(u.pub_key)
+        u_addr := crypto.Ed25519PubkeyAddress(u.PubKey)
         push(mut cur, Validator{
-            address: u_addr,
-            pub_key: u.pub_key,
-            voting_power: u.power,
-            proposer_priority: init_p,
+            Address: u_addr,
+            PubKey: u.PubKey,
+            VotingPower: u.Power,
+            ProposerPriority: init_p,
         })
         i++
     }
@@ -442,11 +442,11 @@ func valset_update_with_changes(vs Ref[ValidatorSet], updates []ValidatorUpdate)
         return nil, err
     }
     var out Ref[ValidatorSet] = new(ValidatorSet{
-        validators: sorted,
-        proposer_idx: 0,
-        total_voting_power: tot,
+        Validators: sorted,
+        ProposerIdx: 0,
+        TotalVotingPower: tot,
     })
     valset_shift_by_avg(mut out)
-    out.proposer_idx = valset_most_priority_idx(out.validators)
+    out.ProposerIdx = valset_most_priority_idx(out.Validators)
     return out, ""
 }

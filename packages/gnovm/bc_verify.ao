@@ -4,8 +4,8 @@ package gnovm
 //
 // Runs BEFORE `bc_exec_loop` executes any instruction in a compiled `BcProgram`:
 // - Verifies every opcode is in `[0, BC_OP_COUNT)` (strictly positive gas cost -> termination under finite gas)
-// - Verifies every jump target (`BC_JMP`, `BC_JMP_FALSE`, `BC_JMP_TRUE`) stays within `[entry_ip, end_ip]`
-// - Verifies every lexical local slot (`BC_LOAD_LOCAL`, `BC_STORE_LOCAL`, `BC_INC_LOCAL`, `BC_DEC_LOCAL`) is in `[0, num_locals)`
+// - Verifies every jump target (`BC_JMP`, `BC_JMP_FALSE`, `BC_JMP_TRUE`) stays within `[EntryIP, EndIP]`
+// - Verifies every lexical local slot (`BC_LOAD_LOCAL`, `BC_STORE_LOCAL`, `BC_INC_LOCAL`, `BC_DEC_LOCAL`) is in `[0, NumLocals)`
 // - Verifies every upvalue index (`BC_LOAD_UPVAL`, `BC_STORE_UPVAL`, `BC_ADDR_UPVAL`) is in `[0, num_upvals)`
 // - Provides overflow-free stack height transition checking (`bc_verify_stack_transition`)
 
@@ -404,13 +404,13 @@ func bc_defer_depth_ok(depth i64, max_defers i64) i64
 
 // Live pre-execution verifier: checks the code and functions appended from `code0` / `func0` on,
 // before any of it executes.
-// Because closures are emitted inline inside their enclosing function's `[entry_ip, end_ip)`
+// Because closures are emitted inline inside their enclosing function's `[EntryIP, EndIP)`
 // (jumped over by `BC_JMP`), each instruction `ip` is verified under its innermost owning `BcFunc`.
 func bc_verify_from(prog Ref[BcProgram], code0 i64, func0 i64) str {
     if is_nil(prog) {
         return "bc_verify: nil program"
     }
-    code_len := len(prog.code)
+    code_len := len(prog.Code)
     if code0 < 0 || code0 > code_len || func0 < 0 {
         return "bc_verify: invalid start"
     }
@@ -424,20 +424,20 @@ func bc_verify_from(prog Ref[BcProgram], code0 i64, func0 i64) str {
         zi++
     }
     var fi0 i64 = func0
-    for fi0 < len(prog.funcs) {
-        fn0 := prog.funcs[fi0]
+    for fi0 < len(prog.Funcs) {
+        fn0 := prog.Funcs[fi0]
         if is_nil(fn0) {
             return "bc_verify: nil function entry"
         }
-        if fn0.entry_ip < code0 || fn0.end_ip < fn0.entry_ip || fn0.end_ip > code_len {
-            return "bc_verify: invalid function ip range in " + fn0.name
+        if fn0.EntryIP < code0 || fn0.EndIP < fn0.EntryIP || fn0.EndIP > code_len {
+            return "bc_verify: invalid function ip range in " + fn0.Name
         }
-        if fn0.num_locals < 0 {
-            return "bc_verify: negative local count in " + fn0.name
+        if fn0.NumLocals < 0 {
+            return "bc_verify: negative local count in " + fn0.Name
         }
-        span := fn0.end_ip - fn0.entry_ip
-        var ip0 i64 = fn0.entry_ip
-        for ip0 < fn0.end_ip {
+        span := fn0.EndIP - fn0.EntryIP
+        var ip0 i64 = fn0.EntryIP
+        for ip0 < fn0.EndIP {
             if span <= owner_span[ip0 - code0] {
                 owner[ip0 - code0] = fi0
                 owner_span[ip0 - code0] = span
@@ -447,35 +447,35 @@ func bc_verify_from(prog Ref[BcProgram], code0 i64, func0 i64) str {
         fi0++
     }
     var fi i64 = func0
-    for fi < len(prog.funcs) {
-        fn := prog.funcs[fi]
-        var ep i64 = fn.entry_ip
-        var ed i64 = fn.end_ip
-        var nl i64 = fn.num_locals
-        var nu i64 = len(fn.upvals)
+    for fi < len(prog.Funcs) {
+        fn := prog.Funcs[fi]
+        var ep i64 = fn.EntryIP
+        var ed i64 = fn.EndIP
+        var nl i64 = fn.NumLocals
+        var nu i64 = len(fn.Upvals)
         if ep < 0 || ed < ep || ed > code_len {
-            return "bc_verify: invalid function ip range in " + fn.name
+            return "bc_verify: invalid function ip range in " + fn.Name
         }
         if nl < 0 || nu < 0 {
-            return "bc_verify: negative slot count in " + fn.name
+            return "bc_verify: negative slot count in " + fn.Name
         }
         var ops []i64 = make([]i64, 0)
         var args_a []i64 = make([]i64, 0)
         var ip i64 = ep
         for ip < ed {
             if owner[ip - code0] == fi {
-                ins := prog.code[ip]
-                push(mut ops, ins.op)
-                push(mut args_a, ins.a)
+                ins := prog.Code[ip]
+                push(mut ops, ins.Op)
+                push(mut args_a, ins.A)
             }
             ip++
         }
         if len(ops) == len(args_a) && ep >= 0 && ed >= ep && nl >= 0 && nu >= 0 {
             if bc_verify_code_stream(ops, args_a, ep, ed, nl, nu) == 0 {
-                return "bc_verify: invalid bytecode instruction in " + fn.name
+                return "bc_verify: invalid bytecode instruction in " + fn.Name
             }
         } else {
-            return "bc_verify: mismatched stream length in " + fn.name
+            return "bc_verify: mismatched stream length in " + fn.Name
         }
         fi++
     }

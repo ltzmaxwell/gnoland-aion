@@ -5,9 +5,9 @@ import "../../crypto/merkle"
 import "../abci"
 
 func make_test_val_pair(name str, power i64) (PrivKeyEd25519, Validator) {
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes(name))
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    return pv, new_validator(pk, power)
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(name))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    return pv, NewValidator(pk, power)
 }
 
 func test_valset_weighted_proposer_fairness_and_updates() {
@@ -19,9 +19,9 @@ func test_valset_weighted_proposer_fairness_and_updates() {
     push(mut vals, v2)
     push(mut vals, v3)
 
-    vs0, err := new_validator_set(vals)
+    vs0, err := NewValidatorSet(vals)
     var vs Ref[ValidatorSet] = vs0
-    assert(err == "" && valset_size(vs) == 3 && vs.total_voting_power == 60, "valset total power 60")
+    assert(err == "" && ValsetSize(vs) == 3 && vs.TotalVotingPower == 60, "valset total power 60")
 
     // Run 60 rounds -> weighted proposer counts MUST match exact weights 10:20:30!
     var c1 i64 = 0
@@ -29,12 +29,12 @@ func test_valset_weighted_proposer_fairness_and_updates() {
     var c3 i64 = 0
     var r i64 = 0
     for r < 60 {
-        prop, ok := valset_get_proposer(vs)
+        prop, ok := ValsetGetProposer(vs)
         assert(ok, "proposer valid")
-        if crypto.address_equals(prop.address, v1.address) { c1++ }
-        if crypto.address_equals(prop.address, v2.address) { c2++ }
-        if crypto.address_equals(prop.address, v3.address) { c3++ }
-        valset_increment_proposer_priority(mut vs, 1)
+        if crypto.AddressEquals(prop.Address, v1.Address) { c1++ }
+        if crypto.AddressEquals(prop.Address, v2.Address) { c2++ }
+        if crypto.AddressEquals(prop.Address, v3.Address) { c3++ }
+        ValsetIncrementProposerPriority(mut vs, 1)
         r++
     }
     assert(c1 == 10 && c2 == 20 && c3 == 30, "exact Tendermint2 weighted round-robin fairness 10:20:30!")
@@ -42,10 +42,10 @@ func test_valset_weighted_proposer_fairness_and_updates() {
     // UpdateWithChangeSet: remove v1 (power 0), add v4 (power 40)
     _, v4 := make_test_val_pair("val-4", 40)
     var ups []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut ups, ValidatorUpdate{address: v1.address, pub_key: v1.pub_key, power: 0})
-    push(mut ups, ValidatorUpdate{address: v4.address, pub_key: v4.pub_key, power: 40})
-    vs2, uerr := valset_update_with_changes(vs, ups)
-    assert(uerr == "" && valset_size(vs2) == 3 && vs2.total_voting_power == 90, "validator update 60 - 10 + 40 = 90")
+    push(mut ups, ValidatorUpdate{Address: v1.Address, PubKey: v1.PubKey, Power: 0})
+    push(mut ups, ValidatorUpdate{Address: v4.Address, PubKey: v4.PubKey, Power: 40})
+    vs2, uerr := ValsetUpdateWithChanges(vs, ups)
+    assert(uerr == "" && ValsetSize(vs2) == 3 && vs2.TotalVotingPower == 90, "validator update 60 - 10 + 40 = 90")
 }
 
 func test_part_set_merkle_verification_and_reassembly() {
@@ -56,36 +56,36 @@ func test_part_set_merkle_verification_and_reassembly() {
         i++
     }
     // Split into 32-byte chunks -> 7 parts
-    var src Ref[PartSet] = new_part_set_from_data(payload, 32)
-    assert(src.total == 7 && part_set_is_complete(src), "7 parts complete")
-    psh := part_set_header(src)
+    var src Ref[PartSet] = NewPartSetFromData(payload, 32)
+    assert(src.Total == 7 && PartSetIsComplete(src), "7 parts complete")
+    psh := PartSetHeaderOf(src)
 
-    var dst Ref[PartSet] = new_part_set_from_header(psh)
-    assert(!part_set_is_complete(dst), "dst initially incomplete")
+    var dst Ref[PartSet] = NewPartSetFromHeader(psh)
+    assert(!PartSetIsComplete(dst), "dst initially incomplete")
 
     // Tampered part rejected by Merkle proof
-    var bad_part Part = src.parts[0]
+    var bad_part Part = src.Parts[0]
     var bad_bs []u8 = make([]u8, 0)
     i = 0
-    for i < len(bad_part.bytes) {
-        push(mut bad_bs, bad_part.bytes[i])
+    for i < len(bad_part.Bytes) {
+        push(mut bad_bs, bad_part.Bytes[i])
         i++
     }
     bad_bs[0] = u8(i64(bad_bs[0]) ^ 1)
-    bad_part.bytes = bad_bs
-    added_bad, err_bad := part_set_add_part(mut dst, bad_part)
+    bad_part.Bytes = bad_bs
+    added_bad, err_bad := PartSetAddPart(mut dst, bad_part)
     assert(!added_bad && err_bad != "", "tampered part rejected")
 
     // Add all 7 valid parts in reverse order
     i = 6
     for i >= 0 {
-        ok_add, aerr := part_set_add_part(mut dst, src.parts[i])
+        ok_add, aerr := PartSetAddPart(mut dst, src.Parts[i])
         assert(ok_add && aerr == "", "valid part accepted")
         i--
     }
-    assert(part_set_is_complete(dst), "dst complete")
-    reassembled, rerr := part_set_reassemble(dst)
-    assert(rerr == "" && crypto.bytes_eq_ct(reassembled, payload), "reassembled payload exact")
+    assert(PartSetIsComplete(dst), "dst complete")
+    reassembled, rerr := PartSetReassemble(dst)
+    assert(rerr == "" && crypto.BytesEqCt(reassembled, payload), "reassembled payload exact")
 }
 
 func test_voteset_quorum_equivocation_and_commit_verify() {
@@ -98,40 +98,40 @@ func test_voteset_quorum_equivocation_and_commit_verify() {
     push(mut vals, v2)
     push(mut vals, v3)
     push(mut vals, v4)
-    vs, _ := new_validator_set(vals)
+    vs, _ := NewValidatorSet(vals)
 
     // Quorum intersection theorem sanity: 30 + 30 - 40 = 20 (> 40/3)
-    overlap := bft_quorum_intersection_theorem(40, 30, 30)
+    overlap := BftQuorumIntersectionTheorem(40, 30, 30)
     assert(overlap == 20, "quorum intersection overlap == 20")
 
     chain_id := "gno-test-1"
     var txs []Bytes = make([]Bytes, 0)
-    push(mut txs, merkle.bytes_str("tx1"))
+    push(mut txs, merkle.BytesStr("tx1"))
     hdr := Header{
-        version: "0.1",
-        chain_id: chain_id,
-        height: 1,
-        time_sec: 1700000000,
-        num_txs: 1,
-        total_txs: 1,
-        app_version: "1",
-        last_block_id: zero_block_id(),
-        last_commit_hash: make([]u8, 0),
-        data_hash: make([]u8, 0),
-        validators_hash: valset_hash(vs),
-        next_validators_hash: valset_hash(vs),
-        consensus_hash: make([]u8, 0),
-        app_hash: make([]u8, 0),
-        last_results_hash: make([]u8, 0),
-        proposer_address: v1.address,
+        Version: "0.1",
+        ChainID: chain_id,
+        Height: 1,
+        TimeSec: 1700000000,
+        NumTxs: 1,
+        TotalTxs: 1,
+        AppVersion: "1",
+        LastBlockID: ZeroBlockID(),
+        LastCommitHash: make([]u8, 0),
+        DataHash: make([]u8, 0),
+        ValidatorsHash: ValsetHash(vs),
+        NextValidatorsHash: ValsetHash(vs),
+        ConsensusHash: make([]u8, 0),
+        AppHash: make([]u8, 0),
+        LastResultsHash: make([]u8, 0),
+        ProposerAddress: v1.Address,
     }
-    blk := make_block(hdr, txs, empty_commit())
-    bh := block_hash(blk)
+    blk := MakeBlock(hdr, txs, EmptyCommit())
+    bh := BlockHash(blk)
     assert(len(bh) == 32, "32B header hash")
-    ps := new_part_set_from_data(bh, 65536)
-    bid := BlockID{hash: bh, parts_header: part_set_header(ps)}
+    ps := NewPartSetFromData(bh, 65536)
+    bid := BlockID{Hash: bh, PartsHeader: PartSetHeaderOf(ps)}
 
-    vset0, verr := new_vote_set(chain_id, 1, 0, PRECOMMIT_TYPE, vs)
+    vset0, verr := NewVoteSet(chain_id, 1, 0, PRECOMMIT_TYPE, vs)
     var vset Ref[VoteSet] = vset0
     assert(verr == "", "new vote_set")
 
@@ -146,60 +146,60 @@ func test_voteset_quorum_equivocation_and_commit_verify() {
     var k i64 = 0
     for k < 4 && signed_cnt < 3 {
         pv := pvs[k]
-        pk := crypto.ed25519_privkey_pubkey(pv)
-        addr := crypto.ed25519_pubkey_address(pk)
-        vidx, _, ok := valset_get_by_address(vs, addr)
+        pk := crypto.Ed25519PrivkeyPubkey(pv)
+        addr := crypto.Ed25519PubkeyAddress(pk)
+        vidx, _, ok := ValsetGetByAddress(vs, addr)
         assert(ok, "find validator idx")
         var vt Vote = Vote{
-            vote_type: PRECOMMIT_TYPE,
-            height: 1,
-            round: 0,
-            block_id: bid,
-            timestamp_sec: 1700000001,
-            validator_address: addr,
-            validator_index: vidx,
-            signature: make([]u8, 0),
+            VoteType: PRECOMMIT_TYPE,
+            Height: 1,
+            Round: 0,
+            BlockID: bid,
+            TimestampSec: 1700000001,
+            ValidatorAddress: addr,
+            ValidatorIndex: vidx,
+            Signature: make([]u8, 0),
         }
-        sb, _ := vote_sign_bytes(chain_id, vt)
-        sig, _ := crypto.ed25519_privkey_sign(pv, sb)
-        vt.signature = sig
-        added, conf, aerr := vote_set_add_vote(mut vset, vt)
+        sb, _ := VoteSignBytes(chain_id, vt)
+        sig, _ := crypto.Ed25519PrivkeySign(pv, sb)
+        vt.Signature = sig
+        added, conf, aerr := VoteSetAddVote(mut vset, vt)
         assert(added && !conf && aerr == "", "vote added")
         signed_cnt++
         k++
     }
 
-    maj, has_maj := vote_set_two_thirds_majority(vset)
-    assert(has_maj && block_id_equals(maj, bid), "+2/3 majority achieved")
+    maj, has_maj := VoteSetTwoThirdsMajority(vset)
+    assert(has_maj && BlockIDEquals(maj, bid), "+2/3 majority achieved")
 
-    // Equivocation test: pv1 double-signs for a DIFFERENT block_id -> detected & recorded!
-    pk1 := crypto.ed25519_privkey_pubkey(pv1)
-    addr1 := crypto.ed25519_pubkey_address(pk1)
-    idx1, _, _ := valset_get_by_address(vs, addr1)
+    // Equivocation test: pv1 double-signs for a DIFFERENT BlockID -> detected & recorded!
+    pk1 := crypto.Ed25519PrivkeyPubkey(pv1)
+    addr1 := crypto.Ed25519PubkeyAddress(pk1)
+    idx1, _, _ := ValsetGetByAddress(vs, addr1)
     var ev_vote Vote = Vote{
-        vote_type: PRECOMMIT_TYPE,
-        height: 1,
-        round: 0,
-        block_id: zero_block_id(),
-        timestamp_sec: 1700000002,
-        validator_address: addr1,
-        validator_index: idx1,
-        signature: make([]u8, 0),
+        VoteType: PRECOMMIT_TYPE,
+        Height: 1,
+        Round: 0,
+        BlockID: ZeroBlockID(),
+        TimestampSec: 1700000002,
+        ValidatorAddress: addr1,
+        ValidatorIndex: idx1,
+        Signature: make([]u8, 0),
     }
-    esb, _ := vote_sign_bytes(chain_id, ev_vote)
-    esig, _ := crypto.ed25519_privkey_sign(pv1, esb)
-    ev_vote.signature = esig
-    _, is_conf, _ := vote_set_add_vote(mut vset, ev_vote)
-    assert(is_conf && len(vset.conflicts) == 1, "equivocation detected and evidence recorded!")
+    esb, _ := VoteSignBytes(chain_id, ev_vote)
+    esig, _ := crypto.Ed25519PrivkeySign(pv1, esb)
+    ev_vote.Signature = esig
+    _, is_conf, _ := VoteSetAddVote(mut vset, ev_vote)
+    assert(is_conf && len(vset.Conflicts) == 1, "equivocation detected and evidence recorded!")
 
     // MakeCommit & VerifyCommit
-    commit, cerr := vote_set_make_commit(vset)
+    commit, cerr := VoteSetMakeCommit(vset)
     assert(cerr == "", "make commit ok")
-    assert(verify_commit(vs, chain_id, bid, 1, commit) == "", "verify_commit passes +2/3")
+    assert(VerifyCommit(vs, chain_id, bid, 1, commit) == "", "verify_commit passes +2/3")
 
     // Dropping one precommit leaves 20/40 (<= 2/3) -> VerifyCommit MUST reject!
     var weak_commit Commit = commit
-    var whv []i64 = weak_commit.has_vote
+    var whv []i64 = weak_commit.HasVote
     var d i64 = 0
     for d < len(whv) {
         if whv[d] == 1 {
@@ -208,81 +208,81 @@ func test_voteset_quorum_equivocation_and_commit_verify() {
         }
         d++
     }
-    weak_commit.has_vote = whv
-    assert(verify_commit(vs, chain_id, bid, 1, weak_commit) != "", "20/40 commit rejected!")
+    weak_commit.HasVote = whv
+    assert(VerifyCommit(vs, chain_id, bid, 1, weak_commit) != "", "20/40 commit rejected!")
 }
 
 func test_upstream_go_tm2_exact_hash_and_evidence_parity() {
     // Exact live golden vectors captured from upstream github.com/gnolang/gno/tm2!
-    pv := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("golden-val-seed-0000000000000001"))
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    assert(crypto.bytes_to_hex(pk.data) == "a9334b8efdf2febe0b015e93507b383140e9da49dc50eb9c6a3563c4ddfce117")
-    val := new_validator(pk, 10)
-    assert(crypto.bytes_to_hex(val.address.data) == "96eb14001aeed68208ff2b33b73778ebab7978b6")
-    assert(crypto.bytes_to_hex(validator_bytes(val)) == "0a370a112f746d2e5075624b65794564323535313912220a20a9334b8efdf2febe0b015e93507b383140e9da49dc50eb9c6a3563c4ddfce1171014")
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("golden-val-seed-0000000000000001"))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    assert(crypto.BytesToHex(pk.Data) == "a9334b8efdf2febe0b015e93507b383140e9da49dc50eb9c6a3563c4ddfce117")
+    val := NewValidator(pk, 10)
+    assert(crypto.BytesToHex(val.Address.Data) == "96eb14001aeed68208ff2b33b73778ebab7978b6")
+    assert(crypto.BytesToHex(ValidatorBytes(val)) == "0a370a112f746d2e5075624b65794564323535313912220a20a9334b8efdf2febe0b015e93507b383140e9da49dc50eb9c6a3563c4ddfce1171014")
 
     var vals []Validator = make([]Validator, 0)
     push(mut vals, val)
-    vs, err := new_validator_set(vals)
+    vs, err := NewValidatorSet(vals)
     assert(err == "")
-    assert(crypto.bytes_to_hex(valset_hash(vs)) == "b50d33236fc2d3194869746000d67db61c948a9a8ed71b66793b046b56145460")
+    assert(crypto.BytesToHex(ValsetHash(vs)) == "b50d33236fc2d3194869746000d67db61c948a9a8ed71b66793b046b56145460")
 
-    cp_h := consensus_params_hash(abci.default_consensus_params())
-    assert(crypto.bytes_to_hex(cp_h) == "b8999a3ff98fcddce6035b77ffacf9416385173978bf5e10b130af8ef26867b0")
+    cp_h := ConsensusParamsHash(abci.DefaultConsensusParams())
+    assert(crypto.BytesToHex(cp_h) == "b8999a3ff98fcddce6035b77ffacf9416385173978bf5e10b130af8ef26867b0")
 
     hdr := Header{
-        version: "v1.0.0-rc.0",
-        chain_id: "gnoland-1",
-        height: 1,
-        time_sec: 1700000000,
-        num_txs: 0,
-        total_txs: 0,
-        app_version: "",
-        last_block_id: zero_block_id(),
-        last_commit_hash: make([]u8, 0),
-        data_hash: make([]u8, 0),
-        validators_hash: valset_hash(vs),
-        next_validators_hash: valset_hash(vs),
-        consensus_hash: cp_h,
-        app_hash: make([]u8, 0),
-        last_results_hash: make([]u8, 0),
-        proposer_address: val.address,
+        Version: "v1.0.0-rc.0",
+        ChainID: "gnoland-1",
+        Height: 1,
+        TimeSec: 1700000000,
+        NumTxs: 0,
+        TotalTxs: 0,
+        AppVersion: "",
+        LastBlockID: ZeroBlockID(),
+        LastCommitHash: make([]u8, 0),
+        DataHash: make([]u8, 0),
+        ValidatorsHash: ValsetHash(vs),
+        NextValidatorsHash: ValsetHash(vs),
+        ConsensusHash: cp_h,
+        AppHash: make([]u8, 0),
+        LastResultsHash: make([]u8, 0),
+        ProposerAddress: val.Address,
     }
-    assert(crypto.bytes_to_hex(header_hash(hdr)) == "40726575b0ae209c47bc993a772a366adc69d47d4a14012fd42a3a397d7c70b8")
+    assert(crypto.BytesToHex(HeaderHash(hdr)) == "40726575b0ae209c47bc993a772a366adc69d47d4a14012fd42a3a397d7c70b8")
 
     // Exact upstream Go NewRoundStepMessage & HasVoteMessage Amino Any bytes
-    assert(crypto.bytes_to_hex(encode_new_round_step_any(5, 1, 3, 2, 0)) == "0a172f746d2e4e6577526f756e64537465704d6573736167651208080a100218032004")
-    assert(crypto.bytes_to_hex(encode_has_vote_any(5, 1, PREVOTE_TYPE, 2)) == "0a122f746d2e486173566f74654d6573736167651208080a100218012004")
+    assert(crypto.BytesToHex(EncodeNewRoundStepAny(5, 1, 3, 2, 0)) == "0a172f746d2e4e6577526f756e64537465704d6573736167651208080a100218032004")
+    assert(crypto.BytesToHex(EncodeHasVoteAny(5, 1, PREVOTE_TYPE, 2)) == "0a122f746d2e486173566f74654d6573736167651208080a100218012004")
 
     // Byzantine DuplicateVoteEvidence verification & EvidencePool
-    var bid_a BlockID = zero_block_id()
-    bid_a.hash = str_to_bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    var bid_b BlockID = zero_block_id()
-    bid_b.hash = str_to_bytes("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    var bid_a BlockID = ZeroBlockID()
+    bid_a.Hash = str_to_bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    var bid_b BlockID = ZeroBlockID()
+    bid_b.Hash = str_to_bytes("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     var va Vote = Vote{
-        vote_type: PREVOTE_TYPE, height: 10, round: 0, block_id: bid_a,
-        timestamp_sec: 1700000010, validator_address: val.address, validator_index: 0, signature: make([]u8, 0),
+        VoteType: PREVOTE_TYPE, Height: 10, Round: 0, BlockID: bid_a,
+        TimestampSec: 1700000010, ValidatorAddress: val.Address, ValidatorIndex: 0, Signature: make([]u8, 0),
     }
     var vb Vote = Vote{
-        vote_type: PREVOTE_TYPE, height: 10, round: 0, block_id: bid_b,
-        timestamp_sec: 1700000010, validator_address: val.address, validator_index: 0, signature: make([]u8, 0),
+        VoteType: PREVOTE_TYPE, Height: 10, Round: 0, BlockID: bid_b,
+        TimestampSec: 1700000010, ValidatorAddress: val.Address, ValidatorIndex: 0, Signature: make([]u8, 0),
     }
-    sba, _ := vote_sign_bytes("gnoland-1", va)
-    sbb, _ := vote_sign_bytes("gnoland-1", vb)
-    sa, _ := crypto.ed25519_privkey_sign(pv, sba)
-    sb, _ := crypto.ed25519_privkey_sign(pv, sbb)
-    va.signature = sa
-    vb.signature = sb
+    sba, _ := VoteSignBytes("gnoland-1", va)
+    sbb, _ := VoteSignBytes("gnoland-1", vb)
+    sa, _ := crypto.Ed25519PrivkeySign(pv, sba)
+    sb, _ := crypto.Ed25519PrivkeySign(pv, sbb)
+    va.Signature = sa
+    vb.Signature = sb
     ev := DuplicateVoteEvidence{pub_key: pk, vote_a: va, vote_b: vb}
-    var ep Ref[EvidencePool] = new_evidence_pool("gnoland-1")
-    assert(evpool_add_evidence(mut ep, ev, vs, 12) == "")
-    assert(evpool_pending_count(ep) == 1)
+    var ep Ref[EvidencePool] = NewEvidencePool("gnoland-1")
+    assert(EvpoolAddEvidence(mut ep, ev, vs, 12) == "")
+    assert(EvpoolPendingCount(ep) == 1)
     // Duplicate submission deduplicates cleanly
-    assert(evpool_add_evidence(mut ep, ev, vs, 12) == "")
-    assert(evpool_pending_count(ep) == 1)
+    assert(EvpoolAddEvidence(mut ep, ev, vs, 12) == "")
+    assert(EvpoolPendingCount(ep) == 1)
     // Same-BlockID non-equivocation MUST be rejected!
     ev_fake := DuplicateVoteEvidence{pub_key: pk, vote_a: va, vote_b: va}
-    assert(evpool_add_evidence(mut ep, ev_fake, vs, 12) != "")
+    assert(EvpoolAddEvidence(mut ep, ev_fake, vs, 12) != "")
 }
 
 func test_upstream_go_consensus_wire_and_block_amino_parity() {
@@ -292,9 +292,9 @@ func test_upstream_go_consensus_wire_and_block_amino_parity() {
         ab[i] = u8(i + 1)
         i++
     }
-    addr, ae := crypto.address_from_bytes(ab)
+    addr, ae := crypto.AddressFromBytes(ab)
     assert(ae == "")
-    assert(crypto.address_to_bech32(addr) == "g1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5v7sa8c")
+    assert(crypto.AddressToBech32(addr) == "g1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5v7sa8c")
 
     var h32 []u8 = make([]u8, 32)
     i = 0
@@ -309,203 +309,203 @@ func test_upstream_go_consensus_wire_and_block_amino_parity() {
         i++
     }
     bid := BlockID{
-        hash: h32,
-        parts_header: PartSetHeader{total: 1, hash: h32},
+        Hash: h32,
+        PartsHeader: PartSetHeader{Total: 1, Hash: h32},
     }
 
     // 1. Canonical SignBytes golden vectors
     prop := Proposal{
-        height: 5, round: 1, pol_round: -1, block_id: bid,
-        timestamp_sec: 1700000000, signature: sig64,
+        Height: 5, Round: 1, PolRound: -1, BlockID: bid,
+        TimestampSec: 1700000000, Signature: sig64,
     }
-    psb, psbe := proposal_sign_bytes("gnoland-live", prop)
+    psb, psbe := ProposalSignBytes("gnoland-live", prop)
     assert(psbe == "")
-    assert(crypto.bytes_to_hex(psb) == "7f082011050000000000000019010000000000000020ffffffffffffffffff012a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408011220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf32060880e2cfaa063a0c676e6f6c616e642d6c697665")
+    assert(crypto.BytesToHex(psb) == "7f082011050000000000000019010000000000000020ffffffffffffffffff012a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408011220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf32060880e2cfaa063a0c676e6f6c616e642d6c697665")
 
     vote := Vote{
-        vote_type: PRECOMMIT_TYPE, height: 5, round: 1, block_id: bid,
-        timestamp_sec: 1700000000, validator_address: addr, validator_index: 2, signature: sig64,
+        VoteType: PRECOMMIT_TYPE, Height: 5, Round: 1, BlockID: bid,
+        TimestampSec: 1700000000, ValidatorAddress: addr, ValidatorIndex: 2, Signature: sig64,
     }
-    vsb, vsbe := vote_sign_bytes("gnoland-live", vote)
+    vsb, vsbe := VoteSignBytes("gnoland-live", vote)
     assert(vsbe == "")
-    assert(crypto.bytes_to_hex(vsb) == "74080211050000000000000019010000000000000022480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408011220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa06320c676e6f6c616e642d6c697665")
+    assert(crypto.BytesToHex(vsb) == "74080211050000000000000019010000000000000022480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408011220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa06320c676e6f6c616e642d6c697665")
 
     // 2. ProposalMessage Amino Any exact Go parity + roundtrip
-    prop_any := encode_proposal_msg_any(prop)
-    assert(crypto.bytes_to_hex(prop_any) == "0a132f746d2e50726f706f73616c4d657373616765129f010a9c010820100a180220012a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf32060880e2cfaa063a40101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
-    prop2, pe2 := decode_proposal_msg_any(prop_any)
+    prop_any := EncodeProposalMsgAny(prop)
+    assert(crypto.BytesToHex(prop_any) == "0a132f746d2e50726f706f73616c4d657373616765129f010a9c010820100a180220012a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf32060880e2cfaa063a40101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
+    prop2, pe2 := DecodeProposalMsgAny(prop_any)
     assert(pe2 == "")
-    assert(prop2.height == 5 && prop2.round == 1 && prop2.pol_round == -1 && prop2.timestamp_sec == 1700000000)
-    assert(block_id_equals(prop2.block_id, bid))
+    assert(prop2.Height == 5 && prop2.Round == 1 && prop2.PolRound == -1 && prop2.TimestampSec == 1700000000)
+    assert(BlockIDEquals(prop2.BlockID, bid))
 
     // 3. VoteMessage Amino Any exact Go parity + roundtrip
-    vote_any := encode_vote_msg_any(vote)
-    assert(crypto.bytes_to_hex(vote_any) == "0a0f2f746d2e566f74654d65737361676512c9010ac6010802100a180222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa0632286731717970717870713971637273737a673270767871367273307a7167337979633576377361386338044240101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
-    vote2, ve2 := decode_vote_msg_any(vote_any)
+    vote_any := EncodeVoteMsgAny(vote)
+    assert(crypto.BytesToHex(vote_any) == "0a0f2f746d2e566f74654d65737361676512c9010ac6010802100a180222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa0632286731717970717870713971637273737a673270767871367273307a7167337979633576377361386338044240101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
+    vote2, ve2 := DecodeVoteMsgAny(vote_any)
     assert(ve2 == "")
-    assert(vote2.vote_type == PRECOMMIT_TYPE && vote2.height == 5 && vote2.round == 1 && vote2.validator_index == 2)
-    assert(crypto.address_equals(vote2.validator_address, addr))
+    assert(vote2.VoteType == PRECOMMIT_TYPE && vote2.Height == 5 && vote2.Round == 1 && vote2.ValidatorIndex == 2)
+    assert(crypto.AddressEquals(vote2.ValidatorAddress, addr))
 
     // 4. VoteSetMaj23Message & VoteSetBitsMessage exact Go parity
-    maj_any := encode_vote_set_maj23_any(5, 1, PRECOMMIT_TYPE, bid)
-    assert(crypto.bytes_to_hex(maj_any) == "0a172f746d2e566f74655365744d616a32334d6573736167651250080a1002180222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf")
-    mh, mr, mt, mbid, merr := decode_vote_set_maj23_any(maj_any)
-    assert(merr == "" && mh == 5 && mr == 1 && mt == PRECOMMIT_TYPE && block_id_equals(mbid, bid))
+    maj_any := EncodeVoteSetMaj23Any(5, 1, PRECOMMIT_TYPE, bid)
+    assert(crypto.BytesToHex(maj_any) == "0a172f746d2e566f74655365744d616a32334d6573736167651250080a1002180222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf")
+    mh, mr, mt, mbid, merr := DecodeVoteSetMaj23Any(maj_any)
+    assert(merr == "" && mh == 5 && mr == 1 && mt == PRECOMMIT_TYPE && BlockIDEquals(mbid, bid))
 
-    var ba Ref[BitArray] = bitarray.new_bit_array(4)
-    _ = bitarray.set_index(mut ba, 0, true)
-    _ = bitarray.set_index(mut ba, 2, true)
-    bits_any := encode_vote_set_bits_any(5, 1, PRECOMMIT_TYPE, bid, ba)
-    assert(crypto.bytes_to_hex(bits_any) == "0a162f746d2e566f7465536574426974734d6573736167651257080a1002180222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a050808120105")
-    bh, br, bt, bbid, bba, berr := decode_vote_set_bits_any(bits_any)
-    assert(berr == "" && bh == 5 && br == 1 && bt == PRECOMMIT_TYPE && block_id_equals(bbid, bid))
-    assert(bitarray.get_index(bba, 0) && !bitarray.get_index(bba, 1) && bitarray.get_index(bba, 2) && !bitarray.get_index(bba, 3))
+    var ba Ref[BitArray] = bitarray.NewBitArray(4)
+    _ = bitarray.SetIndex(mut ba, 0, true)
+    _ = bitarray.SetIndex(mut ba, 2, true)
+    bits_any := EncodeVoteSetBitsAny(5, 1, PRECOMMIT_TYPE, bid, ba)
+    assert(crypto.BytesToHex(bits_any) == "0a162f746d2e566f7465536574426974734d6573736167651257080a1002180222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a050808120105")
+    bh, br, bt, bbid, bba, berr := DecodeVoteSetBitsAny(bits_any)
+    assert(berr == "" && bh == 5 && br == 1 && bt == PRECOMMIT_TYPE && BlockIDEquals(bbid, bid))
+    assert(bitarray.GetIndex(bba, 0) && !bitarray.GetIndex(bba, 1) && bitarray.GetIndex(bba, 2) && !bitarray.GetIndex(bba, 3))
 
     // 5. Block Amino + Hash + MakePartSet(64 KiB) + BlockPartMessage exact Go parity!
     var txs []Bytes = make([]Bytes, 0)
-    push(mut txs, merkle.bytes_of(str_to_bytes("hello")))
-    blk := make_block(Header{
-        version: "v1.0.0-rc.0",
-        chain_id: "gnoland-live",
-        height: 1,
-        time_sec: 1700000000,
-        num_txs: 1,
-        total_txs: 1,
-        app_version: "",
-        last_block_id: zero_block_id(),
-        last_commit_hash: make([]u8, 0),
-        data_hash: make([]u8, 0),
-        validators_hash: h32,
-        next_validators_hash: h32,
-        consensus_hash: h32,
-        app_hash: h32,
-        last_results_hash: make([]u8, 0),
-        proposer_address: addr,
-    }, txs, empty_commit())
-    assert(crypto.bytes_to_hex(blk.header.data_hash) == "07636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a1")
-    assert(crypto.bytes_to_hex(block_hash(blk)) == "be0cc61052434d74e8c9228572528dfb68a6ab175371f71de815442fcfb23ac5")
-    blk_amino := encode_block_amino(blk)
-    assert(crypto.bytes_to_hex(blk_amino) == "0afe010a0b76312e302e302d72632e30120c676e6f6c616e642d6c697665180222060880e2cfaa0628023002522007636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a15a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf7220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf8201286731717970717870713971637273737a673270767871367273307a7167337979633576377361386312070a0568656c6c6f1a00")
+    push(mut txs, merkle.BytesOf(str_to_bytes("hello")))
+    blk := MakeBlock(Header{
+        Version: "v1.0.0-rc.0",
+        ChainID: "gnoland-live",
+        Height: 1,
+        TimeSec: 1700000000,
+        NumTxs: 1,
+        TotalTxs: 1,
+        AppVersion: "",
+        LastBlockID: ZeroBlockID(),
+        LastCommitHash: make([]u8, 0),
+        DataHash: make([]u8, 0),
+        ValidatorsHash: h32,
+        NextValidatorsHash: h32,
+        ConsensusHash: h32,
+        AppHash: h32,
+        LastResultsHash: make([]u8, 0),
+        ProposerAddress: addr,
+    }, txs, EmptyCommit())
+    assert(crypto.BytesToHex(blk.Header.DataHash) == "07636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a1")
+    assert(crypto.BytesToHex(BlockHash(blk)) == "be0cc61052434d74e8c9228572528dfb68a6ab175371f71de815442fcfb23ac5")
+    blk_amino := EncodeBlockAmino(blk)
+    assert(crypto.BytesToHex(blk_amino) == "0afe010a0b76312e302e302d72632e30120c676e6f6c616e642d6c697665180222060880e2cfaa0628023002522007636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a15a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf7220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf8201286731717970717870713971637273737a673270767871367273307a7167337979633576377361386312070a0568656c6c6f1a00")
 
-    ps := block_make_part_set(blk, BLOCK_PART_SIZE_BYTES)
-    assert(ps.total == 1)
-    assert(crypto.bytes_to_hex(ps.hash) == "e0ab112d3e199cc0d90848a710878763f0fe4c7e1d9cba8d5742a44cc4dcda28")
-    bp_any := encode_block_part_msg_any(1, 0, ps.parts[0])
-    assert(crypto.bytes_to_hex(bp_any) == "0a142f746d2e426c6f636b506172744d65737361676512bc0208021ab702128e028c020afe010a0b76312e302e302d72632e30120c676e6f6c616e642d6c697665180222060880e2cfaa0628023002522007636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a15a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf7220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf8201286731717970717870713971637273737a673270767871367273307a7167337979633576377361386312070a0568656c6c6f1a001a2408021a20e0ab112d3e199cc0d90848a710878763f0fe4c7e1d9cba8d5742a44cc4dcda28")
+    ps := BlockMakePartSet(blk, BLOCK_PART_SIZE_BYTES)
+    assert(ps.Total == 1)
+    assert(crypto.BytesToHex(ps.Hash) == "e0ab112d3e199cc0d90848a710878763f0fe4c7e1d9cba8d5742a44cc4dcda28")
+    bp_any := EncodeBlockPartMsgAny(1, 0, ps.Parts[0])
+    assert(crypto.BytesToHex(bp_any) == "0a142f746d2e426c6f636b506172744d65737361676512bc0208021ab702128e028c020afe010a0b76312e302e302d72632e30120c676e6f6c616e642d6c697665180222060880e2cfaa0628023002522007636ca803346b2298b02d2c35146d6f18fb848e06b873d3367a51fa4c89b8a15a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf6a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf7220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf8201286731717970717870713971637273737a673270767871367273307a7167337979633576377361386312070a0568656c6c6f1a001a2408021a20e0ab112d3e199cc0d90848a710878763f0fe4c7e1d9cba8d5742a44cc4dcda28")
 
-    bph, bpr, bp_dec, bpe := decode_block_part_msg_any(bp_any)
+    bph, bpr, bp_dec, bpe := DecodeBlockPartMsgAny(bp_any)
     assert(bpe == "" && bph == 1 && bpr == 0)
-    var dst Ref[PartSet] = new_part_set_from_header(part_set_header(ps))
-    added, aerr := part_set_add_part(mut dst, bp_dec)
-    assert(aerr == "" && added && part_set_is_complete(dst))
-    blk2, b2e := block_from_part_set(dst)
+    var dst Ref[PartSet] = NewPartSetFromHeader(PartSetHeaderOf(ps))
+    added, aerr := PartSetAddPart(mut dst, bp_dec)
+    assert(aerr == "" && added && PartSetIsComplete(dst))
+    blk2, b2e := BlockFromPartSet(dst)
     assert(b2e == "")
-    assert(crypto.bytes_eq_ct(block_hash(blk2), block_hash(blk)))
-    assert(len(blk2.txs) == 1 && bytes_to_str(blk2.txs[0].data) == "hello")
+    assert(crypto.BytesEqCt(BlockHash(blk2), BlockHash(blk)))
+    assert(len(blk2.Txs) == 1 && bytes_to_str(blk2.Txs[0].Data) == "hello")
 
     // 6. Commit with active + nil CommitSig slots exact Go parity!
     csig0 := Vote{
-        vote_type: PRECOMMIT_TYPE, height: 1, round: 0, block_id: bid,
-        timestamp_sec: 1700000000, validator_address: addr, validator_index: 0, signature: sig64,
+        VoteType: PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid,
+        TimestampSec: 1700000000, ValidatorAddress: addr, ValidatorIndex: 0, Signature: sig64,
     }
     var pcs1 []Vote = make([]Vote, 0)
     var hv1 []i64 = make([]i64, 0)
     push(mut pcs1, csig0)
     push(mut hv1, 1)
-    cm1 := Commit{block_id: bid, precommits: pcs1, has_vote: hv1}
-    assert(crypto.bytes_to_hex(commit_hash(cm1)) == "2638decf5e6e99698f0eeb179511890766b5ddae7b2738967aedfad709adf840")
-    assert(crypto.bytes_to_hex(encode_commit_amino(cm1)) == "0a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf12c2010802100222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa0632286731717970717870713971637273737a673270767871367273307a716733797963357637736138634240101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
+    cm1 := Commit{BlockID: bid, Precommits: pcs1, HasVote: hv1}
+    assert(crypto.BytesToHex(CommitHash(cm1)) == "2638decf5e6e99698f0eeb179511890766b5ddae7b2738967aedfad709adf840")
+    assert(crypto.BytesToHex(EncodeCommitAmino(cm1)) == "0a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf12c2010802100222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa0632286731717970717870713971637273737a673270767871367273307a716733797963357637736138634240101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
 
-    push(mut pcs1, empty_vote())
+    push(mut pcs1, EmptyVote())
     push(mut hv1, 0)
-    cm2 := Commit{block_id: bid, precommits: pcs1, has_vote: hv1}
-    assert(crypto.bytes_to_hex(commit_hash(cm2)) == "c96b3f212da4bebca3bb078760765463b3aa46849e4f4d3491119b9df5bdcdda")
-    cm2_bz := encode_commit_amino(cm2)
-    assert(crypto.bytes_to_hex(cm2_bz) == "0a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf12c2010802100222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa0632286731717970717870713971637273737a673270767871367273307a716733797963357637736138634240101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f1200")
-    cm2_dec, cm2e := decode_commit_amino(cm2_bz)
-    assert(cm2e == "" && len(cm2_dec.precommits) == 2 && cm2_dec.has_vote[0] == 1 && cm2_dec.has_vote[1] == 0)
+    cm2 := Commit{BlockID: bid, Precommits: pcs1, HasVote: hv1}
+    assert(crypto.BytesToHex(CommitHash(cm2)) == "c96b3f212da4bebca3bb078760765463b3aa46849e4f4d3491119b9df5bdcdda")
+    cm2_bz := EncodeCommitAmino(cm2)
+    assert(crypto.BytesToHex(cm2_bz) == "0a480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf12c2010802100222480a20a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf122408021220a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf2a060880e2cfaa0632286731717970717870713971637273737a673270767871367273307a716733797963357637736138634240101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f1200")
+    cm2_dec, cm2e := DecodeCommitAmino(cm2_bz)
+    assert(cm2e == "" && len(cm2_dec.Precommits) == 2 && cm2_dec.HasVote[0] == 1 && cm2_dec.HasVote[1] == 0)
 }
 
 func test_go_tm2_exact_wire_and_hash_parity() {
     // Exact vectors captured live from upstream Go /Users/maxwell/aion/.upstream_gno (tm2/pkg/bft/consensus & types)
     // Pubkey: EeHMa9vkeV+Zcia6iz3ehGz4wx5U8C1ILxjC+IhIVpY=
-    pk_bz := crypto.hex_to_bytes("11e1cc6bdbe4795f997226ba8b3dde846cf8c31e54f02d482f18c2f888485696")
+    pk_bz := crypto.HexToBytes("11e1cc6bdbe4795f997226ba8b3dde846cf8c31e54f02d482f18c2f888485696")
     assert(len(pk_bz) == 32)
-    pk := PubKeyEd25519{data: pk_bz}
-    addr := crypto.ed25519_pubkey_address(pk)
-    assert(crypto.address_to_bech32(addr) == "g18ccw8e0w0q8pyehrnu7lc3rx6fyt05lg44n5mc")
+    pk := PubKeyEd25519{Data: pk_bz}
+    addr := crypto.Ed25519PubkeyAddress(pk)
+    assert(crypto.AddressToBech32(addr) == "g18ccw8e0w0q8pyehrnu7lc3rx6fyt05lg44n5mc")
 
     var raw_vals []Validator = make([]Validator, 0)
-    push(mut raw_vals, new_validator(pk, 10))
-    vs, vse := new_validator_set(raw_vals)
+    push(mut raw_vals, NewValidator(pk, 10))
+    vs, vse := NewValidatorSet(raw_vals)
     assert(vse == "")
-    assert(crypto.bytes_to_hex(valset_hash(vs)) == "37279e6057c2d0e094a48a607af3b28f555fd4cd12bfbeb350fcd1e463be3fca")
+    assert(crypto.BytesToHex(ValsetHash(vs)) == "37279e6057c2d0e094a48a607af3b28f555fd4cd12bfbeb350fcd1e463be3fca")
 
     var pk_urls []str = make([]str, 0)
     push(mut pk_urls, "/tm.PubKeyEd25519")
     cp := ConsensusParams{
-        block: BlockParams{max_tx_bytes: 1000000, max_data_bytes: 2000000, max_block_bytes: 0, max_gas: 3000000000, time_iota_ms: 100},
-        validator: ValidatorParams{pub_key_type_urls: pk_urls},
+        Block: BlockParams{MaxTxBytes: 1000000, MaxDataBytes: 2000000, MaxBlockBytes: 0, MaxGas: 3000000000, TimeIotaMs: 100},
+        Validator: ValidatorParams{PubKeyTypeURLs: pk_urls},
     }
-    cph := consensus_params_hash(cp)
-    assert(crypto.bytes_to_hex(cph) == "b8999a3ff98fcddce6035b77ffacf9416385173978bf5e10b130af8ef26867b0")
+    cph := ConsensusParamsHash(cp)
+    assert(crypto.BytesToHex(cph) == "b8999a3ff98fcddce6035b77ffacf9416385173978bf5e10b130af8ef26867b0")
 
     // Exact Block 1 from live upstream Go gnoland (2026-12-15T06:01:23.521867Z -> sec=1797314483, nsec=521867000)
     hdr1 := Header{
-        version: "v1.0.0-rc.0",
-        chain_id: "dev",
-        height: 1,
-        time_sec: 1797314483,
-        time_nsec: 521867000,
-        num_txs: 0,
-        total_txs: 0,
-        app_version: "",
-        last_block_id: zero_block_id(),
-        last_commit_hash: make([]u8, 0),
-        data_hash: make([]u8, 0),
-        validators_hash: valset_hash(vs),
-        next_validators_hash: valset_hash(vs),
-        consensus_hash: cph,
-        app_hash: make([]u8, 0),
-        last_results_hash: make([]u8, 0),
-        proposer_address: addr,
+        Version: "v1.0.0-rc.0",
+        ChainID: "dev",
+        Height: 1,
+        TimeSec: 1797314483,
+        TimeNsec: 521867000,
+        NumTxs: 0,
+        TotalTxs: 0,
+        AppVersion: "",
+        LastBlockID: ZeroBlockID(),
+        LastCommitHash: make([]u8, 0),
+        DataHash: make([]u8, 0),
+        ValidatorsHash: ValsetHash(vs),
+        NextValidatorsHash: ValsetHash(vs),
+        ConsensusHash: cph,
+        AppHash: make([]u8, 0),
+        LastResultsHash: make([]u8, 0),
+        ProposerAddress: addr,
     }
-    blk1 := make_block(hdr1, make([]Bytes, 0), empty_commit())
-    b1h := block_hash(blk1)
-    assert(crypto.bytes_to_hex(b1h) == "9bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038")
-    ps := block_make_part_set(blk1, BLOCK_PART_SIZE_BYTES)
-    psh := part_set_header(ps)
-    assert(psh.total == 1)
-    assert(crypto.bytes_to_hex(psh.hash) == "c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec3932")
+    blk1 := MakeBlock(hdr1, make([]Bytes, 0), EmptyCommit())
+    b1h := BlockHash(blk1)
+    assert(crypto.BytesToHex(b1h) == "9bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038")
+    ps := BlockMakePartSet(blk1, BLOCK_PART_SIZE_BYTES)
+    psh := PartSetHeaderOf(ps)
+    assert(psh.Total == 1)
+    assert(crypto.BytesToHex(psh.Hash) == "c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec3932")
 
     // Exact ConsensusReactor wire messages with real nanoseconds!
-    nrs_bz := encode_new_round_step_any(1, 0, 3, 2, -1)
-    assert(crypto.bytes_to_hex(nrs_bz) == "0a172f746d2e4e6577526f756e64537465704d65737361676512080802180320042801")
-    nrs_env, nrse := amino.unmarshal_any(nrs_bz, 0)
-    assert(nrse == "" && nrs_env.type_url == TYPE_URL_NEW_ROUND_STEP)
-    nh, nr, ns, nsec_s, nlcr, nderr := decode_new_round_step_value(nrs_env.value)
+    nrs_bz := EncodeNewRoundStepAny(1, 0, 3, 2, -1)
+    assert(crypto.BytesToHex(nrs_bz) == "0a172f746d2e4e6577526f756e64537465704d65737361676512080802180320042801")
+    nrs_env, nrse := amino.UnmarshalAny(nrs_bz, 0)
+    assert(nrse == "" && nrs_env.TypeURL == TYPE_URL_NEW_ROUND_STEP)
+    nh, nr, ns, nsec_s, nlcr, nderr := DecodeNewRoundStepValue(nrs_env.Value)
     assert(nderr == "" && nh == 1 && nr == 0 && ns == 3 && nsec_s == 2 && nlcr == -1)
 
-    hv_bz := encode_has_vote_any(1, 0, PREVOTE_TYPE, 1)
-    assert(crypto.bytes_to_hex(hv_bz) == "0a122f746d2e486173566f74654d6573736167651206080218012002")
+    hv_bz := EncodeHasVoteAny(1, 0, PREVOTE_TYPE, 1)
+    assert(crypto.BytesToHex(hv_bz) == "0a122f746d2e486173566f74654d6573736167651206080218012002")
 
-    bid1 := BlockID{hash: b1h, parts_header: psh}
+    bid1 := BlockID{Hash: b1h, PartsHeader: psh}
     var psg []u8 = make([]u8, 0)
     push(mut psg, 1)
     push(mut psg, 2)
     push(mut psg, 3)
     push(mut psg, 4)
     prop := Proposal{
-        height: 1, round: 0, pol_round: -1, block_id: bid1,
-        timestamp_sec: 1797314483, timestamp_nsec: 521867000, signature: psg,
+        Height: 1, Round: 0, PolRound: -1, BlockID: bid1,
+        TimestampSec: 1797314483, TimestampNsec: 521867000, Signature: psg,
     }
-    psb, psbe := proposal_sign_bytes("dev", prop)
+    psb, psbe := ProposalSignBytes("dev", prop)
     assert(psbe == "")
-    assert(crypto.bytes_to_hex(psb) == "73082011010000000000000020ffffffffffffffffff012a480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408011220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec3932320c08b3af83d90610f89decf8013a03646576")
-    pmsg := encode_proposal_msg_any(prop)
-    assert(crypto.bytes_to_hex(pmsg) == "0a132f746d2e50726f706f73616c4d65737361676512660a640820100220012a480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408021220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec3932320c08b3af83d90610f89decf8013a0401020304")
-    pdec, pde := decode_proposal_msg_any(pmsg)
-    assert(pde == "" && pdec.timestamp_sec == 1797314483 && pdec.timestamp_nsec == 521867000 && pdec.pol_round == -1)
+    assert(crypto.BytesToHex(psb) == "73082011010000000000000020ffffffffffffffffff012a480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408011220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec3932320c08b3af83d90610f89decf8013a03646576")
+    pmsg := EncodeProposalMsgAny(prop)
+    assert(crypto.BytesToHex(pmsg) == "0a132f746d2e50726f706f73616c4d65737361676512660a640820100220012a480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408021220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec3932320c08b3af83d90610f89decf8013a0401020304")
+    pdec, pde := DecodeProposalMsgAny(pmsg)
+    assert(pde == "" && pdec.TimestampSec == 1797314483 && pdec.TimestampNsec == 521867000 && pdec.PolRound == -1)
 
     var vsg []u8 = make([]u8, 0)
     push(mut vsg, 5)
@@ -513,28 +513,28 @@ func test_go_tm2_exact_wire_and_hash_parity() {
     push(mut vsg, 7)
     push(mut vsg, 8)
     vt := Vote{
-        vote_type: PREVOTE_TYPE, height: 1, round: 0, block_id: bid1,
-        timestamp_sec: 1797314485, timestamp_nsec: 458971000,
-        validator_address: addr, validator_index: 0, signature: vsg,
+        VoteType: PREVOTE_TYPE, Height: 1, Round: 0, BlockID: bid1,
+        TimestampSec: 1797314485, TimestampNsec: 458971000,
+        ValidatorAddress: addr, ValidatorIndex: 0, Signature: vsg,
     }
-    vsb, vsbe := vote_sign_bytes("dev", vt)
+    vsb, vsbe := VoteSignBytes("dev", vt)
     assert(vsbe == "")
-    assert(crypto.bytes_to_hex(vsb) == "68080111010000000000000022480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408011220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec39322a0c08b5af83d90610f8aeedda013203646576")
-    vmsg := encode_vote_msg_any(vt)
-    assert(crypto.bytes_to_hex(vmsg) == "0a0f2f746d2e566f74654d657373616765128f010a8c010801100222480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408021220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec39322a0c08b5af83d90610f8aeedda0132286731386363773865307730713870796568726e75376c633372783666797430356c6734346e356d63420405060708")
-    vdec, vde := decode_vote_msg_any(vmsg)
-    assert(vde == "" && vdec.timestamp_sec == 1797314485 && vdec.timestamp_nsec == 458971000)
+    assert(crypto.BytesToHex(vsb) == "68080111010000000000000022480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408011220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec39322a0c08b5af83d90610f8aeedda013203646576")
+    vmsg := EncodeVoteMsgAny(vt)
+    assert(crypto.BytesToHex(vmsg) == "0a0f2f746d2e566f74654d657373616765128f010a8c010801100222480a209bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038122408021220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec39322a0c08b5af83d90610f8aeedda0132286731386363773865307730713870796568726e75376c633372783666797430356c6734346e356d63420405060708")
+    vdec, vde := DecodeVoteMsgAny(vmsg)
+    assert(vde == "" && vdec.TimestampSec == 1797314485 && vdec.TimestampNsec == 458971000)
 
-    var ba Ref[BitArray] = bitarray.new_bit_array(1)
-    _ = bitarray.set_index(mut ba, 0, true)
-    nvb_bz := encode_new_valid_block_any(1, 0, psh, ba, false)
-    assert(crypto.bytes_to_hex(nvb_bz) == "0a182f746d2e4e657756616c6964426c6f636b4d657373616765122f08021a2408021220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec393222050802120101")
+    var ba Ref[BitArray] = bitarray.NewBitArray(1)
+    _ = bitarray.SetIndex(mut ba, 0, true)
+    nvb_bz := EncodeNewValidBlockAny(1, 0, psh, ba, false)
+    assert(crypto.BytesToHex(nvb_bz) == "0a182f746d2e4e657756616c6964426c6f636b4d657373616765122f08021a2408021220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec393222050802120101")
 }
 
 func test_hardening_partset_spoof_and_commit_minority_nil_and_neg_round() {
-    // A-C5: PartSetHeader OOM cap + part_set_add_part index spoofing rejection
-    big_ps := new_part_set_from_header(PartSetHeader{total: 99999999, hash: str_to_bytes("01234567890123456789012345678901")})
-    assert(big_ps.total == 0, "oversized PartSetHeader rejected")
+    // A-C5: PartSetHeader OOM cap + PartSetAddPart index spoofing rejection
+    big_ps := NewPartSetFromHeader(PartSetHeader{Total: 99999999, Hash: str_to_bytes("01234567890123456789012345678901")})
+    assert(big_ps.Total == 0, "oversized PartSetHeader rejected")
 
     var data []u8 = make([]u8, 80)
     var i i64 = 0
@@ -542,34 +542,34 @@ func test_hardening_partset_spoof_and_commit_minority_nil_and_neg_round() {
         data[i] = u8((i * 13 + 7) % 251)
         i++
     }
-    ps_src := new_part_set_from_data(data, 32) // 3 parts
-    assert(ps_src.total == 3)
-    var ps_rx Ref[PartSet] = new_part_set_from_header(part_set_header(ps_src))
+    ps_src := NewPartSetFromData(data, 32) // 3 parts
+    assert(ps_src.Total == 3)
+    var ps_rx Ref[PartSet] = NewPartSetFromHeader(PartSetHeaderOf(ps_src))
     // Spoof Part 0 proof into slot index 1 -> MUST be rejected!
-    var spoof Part = ps_src.parts[0]
-    spoof.index = 1
-    added_sp, serr_sp := part_set_add_part(mut ps_rx, spoof)
+    var spoof Part = ps_src.Parts[0]
+    spoof.Index = 1
+    added_sp, serr_sp := PartSetAddPart(mut ps_rx, spoof)
     assert(!added_sp && serr_sp != "", "index-spoofed part must be rejected")
     // Genuine parts 0, 1, 2 succeed
     var pi i64 = 0
     for pi < 3 {
-        ok_p, pe := part_set_add_part(mut ps_rx, ps_src.parts[pi])
+        ok_p, pe := PartSetAddPart(mut ps_rx, ps_src.Parts[pi])
         assert(ok_p && pe == "", "genuine part accepted")
         pi++
     }
-    assert(part_set_is_complete(ps_rx), "partset complete")
+    assert(PartSetIsComplete(ps_rx), "partset complete")
 
-    // A-H5: verify_commit accepts minority nil precommits (upstream Go interop) & rejects negative rounds!
-    pv1 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("h5-val-1"))
-    pv2 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("h5-val-2"))
-    pv3 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("h5-val-3"))
-    pv4 := crypto.ed25519_gen_privkey_from_secret(str_to_bytes("h5-val-4"))
+    // A-H5: VerifyCommit accepts minority nil precommits (upstream Go interop) & rejects negative rounds!
+    pv1 := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("h5-val-1"))
+    pv2 := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("h5-val-2"))
+    pv3 := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("h5-val-3"))
+    pv4 := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("h5-val-4"))
     var vals []Validator = make([]Validator, 0)
-    push(mut vals, new_validator(crypto.ed25519_privkey_pubkey(pv1), 10))
-    push(mut vals, new_validator(crypto.ed25519_privkey_pubkey(pv2), 10))
-    push(mut vals, new_validator(crypto.ed25519_privkey_pubkey(pv3), 10))
-    push(mut vals, new_validator(crypto.ed25519_privkey_pubkey(pv4), 10))
-    vs, vse := new_validator_set(vals)
+    push(mut vals, NewValidator(crypto.Ed25519PrivkeyPubkey(pv1), 10))
+    push(mut vals, NewValidator(crypto.Ed25519PrivkeyPubkey(pv2), 10))
+    push(mut vals, NewValidator(crypto.Ed25519PrivkeyPubkey(pv3), 10))
+    push(mut vals, NewValidator(crypto.Ed25519PrivkeyPubkey(pv4), 10))
+    vs, vse := NewValidatorSet(vals)
     assert(vse == "")
 
     var pvs []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
@@ -578,42 +578,42 @@ func test_hardening_partset_spoof_and_commit_minority_nil_and_neg_round() {
     push(mut pvs, pv3)
     push(mut pvs, pv4)
 
-    bid := BlockID{hash: str_to_bytes("12345678901234567890123456789012"), parts_header: part_set_header(ps_src)}
+    bid := BlockID{Hash: str_to_bytes("12345678901234567890123456789012"), PartsHeader: PartSetHeaderOf(ps_src)}
     var vset Ref[VoteSet] = nil
-    vset0, _ := new_vote_set("h5-chain", 5, 0, PRECOMMIT_TYPE, vs)
+    vset0, _ := NewVoteSet("h5-chain", 5, 0, PRECOMMIT_TYPE, vs)
     vset = vset0
     var k i64 = 0
     for k < 4 {
-        pk := crypto.ed25519_privkey_pubkey(pvs[k])
-        addr := crypto.ed25519_pubkey_address(pk)
-        vidx, _, _ := valset_get_by_address(vs, addr)
+        pk := crypto.Ed25519PrivkeyPubkey(pvs[k])
+        addr := crypto.Ed25519PubkeyAddress(pk)
+        vidx, _, _ := ValsetGetByAddress(vs, addr)
         var vbid BlockID = bid
-        if k == 3 { vbid = zero_block_id() } // 1/4 minority nil precommit!
+        if k == 3 { vbid = ZeroBlockID() } // 1/4 minority nil precommit!
         var vt Vote = Vote{
-            vote_type: PRECOMMIT_TYPE, height: 5, round: 0, block_id: vbid,
-            timestamp_sec: 1700000005, validator_address: addr, validator_index: vidx, signature: make([]u8, 0),
+            VoteType: PRECOMMIT_TYPE, Height: 5, Round: 0, BlockID: vbid,
+            TimestampSec: 1700000005, ValidatorAddress: addr, ValidatorIndex: vidx, Signature: make([]u8, 0),
         }
-        sb, _ := vote_sign_bytes("h5-chain", vt)
-        sig, _ := crypto.ed25519_privkey_sign(pvs[k], sb)
-        vt.signature = sig
-        added, _, ae := vote_set_add_vote(mut vset, vt)
+        sb, _ := VoteSignBytes("h5-chain", vt)
+        sig, _ := crypto.Ed25519PrivkeySign(pvs[k], sb)
+        vt.Signature = sig
+        added, _, ae := VoteSetAddVote(mut vset, vt)
         assert(added && ae == "")
         k++
     }
-    cm, cme := vote_set_make_commit(vset)
+    cm, cme := VoteSetMakeCommit(vset)
     assert(cme == "")
-    assert(verify_commit(vs, "h5-chain", bid, 5, cm) == "", "3/4 block + 1/4 nil commit MUST verify")
+    assert(VerifyCommit(vs, "h5-chain", bid, 5, cm) == "", "3/4 block + 1/4 nil commit MUST verify")
 
     // Negative round precommit MUST be rejected!
     var neg_cm Commit = cm
-    var neg_pcs []Vote = make([]Vote, len(cm.precommits))
+    var neg_pcs []Vote = make([]Vote, len(cm.Precommits))
     var ni i64 = 0
-    for ni < len(cm.precommits) {
-        var nv Vote = cm.precommits[ni]
-        nv.round = -1
+    for ni < len(cm.Precommits) {
+        var nv Vote = cm.Precommits[ni]
+        nv.Round = -1
         neg_pcs[ni] = nv
         ni++
     }
-    neg_cm.precommits = neg_pcs
-    assert(verify_commit(vs, "h5-chain", bid, 5, neg_cm) != "", "negative round commit MUST be rejected")
+    neg_cm.Precommits = neg_pcs
+    assert(VerifyCommit(vs, "h5-chain", bid, 5, neg_cm) != "", "negative round commit MUST be rejected")
 }

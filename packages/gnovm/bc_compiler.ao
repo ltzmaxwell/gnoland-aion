@@ -98,24 +98,24 @@ func bcc_new_fn(
 func bcc_emit(mut env Ref[BcCompileEnv], ci i64, ins BcInstr) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
     var p Ref[BcProgram] = env.prog
-    idx := len(p.code)
-    push(mut p.code, ins)
+    idx := len(p.Code)
+    push(mut p.Code, ins)
     return idx
 }
 
 func bcc_emit_op(mut env Ref[BcCompileEnv], ci i64, op i64, a i64, b i64, line i64) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
-    return bcc_emit(mut env, ci, BcInstr{op: op, a: a, b: b, line: line})
+    return bcc_emit(mut env, ci, BcInstr{Op: op, A: a, B: b, Line: line})
 }
 
 func bcc_patch(mut env Ref[BcCompileEnv], ci i64, ip i64, target i64) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
     var p Ref[BcProgram] = env.prog
-    with mut code := p.code {
+    with mut code := p.Code {
         clen := len(code)
         if clen >= 0 && bc_jump_patch_ok(ip, target, clen) == 1 {
             with mut ins := code[ip] {
-                ins.a = target
+                ins.A = target
             }
         }
     }
@@ -124,7 +124,7 @@ func bcc_patch(mut env Ref[BcCompileEnv], ci i64, ip i64, target i64) i64 {
 
 func bcc_cur_ip(env Ref[BcCompileEnv], ci i64) i64 {
     c := env.comps[ci]
-    return len(env.prog.code)
+    return len(env.prog.Code)
 }
 
 func bcc_push_scope(mut env Ref[BcCompileEnv], ci i64) i64 {
@@ -191,11 +191,11 @@ func bcc_lookup_var_type(env Ref[BcCompileEnv], ci i64, name str) Ref[GnoType] {
         }
         cur_i = cur.parent_idx
     }
-    if !is_nil(c.pkg) && !is_nil(c.pkg.file) {
+    if !is_nil(c.pkg) && !is_nil(c.pkg.File) {
         var vi i64 = 0
-        for vi < len(c.pkg.file.vars) {
-            if c.pkg.file.vars[vi].name == name {
-                return c.pkg.file.vars[vi].ty
+        for vi < len(c.pkg.File.Vars) {
+            if c.pkg.File.Vars[vi].name == name {
+                return c.pkg.File.Vars[vi].ty
             }
             vi++
         }
@@ -206,8 +206,8 @@ func bcc_lookup_var_type(env Ref[BcCompileEnv], ci i64, name str) Ref[GnoType] {
 func bcc_resolve_named_ty(env Ref[BcCompileEnv], ci i64, t Ref[GnoType], depth i64) Ref[GnoType] {
     c := env.comps[ci]
     if is_nil(t) || depth > 8 { return t }
-    if t.kind == 0 && len(t.pkg) == 0 && !is_nil(c.pkg) && map_has(c.pkg.types, t.name) == 1 {
-        return bcc_resolve_named_ty(env, ci, map_get(c.pkg.types, t.name), depth + 1)
+    if t.Kind == 0 && len(t.Pkg) == 0 && !is_nil(c.pkg) && map_has(c.pkg.Types, t.Name) == 1 {
+        return bcc_resolve_named_ty(env, ci, map_get(c.pkg.Types, t.Name), depth + 1)
     }
     return t
 }
@@ -215,32 +215,32 @@ func bcc_resolve_named_ty(env Ref[BcCompileEnv], ci i64, t Ref[GnoType], depth i
 func bcc_infer_static_ty(env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], depth i64) Ref[GnoType] {
     c := env.comps[ci]
     if is_nil(e) || depth > 8 { return nil }
-    if e.kind == 1 {
-        return bcc_lookup_var_type(env, ci, e.name)
+    if e.Kind == 1 {
+        return bcc_lookup_var_type(env, ci, e.Name)
     }
-    if e.kind == 7 && e.op == "*" {
-        sub := bcc_resolve_named_ty(env, ci, bcc_infer_static_ty(env, ci, e.x, depth + 1), 0)
-        if !is_nil(sub) && sub.kind == 1 { return sub.elem }
+    if e.Kind == 7 && e.Op == "*" {
+        sub := bcc_resolve_named_ty(env, ci, bcc_infer_static_ty(env, ci, e.X, depth + 1), 0)
+        if !is_nil(sub) && sub.Kind == 1 { return sub.Elem }
         return nil
     }
-    if e.kind == 11 {
-        var sub Ref[GnoType] = bcc_resolve_named_ty(env, ci, bcc_infer_static_ty(env, ci, e.x, depth + 1), 0)
-        if !is_nil(sub) && sub.kind == 1 && !is_nil(sub.elem) {
-            sub = bcc_resolve_named_ty(env, ci, sub.elem, 0)
+    if e.Kind == 11 {
+        var sub Ref[GnoType] = bcc_resolve_named_ty(env, ci, bcc_infer_static_ty(env, ci, e.X, depth + 1), 0)
+        if !is_nil(sub) && sub.Kind == 1 && !is_nil(sub.Elem) {
+            sub = bcc_resolve_named_ty(env, ci, sub.Elem, 0)
         }
-        if !is_nil(sub) && (sub.kind == 2 || sub.kind == 3) { return sub.elem }
+        if !is_nil(sub) && (sub.Kind == 2 || sub.Kind == 3) { return sub.Elem }
         return nil
     }
-    if e.kind == 9 && len(e.args) == 1 && !is_nil(e.x) {
-        if e.x.kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.types, e.x.name) == 1 {
-            return map_get(c.pkg.types, e.x.name)
+    if e.Kind == 9 && len(e.Args) == 1 && !is_nil(e.X) {
+        if e.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Types, e.X.Name) == 1 {
+            return map_get(c.pkg.Types, e.X.Name)
         }
-        if e.x.kind == 16 && !is_nil(e.x.ty) {
-            return e.x.ty
+        if e.X.Kind == 16 && !is_nil(e.X.Ty) {
+            return e.X.Ty
         }
     }
-    if e.kind == 13 && !is_nil(e.ty) {
-        return e.ty
+    if e.Kind == 13 && !is_nil(e.Ty) {
+        return e.Ty
     }
     return nil
 }
@@ -249,13 +249,13 @@ func bcc_static_array_len(env Ref[BcCompileEnv], ci i64, la Ref[GnoExpr]) i64 {
     c := env.comps[ci]
     if is_nil(la) || expr_has_call(c.pkg, la) == 1 { return -1 }
     var st Ref[GnoType] = bcc_resolve_named_ty(env, ci, bcc_infer_static_ty(env, ci, la, 0), 0)
-    if !is_nil(st) && st.kind == 1 && !is_nil(st.elem) {
-        st = bcc_resolve_named_ty(env, ci, st.elem, 0)
+    if !is_nil(st) && st.Kind == 1 && !is_nil(st.Elem) {
+        st = bcc_resolve_named_ty(env, ci, st.Elem, 0)
     }
-    if !is_nil(st) && st.kind == 3 {
-        var slen i64 = st.arr_len
-        if slen < 0 && !is_nil(st.arr_len_expr) {
-            ev_len, ev_ok := bcc_eval_const_i64(env, ci, st.arr_len_expr)
+    if !is_nil(st) && st.Kind == 3 {
+        var slen i64 = st.ArrLen
+        if slen < 0 && !is_nil(st.ArrLenExpr) {
+            ev_len, ev_ok := bcc_eval_const_i64(env, ci, st.ArrLenExpr)
             if ev_ok == 1 { slen = ev_len }
         }
         return slen
@@ -345,18 +345,18 @@ func stdlib_import_path_to_canon(ipath str) str {
 }
 
 func stdlib_canon_alias(pkg Ref[GnoPkg], alias str) str {
-    if !is_nil(pkg) && map_has(pkg.imports, alias) == 1 {
-        return stdlib_import_path_to_canon(map_get(pkg.imports, alias))
+    if !is_nil(pkg) && map_has(pkg.Imports, alias) == 1 {
+        return stdlib_import_path_to_canon(map_get(pkg.Imports, alias))
     }
     if !is_nil(pkg) {
-        if map_has(pkg.funcs, alias) == 1 || map_has(pkg.types, alias) == 1 ||
-           map_has(pkg.structs, alias) == 1 || map_has(pkg.ifaces, alias) == 1 ||
-           map_has(pkg.const_vals, alias) == 1 {
+        if map_has(pkg.Funcs, alias) == 1 || map_has(pkg.Types, alias) == 1 ||
+           map_has(pkg.Structs, alias) == 1 || map_has(pkg.Ifaces, alias) == 1 ||
+           map_has(pkg.ConstVals, alias) == 1 {
             return ""
         }
         var vi i64 = 0
-        for vi < len(pkg.var_names) {
-            if pkg.var_names[vi] == alias { return "" }
+        for vi < len(pkg.VarNames) {
+            if pkg.VarNames[vi] == alias { return "" }
             vi++
         }
     }
@@ -379,7 +379,7 @@ func bcc_resolve_stdlib_pkg_alias(env Ref[BcCompileEnv], ci i64, alias str) str 
     return stdlib_canon_alias(c.pkg, alias)
 }
 
-func bcc_is_stdlib_pkg_alias(env Ref[BcCompileEnv], ci i64, alias str) i64 {
+func BccIsStdlibPkgAlias(env Ref[BcCompileEnv], ci i64, alias str) i64 {
     c := env.comps[ci]
     if len(bcc_resolve_stdlib_pkg_alias(env, ci, alias)) > 0 {
         return 1
@@ -390,7 +390,7 @@ func bcc_is_stdlib_pkg_alias(env Ref[BcCompileEnv], ci i64, alias str) i64 {
 func bcc_pkg_consts(env Ref[BcCompileEnv], ci i64) Map[str, Ref[GnoConstVal]] {
     c := env.comps[ci]
     if !is_nil(c.pkg) {
-        return c.pkg.const_vals
+        return c.pkg.ConstVals
     }
     return make(Map[str, Ref[GnoConstVal]])
 }
@@ -398,25 +398,25 @@ func bcc_pkg_consts(env Ref[BcCompileEnv], ci i64) Map[str, Ref[GnoConstVal]] {
 func bcc_expr_has_nonconst_ident(env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
     c := env.comps[ci]
     if is_nil(e) { return 1 }
-    switch e.kind {
+    switch e.Kind {
     case 2, 3, 4, 5, 18:
         return 0
     case 1:
-        if e.name == "iota" || e.name == "true" || e.name == "false" { return 0 }
-        if map_has(c.local_const_vals, e.name) == 1 { return 0 }
-        if bcc_lookup_local(env, ci, e.name) >= 0 { return 1 }
-        if bcc_has_enclosing_local(env, ci, e.name) == 1 { return 1 }
+        if e.Name == "iota" || e.Name == "true" || e.Name == "false" { return 0 }
+        if map_has(c.local_const_vals, e.Name) == 1 { return 0 }
+        if bcc_lookup_local(env, ci, e.Name) >= 0 { return 1 }
+        if bcc_has_enclosing_local(env, ci, e.Name) == 1 { return 1 }
         return 0
     case 7:
-        if e.op == "&" || e.op == "*" { return 1 }
-        return bcc_expr_has_nonconst_ident(env, ci, e.x)
+        if e.Op == "&" || e.Op == "*" { return 1 }
+        return bcc_expr_has_nonconst_ident(env, ci, e.X)
     case 8:
-        if bcc_expr_has_nonconst_ident(env, ci, e.x) == 1 { return 1 }
-        return bcc_expr_has_nonconst_ident(env, ci, e.y)
+        if bcc_expr_has_nonconst_ident(env, ci, e.X) == 1 { return 1 }
+        return bcc_expr_has_nonconst_ident(env, ci, e.Y)
     case 9:
-        if is_nil(e.x) || e.x.kind != 1 || len(e.args) != 1 { return 1 }
-        if bcc_lookup_local(env, ci, e.x.name) >= 0 || bcc_has_enclosing_local(env, ci, e.x.name) == 1 { return 1 }
-        return bcc_expr_has_nonconst_ident(env, ci, e.args[0])
+        if is_nil(e.X) || e.X.Kind != 1 || len(e.Args) != 1 { return 1 }
+        if bcc_lookup_local(env, ci, e.X.Name) >= 0 || bcc_has_enclosing_local(env, ci, e.X.Name) == 1 { return 1 }
+        return bcc_expr_has_nonconst_ident(env, ci, e.Args[0])
     default:
         return 1
     }
@@ -442,23 +442,23 @@ func bcc_emit_folded_cval(mut env Ref[BcCompileEnv], ci i64, ex Ref[GnoConstVal]
             tn := ex.type_name
             if tn == "uint64" || tn == "uint" || tn == "uintptr" {
                 if bi_fits_u64(ex.bi) == 1 {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: i64(bi_to_u64(ex.bi)), b: 1, sval: tn, line: line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: i64(bi_to_u64(ex.bi)), B: 1, Sval: tn, Line: line})
                     return 1
                 }
                 return 0
             }
             if bi_fits_i64(ex.bi) == 1 {
-                bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: apply_int_clamp(bi_to_i64(ex.bi), tn), b: 0, sval: tn, line: line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: apply_int_clamp(bi_to_i64(ex.bi), tn), B: 0, Sval: tn, Line: line})
                 return 1
             }
             return 0
         }
         if bi_fits_i64(ex.bi) == 1 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: bi_to_i64(ex.bi), b: 0, line: line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: bi_to_i64(ex.bi), B: 0, Line: line})
             return 1
         }
         if bi_fits_u64(ex.bi) == 1 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: i64(bi_to_u64(ex.bi)), b: 1, line: line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: i64(bi_to_u64(ex.bi)), B: 1, Line: line})
             return 1
         }
         return 0
@@ -476,7 +476,7 @@ func bcc_emit_folded_cval(mut env Ref[BcCompileEnv], ci i64, ex Ref[GnoConstVal]
         var fv f64 = fv0
         if ov == 1 { return 0 }
         if fv == 0.0 { fv = 0.0 } // a constant has no negative zero
-        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_FLOAT, fval: fv, b: fb, sval: raw_text, line: line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_FLOAT, Fval: fv, B: fb, Sval: raw_text, Line: line})
         return 1
     }
     if ex.kind == 4 && ex.is_typed == 0 {
@@ -484,7 +484,7 @@ func bcc_emit_folded_cval(mut env Ref[BcCompileEnv], ci i64, ex Ref[GnoConstVal]
         return 1
     }
     if ex.kind == 3 && ex.is_typed == 0 {
-        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_STR, sval: ex.sval, line: line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_STR, Sval: ex.sval, Line: line})
         return 1
     }
     return 0
@@ -493,18 +493,18 @@ func bcc_emit_folded_cval(mut env Ref[BcCompileEnv], ci i64, ex Ref[GnoConstVal]
 func bcc_try_fold_const(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
     if is_nil(e) { return 0 }
-    if e.kind != 18 && e.kind != 7 && e.kind != 8 && e.kind != 9 { return 0 }
-    if e.kind == 7 && (e.op == "&" || e.op == "*") { return 0 }
-    if e.kind == 9 {
-        if is_nil(e.x) || e.x.kind != 1 || len(e.args) != 1 { return 0 }
-        if bcc_is_builtin_num_ty(e.x.name) == 0 && e.x.name != "len" { return 0 }
+    if e.Kind != 18 && e.Kind != 7 && e.Kind != 8 && e.Kind != 9 { return 0 }
+    if e.Kind == 7 && (e.Op == "&" || e.Op == "*") { return 0 }
+    if e.Kind == 9 {
+        if is_nil(e.X) || e.X.Kind != 1 || len(e.Args) != 1 { return 0 }
+        if bcc_is_builtin_num_ty(e.X.Name) == 0 && e.X.Name != "len" { return 0 }
     }
     if bcc_expr_has_nonconst_ident(env, ci, e) == 1 { return 0 }
     ex := eval_const_exact(e, c.iota_val, bcc_pkg_consts(env, ci), c.local_const_vals, 0)
     if is_nil(ex) || ex.kind == 0 || len(ex.err) > 0 { return 0 }
     var raw_t str = ""
-    if e.kind == 18 { raw_t = e.text }
-    return bcc_emit_folded_cval(mut env, ci, ex, raw_t, e.line)
+    if e.Kind == 18 { raw_t = e.Text }
+    return bcc_emit_folded_cval(mut env, ci, ex, raw_t, e.Line)
 }
 
 func bcc_eval_const_i64(env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) (i64, i64) {
@@ -520,25 +520,25 @@ func bcc_eval_const_i64(env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) (i64, i64
             }
         }
     }
-    if e.kind == 2 || e.kind == 4 { return e.ival, 1 }
-    if e.kind == 1 {
-        if e.name == "iota" { return c.iota_val, 1 }
-        if map_has(c.local_consts, e.name) == 1 { return map_get(c.local_consts, e.name), 1 }
+    if e.Kind == 2 || e.Kind == 4 { return e.Ival, 1 }
+    if e.Kind == 1 {
+        if e.Name == "iota" { return c.iota_val, 1 }
+        if map_has(c.local_consts, e.Name) == 1 { return map_get(c.local_consts, e.Name), 1 }
         return 0, 0
     }
-    if e.kind == 7 {
-        v, ok := bcc_eval_const_i64(env, ci, e.x)
+    if e.Kind == 7 {
+        v, ok := bcc_eval_const_i64(env, ci, e.X)
         if ok == 0 { return 0, 0 }
-        if e.op == "-" { return wrap_sub(0, v), 1 }
-        if e.op == "+" { return v, 1 }
-        if e.op == "^" { return -1 ^ v, 1 }
+        if e.Op == "-" { return wrap_sub(0, v), 1 }
+        if e.Op == "+" { return v, 1 }
+        if e.Op == "^" { return -1 ^ v, 1 }
         return 0, 0
     }
-    if e.kind == 8 {
-        lv, ok1 := bcc_eval_const_i64(env, ci, e.x)
-        rv, ok2 := bcc_eval_const_i64(env, ci, e.y)
+    if e.Kind == 8 {
+        lv, ok1 := bcc_eval_const_i64(env, ci, e.X)
+        rv, ok2 := bcc_eval_const_i64(env, ci, e.Y)
         if ok1 == 0 || ok2 == 0 { return 0, 0 }
-        switch e.op {
+        switch e.Op {
         case "+": return wrap_add(lv, rv), 1
         case "-": return wrap_sub(lv, rv), 1
         case "*": return wrap_mul(lv, rv), 1
@@ -578,76 +578,76 @@ func bcc_lookup_local_type(env Ref[BcCompileEnv], ci i64, name str) (Ref[GnoType
 func bcc_resolve_type_d(env Ref[BcCompileEnv], ci i64, ty Ref[GnoType], depth i64) Ref[GnoType] {
     c := env.comps[ci]
     if is_nil(ty) || depth > 8 { return ty }
-    if ty.kind == 0 && len(ty.pkg) == 0 && len(ty.name) > 0 {
-        lt, is_al := bcc_lookup_local_type(env, ci, ty.name)
+    if ty.Kind == 0 && len(ty.Pkg) == 0 && len(ty.Name) > 0 {
+        lt, is_al := bcc_lookup_local_type(env, ci, ty.Name)
         if !is_nil(lt) {
             if is_al == 1 {
                 return bcc_resolve_type_d(env, ci, lt, depth + 1)
             }
             // Local non-alias type: resolve underlying shape while preserving local struct name
-            if lt.kind == 6 {
+            if lt.Kind == 6 {
                 r6 := bcc_resolve_type_d(env, ci, lt, depth + 1)
-                return new(GnoType{kind: 6, name: ty.name, pkg: ty.pkg, fields: r6.fields})
+                return new(GnoType{Kind: 6, Name: ty.Name, Pkg: ty.Pkg, Fields: r6.Fields})
             }
-            if lt.kind == 2 || lt.kind == 3 || lt.kind == 4 {
+            if lt.Kind == 2 || lt.Kind == 3 || lt.Kind == 4 {
                 return bcc_resolve_type_d(env, ci, lt, depth + 1)
             }
         }
     }
-    if ty.kind == 1 && !is_nil(ty.elem) {
-        re := bcc_resolve_type_d(env, ci, ty.elem, depth + 1)
-        if re != ty.elem {
-            return new(GnoType{kind: 1, is_mut: ty.is_mut, is_scoped: ty.is_scoped, elem: re})
+    if ty.Kind == 1 && !is_nil(ty.Elem) {
+        re := bcc_resolve_type_d(env, ci, ty.Elem, depth + 1)
+        if re != ty.Elem {
+            return new(GnoType{Kind: 1, IsMut: ty.IsMut, IsScoped: ty.IsScoped, Elem: re})
         }
     }
-    if ty.kind == 2 && !is_nil(ty.elem) {
-        re := bcc_resolve_type_d(env, ci, ty.elem, depth + 1)
-        if re != ty.elem {
-            return new(GnoType{kind: 2, is_mut: ty.is_mut, is_scoped: ty.is_scoped, elem: re})
+    if ty.Kind == 2 && !is_nil(ty.Elem) {
+        re := bcc_resolve_type_d(env, ci, ty.Elem, depth + 1)
+        if re != ty.Elem {
+            return new(GnoType{Kind: 2, IsMut: ty.IsMut, IsScoped: ty.IsScoped, Elem: re})
         }
     }
-    if ty.kind == 3 {
-        var alen i64 = ty.arr_len
-        var aexpr Ref[GnoExpr] = ty.arr_len_expr
-        if alen < 0 && !is_nil(ty.arr_len_expr) {
-            n, ok := bcc_eval_const_i64(env, ci, ty.arr_len_expr)
+    if ty.Kind == 3 {
+        var alen i64 = ty.ArrLen
+        var aexpr Ref[GnoExpr] = ty.ArrLenExpr
+        if alen < 0 && !is_nil(ty.ArrLenExpr) {
+            n, ok := bcc_eval_const_i64(env, ci, ty.ArrLenExpr)
             if ok == 1 && n >= 0 {
                 alen = n
                 aexpr = nil
             }
         }
-        re := bcc_resolve_type_d(env, ci, ty.elem, depth + 1)
-        if alen != ty.arr_len || re != ty.elem {
+        re := bcc_resolve_type_d(env, ci, ty.Elem, depth + 1)
+        if alen != ty.ArrLen || re != ty.Elem {
             return new(GnoType{
-                kind: 3,
-                name: ty.name,
-                pkg: ty.pkg,
-                elem: re,
-                arr_len: alen,
-                arr_len_expr: aexpr,
+                Kind: 3,
+                Name: ty.Name,
+                Pkg: ty.Pkg,
+                Elem: re,
+                ArrLen: alen,
+                ArrLenExpr: aexpr,
             })
         }
     }
-    if ty.kind == 4 {
-        rk := bcc_resolve_type_d(env, ci, ty.key_ty, depth + 1)
-        rv := bcc_resolve_type_d(env, ci, ty.elem, depth + 1)
-        if rk != ty.key_ty || rv != ty.elem {
-            return new(GnoType{kind: 4, is_mut: ty.is_mut, is_scoped: ty.is_scoped, key_ty: rk, elem: rv})
+    if ty.Kind == 4 {
+        rk := bcc_resolve_type_d(env, ci, ty.KeyTy, depth + 1)
+        rv := bcc_resolve_type_d(env, ci, ty.Elem, depth + 1)
+        if rk != ty.KeyTy || rv != ty.Elem {
+            return new(GnoType{Kind: 4, IsMut: ty.IsMut, IsScoped: ty.IsScoped, KeyTy: rk, Elem: rv})
         }
     }
-    if ty.kind == 6 && len(ty.fields) > 0 {
+    if ty.Kind == 6 && len(ty.Fields) > 0 {
         var changed i64 = 0
         var nfields []Ref[GnoField] = make([]Ref[GnoField], 0)
         var fi i64 = 0
-        for fi < len(ty.fields) {
-            fld := ty.fields[fi]
-            rft := bcc_resolve_type_d(env, ci, fld.ty, depth + 1)
-            if rft != fld.ty { changed = 1 }
-            push(mut nfields, new(GnoField{name: fld.name, ty: rft, is_embedded: fld.is_embedded, line: fld.line}))
+        for fi < len(ty.Fields) {
+            fld := ty.Fields[fi]
+            rft := bcc_resolve_type_d(env, ci, fld.Ty, depth + 1)
+            if rft != fld.Ty { changed = 1 }
+            push(mut nfields, new(GnoField{Name: fld.Name, Ty: rft, IsEmbedded: fld.IsEmbedded, Line: fld.Line}))
             fi++
         }
         if changed == 1 {
-            return new(GnoType{kind: 6, name: ty.name, pkg: ty.pkg, fields: nfields})
+            return new(GnoType{Kind: 6, Name: ty.Name, Pkg: ty.Pkg, Fields: nfields})
         }
     }
     return ty
@@ -670,7 +670,7 @@ func bcc_is_type_ident(env Ref[BcCompileEnv], ci i64, name str) i64 {
         return 1
     }
     if !is_nil(c.pkg) {
-        if map_has(c.pkg.types, name) == 1 || map_has(c.pkg.structs, name) == 1 || map_has(c.pkg.ifaces, name) == 1 {
+        if map_has(c.pkg.Types, name) == 1 || map_has(c.pkg.Structs, name) == 1 || map_has(c.pkg.Ifaces, name) == 1 {
             return 1
         }
     }
@@ -682,7 +682,7 @@ func bcc_is_builtin_fn(env Ref[BcCompileEnv], ci i64, name str) i64 {
     if bcc_has_enclosing_local(env, ci, name) == 1 {
         return 0
     }
-    if !is_nil(c.pkg) && map_has(c.pkg.funcs, name) == 1 {
+    if !is_nil(c.pkg) && map_has(c.pkg.Funcs, name) == 1 {
         return 0
     }
     switch name {
@@ -717,32 +717,32 @@ func bcc_binop_code(op str) i64 {
     }
 }
 
-// Compile an lvalue expression to push a pointer (kind==7, target_cell>=0) to its storage cell.
+// Compile an lvalue expression to push a pointer (kind==7, TargetCell>=0) to its storage cell.
 // Returns 1 if succeeded, 0 if blank `_`.
 func bcc_lhs_name(e Ref[GnoExpr]) str {
     if is_nil(e) {
         return "target"
     }
-    if e.kind == 1 {
-        return e.name
+    if e.Kind == 1 {
+        return e.Name
     }
-    if e.kind == 10 {
-        if !is_nil(e.x) {
-            return bcc_lhs_name(e.x) + "." + e.name
+    if e.Kind == 10 {
+        if !is_nil(e.X) {
+            return bcc_lhs_name(e.X) + "." + e.Name
         }
-        return e.name
+        return e.Name
     }
-    if e.kind == 11 {
+    if e.Kind == 11 {
         var idx_s str = "..."
-        if !is_nil(e.y) {
-            if e.y.kind == 2 { idx_s = i64_to_str(e.y.ival) }
-            else if e.y.kind == 1 { idx_s = e.y.name }
-            else if e.y.kind == 3 { idx_s = "\"" + e.y.text + "\"" }
+        if !is_nil(e.Y) {
+            if e.Y.Kind == 2 { idx_s = i64_to_str(e.Y.Ival) }
+            else if e.Y.Kind == 1 { idx_s = e.Y.Name }
+            else if e.Y.Kind == 3 { idx_s = "\"" + e.Y.Text + "\"" }
         }
-        return bcc_lhs_name(e.x) + "[" + idx_s + "]"
+        return bcc_lhs_name(e.X) + "[" + idx_s + "]"
     }
-    if e.kind == 7 && e.op == "*" {
-        return "*" + bcc_lhs_name(e.x)
+    if e.Kind == 7 && e.Op == "*" {
+        return "*" + bcc_lhs_name(e.X)
     }
     return "target"
 }
@@ -753,54 +753,54 @@ func bcc_compile_lvalue_addr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) 
         bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, 0)
         return 0
     }
-    if e.kind == 1 {
-        if e.name == "_" {
-            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.line)
+    if e.Kind == 1 {
+        if e.Name == "_" {
+            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.Line)
             return 0
         }
-        loc := bcc_lookup_local(env, ci, e.name)
+        loc := bcc_lookup_local(env, ci, e.Name)
         if loc >= 0 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_LOCAL, a: loc, sval: e.name, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_LOCAL, A: loc, Sval: e.Name, Line: e.Line})
             return 1
         }
-        upv := bcc_resolve_upval(mut env, ci, e.name)
+        upv := bcc_resolve_upval(mut env, ci, e.Name)
         if upv >= 0 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_UPVAL, a: upv, sval: e.name, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_UPVAL, A: upv, Sval: e.Name, Line: e.Line})
             return 1
         }
-        bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_GLOBAL, sval: e.name, sval2: c.pkg_path, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_GLOBAL, Sval: e.Name, Sval2: c.pkg_path, Line: e.Line})
         return 1
     }
-    if e.kind == 7 && e.op == "*" {
-        bcc_compile_expr(mut env, ci, e.x)
+    if e.Kind == 7 && e.Op == "*" {
+        bcc_compile_expr(mut env, ci, e.X)
         return 1
     }
-    if e.kind == 10 {
+    if e.Kind == 10 {
         // pkg.Var (foreign package global write — still emit ADDR_GLOBAL so write guard catches it!)
-        if !is_nil(e.x) && e.x.kind == 1 && bcc_lookup_local(env, ci, e.x.name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.imports, e.x.name) == 1 {
-            ipath := map_get(c.pkg.imports, e.x.name)
-            bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_GLOBAL, sval: e.name, sval2: ipath, line: e.line})
+        if !is_nil(e.X) && e.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.Name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.Name) == 1 {
+            ipath := map_get(c.pkg.Imports, e.X.Name)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_GLOBAL, Sval: e.Name, Sval2: ipath, Line: e.Line})
             return 1
         }
-        if e.x.kind == 1 || e.x.kind == 10 || e.x.kind == 11 || (e.x.kind == 7 && e.x.op == "*") {
-            bcc_compile_lvalue_addr(mut env, ci, e.x)
-            bcc_emit(mut env, ci, BcInstr{op: BC_FIELD_ADDR, a: 1, sval: e.name, line: e.line})
+        if e.X.Kind == 1 || e.X.Kind == 10 || e.X.Kind == 11 || (e.X.Kind == 7 && e.X.Op == "*") {
+            bcc_compile_lvalue_addr(mut env, ci, e.X)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_FIELD_ADDR, A: 1, Sval: e.Name, Line: e.Line})
         } else {
-            bcc_compile_expr(mut env, ci, e.x)
-            bcc_emit(mut env, ci, BcInstr{op: BC_FIELD_ADDR, a: 0, sval: e.name, line: e.line})
+            bcc_compile_expr(mut env, ci, e.X)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_FIELD_ADDR, A: 0, Sval: e.Name, Line: e.Line})
         }
         return 1
     }
-    if e.kind == 11 {
+    if e.Kind == 11 {
         // Index lvalue: `a[i]` or `m[k]`
-        if !is_nil(e.x) && (e.x.kind == 1 || e.x.kind == 10 || e.x.kind == 11 || (e.x.kind == 7 && e.x.op == "*")) {
-            bcc_compile_lvalue_addr(mut env, ci, e.x)
-            bcc_compile_expr(mut env, ci, e.y)
-            bcc_emit(mut env, ci, BcInstr{op: BC_INDEX_ADDR, a: 1, line: e.line})
+        if !is_nil(e.X) && (e.X.Kind == 1 || e.X.Kind == 10 || e.X.Kind == 11 || (e.X.Kind == 7 && e.X.Op == "*")) {
+            bcc_compile_lvalue_addr(mut env, ci, e.X)
+            bcc_compile_expr(mut env, ci, e.Y)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_INDEX_ADDR, A: 1, Line: e.Line})
         } else {
-            bcc_compile_expr(mut env, ci, e.x)
-            bcc_compile_expr(mut env, ci, e.y)
-            bcc_emit(mut env, ci, BcInstr{op: BC_INDEX_ADDR, a: 0, line: e.line})
+            bcc_compile_expr(mut env, ci, e.X)
+            bcc_compile_expr(mut env, ci, e.Y)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_INDEX_ADDR, A: 0, Line: e.Line})
         }
         return 1
     }
@@ -811,83 +811,83 @@ func bcc_compile_lvalue_addr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) 
 func bcc_compile_closure(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
     var p Ref[BcProgram] = env.prog
-    fn_id := len(p.funcs)
+    fn_id := len(p.Funcs)
     // Emit jump over closure body so enclosing function skips it
-    jmp_over := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, e.line)
+    jmp_over := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, e.Line)
     entry_ip := bcc_cur_ip(env, ci)
 
     sub_ci := bcc_new_fn(mut env, ci, c.pkg, c.pkg_path, c.file_name, fn_id)
     var sub Ref[BcFnCompiler] = env.comps[sub_ci]
     var bfn Ref[BcFunc] = new(BcFunc{
-        id: fn_id,
-        name: "func(){ ... }",
-        pkg_path: c.pkg_path,
-        file_name: c.file_name,
-        entry_ip: entry_ip,
-        is_crossing: e.is_crossing,
-        recv_slot: -1,
-        param_slots: make([]i64, 0),
-        param_types: make([]Ref[GnoType], 0),
-        ret_slots: make([]i64, 0),
-        ret_types: make([]Ref[GnoType], 0),
-        upvals: make([]BcUpvalSpec, 0),
-        compile_rules: env.rules_version,
+        ID: fn_id,
+        Name: "func(){ ... }",
+        PkgPath: c.pkg_path,
+        FileName: c.file_name,
+        EntryIP: entry_ip,
+        IsCrossing: e.IsCrossing,
+        RecvSlot: -1,
+        ParamSlots: make([]i64, 0),
+        ParamTypes: make([]Ref[GnoType], 0),
+        RetSlots: make([]i64, 0),
+        RetTypes: make([]Ref[GnoType], 0),
+        Upvals: make([]BcUpvalSpec, 0),
+        CompileRules: env.rules_version,
     })
-    push(mut p.funcs, bfn)
+    push(mut p.Funcs, bfn)
 
     var pi i64 = 0
-    for pi < len(e.fn_params) {
-        pr := e.fn_params[pi]
-        var pnm str = pr.name
+    for pi < len(e.FnParams) {
+        pr := e.FnParams[pi]
+        var pnm str = pr.Name
         if len(pnm) == 0 { pnm = "_" }
         pslot := bcc_define_local(mut env, sub_ci, pnm)
-        push(mut bfn.param_slots, pslot)
-        push(mut bfn.param_types, pr.ty)
-        if !is_nil(pr.ty) && pr.ty.kind == 8 {
-            bfn.is_variadic = 1
+        push(mut bfn.ParamSlots, pslot)
+        push(mut bfn.ParamTypes, pr.Ty)
+        if !is_nil(pr.Ty) && pr.Ty.Kind == 8 {
+            bfn.IsVariadic = 1
         }
         pi++
     }
-    bfn.num_params = len(e.fn_params)
+    bfn.NumParams = len(e.FnParams)
 
     var ri i64 = 0
-    for ri < len(e.fn_rets) {
-        rt := e.fn_rets[ri]
-        push(mut bfn.ret_types, rt.ty)
-        push(mut sub.ret_types, rt.ty)
-        if len(rt.name) > 0 {
+    for ri < len(e.FnRets) {
+        rt := e.FnRets[ri]
+        push(mut bfn.RetTypes, rt.Ty)
+        push(mut sub.ret_types, rt.Ty)
+        if len(rt.Name) > 0 {
             sub.has_named = 1
-            bfn.has_named_ret = 1
+            bfn.HasNamedRet = 1
         }
         ri++
     }
     if sub.has_named == 1 {
         var r2 i64 = 0
-        for r2 < len(e.fn_rets) {
-            rt := e.fn_rets[r2]
-            var rnm str = rt.name
+        for r2 < len(e.FnRets) {
+            rt := e.FnRets[r2]
+            var rnm str = rt.Name
             if len(rnm) == 0 { rnm = "_" }
             rslot := bcc_define_local(mut env, sub_ci, rnm)
-            push(mut bfn.ret_slots, rslot)
+            push(mut bfn.RetSlots, rslot)
             push(mut sub.ret_slots, rslot)
             r2++
         }
     }
-    bfn.num_rets = len(e.fn_rets)
+    bfn.NumRets = len(e.FnRets)
 
-    bcc_compile_stmt_list(mut env, sub_ci, e.body)
+    bcc_compile_stmt_list(mut env, sub_ci, e.Body)
     bcc_resolve_gotos(mut env, sub_ci)
     // Implicit return at end of body
-    bcc_emit(mut env, sub_ci, BcInstr{op: BC_RETURN, a: 0, b: 1, line: e.line})
-    bfn.end_ip = bcc_cur_ip(env, sub_ci)
-    bfn.num_locals = sub.next_local
-    bfn.upvals = sub.upvals
+    bcc_emit(mut env, sub_ci, BcInstr{Op: BC_RETURN, A: 0, B: 1, Line: e.Line})
+    bfn.EndIP = bcc_cur_ip(env, sub_ci)
+    bfn.NumLocals = sub.next_local
+    bfn.Upvals = sub.upvals
     if len(sub.err) > 0 && len(c.err) == 0 {
         c.err = sub.err
     }
 
     bcc_patch(mut env, ci, jmp_over, bcc_cur_ip(env, ci))
-    bcc_emit(mut env, ci, BcInstr{op: BC_MAKE_CLOSURE, a: fn_id, b: e.is_crossing, line: e.line})
+    bcc_emit(mut env, ci, BcInstr{Op: BC_MAKE_CLOSURE, A: fn_id, B: e.IsCrossing, Line: e.Line})
     return 0
 }
 
@@ -897,143 +897,143 @@ func bcc_compile_call_common(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], 
         return 0
     }
     // 1. Type expression conversion: `[]byte("hello")`, `[]int(x)`
-    if is_defer == 0 && !is_nil(e.x) && e.x.kind == 16 && len(e.args) == 1 {
-        bcc_compile_expr(mut env, ci, e.args[0])
-        bcc_emit(mut env, ci, BcInstr{op: BC_TYPE_CONV, ty: e.x.ty, line: e.line})
+    if is_defer == 0 && !is_nil(e.X) && e.X.Kind == 16 && len(e.Args) == 1 {
+        bcc_compile_expr(mut env, ci, e.Args[0])
+        bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_CONV, Ty: e.X.Ty, Line: e.Line})
         return 0
     }
     // 2. Pointer type conversion: `(*T)(x)`, `(*[3]int)(x)`, `(*pkg.T)(x)`
-    if is_defer == 0 && !is_nil(e.x) && e.x.kind == 7 && e.x.op == "*" && !is_nil(e.x.x) && len(e.args) == 1 {
-        if e.x.x.kind == 1 && bcc_is_type_ident(env, ci, e.x.x.name) == 1 {
-            bcc_compile_expr(mut env, ci, e.args[0])
-            bcc_emit(mut env, ci, BcInstr{op: BC_TYPE_CONV, ty: new(GnoType{kind: 1, elem: new_type_named("", e.x.x.name)}), line: e.line})
+    if is_defer == 0 && !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) && len(e.Args) == 1 {
+        if e.X.X.Kind == 1 && bcc_is_type_ident(env, ci, e.X.X.Name) == 1 {
+            bcc_compile_expr(mut env, ci, e.Args[0])
+            bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_CONV, Ty: new(GnoType{Kind: 1, Elem: new_type_named("", e.X.X.Name)}), Line: e.Line})
             return 0
         }
-        if e.x.x.kind == 16 && !is_nil(e.x.x.ty) {
-            bcc_compile_expr(mut env, ci, e.args[0])
-            bcc_emit(mut env, ci, BcInstr{op: BC_TYPE_CONV, ty: new(GnoType{kind: 1, elem: e.x.x.ty}), line: e.line})
+        if e.X.X.Kind == 16 && !is_nil(e.X.X.Ty) {
+            bcc_compile_expr(mut env, ci, e.Args[0])
+            bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_CONV, Ty: new(GnoType{Kind: 1, Elem: e.X.X.Ty}), Line: e.Line})
             return 0
         }
-        if e.x.x.kind == 10 && !is_nil(e.x.x.x) && e.x.x.x.kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.imports, e.x.x.x.name) == 1 {
-            bcc_compile_expr(mut env, ci, e.args[0])
-            bcc_emit(mut env, ci, BcInstr{op: BC_TYPE_CONV, ty: new(GnoType{kind: 1, elem: new_type_named(e.x.x.x.name, e.x.x.name)}), line: e.line})
+        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.X.Name) == 1 {
+            bcc_compile_expr(mut env, ci, e.Args[0])
+            bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_CONV, Ty: new(GnoType{Kind: 1, Elem: new_type_named(e.X.X.X.Name, e.X.X.Name)}), Line: e.Line})
             return 0
         }
     }
     // 3. Direct stdlib call: `fmt.Println(...)`, `strings.Join(...)`, `banker.NewBanker(...)`, etc.
-    if is_defer == 0 && !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 {
-        std_canon := bcc_resolve_stdlib_pkg_alias(env, ci, e.x.x.name)
+    if is_defer == 0 && !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 {
+        std_canon := bcc_resolve_stdlib_pkg_alias(env, ci, e.X.X.Name)
         if len(std_canon) > 0 {
             var ai i64 = 0
-            for ai < len(e.args) {
-                bcc_compile_expr(mut env, ci, e.args[ai])
+            for ai < len(e.Args) {
+                bcc_compile_expr(mut env, ci, e.Args[ai])
                 ai++
             }
-            bcc_emit(mut env, ci, BcInstr{op: BC_CALL_STDLIB, a: len(e.args), b: e.has_ellipsis, sval: std_canon, sval2: e.x.name, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_CALL_STDLIB, A: len(e.Args), B: e.HasEllipsis, Sval: std_canon, Sval2: e.X.Name, Line: e.Line})
             return 0
         }
     }
     // 4. Imported named type conversion: `pkg.T(x)`
-    if is_defer == 0 && !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 && len(e.args) == 1 &&
-       bcc_lookup_local(env, ci, e.x.x.name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.imports, e.x.x.name) == 1 {
+    if is_defer == 0 && !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && len(e.Args) == 1 &&
+       bcc_lookup_local(env, ci, e.X.X.Name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.Name) == 1 {
         // Check if `e.x.name` is a type in the imported package (handled at runtime via BC_TYPE_CONV if type, else normal call)
         // We check `e.x.x.name` against `c.pkg.imports` in compiler only if we know; let's check via `BC_LOAD_PKG_SYM` + call unless clearly type
     }
     // 5. Builtin or local type conversion: `int(x)`, `make(...)`, `new(...)`, `println(...)`, `append(...)`, etc.
-    if !is_nil(e.x) && e.x.kind == 1 {
-        nm := e.x.name
-        if is_defer == 0 && bcc_is_type_ident(env, ci, nm) == 1 && len(e.args) == 1 {
-            bcc_compile_expr(mut env, ci, e.args[0])
-            bcc_emit(mut env, ci, BcInstr{op: BC_TYPE_CONV, ty: new_type_named("", nm), line: e.line})
+    if !is_nil(e.X) && e.X.Kind == 1 {
+        nm := e.X.Name
+        if is_defer == 0 && bcc_is_type_ident(env, ci, nm) == 1 && len(e.Args) == 1 {
+            bcc_compile_expr(mut env, ci, e.Args[0])
+            bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_CONV, Ty: new_type_named("", nm), Line: e.Line})
             return 0
         }
         if bcc_is_builtin_fn(env, ci, nm) == 1 {
-            if nm == "make" && len(e.args) >= 1 && e.args[0].kind == 16 {
+            if nm == "make" && len(e.Args) >= 1 && e.Args[0].Kind == 16 {
                 var ai i64 = 1
-                for ai < len(e.args) {
-                    bcc_compile_expr(mut env, ci, e.args[ai])
+                for ai < len(e.Args) {
+                    bcc_compile_expr(mut env, ci, e.Args[ai])
                     ai++
                 }
-                bcc_emit(mut env, ci, BcInstr{op: BC_CALL_BUILTIN, a: len(e.args) - 1, b: 0, sval: "make", ty: e.args[0].ty, line: e.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_CALL_BUILTIN, A: len(e.Args) - 1, B: 0, Sval: "make", Ty: e.Args[0].Ty, Line: e.Line})
                 return 0
             }
-            if nm == "new" && len(e.args) == 1 {
+            if nm == "new" && len(e.Args) == 1 {
                 var nty Ref[GnoType] = nil
-                if e.args[0].kind == 16 {
-                    nty = e.args[0].ty
-                } else if e.args[0].kind == 1 {
-                    nty = new_type_named("", e.args[0].name)
-                } else if e.args[0].kind == 10 && !is_nil(e.args[0].x) && e.args[0].x.kind == 1 {
-                    nty = new_type_named(e.args[0].x.name, e.args[0].name)
+                if e.Args[0].Kind == 16 {
+                    nty = e.Args[0].Ty
+                } else if e.Args[0].Kind == 1 {
+                    nty = new_type_named("", e.Args[0].Name)
+                } else if e.Args[0].Kind == 10 && !is_nil(e.Args[0].X) && e.Args[0].X.Kind == 1 {
+                    nty = new_type_named(e.Args[0].X.Name, e.Args[0].Name)
                 }
-                bcc_emit(mut env, ci, BcInstr{op: BC_CALL_BUILTIN, a: 0, b: 0, sval: "new", ty: nty, line: e.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_CALL_BUILTIN, A: 0, B: 0, Sval: "new", Ty: nty, Line: e.Line})
                 return 0
             }
-            if is_defer == 0 && (nm == "len" || nm == "cap") && len(e.args) == 1 && !is_nil(e.args[0]) {
-                slen := bcc_static_array_len(env, ci, e.args[0])
+            if is_defer == 0 && (nm == "len" || nm == "cap") && len(e.Args) == 1 && !is_nil(e.Args[0]) {
+                slen := bcc_static_array_len(env, ci, e.Args[0])
                 if slen >= 0 {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: slen, b: 0, line: e.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: slen, B: 0, Line: e.Line})
                     return 0
                 }
             }
             if is_defer == 1 {
                 // Defer builtin: push builtin fn value + args + BC_DEFER
-                bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_PKG_SYM, a: 2, sval: nm, line: e.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_PKG_SYM, A: 2, Sval: nm, Line: e.Line})
                 var ai i64 = 0
-                for ai < len(e.args) {
-                    bcc_compile_expr(mut env, ci, e.args[ai])
+                for ai < len(e.Args) {
+                    bcc_compile_expr(mut env, ci, e.Args[ai])
                     ai++
                 }
-                bcc_emit(mut env, ci, BcInstr{op: BC_DEFER, a: len(e.args), b: e.has_ellipsis, c: e.call_flags, line: e.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_DEFER, A: len(e.Args), B: e.HasEllipsis, C: e.CallFlags, Line: e.Line})
                 return 0
             }
             var ai i64 = 0
-            for ai < len(e.args) {
-                bcc_compile_expr(mut env, ci, e.args[ai])
+            for ai < len(e.Args) {
+                bcc_compile_expr(mut env, ci, e.Args[ai])
                 ai++
             }
-            var b_flag i64 = e.has_ellipsis
-            if nm == "revive" && len(e.args) == 1 && !is_nil(e.args[0]) && e.args[0].kind == 14 {
+            var b_flag i64 = e.HasEllipsis
+            if nm == "revive" && len(e.Args) == 1 && !is_nil(e.Args[0]) && e.Args[0].Kind == 14 {
                 b_flag = 1
             }
-            bcc_emit(mut env, ci, BcInstr{op: BC_CALL_BUILTIN, a: len(e.args), b: b_flag, sval: nm, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_CALL_BUILTIN, A: len(e.Args), B: b_flag, Sval: nm, Line: e.Line})
             return 0
         }
     }
 
     // 6. General function / method / closure call (or defer)
     // For direct selector call `recv.Method(...)`, emit `BC_FIELD_GET` with `a=1` (for_direct_call)
-    if !is_nil(e.x) && e.x.kind == 10 {
-        bcc_compile_selector(mut env, ci, e.x, 1)
+    if !is_nil(e.X) && e.X.Kind == 10 {
+        bcc_compile_selector(mut env, ci, e.X, 1)
     } else {
-        bcc_compile_expr(mut env, ci, e.x)
+        bcc_compile_expr(mut env, ci, e.X)
     }
     var is_cross i64 = 0
-    if len(e.args) > 0 && !is_nil(e.args[0]) && e.args[0].kind == 17 {
+    if len(e.Args) > 0 && !is_nil(e.Args[0]) && e.Args[0].Kind == 17 {
         is_cross = 1
     }
     var lit_mask i64 = 0
     var ai i64 = 0
-    for ai < len(e.args) {
-        if ai < 60 && is_lit_arg_expr(e.args[ai]) == 1 {
+    for ai < len(e.Args) {
+        if ai < 60 && is_lit_arg_expr(e.Args[ai]) == 1 {
             lit_mask = lit_mask | (1 << ai)
         }
-        bcc_compile_expr(mut env, ci, e.args[ai])
+        bcc_compile_expr(mut env, ci, e.Args[ai])
         ai++
     }
-    var flags i64 = e.call_flags
-    if !is_nil(e.x) && e.x.kind == 14 {
+    var flags i64 = e.CallFlags
+    if !is_nil(e.X) && e.X.Kind == 14 {
         flags = flags | 8 // in-place func literal
     }
-    if !is_nil(e.x) && e.x.kind == 10 {
+    if !is_nil(e.X) && e.X.Kind == 10 {
         flags = flags | 16 // direct selector call `x.M(...)` or `T.M(...)`
     }
     if is_defer == 1 {
-        bcc_emit(mut env, ci, BcInstr{op: BC_DEFER, a: len(e.args), b: e.has_ellipsis, c: flags, d: lit_mask, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_DEFER, A: len(e.Args), B: e.HasEllipsis, C: flags, D: lit_mask, Line: e.Line})
     } else if is_cross == 1 {
-        bcc_emit(mut env, ci, BcInstr{op: BC_CALL_CROSS, a: len(e.args), b: e.has_ellipsis, c: flags, d: lit_mask, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CALL_CROSS, A: len(e.Args), B: e.HasEllipsis, C: flags, D: lit_mask, Line: e.Line})
     } else {
-        bcc_emit(mut env, ci, BcInstr{op: BC_CALL, a: len(e.args), b: e.has_ellipsis, c: flags, d: lit_mask, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CALL, A: len(e.Args), B: e.HasEllipsis, C: flags, D: lit_mask, Line: e.Line})
     }
     return 0
 }
@@ -1041,92 +1041,92 @@ func bcc_compile_call_common(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], 
 func bcc_compile_selector(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], for_direct_call i64) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
     // 1. Stdlib constant or symbol: `math.MaxInt64`, `banker.BankerTypeReadonly`, `fmt.Println`
-    if !is_nil(e.x) && e.x.kind == 1 {
-        std_canon := bcc_resolve_stdlib_pkg_alias(env, ci, e.x.name)
+    if !is_nil(e.X) && e.X.Kind == 1 {
+        std_canon := bcc_resolve_stdlib_pkg_alias(env, ci, e.X.Name)
         if len(std_canon) > 0 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_STDLIB_CONST, sval: std_canon, sval2: e.name, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_STDLIB_CONST, Sval: std_canon, Sval2: e.Name, Line: e.Line})
             return 0
         }
     }
     // 2. Imported package symbol: `pkg.Fn` / `pkg.Var`
-    if !is_nil(e.x) && e.x.kind == 1 && bcc_lookup_local(env, ci, e.x.name) < 0 && bcc_resolve_upval(mut env, ci, e.x.name) < 0 {
-        if !is_nil(c.pkg) && map_has(c.pkg.imports, e.x.name) == 1 {
-            ipath := map_get(c.pkg.imports, e.x.name)
-            bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_PKG_SYM, a: 0, sval: ipath, sval2: e.name, line: e.line})
+    if !is_nil(e.X) && e.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.Name) < 0 && bcc_resolve_upval(mut env, ci, e.X.Name) < 0 {
+        if !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.Name) == 1 {
+            ipath := map_get(c.pkg.Imports, e.X.Name)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_PKG_SYM, A: 0, Sval: ipath, Sval2: e.Name, Line: e.Line})
             return 0
         }
         // Local type method expression `T.M` or interface method expression `error.Error` / `I.M`
-        if (!is_nil(c.pkg) && (map_has(c.pkg.methods, e.x.name + "." + e.name) == 1 || map_has(c.pkg.ifaces, e.x.name) == 1 || map_has(c.pkg.structs, e.x.name) == 1 || map_has(c.pkg.types, e.x.name) == 1)) || (e.x.name == "error" && e.name == "Error") {
-            bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_METHOD_EXPR, a: 0, sval: c.pkg_path, sval2: e.x.name + "." + e.name, line: e.line})
+        if (!is_nil(c.pkg) && (map_has(c.pkg.Methods, e.X.Name + "." + e.Name) == 1 || map_has(c.pkg.Ifaces, e.X.Name) == 1 || map_has(c.pkg.Structs, e.X.Name) == 1 || map_has(c.pkg.Types, e.X.Name) == 1)) || (e.X.Name == "error" && e.Name == "Error") {
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: 0, Sval: c.pkg_path, Sval2: e.X.Name + "." + e.Name, Line: e.Line})
             return 0
         }
     }
     // 3. Imported type method expression or package variable method: `pkg.T.M` / `pkg.V.M`
-    if !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.imports, e.x.x.name) == 1 && bcc_lookup_local(env, ci, e.x.x.name) < 0 && len(bcc_resolve_stdlib_pkg_alias(env, ci, e.x.x.name)) == 0 {
-        ipath := map_get(c.pkg.imports, e.x.x.name)
-        bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_METHOD_EXPR, a: for_direct_call, sval: ipath, sval2: e.x.name + "." + e.name, line: e.line})
+    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.Name) == 1 && bcc_lookup_local(env, ci, e.X.X.Name) < 0 && len(bcc_resolve_stdlib_pkg_alias(env, ci, e.X.X.Name)) == 0 {
+        ipath := map_get(c.pkg.Imports, e.X.X.Name)
+        bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: for_direct_call, Sval: ipath, Sval2: e.X.Name + "." + e.Name, Line: e.Line})
         return 0
     }
     // 4. Pointer type method expression: `(*T).M` or `(*pkg.T).M`
-    if !is_nil(e.x) && e.x.kind == 7 && e.x.op == "*" && !is_nil(e.x.x) {
-        if e.x.x.kind == 1 && bcc_lookup_local(env, ci, e.x.x.name) < 0 && !is_nil(c.pkg) && (map_has(c.pkg.methods, e.x.x.name + "." + e.name) == 1 || map_has(c.pkg.structs, e.x.x.name) == 1 || map_has(c.pkg.types, e.x.x.name) == 1) {
-            bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_METHOD_EXPR, a: 0, sval: c.pkg_path, sval2: e.x.x.name + "." + e.name, line: e.line})
+    if !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) {
+        if e.X.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.X.Name) < 0 && !is_nil(c.pkg) && (map_has(c.pkg.Methods, e.X.X.Name + "." + e.Name) == 1 || map_has(c.pkg.Structs, e.X.X.Name) == 1 || map_has(c.pkg.Types, e.X.X.Name) == 1) {
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: 0, Sval: c.pkg_path, Sval2: e.X.X.Name + "." + e.Name, Line: e.Line})
             return 0
         }
-        if e.x.x.kind == 10 && !is_nil(e.x.x.x) && e.x.x.x.kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.imports, e.x.x.x.name) == 1 {
-            ipath := map_get(c.pkg.imports, e.x.x.x.name)
-            bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_METHOD_EXPR, a: 1, sval: ipath, sval2: e.x.x.name + "." + e.name, line: e.line})
+        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.X.Name) == 1 {
+            ipath := map_get(c.pkg.Imports, e.X.X.X.Name)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: 1, Sval: ipath, Sval2: e.X.X.Name + "." + e.Name, Line: e.Line})
             return 0
         }
     }
     // 5. Value field / method selector: push receiver (if lvalue, pass pointer cell for pointer-receiver methods!)
     var is_lval i64 = 0
     var is_stdlib_sel i64 = 0
-    if !is_nil(e.x) && e.x.kind == 10 && !is_nil(e.x.x) && e.x.x.kind == 1 && len(bcc_resolve_stdlib_pkg_alias(env, ci, e.x.x.name)) > 0 {
+    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && len(bcc_resolve_stdlib_pkg_alias(env, ci, e.X.X.Name)) > 0 {
         is_stdlib_sel = 1
     }
-    if is_stdlib_sel == 0 && !is_nil(e.x) && (e.x.kind == 1 || e.x.kind == 10 || e.x.kind == 11 || (e.x.kind == 7 && e.x.op == "*")) {
-        bcc_compile_lvalue_addr(mut env, ci, e.x)
+    if is_stdlib_sel == 0 && !is_nil(e.X) && (e.X.Kind == 1 || e.X.Kind == 10 || e.X.Kind == 11 || (e.X.Kind == 7 && e.X.Op == "*")) {
+        bcc_compile_lvalue_addr(mut env, ci, e.X)
         var p_sel Ref[BcProgram] = env.prog
-        with mut code_sel := p_sel.code {
-            if len(code_sel) > 0 && code_sel[len(code_sel) - 1].op == BC_INDEX_ADDR {
+        with mut code_sel := p_sel.Code {
+            if len(code_sel) > 0 && code_sel[len(code_sel) - 1].Op == BC_INDEX_ADDR {
                 with mut ins_sel := code_sel[len(code_sel) - 1] {
-                    ins_sel.b = 2
+                    ins_sel.B = 2
                 }
             }
         }
         is_lval = 1
     } else {
-        bcc_compile_expr(mut env, ci, e.x)
+        bcc_compile_expr(mut env, ci, e.X)
     }
-    bcc_emit(mut env, ci, BcInstr{op: BC_FIELD_GET, a: for_direct_call, b: is_lval, sval: e.name, line: e.line})
+    bcc_emit(mut env, ci, BcInstr{Op: BC_FIELD_GET, A: for_direct_call, B: is_lval, Sval: e.Name, Line: e.Line})
     return 0
 }
 
 func bcc_compile_comp_lit(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
-    ty := bcc_resolve_type(env, ci, e.ty)
+    ty := bcc_resolve_type(env, ci, e.Ty)
     var ut_ty Ref[GnoType] = ty
     var eff_kind i64 = -1
     if !is_nil(ty) {
         var r_lim i64 = 0
-        for !is_nil(ut_ty) && ut_ty.kind == 0 && r_lim < 16 {
-            lt_cl, _ := bcc_lookup_local_type(env, ci, ut_ty.name)
+        for !is_nil(ut_ty) && ut_ty.Kind == 0 && r_lim < 16 {
+            lt_cl, _ := bcc_lookup_local_type(env, ci, ut_ty.Name)
             if !is_nil(lt_cl) {
                 ut_ty = lt_cl
-            } else if !is_nil(c.pkg) && map_has(c.pkg.types, ut_ty.name) == 1 {
-                ut_ty = map_get(c.pkg.types, ut_ty.name)
+            } else if !is_nil(c.pkg) && map_has(c.pkg.Types, ut_ty.Name) == 1 {
+                ut_ty = map_get(c.pkg.Types, ut_ty.Name)
             } else {
                 break
             }
             r_lim++
         }
         if !is_nil(ut_ty) {
-            eff_kind = ut_ty.kind
+            eff_kind = ut_ty.Kind
         }
         // Elements of a `chain.Coins` literal may omit their type.
         if chain_coin_type(c.pkg, ut_ty) == "Coins" {
-            ut_ty = new(GnoType{kind: 2, elem: new_type_named(ut_ty.pkg, "Coin")})
+            ut_ty = new(GnoType{Kind: 2, Elem: new_type_named(ut_ty.Pkg, "Coin")})
         }
     }
     // Map literal: push key, val pairs (propagating omitted nested composite literal key/value types!)
@@ -1134,38 +1134,38 @@ func bcc_compile_comp_lit(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64
         var mk_ty Ref[GnoType] = nil
         var mv_ty Ref[GnoType] = nil
         if !is_nil(ut_ty) {
-            mk_ty = ut_ty.key_ty
-            mv_ty = ut_ty.elem
+            mk_ty = ut_ty.KeyTy
+            mv_ty = ut_ty.Elem
         }
         var i i64 = 0
-        for i < len(e.args) {
-            if i < len(e.key_exprs) && !is_nil(e.key_exprs[i]) {
-                var kex Ref[GnoExpr] = e.key_exprs[i]
-                if kex.kind == 13 && is_nil(kex.ty) && !is_nil(mk_ty) {
-                    if mk_ty.kind == 1 && !is_nil(mk_ty.elem) {
-                        kex.ty = mk_ty.elem
+        for i < len(e.Args) {
+            if i < len(e.KeyExprs) && !is_nil(e.KeyExprs[i]) {
+                var kex Ref[GnoExpr] = e.KeyExprs[i]
+                if kex.Kind == 13 && is_nil(kex.Ty) && !is_nil(mk_ty) {
+                    if mk_ty.Kind == 1 && !is_nil(mk_ty.Elem) {
+                        kex.Ty = mk_ty.Elem
                         bcc_compile_comp_lit(mut env, ci, kex)
-                        bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_LOCAL, a: -2, ty: mk_ty, line: kex.line})
+                        bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_LOCAL, A: -2, Ty: mk_ty, Line: kex.Line})
                     } else {
-                        kex.ty = mk_ty
+                        kex.Ty = mk_ty
                         bcc_compile_comp_lit(mut env, ci, kex)
                     }
                 } else {
                     bcc_compile_expr(mut env, ci, kex)
                 }
-            } else if i < len(e.keys) && len(e.keys[i]) > 0 {
-                bcc_compile_expr(mut env, ci, new(GnoExpr{kind: 1, name: e.keys[i], line: e.line}))
+            } else if i < len(e.Keys) && len(e.Keys[i]) > 0 {
+                bcc_compile_expr(mut env, ci, new(GnoExpr{Kind: 1, Name: e.Keys[i], Line: e.Line}))
             } else {
-                bcc_emit(mut env, ci, BcInstr{op: BC_CONST_STR, sval: "", line: e.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_STR, Sval: "", Line: e.Line})
             }
-            var vex Ref[GnoExpr] = e.args[i]
-            if !is_nil(vex) && vex.kind == 13 && is_nil(vex.ty) && !is_nil(mv_ty) {
-                if mv_ty.kind == 1 && !is_nil(mv_ty.elem) {
-                    vex.ty = mv_ty.elem
+            var vex Ref[GnoExpr] = e.Args[i]
+            if !is_nil(vex) && vex.Kind == 13 && is_nil(vex.Ty) && !is_nil(mv_ty) {
+                if mv_ty.Kind == 1 && !is_nil(mv_ty.Elem) {
+                    vex.Ty = mv_ty.Elem
                     bcc_compile_comp_lit(mut env, ci, vex)
-                    bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_LOCAL, a: -2, ty: mv_ty, line: vex.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_LOCAL, A: -2, Ty: mv_ty, Line: vex.Line})
                 } else {
-                    vex.ty = mv_ty
+                    vex.Ty = mv_ty
                     bcc_compile_comp_lit(mut env, ci, vex)
                 }
             } else {
@@ -1173,25 +1173,25 @@ func bcc_compile_comp_lit(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64
             }
             i++
         }
-        bcc_emit(mut env, ci, BcInstr{op: BC_MAKE_MAP, a: len(e.args), ty: ty, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_MAKE_MAP, A: len(e.Args), Ty: ty, Line: e.Line})
         return 0
     }
     // Slice / Array / Struct literal: push all element values + attach keys metadata
     var i i64 = 0
-    for i < len(e.args) {
-        var aex Ref[GnoExpr] = e.args[i]
+    for i < len(e.Args) {
+        var aex Ref[GnoExpr] = e.Args[i]
         // Infer omitted nested composite literal element type if possible
-        if !is_nil(aex) && aex.kind == 13 && is_nil(aex.ty) && !is_nil(ut_ty) {
-            var elem_ty Ref[GnoType] = ut_ty.elem
+        if !is_nil(aex) && aex.Kind == 13 && is_nil(aex.Ty) && !is_nil(ut_ty) {
+            var elem_ty Ref[GnoType] = ut_ty.Elem
             if !is_nil(elem_ty) {
-                if elem_ty.kind == 1 && !is_nil(elem_ty.elem) {
-                    aex.ty = elem_ty.elem
+                if elem_ty.Kind == 1 && !is_nil(elem_ty.Elem) {
+                    aex.Ty = elem_ty.Elem
                     bcc_compile_comp_lit(mut env, ci, aex)
-                    bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_LOCAL, a: -2, ty: elem_ty, line: aex.line}) // wrap TOS in ptr
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_LOCAL, A: -2, Ty: elem_ty, Line: aex.Line}) // wrap TOS in ptr
                     i++
                     continue
                 } else {
-                    aex.ty = elem_ty
+                    aex.Ty = elem_ty
                 }
             }
         }
@@ -1199,11 +1199,11 @@ func bcc_compile_comp_lit(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64
         i++
     }
     if eff_kind == 2 {
-        bcc_emit(mut env, ci, BcInstr{op: BC_MAKE_SLICE, a: len(e.args), ty: ty, keys: e.keys, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_MAKE_SLICE, A: len(e.Args), Ty: ty, Keys: e.Keys, Line: e.Line})
     } else if eff_kind == 3 {
-        bcc_emit(mut env, ci, BcInstr{op: BC_MAKE_ARRAY, a: len(e.args), ty: ty, keys: e.keys, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_MAKE_ARRAY, A: len(e.Args), Ty: ty, Keys: e.Keys, Line: e.Line})
     } else {
-        bcc_emit(mut env, ci, BcInstr{op: BC_MAKE_STRUCT, a: len(e.args), ty: ty, keys: e.keys, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_MAKE_STRUCT, A: len(e.Args), Ty: ty, Keys: e.Keys, Line: e.Line})
     }
     return 0
 }
@@ -1217,130 +1217,130 @@ func bcc_compile_expr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
     if bcc_try_fold_const(mut env, ci, e) == 1 {
         return 0
     }
-    switch e.kind {
+    switch e.Kind {
     case 1:
         // Identifier
-        if e.name == "true" {
-            bcc_emit_op(mut env, ci, BC_CONST_BOOL, 1, 0, e.line)
+        if e.Name == "true" {
+            bcc_emit_op(mut env, ci, BC_CONST_BOOL, 1, 0, e.Line)
             return 0
         }
-        if e.name == "false" {
-            bcc_emit_op(mut env, ci, BC_CONST_BOOL, 0, 0, e.line)
+        if e.Name == "false" {
+            bcc_emit_op(mut env, ci, BC_CONST_BOOL, 0, 0, e.Line)
             return 0
         }
-        if e.name == "nil" {
-            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.line)
+        if e.Name == "nil" {
+            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.Line)
             return 0
         }
-        if e.name == "iota" {
-            bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: c.iota_val, b: 0, line: e.line})
+        if e.Name == "iota" {
+            bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: c.iota_val, B: 0, Line: e.Line})
             return 0
         }
-        loc := bcc_lookup_local(env, ci, e.name)
+        loc := bcc_lookup_local(env, ci, e.Name)
         if loc >= 0 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_LOCAL, a: loc, sval: e.name, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_LOCAL, A: loc, Sval: e.Name, Line: e.Line})
             return 0
         }
-        upv := bcc_resolve_upval(mut env, ci, e.name)
+        upv := bcc_resolve_upval(mut env, ci, e.Name)
         if upv >= 0 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_UPVAL, a: upv, sval: e.name, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_UPVAL, A: upv, Sval: e.Name, Line: e.Line})
             return 0
         }
-        bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_GLOBAL, sval: e.name, sval2: c.pkg_path, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_GLOBAL, Sval: e.Name, Sval2: c.pkg_path, Line: e.Line})
     case 2:
         var is_u64 i64 = 0
-        if e.ival < 0 { is_u64 = 1 }
-        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: e.ival, b: is_u64, line: e.line})
+        if e.Ival < 0 { is_u64 = 1 }
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: e.Ival, B: is_u64, Line: e.Line})
     case 3:
-        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_STR, sval: e.text, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_STR, Sval: e.Text, Line: e.Line})
     case 4:
-        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: e.ival, b: 2, line: e.line}) // b=2 -> rune/int32 untyped const
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: e.Ival, B: 2, Line: e.Line}) // b=2 -> rune/int32 untyped const
     case 5:
-        var bv i64 = e.ival
-        if e.text == "true" { bv = 1 }
-        if e.text == "false" { bv = 0 }
-        bcc_emit_op(mut env, ci, BC_CONST_BOOL, bv, 0, e.line)
+        var bv i64 = e.Ival
+        if e.Text == "true" { bv = 1 }
+        if e.Text == "false" { bv = 0 }
+        bcc_emit_op(mut env, ci, BC_CONST_BOOL, bv, 0, e.Line)
     case 6:
-        bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.line)
+        bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.Line)
     case 18:
-        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_FLOAT, fval: str_to_f64(e.text), sval: e.text, line: e.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_FLOAT, Fval: str_to_f64(e.Text), Sval: e.Text, Line: e.Line})
     case 7:
-        if e.op == "&" {
-            if !is_nil(e.x) && (e.x.kind == 1 || e.x.kind == 10 || e.x.kind == 11 || (e.x.kind == 7 && e.x.op == "*")) {
-                bcc_compile_lvalue_addr(mut env, ci, e.x)
-                if e.x.kind == 7 {
+        if e.Op == "&" {
+            if !is_nil(e.X) && (e.X.Kind == 1 || e.X.Kind == 10 || e.X.Kind == 11 || (e.X.Kind == 7 && e.X.Op == "*")) {
+                bcc_compile_lvalue_addr(mut env, ci, e.X)
+                if e.X.Kind == 7 {
                     // `&*p` still faults on a nil `p`
-                    bcc_emit_op(mut env, ci, BC_DUP, 0, 0, e.line)
-                    bcc_emit_op(mut env, ci, BC_DEREF, 0, 0, e.line)
-                    bcc_emit_op(mut env, ci, BC_POP, 0, 0, e.line)
+                    bcc_emit_op(mut env, ci, BC_DUP, 0, 0, e.Line)
+                    bcc_emit_op(mut env, ci, BC_DEREF, 0, 0, e.Line)
+                    bcc_emit_op(mut env, ci, BC_POP, 0, 0, e.Line)
                 }
             } else {
-                bcc_compile_expr(mut env, ci, e.x)
-                bcc_emit(mut env, ci, BcInstr{op: BC_ADDR_LOCAL, a: -2, line: e.line}) // allocate copy cell & return ptr
+                bcc_compile_expr(mut env, ci, e.X)
+                bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_LOCAL, A: -2, Line: e.Line}) // allocate copy cell & return ptr
             }
             return 0
         }
-        bcc_compile_expr(mut env, ci, e.x)
-        switch e.op {
-        case "*": bcc_emit_op(mut env, ci, BC_DEREF, 0, 0, e.line)
-        case "-": bcc_emit_op(mut env, ci, BC_NEG, 0, 0, e.line)
-        case "+": bcc_emit_op(mut env, ci, BC_POS, 0, 0, e.line)
-        case "!": bcc_emit_op(mut env, ci, BC_NOT, 0, 0, e.line)
-        case "^": bcc_emit_op(mut env, ci, BC_BNOT, 0, 0, e.line)
+        bcc_compile_expr(mut env, ci, e.X)
+        switch e.Op {
+        case "*": bcc_emit_op(mut env, ci, BC_DEREF, 0, 0, e.Line)
+        case "-": bcc_emit_op(mut env, ci, BC_NEG, 0, 0, e.Line)
+        case "+": bcc_emit_op(mut env, ci, BC_POS, 0, 0, e.Line)
+        case "!": bcc_emit_op(mut env, ci, BC_NOT, 0, 0, e.Line)
+        case "^": bcc_emit_op(mut env, ci, BC_BNOT, 0, 0, e.Line)
         default: _ = 0
         }
     case 8:
         // Short-circuit && and ||
-        if e.op == "&&" {
-            bcc_compile_expr(mut env, ci, e.x)
-            bcc_emit_op(mut env, ci, BC_DUP, 0, 0, e.line)
-            jf := bcc_emit_op(mut env, ci, BC_JMP_FALSE, 0, 0, e.line)
-            bcc_emit_op(mut env, ci, BC_POP, 0, 0, e.line)
-            bcc_compile_expr(mut env, ci, e.y)
+        if e.Op == "&&" {
+            bcc_compile_expr(mut env, ci, e.X)
+            bcc_emit_op(mut env, ci, BC_DUP, 0, 0, e.Line)
+            jf := bcc_emit_op(mut env, ci, BC_JMP_FALSE, 0, 0, e.Line)
+            bcc_emit_op(mut env, ci, BC_POP, 0, 0, e.Line)
+            bcc_compile_expr(mut env, ci, e.Y)
             bcc_patch(mut env, ci, jf, bcc_cur_ip(env, ci))
             return 0
         }
-        if e.op == "||" {
-            bcc_compile_expr(mut env, ci, e.x)
-            bcc_emit_op(mut env, ci, BC_DUP, 0, 0, e.line)
-            jt := bcc_emit_op(mut env, ci, BC_JMP_TRUE, 0, 0, e.line)
-            bcc_emit_op(mut env, ci, BC_POP, 0, 0, e.line)
-            bcc_compile_expr(mut env, ci, e.y)
+        if e.Op == "||" {
+            bcc_compile_expr(mut env, ci, e.X)
+            bcc_emit_op(mut env, ci, BC_DUP, 0, 0, e.Line)
+            jt := bcc_emit_op(mut env, ci, BC_JMP_TRUE, 0, 0, e.Line)
+            bcc_emit_op(mut env, ci, BC_POP, 0, 0, e.Line)
+            bcc_compile_expr(mut env, ci, e.Y)
             bcc_patch(mut env, ci, jt, bcc_cur_ip(env, ci))
             return 0
         }
-        if e.op == "<<" || e.op == ">>" {
-            bcc_compile_expr(mut env, ci, e.x)
+        if e.Op == "<<" || e.Op == ">>" {
+            bcc_compile_expr(mut env, ci, e.X)
             saved_sc := c.shift_ctx_ty
             c.shift_ctx_ty = ""
-            bcc_compile_expr(mut env, ci, e.y)
+            bcc_compile_expr(mut env, ci, e.Y)
             c.shift_ctx_ty = saved_sc
-            bcc_emit(mut env, ci, BcInstr{op: bcc_binop_code(e.op), sval: c.shift_ctx_ty, line: e.line})
+            bcc_emit(mut env, ci, BcInstr{Op: bcc_binop_code(e.Op), Sval: c.shift_ctx_ty, Line: e.Line})
             return 0
         }
         var saved_sc2 str = c.shift_ctx_ty
-        if len(c.shift_ctx_ty) == 0 && !is_nil(e.x) && !is_nil(e.y) {
+        if len(c.shift_ctx_ty) == 0 && !is_nil(e.X) && !is_nil(e.Y) {
             var has_rune_sh i64 = 0
-            if e.x.kind == 8 && (e.x.op == "<<" || e.x.op == ">>") && !is_nil(e.x.x) && e.x.x.kind == 4 { has_rune_sh = 1 }
-            if e.y.kind == 8 && (e.y.op == "<<" || e.y.op == ">>") && !is_nil(e.y.x) && e.y.x.kind == 4 { has_rune_sh = 1 }
-            if e.x.kind == 4 || e.y.kind == 4 { has_rune_sh = 1 }
+            if e.X.Kind == 8 && (e.X.Op == "<<" || e.X.Op == ">>") && !is_nil(e.X.X) && e.X.X.Kind == 4 { has_rune_sh = 1 }
+            if e.Y.Kind == 8 && (e.Y.Op == "<<" || e.Y.Op == ">>") && !is_nil(e.Y.X) && e.Y.X.Kind == 4 { has_rune_sh = 1 }
+            if e.X.Kind == 4 || e.Y.Kind == 4 { has_rune_sh = 1 }
             if has_rune_sh == 1 {
                 c.shift_ctx_ty = "int32"
             }
         }
-        bcc_compile_expr(mut env, ci, e.x)
-        if env.rules_version >= 2 && e.op == "+" && !is_nil(e.y) && e.y.kind == 2 && e.y.ival >= 0 {
+        bcc_compile_expr(mut env, ci, e.X)
+        if env.rules_version >= 2 && e.Op == "+" && !is_nil(e.Y) && e.Y.Kind == 2 && e.Y.Ival >= 0 {
             c.shift_ctx_ty = saved_sc2
-            bcc_emit_op(mut env, ci, BC_ADD_CONST, e.y.ival, 0, e.line)
+            bcc_emit_op(mut env, ci, BC_ADD_CONST, e.Y.Ival, 0, e.Line)
         } else {
-            bcc_compile_expr(mut env, ci, e.y)
+            bcc_compile_expr(mut env, ci, e.Y)
             c.shift_ctx_ty = saved_sc2
-            bcc_emit_op(mut env, ci, bcc_binop_code(e.op), 0, 0, e.line)
+            bcc_emit_op(mut env, ci, bcc_binop_code(e.Op), 0, 0, e.Line)
         }
     case 9:
         var saved_sc9 str = c.shift_ctx_ty
-        if !is_nil(e.x) && e.x.kind == 1 && len(e.args) == 1 && tc_is_int_type_name(e.x.name) == 1 && bcc_lookup_local(env, ci, e.x.name) < 0 {
-            c.shift_ctx_ty = e.x.name
+        if !is_nil(e.X) && e.X.Kind == 1 && len(e.Args) == 1 && tc_is_int_type_name(e.X.Name) == 1 && bcc_lookup_local(env, ci, e.X.Name) < 0 {
+            c.shift_ctx_ty = e.X.Name
             if c.shift_ctx_ty == "byte" { c.shift_ctx_ty = "uint8" }
             if c.shift_ctx_ty == "rune" { c.shift_ctx_ty = "int32" }
         }
@@ -1349,43 +1349,43 @@ func bcc_compile_expr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
     case 10:
         bcc_compile_selector(mut env, ci, e, 0)
     case 11:
-        bcc_compile_expr(mut env, ci, e.x)
-        bcc_compile_expr(mut env, ci, e.y)
-        bcc_emit_op(mut env, ci, BC_INDEX_GET, 0, 0, e.line)
+        bcc_compile_expr(mut env, ci, e.X)
+        bcc_compile_expr(mut env, ci, e.Y)
+        bcc_emit_op(mut env, ci, BC_INDEX_GET, 0, 0, e.Line)
     case 12:
-        bcc_compile_expr(mut env, ci, e.x)
+        bcc_compile_expr(mut env, ci, e.X)
         var flags i64 = 0
-        if !is_nil(e.y) {
-            bcc_compile_expr(mut env, ci, e.y)
+        if !is_nil(e.Y) {
+            bcc_compile_expr(mut env, ci, e.Y)
             flags = flags | 1
         } else {
-            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.line)
+            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.Line)
         }
-        if !is_nil(e.z) {
-            bcc_compile_expr(mut env, ci, e.z)
+        if !is_nil(e.Z) {
+            bcc_compile_expr(mut env, ci, e.Z)
             flags = flags | 2
         } else {
-            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.line)
+            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.Line)
         }
-        if len(e.args) > 0 && !is_nil(e.args[0]) {
-            bcc_compile_expr(mut env, ci, e.args[0])
+        if len(e.Args) > 0 && !is_nil(e.Args[0]) {
+            bcc_compile_expr(mut env, ci, e.Args[0])
             flags = flags | 4
         } else {
-            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.line)
+            bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.Line)
         }
-        bcc_emit_op(mut env, ci, BC_SLICE_OP, flags, 0, e.line)
+        bcc_emit_op(mut env, ci, BC_SLICE_OP, flags, 0, e.Line)
     case 13:
         bcc_compile_comp_lit(mut env, ci, e)
     case 14:
         bcc_compile_closure(mut env, ci, e)
     case 15:
-        bcc_compile_expr(mut env, ci, e.x)
-        bcc_emit(mut env, ci, BcInstr{op: BC_TYPE_ASSERT, ty: e.ty, line: e.line})
+        bcc_compile_expr(mut env, ci, e.X)
+        bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_ASSERT, Ty: e.Ty, Line: e.Line})
     case 17:
-        bcc_compile_expr(mut env, ci, e.x)
-        bcc_emit_op(mut env, ci, BC_CROSS_CHECK, 0, 0, e.line)
+        bcc_compile_expr(mut env, ci, e.X)
+        bcc_emit_op(mut env, ci, BC_CROSS_CHECK, 0, 0, e.Line)
     default:
-        bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.line)
+        bcc_emit_op(mut env, ci, BC_CONST_NIL, 0, 0, e.Line)
     }
     return 0
 }
@@ -1393,16 +1393,16 @@ func bcc_compile_expr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
 func bcc_compile_rhs_multi(mut env Ref[BcCompileEnv], ci i64, rhs []Ref[GnoExpr], want_n i64, line i64) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
     // Comma-ok map lookup: `v, ok := m[k]`
-    if len(rhs) == 1 && want_n == 2 && !is_nil(rhs[0]) && rhs[0].kind == 11 {
-        bcc_compile_expr(mut env, ci, rhs[0].x)
-        bcc_compile_expr(mut env, ci, rhs[0].y)
+    if len(rhs) == 1 && want_n == 2 && !is_nil(rhs[0]) && rhs[0].Kind == 11 {
+        bcc_compile_expr(mut env, ci, rhs[0].X)
+        bcc_compile_expr(mut env, ci, rhs[0].Y)
         bcc_emit_op(mut env, ci, BC_INDEX_GET2, 0, 0, line)
         return 0
     }
     // Comma-ok type assertion: `v, ok := x.(T)`
-    if len(rhs) == 1 && want_n == 2 && !is_nil(rhs[0]) && rhs[0].kind == 15 {
-        bcc_compile_expr(mut env, ci, rhs[0].x)
-        bcc_emit(mut env, ci, BcInstr{op: BC_TYPE_ASSERT2, ty: rhs[0].ty, line: line})
+    if len(rhs) == 1 && want_n == 2 && !is_nil(rhs[0]) && rhs[0].Kind == 15 {
+        bcc_compile_expr(mut env, ci, rhs[0].X)
+        bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_ASSERT2, Ty: rhs[0].Ty, Line: line})
         return 0
     }
     // Single multi-return expression: `a, b := foo()`
@@ -1426,12 +1426,12 @@ func bcc_compile_rhs_multi(mut env Ref[BcCompileEnv], ci i64, rhs []Ref[GnoExpr]
 
 func bcc_expr_may_escape(e Ref[GnoExpr]) i64 {
     if is_nil(e) { return 0 }
-    if e.kind == 14 || e.kind == 12 || e.kind == 10 { return 1 }
-    if e.kind == 7 && e.op == "&" { return 1 }
-    if bcc_expr_may_escape(e.x) == 1 || bcc_expr_may_escape(e.y) == 1 || bcc_expr_may_escape(e.z) == 1 { return 1 }
+    if e.Kind == 14 || e.Kind == 12 || e.Kind == 10 { return 1 }
+    if e.Kind == 7 && e.Op == "&" { return 1 }
+    if bcc_expr_may_escape(e.X) == 1 || bcc_expr_may_escape(e.Y) == 1 || bcc_expr_may_escape(e.Z) == 1 { return 1 }
     var i i64 = 0
-    for i < len(e.args) {
-        if bcc_expr_may_escape(e.args[i]) == 1 { return 1 }
+    for i < len(e.Args) {
+        if bcc_expr_may_escape(e.Args[i]) == 1 { return 1 }
         i++
     }
     return 0
@@ -1445,32 +1445,32 @@ func bcc_stmts_may_escape(stmts []Ref[GnoStmt]) i64 {
             i++
             continue
         }
-        if st.kind == 11 { return 1 }
-        if bcc_expr_may_escape(st.expr) == 1 || bcc_expr_may_escape(st.cond) == 1 { return 1 }
+        if st.Kind == 11 { return 1 }
+        if bcc_expr_may_escape(st.Expr) == 1 || bcc_expr_may_escape(st.Cond) == 1 { return 1 }
         var j i64 = 0
-        for j < len(st.lhs) {
-            if bcc_expr_may_escape(st.lhs[j]) == 1 { return 1 }
+        for j < len(st.Lhs) {
+            if bcc_expr_may_escape(st.Lhs[j]) == 1 { return 1 }
             j++
         }
         var k i64 = 0
-        for k < len(st.rhs) {
-            if bcc_expr_may_escape(st.rhs[k]) == 1 { return 1 }
+        for k < len(st.Rhs) {
+            if bcc_expr_may_escape(st.Rhs[k]) == 1 { return 1 }
             k++
         }
-        if bcc_stmts_may_escape(st.body) == 1 || bcc_stmts_may_escape(st.cases) == 1 { return 1 }
-        if !is_nil(st.init_stmt) {
+        if bcc_stmts_may_escape(st.Body) == 1 || bcc_stmts_may_escape(st.Cases) == 1 { return 1 }
+        if !is_nil(st.InitStmt) {
             var tmp []Ref[GnoStmt] = make([]Ref[GnoStmt], 1)
-            tmp[0] = st.init_stmt
+            tmp[0] = st.InitStmt
             if bcc_stmts_may_escape(tmp) == 1 { return 1 }
         }
-        if !is_nil(st.post_stmt) {
+        if !is_nil(st.PostStmt) {
             var tmp2 []Ref[GnoStmt] = make([]Ref[GnoStmt], 1)
-            tmp2[0] = st.post_stmt
+            tmp2[0] = st.PostStmt
             if bcc_stmts_may_escape(tmp2) == 1 { return 1 }
         }
-        if !is_nil(st.else_stmt) {
+        if !is_nil(st.ElseStmt) {
             var tmp3 []Ref[GnoStmt] = make([]Ref[GnoStmt], 1)
-            tmp3[0] = st.else_stmt
+            tmp3[0] = st.ElseStmt
             if bcc_stmts_may_escape(tmp3) == 1 { return 1 }
         }
         i++
@@ -1493,64 +1493,64 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
     if is_nil(st) {
         return 0
     }
-    switch st.kind {
+    switch st.Kind {
     case 1:
-        if st.op == "const_group" {
+        if st.Op == "const_group" {
             saved_iota := c.iota_val
             var bi i64 = 0
-            for bi < len(st.body) {
+            for bi < len(st.Body) {
                 c.iota_val = bi
-                bcc_compile_stmt(mut env, ci, st.body[bi])
+                bcc_compile_stmt(mut env, ci, st.Body[bi])
                 bi++
             }
             c.iota_val = saved_iota
-        } else if st.op == "decl_group" {
-            bcc_compile_stmt_list(mut env, ci, st.body)
+        } else if st.Op == "decl_group" {
+            bcc_compile_stmt_list(mut env, ci, st.Body)
         } else {
             bcc_push_scope(mut env, ci)
-            bcc_compile_stmt_list(mut env, ci, st.body)
+            bcc_compile_stmt_list(mut env, ci, st.Body)
             bcc_pop_scope(mut env, ci)
         }
     case 2, 14:
         // Local var / const declaration
-        n := len(st.names)
-        rty := bcc_resolve_type(env, ci, st.ty)
-        if st.kind == 14 && len(st.rhs) == n {
+        n := len(st.Names)
+        rty := bcc_resolve_type(env, ci, st.Ty)
+        if st.Kind == 14 && len(st.Rhs) == n {
             var ci0 i64 = 0
             for ci0 < n {
-                cv, okc := bcc_eval_const_i64(env, ci, st.rhs[ci0])
-                if okc == 1 && st.names[ci0] != "_" {
-                    map_set(mut c.local_consts, st.names[ci0], cv)
+                cv, okc := bcc_eval_const_i64(env, ci, st.Rhs[ci0])
+                if okc == 1 && st.Names[ci0] != "_" {
+                    map_set(mut c.local_consts, st.Names[ci0], cv)
                 }
-                if st.names[ci0] != "_" && bcc_expr_has_nonconst_ident(env, ci, st.rhs[ci0]) == 0 {
-                    var ex_lc Ref[GnoConstVal] = eval_const_exact(st.rhs[ci0], c.iota_val, bcc_pkg_consts(env, ci), c.local_const_vals, 0)
+                if st.Names[ci0] != "_" && bcc_expr_has_nonconst_ident(env, ci, st.Rhs[ci0]) == 0 {
+                    var ex_lc Ref[GnoConstVal] = eval_const_exact(st.Rhs[ci0], c.iota_val, bcc_pkg_consts(env, ci), c.local_const_vals, 0)
                     if len(ex_lc.err) == 0 && ex_lc.kind != 0 {
-                        if !is_nil(st.ty) && st.ty.kind == 0 && len(st.ty.name) > 0 {
-                            if st.ty.name == "float32" || st.ty.name == "float64" {
+                        if !is_nil(st.Ty) && st.Ty.Kind == 0 && len(st.Ty.Name) > 0 {
+                            if st.Ty.Name == "float32" || st.Ty.Name == "float64" {
                                 var is32l i64 = 0
-                                if st.ty.name == "float32" { is32l = 1 }
+                                if st.Ty.Name == "float32" { is32l = 1 }
                                 fvl, ovl := br_to_ieee_float(cval_as_rat(ex_lc), is32l)
                                 if ovl == 0 {
                                     ex_lc = cval_float(br_from_ieee_f64(fvl))
                                 }
                             }
                             ex_lc.is_typed = 1
-                            ex_lc.type_name = st.ty.name
+                            ex_lc.type_name = st.Ty.Name
                         }
-                        map_set(mut c.local_const_vals, st.names[ci0], ex_lc)
+                        map_set(mut c.local_const_vals, st.Names[ci0], ex_lc)
                     }
                 }
                 ci0++
             }
         }
         var emitted_typed_const i64 = 0
-        if len(st.rhs) == 1 && n == 1 && !is_nil(st.ty) && st.ty.kind == 0 && (st.ty.name == "float32" || st.ty.name == "float64") {
-            if bcc_expr_has_nonconst_ident(env, ci, st.rhs[0]) == 0 {
-                ex_tf := eval_const_exact(st.rhs[0], c.iota_val, bcc_pkg_consts(env, ci), c.local_const_vals, 0)
+        if len(st.Rhs) == 1 && n == 1 && !is_nil(st.Ty) && st.Ty.Kind == 0 && (st.Ty.Name == "float32" || st.Ty.Name == "float64") {
+            if bcc_expr_has_nonconst_ident(env, ci, st.Rhs[0]) == 0 {
+                ex_tf := eval_const_exact(st.Rhs[0], c.iota_val, bcc_pkg_consts(env, ci), c.local_const_vals, 0)
                 if len(ex_tf.err) == 0 && (ex_tf.kind == 1 || ex_tf.kind == 2) {
                     var is32t i64 = 0
                     var fbt i64 = 2
-                    if st.ty.name == "float32" {
+                    if st.Ty.Name == "float32" {
                         is32t = 1
                         fbt = 1
                     }
@@ -1558,7 +1558,7 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
                     var fvt f64 = fvt0
                     if ovt == 0 {
                         if fvt == 0.0 { fvt = 0.0 }
-                        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_FLOAT, fval: fvt, b: fbt, line: st.line})
+                        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_FLOAT, Fval: fvt, B: fbt, Line: st.Line})
                         emitted_typed_const = 1
                     }
                 }
@@ -1566,19 +1566,19 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         }
         if emitted_typed_const == 1 {
             _ = 0
-        } else if len(st.rhs) > 0 {
+        } else if len(st.Rhs) > 0 {
             saved_scv := c.shift_ctx_ty
-            if !is_nil(st.ty) && st.ty.kind == 0 && tc_is_int_type_name(st.ty.name) == 1 {
-                c.shift_ctx_ty = st.ty.name
+            if !is_nil(st.Ty) && st.Ty.Kind == 0 && tc_is_int_type_name(st.Ty.Name) == 1 {
+                c.shift_ctx_ty = st.Ty.Name
                 if c.shift_ctx_ty == "byte" { c.shift_ctx_ty = "uint8" }
                 if c.shift_ctx_ty == "rune" { c.shift_ctx_ty = "int32" }
             }
-            bcc_compile_rhs_multi(mut env, ci, st.rhs, n, st.line)
+            bcc_compile_rhs_multi(mut env, ci, st.Rhs, n, st.Line)
             c.shift_ctx_ty = saved_scv
         } else {
             var zi i64 = 0
             for zi < n {
-                bcc_emit(mut env, ci, BcInstr{op: BC_ZERO_VAL, ty: rty, line: st.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_ZERO_VAL, Ty: rty, Line: st.Line})
                 zi++
             }
         }
@@ -1586,49 +1586,49 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         var slots []i64 = make([]i64, 0)
         var si i64 = 0
         for si < n {
-            if st.names[si] == "_" {
+            if st.Names[si] == "_" {
                 push(mut slots, -1)
             } else {
-                push(mut slots, bcc_define_local(mut env, ci, st.names[si]))
-                if !is_nil(st.ty) && len(c.scopes) > 0 {
+                push(mut slots, bcc_define_local(mut env, ci, st.Names[si]))
+                if !is_nil(st.Ty) && len(c.scopes) > 0 {
                     var top_vt Ref[BcScope] = c.scopes[len(c.scopes) - 1]
-                    map_set(mut top_vt.var_types, st.names[si], st.ty)
+                    map_set(mut top_vt.var_types, st.Names[si], st.Ty)
                 }
             }
             si++
         }
         var is_const_flag i64 = 0
-        if st.kind == 14 {
-            if !is_nil(st.ty) { is_const_flag = 2 } else { is_const_flag = 1 }
-        } else if len(st.rhs) == 0 {
+        if st.Kind == 14 {
+            if !is_nil(st.Ty) { is_const_flag = 2 } else { is_const_flag = 1 }
+        } else if len(st.Rhs) == 0 {
             is_const_flag = 6 // zero-init var: fresh zero_val_for_type, skip R3 copy
         }
         var k i64 = n - 1
         for k >= 0 {
             if slots[k] < 0 {
-                bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.line)
+                bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.Line)
             } else {
-                bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: slots[k], b: is_const_flag, ty: st.ty, sval: st.names[k], line: st.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: slots[k], B: is_const_flag, Ty: st.Ty, Sval: st.Names[k], Line: st.Line})
             }
             k--
         }
     case 3:
         // Assignment (`:=`, `=`, `+=`..`&^=`)
-        n := len(st.lhs)
-        if st.op == ":=" {
-            bcc_compile_rhs_multi(mut env, ci, st.rhs, n, st.line)
+        n := len(st.Lhs)
+        if st.Op == ":=" {
+            bcc_compile_rhs_multi(mut env, ci, st.Rhs, n, st.Line)
             var slots []i64 = make([]i64, 0)
             var is_redecl []i64 = make([]i64, 0)
             top_sc_idx := len(c.scopes) - 1
             var li i64 = 0
             for li < n {
-                lh := st.lhs[li]
-                if !is_nil(lh) && lh.kind == 1 && lh.name != "_" {
+                lh := st.Lhs[li]
+                if !is_nil(lh) && lh.Kind == 1 && lh.Name != "_" {
                     var existed i64 = 0
-                    if top_sc_idx >= 0 && map_has(c.scopes[top_sc_idx].vars, lh.name) == 1 {
+                    if top_sc_idx >= 0 && map_has(c.scopes[top_sc_idx].vars, lh.Name) == 1 {
                         existed = 1
                     }
-                    push(mut slots, bcc_define_local(mut env, ci, lh.name))
+                    push(mut slots, bcc_define_local(mut env, ci, lh.Name))
                     push(mut is_redecl, existed)
                 } else {
                     push(mut slots, -1)
@@ -1639,104 +1639,104 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
             var k i64 = n - 1
             for k >= 0 {
                 if slots[k] < 0 {
-                    bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.line)
+                    bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.Line)
                 } else {
                     var bf i64 = 0
                     if is_redecl[k] == 1 { bf = 3 }
-                    bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: slots[k], b: bf, sval: st.lhs[k].name, line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: slots[k], B: bf, Sval: st.Lhs[k].Name, Line: st.Line})
                 }
                 k--
             }
-        } else if st.op == "=" {
+        } else if st.Op == "=" {
             // Go spec: evaluate all LHS addresses left-to-right, then all RHS values, then assign!
-            if n == 1 && !is_nil(st.lhs[0]) && st.lhs[0].kind == 1 && st.lhs[0].name != "_" {
-                bcc_compile_rhs_multi(mut env, ci, st.rhs, 1, st.line)
-                loc := bcc_lookup_local(env, ci, st.lhs[0].name)
+            if n == 1 && !is_nil(st.Lhs[0]) && st.Lhs[0].Kind == 1 && st.Lhs[0].Name != "_" {
+                bcc_compile_rhs_multi(mut env, ci, st.Rhs, 1, st.Line)
+                loc := bcc_lookup_local(env, ci, st.Lhs[0].Name)
                 if loc >= 0 {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: loc, b: 3, sval: st.lhs[0].name, line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: loc, B: 3, Sval: st.Lhs[0].Name, Line: st.Line})
                     return 0
                 }
-                upv := bcc_resolve_upval(mut env, ci, st.lhs[0].name)
+                upv := bcc_resolve_upval(mut env, ci, st.Lhs[0].Name)
                 if upv >= 0 {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_STORE_UPVAL, a: upv, sval: st.lhs[0].name, line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_UPVAL, A: upv, Sval: st.Lhs[0].Name, Line: st.Line})
                     return 0
                 }
-                bcc_emit(mut env, ci, BcInstr{op: BC_STORE_GLOBAL, sval: st.lhs[0].name, sval2: c.pkg_path, line: st.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_GLOBAL, Sval: st.Lhs[0].Name, Sval2: c.pkg_path, Line: st.Line})
                 return 0
             }
             var lhs_nms []str = make([]str, 0)
             var li i64 = 0
             for li < n {
-                bcc_compile_lvalue_addr(mut env, ci, st.lhs[li])
+                bcc_compile_lvalue_addr(mut env, ci, st.Lhs[li])
                 if n > 1 {
                     var p Ref[BcProgram] = env.prog
-                    with mut code := p.code {
-                        if len(code) > 0 && (code[len(code) - 1].op == BC_INDEX_ADDR || code[len(code) - 1].op == BC_FIELD_ADDR) {
+                    with mut code := p.Code {
+                        if len(code) > 0 && (code[len(code) - 1].Op == BC_INDEX_ADDR || code[len(code) - 1].Op == BC_FIELD_ADDR) {
                             with mut ins := code[len(code) - 1] {
-                                ins.b = 1 // a bad address faults only when its turn to be stored comes
+                                ins.B = 1 // a bad address faults only when its turn to be stored comes
                             }
                         }
                     }
                 }
-                push(mut lhs_nms, bcc_lhs_name(st.lhs[li]))
+                push(mut lhs_nms, bcc_lhs_name(st.Lhs[li]))
                 li++
             }
-            bcc_compile_rhs_multi(mut env, ci, st.rhs, n, st.line)
-            bcc_emit(mut env, ci, BcInstr{op: BC_LVALUE_STORE, a: n, keys: lhs_nms, line: st.line})
+            bcc_compile_rhs_multi(mut env, ci, st.Rhs, n, st.Line)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LVALUE_STORE, A: n, Keys: lhs_nms, Line: st.Line})
         } else {
             // Compound assignment: `lhs op= rhs`
-            if n >= 1 && len(st.rhs) >= 1 {
-                bcc_compile_lvalue_addr(mut env, ci, st.lhs[0])
-                bcc_compile_expr(mut env, ci, st.rhs[0])
-                bcc_emit(mut env, ci, BcInstr{op: BC_COMPOUND_CELL, sval: st.op, sval2: bcc_lhs_name(st.lhs[0]), line: st.line})
+            if n >= 1 && len(st.Rhs) >= 1 {
+                bcc_compile_lvalue_addr(mut env, ci, st.Lhs[0])
+                bcc_compile_expr(mut env, ci, st.Rhs[0])
+                bcc_emit(mut env, ci, BcInstr{Op: BC_COMPOUND_CELL, Sval: st.Op, Sval2: bcc_lhs_name(st.Lhs[0]), Line: st.Line})
             }
         }
     case 4:
-        bcc_compile_expr(mut env, ci, st.expr)
-        bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.line)
+        bcc_compile_expr(mut env, ci, st.Expr)
+        bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.Line)
     case 5:
         var is_self_named_ret i64 = 0
-        if c.has_named == 1 && len(st.rhs) > 0 && len(st.rhs) == len(c.ret_slots) {
+        if c.has_named == 1 && len(st.Rhs) > 0 && len(st.Rhs) == len(c.ret_slots) {
             is_self_named_ret = 1
             var sr i64 = 0
-            for sr < len(st.rhs) {
-                re := st.rhs[sr]
-                if is_nil(re) || re.kind != 1 || bcc_lookup_local(env, ci, re.name) != c.ret_slots[sr] {
+            for sr < len(st.Rhs) {
+                re := st.Rhs[sr]
+                if is_nil(re) || re.Kind != 1 || bcc_lookup_local(env, ci, re.Name) != c.ret_slots[sr] {
                     is_self_named_ret = 0
                     break
                 }
                 sr++
             }
         }
-        if len(st.rhs) == 0 || is_self_named_ret == 1 {
-            bcc_emit(mut env, ci, BcInstr{op: BC_RETURN, a: 0, b: 1, line: st.line})
-        } else if len(st.rhs) == 1 {
-            bcc_compile_expr(mut env, ci, st.rhs[0])
-            bcc_emit(mut env, ci, BcInstr{op: BC_RETURN, a: 1, b: 0, line: st.line})
+        if len(st.Rhs) == 0 || is_self_named_ret == 1 {
+            bcc_emit(mut env, ci, BcInstr{Op: BC_RETURN, A: 0, B: 1, Line: st.Line})
+        } else if len(st.Rhs) == 1 {
+            bcc_compile_expr(mut env, ci, st.Rhs[0])
+            bcc_emit(mut env, ci, BcInstr{Op: BC_RETURN, A: 1, B: 0, Line: st.Line})
         } else {
             var ri i64 = 0
-            for ri < len(st.rhs) {
-                bcc_compile_expr(mut env, ci, st.rhs[ri])
+            for ri < len(st.Rhs) {
+                bcc_compile_expr(mut env, ci, st.Rhs[ri])
                 ri++
             }
-            bcc_emit_op(mut env, ci, BC_PACK_MULTI, len(st.rhs), 0, st.line)
-            bcc_emit(mut env, ci, BcInstr{op: BC_RETURN, a: 1, b: 0, line: st.line})
+            bcc_emit_op(mut env, ci, BC_PACK_MULTI, len(st.Rhs), 0, st.Line)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_RETURN, A: 1, B: 0, Line: st.Line})
         }
     case 6:
-        // if [init;] cond { body } [else else_stmt]
+        // if [init;] cond { body } [else ElseStmt]
         bcc_push_scope(mut env, ci)
-        if !is_nil(st.init_stmt) {
-            bcc_compile_stmt(mut env, ci, st.init_stmt)
+        if !is_nil(st.InitStmt) {
+            bcc_compile_stmt(mut env, ci, st.InitStmt)
         }
-        bcc_compile_expr(mut env, ci, st.cond)
-        jmp_false := bcc_emit_op(mut env, ci, BC_JMP_FALSE, 0, 0, st.line)
+        bcc_compile_expr(mut env, ci, st.Cond)
+        jmp_false := bcc_emit_op(mut env, ci, BC_JMP_FALSE, 0, 0, st.Line)
         bcc_push_scope(mut env, ci)
-        bcc_compile_stmt_list(mut env, ci, st.body)
+        bcc_compile_stmt_list(mut env, ci, st.Body)
         bcc_pop_scope(mut env, ci)
-        if !is_nil(st.else_stmt) {
-            jmp_end := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.line)
+        if !is_nil(st.ElseStmt) {
+            jmp_end := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.Line)
             bcc_patch(mut env, ci, jmp_false, bcc_cur_ip(env, ci))
-            bcc_compile_stmt(mut env, ci, st.else_stmt)
+            bcc_compile_stmt(mut env, ci, st.ElseStmt)
             bcc_patch(mut env, ci, jmp_end, bcc_cur_ip(env, ci))
         } else {
             bcc_patch(mut env, ci, jmp_false, bcc_cur_ip(env, ci))
@@ -1748,14 +1748,14 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         c.pending_lbl = ""
         bcc_push_scope(mut env, ci)
         var loop_var_slots []i64 = make([]i64, 0)
-        if !is_nil(st.init_stmt) {
-            bcc_compile_stmt(mut env, ci, st.init_stmt)
-            if st.init_stmt.kind == 3 && st.init_stmt.op == ":=" {
+        if !is_nil(st.InitStmt) {
+            bcc_compile_stmt(mut env, ci, st.InitStmt)
+            if st.InitStmt.Kind == 3 && st.InitStmt.Op == ":=" {
                 var lvi i64 = 0
-                for lvi < len(st.init_stmt.lhs) {
-                    lvh := st.init_stmt.lhs[lvi]
-                    if !is_nil(lvh) && lvh.kind == 1 && lvh.name != "_" {
-                        lvslot := bcc_lookup_local(env, ci, lvh.name)
+                for lvi < len(st.InitStmt.Lhs) {
+                    lvh := st.InitStmt.Lhs[lvi]
+                    if !is_nil(lvh) && lvh.Kind == 1 && lvh.Name != "_" {
+                        lvslot := bcc_lookup_local(env, ci, lvh.Name)
                         if lvslot >= 0 { push(mut loop_var_slots, lvslot) }
                     }
                     lvi++
@@ -1764,9 +1764,9 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         }
         loop_top := bcc_cur_ip(env, ci)
         var jmp_out i64 = -1
-        if !is_nil(st.cond) {
-            bcc_compile_expr(mut env, ci, st.cond)
-            jmp_out = bcc_emit_op(mut env, ci, BC_JMP_FALSE, 0, 0, st.line)
+        if !is_nil(st.Cond) {
+            bcc_compile_expr(mut env, ci, st.Cond)
+            jmp_out = bcc_emit_op(mut env, ci, BC_JMP_FALSE, 0, 0, st.Line)
         }
         var lctx Ref[BcLoopCtx] = new(BcLoopCtx{
             label: lbl,
@@ -1778,7 +1778,7 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         })
         push(mut c.loops, lctx)
         bcc_push_scope(mut env, ci)
-        bcc_compile_stmt_list(mut env, ci, st.body)
+        bcc_compile_stmt_list(mut env, ci, st.Body)
         bcc_pop_scope(mut env, ci)
         post_ip := bcc_cur_ip(env, ci)
         var cpi i64 = 0
@@ -1787,17 +1787,17 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
             cpi++
         }
         // Go 1.22 / Gno per-iteration loop variable capture: re-box header loop vars only if body may escape (&i / closure / defer)!
-        if len(loop_var_slots) > 0 && bcc_stmts_may_escape(st.body) == 1 {
+        if len(loop_var_slots) > 0 && bcc_stmts_may_escape(st.Body) == 1 {
             var rbi i64 = 0
             for rbi < len(loop_var_slots) {
-                bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: loop_var_slots[rbi], b: 4, line: st.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: loop_var_slots[rbi], B: 4, Line: st.Line})
                 rbi++
             }
         }
-        if !is_nil(st.post_stmt) {
-            bcc_compile_stmt(mut env, ci, st.post_stmt)
+        if !is_nil(st.PostStmt) {
+            bcc_compile_stmt(mut env, ci, st.PostStmt)
         }
-        bcc_emit_op(mut env, ci, BC_JMP, loop_top, 0, st.line)
+        bcc_emit_op(mut env, ci, BC_JMP, loop_top, 0, st.Line)
         exit_ip := bcc_cur_ip(env, ci)
         if jmp_out >= 0 {
             bcc_patch(mut env, ci, jmp_out, exit_ip)
@@ -1815,8 +1815,8 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         lbl := c.pending_lbl
         c.pending_lbl = ""
         bcc_push_scope(mut env, ci)
-        bcc_compile_expr(mut env, ci, st.expr)
-        bcc_emit_op(mut env, ci, BC_RANGE_INIT, 0, 0, st.line)
+        bcc_compile_expr(mut env, ci, st.Expr)
+        bcc_emit_op(mut env, ci, BC_RANGE_INIT, 0, 0, st.Line)
         var lctx Ref[BcLoopCtx] = new(BcLoopCtx{
             label: lbl,
             is_switch: 0,
@@ -1829,64 +1829,64 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         loop_top := bcc_cur_ip(env, ci)
         var has_v i64 = 0
         var has_k i64 = 0
-        if len(st.names) >= 2 && st.names[1] != "_" { has_v = 1 }
-        if len(st.names) >= 1 && st.names[0] != "_" { has_k = 1 }
-        if len(st.lhs) >= 2 && st.op == "=" && !is_nil(st.lhs[1]) && !(st.lhs[1].kind == 1 && st.lhs[1].name == "_") { has_v = 2 }
-        if len(st.lhs) >= 1 && st.op == "=" && !is_nil(st.lhs[0]) && !(st.lhs[0].kind == 1 && st.lhs[0].name == "_") { has_k = 2 }
+        if len(st.Names) >= 2 && st.Names[1] != "_" { has_v = 1 }
+        if len(st.Names) >= 1 && st.Names[0] != "_" { has_k = 1 }
+        if len(st.Lhs) >= 2 && st.Op == "=" && !is_nil(st.Lhs[1]) && !(st.Lhs[1].Kind == 1 && st.Lhs[1].Name == "_") { has_v = 2 }
+        if len(st.Lhs) >= 1 && st.Op == "=" && !is_nil(st.Lhs[0]) && !(st.Lhs[0].Kind == 1 && st.Lhs[0].Name == "_") { has_k = 2 }
         // BC_RANGE_NEXT pushes (key, val) or jumps to exit if done; b=has_v avoids R3 copy when value is ignored!
-        jmp_done := bcc_emit(mut env, ci, BcInstr{op: BC_RANGE_NEXT, a: 0, b: has_v, line: st.line})
+        jmp_done := bcc_emit(mut env, ci, BcInstr{Op: BC_RANGE_NEXT, A: 0, B: has_v, Line: st.Line})
         bcc_push_scope(mut env, ci)
         // Top of stack has [..., key, val] (val on top)
         if has_v == 2 {
-            bcc_compile_lvalue_addr(mut env, ci, st.lhs[1])
-            bcc_emit_op(mut env, ci, BC_SWAP, 0, 0, st.line)
-            bcc_emit(mut env, ci, BcInstr{op: BC_LVALUE_STORE, a: 1, line: st.line})
+            bcc_compile_lvalue_addr(mut env, ci, st.Lhs[1])
+            bcc_emit_op(mut env, ci, BC_SWAP, 0, 0, st.Line)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LVALUE_STORE, A: 1, Line: st.Line})
         } else if has_v == 1 {
-            if st.op == ":=" {
-                vs := bcc_define_local(mut env, ci, st.names[1])
-                bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: vs, b: 0, sval: st.names[1], line: st.line})
+            if st.Op == ":=" {
+                vs := bcc_define_local(mut env, ci, st.Names[1])
+                bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: vs, B: 0, Sval: st.Names[1], Line: st.Line})
             } else {
-                loc := bcc_lookup_local(env, ci, st.names[1])
+                loc := bcc_lookup_local(env, ci, st.Names[1])
                 if loc >= 0 {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: loc, b: 3, sval: st.names[1], line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: loc, B: 3, Sval: st.Names[1], Line: st.Line})
                 } else {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_STORE_GLOBAL, sval: st.names[1], sval2: c.pkg_path, line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_GLOBAL, Sval: st.Names[1], Sval2: c.pkg_path, Line: st.Line})
                 }
             }
         } else {
-            bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.line)
+            bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.Line)
         }
         if has_k == 2 {
-            bcc_compile_lvalue_addr(mut env, ci, st.lhs[0])
-            bcc_emit_op(mut env, ci, BC_SWAP, 0, 0, st.line)
-            bcc_emit(mut env, ci, BcInstr{op: BC_LVALUE_STORE, a: 1, line: st.line})
+            bcc_compile_lvalue_addr(mut env, ci, st.Lhs[0])
+            bcc_emit_op(mut env, ci, BC_SWAP, 0, 0, st.Line)
+            bcc_emit(mut env, ci, BcInstr{Op: BC_LVALUE_STORE, A: 1, Line: st.Line})
         } else if has_k == 1 {
-            if st.op == ":=" {
-                ks := bcc_define_local(mut env, ci, st.names[0])
-                bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: ks, b: 0, sval: st.names[0], line: st.line})
+            if st.Op == ":=" {
+                ks := bcc_define_local(mut env, ci, st.Names[0])
+                bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: ks, B: 0, Sval: st.Names[0], Line: st.Line})
             } else {
-                loc := bcc_lookup_local(env, ci, st.names[0])
+                loc := bcc_lookup_local(env, ci, st.Names[0])
                 if loc >= 0 {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: loc, b: 3, sval: st.names[0], line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: loc, B: 3, Sval: st.Names[0], Line: st.Line})
                 } else {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_STORE_GLOBAL, sval: st.names[0], sval2: c.pkg_path, line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_GLOBAL, Sval: st.Names[0], Sval2: c.pkg_path, Line: st.Line})
                 }
             }
         } else {
-            bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.line)
+            bcc_emit_op(mut env, ci, BC_POP, 0, 0, st.Line)
         }
-        bcc_compile_stmt_list(mut env, ci, st.body)
+        bcc_compile_stmt_list(mut env, ci, st.Body)
         bcc_pop_scope(mut env, ci)
         var rci i64 = 0
         for rci < len(lctx.continue_patches) {
             bcc_patch(mut env, ci, lctx.continue_patches[rci], loop_top)
             rci++
         }
-        bcc_emit_op(mut env, ci, BC_JMP, loop_top, 0, st.line)
+        bcc_emit_op(mut env, ci, BC_JMP, loop_top, 0, st.Line)
         exit_ip := bcc_cur_ip(env, ci)
         bcc_patch(mut env, ci, jmp_done, exit_ip)
         // Pop range state on exit
-        bcc_emit(mut env, ci, BcInstr{op: BC_RANGE_INIT, a: -1, line: st.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_RANGE_INIT, A: -1, Line: st.Line})
         var bi i64 = 0
         for bi < len(lctx.break_patches) {
             bcc_patch(mut env, ci, lctx.break_patches[bi], exit_ip)
@@ -1900,22 +1900,22 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         lbl := c.pending_lbl
         c.pending_lbl = ""
         bcc_push_scope(mut env, ci)
-        if !is_nil(st.init_stmt) {
-            bcc_compile_stmt(mut env, ci, st.init_stmt)
+        if !is_nil(st.InitStmt) {
+            bcc_compile_stmt(mut env, ci, st.InitStmt)
         }
         var is_type_sw i64 = 0
-        if !is_nil(st.cond) && st.cond.kind == 15 && !is_nil(st.cond.ty) && st.cond.ty.name == "type" {
+        if !is_nil(st.Cond) && st.Cond.Kind == 15 && !is_nil(st.Cond.Ty) && st.Cond.Ty.Name == "type" {
             is_type_sw = 1
         }
         tag_slot := bcc_define_local(mut env, ci, "__sw_tag")
         if is_type_sw == 1 {
-            bcc_compile_expr(mut env, ci, st.cond.x)
-        } else if !is_nil(st.cond) {
-            bcc_compile_expr(mut env, ci, st.cond)
+            bcc_compile_expr(mut env, ci, st.Cond.X)
+        } else if !is_nil(st.Cond) {
+            bcc_compile_expr(mut env, ci, st.Cond)
         } else {
-            bcc_emit_op(mut env, ci, BC_CONST_BOOL, 1, 0, st.line)
+            bcc_emit_op(mut env, ci, BC_CONST_BOOL, 1, 0, st.Line)
         }
-        bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: tag_slot, b: 5, line: st.line})
+        bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: tag_slot, B: 5, Line: st.Line})
 
         var lctx Ref[BcLoopCtx] = new(BcLoopCtx{
             label: lbl,
@@ -1932,22 +1932,22 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         var case_idx_for_jump []i64 = make([]i64, 0)
         var def_idx i64 = -1
         var swi i64 = 0
-        for swi < len(st.cases) {
-            cc := st.cases[swi]
-            if len(cc.lhs) == 0 {
+        for swi < len(st.Cases) {
+            cc := st.Cases[swi]
+            if len(cc.Lhs) == 0 {
                 def_idx = swi
             } else {
                 var ei i64 = 0
-                for ei < len(cc.lhs) {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_LOCAL, a: tag_slot, line: cc.line})
+                for ei < len(cc.Lhs) {
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_LOCAL, A: tag_slot, Line: cc.Line})
                     if is_type_sw == 1 {
-                        mty := expr_to_type(cc.lhs[ei])
-                        bcc_emit(mut env, ci, BcInstr{op: BC_SWITCH_TYPE_MATCH, ty: mty, line: cc.line})
+                        mty := expr_to_type(cc.Lhs[ei])
+                        bcc_emit(mut env, ci, BcInstr{Op: BC_SWITCH_TYPE_MATCH, Ty: mty, Line: cc.Line})
                     } else {
-                        bcc_compile_expr(mut env, ci, cc.lhs[ei])
-                        bcc_emit_op(mut env, ci, BC_EQ, 0, 0, cc.line)
+                        bcc_compile_expr(mut env, ci, cc.Lhs[ei])
+                        bcc_emit_op(mut env, ci, BC_EQ, 0, 0, cc.Line)
                     }
-                    jt := bcc_emit_op(mut env, ci, BC_JMP_TRUE, 0, 0, cc.line)
+                    jt := bcc_emit_op(mut env, ci, BC_JMP_TRUE, 0, 0, cc.Line)
                     push(mut case_jumps, jt)
                     push(mut case_idx_for_jump, swi)
                     ei++
@@ -1955,26 +1955,26 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
             }
             swi++
         }
-        jmp_def_or_end := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.line)
+        jmp_def_or_end := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.Line)
 
         // Emit case bodies in source order (enabling true fallthrough!)
         var body_ips []i64 = make([]i64, 0)
         var end_jmps []i64 = make([]i64, 0)
         var bi i64 = 0
-        for bi < len(st.cases) {
-            cc := st.cases[bi]
+        for bi < len(st.Cases) {
+            cc := st.Cases[bi]
             push(mut body_ips, bcc_cur_ip(env, ci))
             bcc_push_scope(mut env, ci)
-            if is_type_sw == 1 && len(st.name) > 0 && st.name != "_" {
-                bslot := bcc_define_local(mut env, ci, st.name)
-                bcc_emit(mut env, ci, BcInstr{op: BC_LOAD_LOCAL, a: tag_slot, line: cc.line})
-                bcc_emit(mut env, ci, BcInstr{op: BC_STORE_LOCAL, a: bslot, b: 0, sval: st.name, line: cc.line})
+            if is_type_sw == 1 && len(st.Name) > 0 && st.Name != "_" {
+                bslot := bcc_define_local(mut env, ci, st.Name)
+                bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_LOCAL, A: tag_slot, Line: cc.Line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_STORE_LOCAL, A: bslot, B: 0, Sval: st.Name, Line: cc.Line})
             }
             var has_fall i64 = 0
             var si i64 = 0
-            for si < len(cc.body) {
-                cst := cc.body[si]
-                if !is_nil(cst) && cst.kind == 13 && cst.op == "fallthrough" {
+            for si < len(cc.Body) {
+                cst := cc.Body[si]
+                if !is_nil(cst) && cst.Kind == 13 && cst.Op == "fallthrough" {
                     has_fall = 1
                 } else {
                     bcc_compile_stmt(mut env, ci, cst)
@@ -1983,7 +1983,7 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
             }
             bcc_pop_scope(mut env, ci)
             if has_fall == 0 {
-                push(mut end_jmps, bcc_emit_op(mut env, ci, BC_JMP, 0, 0, cc.line))
+                push(mut end_jmps, bcc_emit_op(mut env, ci, BC_JMP, 0, 0, cc.Line))
             }
             bi++
         }
@@ -2013,101 +2013,101 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
         bcc_pop_scope(mut env, ci)
     case 11:
         // defer call
-        if !is_nil(st.expr) && st.expr.kind == 9 {
-            bcc_compile_call_common(mut env, ci, st.expr, 1)
+        if !is_nil(st.Expr) && st.Expr.Kind == 9 {
+            bcc_compile_call_common(mut env, ci, st.Expr, 1)
         }
     case 12:
         // inc / dec (`x++`, `x--`)
-        if !is_nil(st.expr) && st.expr.kind == 1 {
-            loc := bcc_lookup_local(env, ci, st.expr.name)
+        if !is_nil(st.Expr) && st.Expr.Kind == 1 {
+            loc := bcc_lookup_local(env, ci, st.Expr.Name)
             if loc >= 0 {
-                if st.op == "++" {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_INC_LOCAL, a: loc, line: st.line})
+                if st.Op == "++" {
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_INC_LOCAL, A: loc, Line: st.Line})
                 } else {
-                    bcc_emit(mut env, ci, BcInstr{op: BC_DEC_LOCAL, a: loc, line: st.line})
+                    bcc_emit(mut env, ci, BcInstr{Op: BC_DEC_LOCAL, A: loc, Line: st.Line})
                 }
                 return 0
             }
         }
-        bcc_compile_lvalue_addr(mut env, ci, st.expr)
-        bcc_emit(mut env, ci, BcInstr{op: BC_CONST_INT, a: 1, b: 0, line: st.line})
-        if st.op == "++" {
-            bcc_emit(mut env, ci, BcInstr{op: BC_COMPOUND_CELL, sval: "+=", sval2: bcc_lhs_name(st.expr), line: st.line})
+        bcc_compile_lvalue_addr(mut env, ci, st.Expr)
+        bcc_emit(mut env, ci, BcInstr{Op: BC_CONST_INT, A: 1, B: 0, Line: st.Line})
+        if st.Op == "++" {
+            bcc_emit(mut env, ci, BcInstr{Op: BC_COMPOUND_CELL, Sval: "+=", Sval2: bcc_lhs_name(st.Expr), Line: st.Line})
         } else {
-            bcc_emit(mut env, ci, BcInstr{op: BC_COMPOUND_CELL, sval: "-=", sval2: bcc_lhs_name(st.expr), line: st.line})
+            bcc_emit(mut env, ci, BcInstr{Op: BC_COMPOUND_CELL, Sval: "-=", Sval2: bcc_lhs_name(st.Expr), Line: st.Line})
         }
     case 13:
         // break / continue / goto / fallthrough
-        if st.op == "break" {
+        if st.Op == "break" {
             var li i64 = len(c.loops) - 1
             for li >= 0 {
-                if len(st.name) == 0 || c.loops[li].label == st.name {
+                if len(st.Name) == 0 || c.loops[li].label == st.Name {
                     // Pop any inner for-range states crossed before jumping to the target loop's exit!
                     var ri i64 = len(c.loops) - 1
                     for ri > li {
                         if c.loops[ri].is_range == 1 {
-                            bcc_emit(mut env, ci, BcInstr{op: BC_RANGE_INIT, a: -1, line: st.line})
+                            bcc_emit(mut env, ci, BcInstr{Op: BC_RANGE_INIT, A: -1, Line: st.Line})
                         }
                         ri--
                     }
-                    jp := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.line)
+                    jp := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.Line)
                     var lref Ref[BcLoopCtx] = c.loops[li]
                     push(mut lref.break_patches, jp)
                     return 0
                 }
                 li--
             }
-        } else if st.op == "continue" {
+        } else if st.Op == "continue" {
             var li i64 = len(c.loops) - 1
             for li >= 0 {
-                if c.loops[li].is_switch == 0 && (len(st.name) == 0 || c.loops[li].label == st.name) {
+                if c.loops[li].is_switch == 0 && (len(st.Name) == 0 || c.loops[li].label == st.Name) {
                     // Pop any inner for-range states crossed before jumping to the outer loop's continue target!
                     var ri i64 = len(c.loops) - 1
                     for ri > li {
                         if c.loops[ri].is_range == 1 {
-                            bcc_emit(mut env, ci, BcInstr{op: BC_RANGE_INIT, a: -1, line: st.line})
+                            bcc_emit(mut env, ci, BcInstr{Op: BC_RANGE_INIT, A: -1, Line: st.Line})
                         }
                         ri--
                     }
-                    jp := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.line)
+                    jp := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.Line)
                     var lref Ref[BcLoopCtx] = c.loops[li]
                     push(mut lref.continue_patches, jp)
                     return 0
                 }
                 li--
             }
-        } else if st.op == "goto" {
-            jp := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.line)
-            push(mut c.goto_patches, BcGotoPatch{ip: jp, label: st.name})
+        } else if st.Op == "goto" {
+            jp := bcc_emit_op(mut env, ci, BC_JMP, 0, 0, st.Line)
+            push(mut c.goto_patches, BcGotoPatch{ip: jp, label: st.Name})
         }
     case 15:
         // Local type declaration: record in block-scoped BcScope.types AND emit runtime registration only if not shadowing a pkg type!
-        if !is_nil(st.ty) && len(st.name) > 0 && st.name != "_" {
-            r_lt := bcc_resolve_type(env, ci, st.ty)
-            map_set(mut c.local_types, st.name, 1)
+        if !is_nil(st.Ty) && len(st.Name) > 0 && st.Name != "_" {
+            r_lt := bcc_resolve_type(env, ci, st.Ty)
+            map_set(mut c.local_types, st.Name, 1)
             if len(c.scopes) > 0 {
                 var top_sc Ref[BcScope] = c.scopes[len(c.scopes) - 1]
-                map_set(mut top_sc.types, st.name, r_lt)
+                map_set(mut top_sc.types, st.Name, r_lt)
                 var is_al i64 = 0
-                if st.op == "alias" { is_al = 1 }
-                map_set(mut top_sc.type_aliases, st.name, is_al)
+                if st.Op == "alias" { is_al = 1 }
+                map_set(mut top_sc.type_aliases, st.Name, is_al)
             }
             var shadows_pkg i64 = 0
             if !is_nil(c.pkg) {
-                if map_has(c.pkg.structs, st.name) == 1 || map_has(c.pkg.types, st.name) == 1 || map_has(c.pkg.ifaces, st.name) == 1 {
+                if map_has(c.pkg.Structs, st.Name) == 1 || map_has(c.pkg.Types, st.Name) == 1 || map_has(c.pkg.Ifaces, st.Name) == 1 {
                     shadows_pkg = 1
                 }
             }
             if shadows_pkg == 0 {
-                bcc_emit(mut env, ci, BcInstr{op: BC_ZERO_VAL, a: -2, sval: st.name, sval2: st.op, ty: r_lt, line: st.line})
+                bcc_emit(mut env, ci, BcInstr{Op: BC_ZERO_VAL, A: -2, Sval: st.Name, Sval2: st.Op, Ty: r_lt, Line: st.Line})
             }
         }
     case 16:
         // Labeled statement: `L: stmt`
-        map_set(mut c.label_ips, st.name, bcc_cur_ip(env, ci))
-        c.pending_lbl = st.name
-        if !is_nil(st.init_stmt) {
-            bcc_compile_stmt(mut env, ci, st.init_stmt)
+        map_set(mut c.label_ips, st.Name, bcc_cur_ip(env, ci))
+        c.pending_lbl = st.Name
+        if !is_nil(st.InitStmt) {
+            bcc_compile_stmt(mut env, ci, st.InitStmt)
         }
         c.pending_lbl = ""
     default:
@@ -2131,93 +2131,93 @@ func bcc_resolve_gotos(mut env Ref[BcCompileEnv], ci i64) i64 {
 
 func bcc_compile_func_decl(mut env Ref[BcCompileEnv], pkg Ref[GnoPkg], fn Ref[GnoFuncDecl], key str, file_name str) i64 {
     var prog Ref[BcProgram] = env.prog
-    fn_id := len(prog.funcs)
-    entry_ip := len(prog.code)
+    fn_id := len(prog.Funcs)
+    entry_ip := len(prog.Code)
     var bfn Ref[BcFunc] = new(BcFunc{
-        id: fn_id,
-        name: fn.name,
-        pkg_path: pkg.pkgpath,
-        file_name: file_name,
-        entry_ip: entry_ip,
-        is_crossing: fn.is_crossing,
-        has_recv: fn.has_recv,
-        recv_slot: -1,
-        param_slots: make([]i64, 0),
-        param_types: make([]Ref[GnoType], 0),
-        ret_slots: make([]i64, 0),
-        ret_types: make([]Ref[GnoType], 0),
-        upvals: make([]BcUpvalSpec, 0),
-        fn_decl: fn,
-        compile_rules: env.rules_version,
+        ID: fn_id,
+        Name: fn.Name,
+        PkgPath: pkg.Pkgpath,
+        FileName: file_name,
+        EntryIP: entry_ip,
+        IsCrossing: fn.IsCrossing,
+        HasRecv: fn.HasRecv,
+        RecvSlot: -1,
+        ParamSlots: make([]i64, 0),
+        ParamTypes: make([]Ref[GnoType], 0),
+        RetSlots: make([]i64, 0),
+        RetTypes: make([]Ref[GnoType], 0),
+        Upvals: make([]BcUpvalSpec, 0),
+        FnDecl: fn,
+        CompileRules: env.rules_version,
     })
-    push(mut prog.funcs, bfn)
-    map_set(mut prog.func_by_key, key, fn_id)
+    push(mut prog.Funcs, bfn)
+    map_set(mut prog.FuncByKey, key, fn_id)
 
-    ci := bcc_new_fn(mut env, -1, pkg, pkg.pkgpath, file_name, fn_id)
+    ci := bcc_new_fn(mut env, -1, pkg, pkg.Pkgpath, file_name, fn_id)
     var c Ref[BcFnCompiler] = env.comps[ci]
-    if fn.has_recv == 1 {
-        if !is_nil(fn.recv_ty) {
-            if fn.recv_ty.kind == 1 && !is_nil(fn.recv_ty.elem) {
-                bfn.recv_is_ptr = 1
-                bfn.recv_type = fn.recv_ty.elem.name
+    if fn.HasRecv == 1 {
+        if !is_nil(fn.RecvTy) {
+            if fn.RecvTy.Kind == 1 && !is_nil(fn.RecvTy.Elem) {
+                bfn.RecvIsPtr = 1
+                bfn.RecvType = fn.RecvTy.Elem.Name
             } else {
-                bfn.recv_type = fn.recv_ty.name
+                bfn.RecvType = fn.RecvTy.Name
             }
         }
-        var rnm str = fn.recv_name
+        var rnm str = fn.RecvName
         if len(rnm) == 0 { rnm = "_" }
-        bfn.recv_slot = bcc_define_local(mut env, ci, rnm)
+        bfn.RecvSlot = bcc_define_local(mut env, ci, rnm)
     }
     var pi i64 = 0
-    for pi < len(fn.params) {
-        pr := fn.params[pi]
-        var pnm str = pr.name
+    for pi < len(fn.Params) {
+        pr := fn.Params[pi]
+        var pnm str = pr.Name
         if len(pnm) == 0 { pnm = "_" }
         pslot := bcc_define_local(mut env, ci, pnm)
-        push(mut bfn.param_slots, pslot)
-        push(mut bfn.param_types, pr.ty)
-        if !is_nil(pr.ty) && pr.ty.kind == 8 {
-            bfn.is_variadic = 1
+        push(mut bfn.ParamSlots, pslot)
+        push(mut bfn.ParamTypes, pr.Ty)
+        if !is_nil(pr.Ty) && pr.Ty.Kind == 8 {
+            bfn.IsVariadic = 1
         }
         pi++
     }
-    bfn.num_params = len(fn.params)
+    bfn.NumParams = len(fn.Params)
 
     var ri i64 = 0
-    for ri < len(fn.rets) {
-        rt := fn.rets[ri]
-        push(mut bfn.ret_types, rt.ty)
-        push(mut c.ret_types, rt.ty)
-        if len(rt.name) > 0 {
+    for ri < len(fn.Rets) {
+        rt := fn.Rets[ri]
+        push(mut bfn.RetTypes, rt.Ty)
+        push(mut c.ret_types, rt.Ty)
+        if len(rt.Name) > 0 {
             c.has_named = 1
-            bfn.has_named_ret = 1
+            bfn.HasNamedRet = 1
         }
         ri++
     }
     if c.has_named == 1 {
         var r2 i64 = 0
-        for r2 < len(fn.rets) {
-            rt := fn.rets[r2]
-            var rnm str = rt.name
+        for r2 < len(fn.Rets) {
+            rt := fn.Rets[r2]
+            var rnm str = rt.Name
             if len(rnm) == 0 { rnm = "_" }
             rslot := bcc_define_local(mut env, ci, rnm)
-            push(mut bfn.ret_slots, rslot)
+            push(mut bfn.RetSlots, rslot)
             push(mut c.ret_slots, rslot)
             r2++
         }
     }
-    bfn.num_rets = len(fn.rets)
+    bfn.NumRets = len(fn.Rets)
 
-    if fn.has_body == 1 {
-        bcc_compile_stmt_list(mut env, ci, fn.body)
+    if fn.HasBody == 1 {
+        bcc_compile_stmt_list(mut env, ci, fn.Body)
         bcc_resolve_gotos(mut env, ci)
     }
-    bcc_emit(mut env, ci, BcInstr{op: BC_RETURN, a: 0, b: 1, line: fn.line})
-    bfn.end_ip = bcc_cur_ip(env, ci)
-    bfn.num_locals = c.next_local
-    bfn.upvals = c.upvals
-    if len(c.err) > 0 && len(prog.err) == 0 {
-        prog.err = c.err
+    bcc_emit(mut env, ci, BcInstr{Op: BC_RETURN, A: 0, B: 1, Line: fn.Line})
+    bfn.EndIP = bcc_cur_ip(env, ci)
+    bfn.NumLocals = c.next_local
+    bfn.Upvals = c.upvals
+    if len(c.err) > 0 && len(prog.Err) == 0 {
+        prog.Err = c.err
     }
     return fn_id
 }
@@ -2236,19 +2236,19 @@ func bcc_var_init_decl(vd Ref[GnoVarDecl], idx i64) Ref[GnoFuncDecl] {
         for i < n {
             nm := "var#" + i64_to_str(i)
             push(mut names, nm)
-            push(mut outs, new(GnoExpr{kind: 1, name: nm, line: vd.line}))
+            push(mut outs, new(GnoExpr{Kind: 1, Name: nm, Line: vd.line}))
             i++
         }
-        push(mut body, new(GnoStmt{kind: 2, line: vd.line, names: names, ty: vd.ty, rhs: rhs}))
+        push(mut body, new(GnoStmt{Kind: 2, Line: vd.line, Names: names, Ty: vd.ty, Rhs: rhs}))
         rhs = outs
     }
-    push(mut body, new(GnoStmt{kind: 5, line: vd.line, rhs: rhs}))
-    return new(GnoFuncDecl{name: "init.var" + i64_to_str(idx), body: body, has_body: 1, line: vd.line})
+    push(mut body, new(GnoStmt{Kind: 5, Line: vd.line, Rhs: rhs}))
+    return new(GnoFuncDecl{Name: "init.var" + i64_to_str(idx), Body: body, HasBody: 1, Line: vd.line})
 }
 
 // Appends one package (funcs, methods, init() funcs, var initializers) to the machine's program and verifies it.
 // Code is append-only: function ids stay valid for closures kept in realm state. Returns "" or the refusal.
-func bc_add_package(mut m Ref[GnoMachine], mut pkg Ref[GnoPkg], init_fns []Ref[GnoFuncDecl], vds []Ref[GnoVarDecl], file_name str) str {
+func BcAddPackage(mut m Ref[GnoMachine], mut pkg Ref[GnoPkg], init_fns []Ref[GnoFuncDecl], vds []Ref[GnoVarDecl], file_name str) str {
     return bc_add_package_files(mut m, mut pkg, init_fns, vds, file_name, make([]Map[str, str], 0), make(Map[str, i64]), make(Map[str, i64]), make([]i64, 0), make([]i64, 0))
 }
 
@@ -2264,70 +2264,70 @@ func bc_add_package_files(
     init_files []i64,
     vd_files []i64
 ) str {
-    if is_nil(m.bc_prog) {
-        m.bc_prog = new(BcProgram{
-            code: make([]BcInstr, 0),
-            funcs: make([]Ref[BcFunc], 0),
-            func_by_key: make(Map[str, i64]),
-            err: "",
+    if is_nil(m.BcProg) {
+        m.BcProg = new(BcProgram{
+            Code: make([]BcInstr, 0),
+            Funcs: make([]Ref[BcFunc], 0),
+            FuncByKey: make(Map[str, i64]),
+            Err: "",
         })
     }
-    var prog Ref[BcProgram] = m.bc_prog
-    code0 := len(prog.code)
-    fn0 := len(prog.funcs)
-    prog.err = ""
-    bc_drop_package_keys(mut prog, pkg.pkgpath)
-    var rv i64 = m.rules_version
+    var prog Ref[BcProgram] = m.BcProg
+    code0 := len(prog.Code)
+    fn0 := len(prog.Funcs)
+    prog.Err = ""
+    bc_drop_package_keys(mut prog, pkg.Pkgpath)
+    var rv i64 = m.RulesVersion
     if rv < 1 { rv = 1 }
     var env Ref[BcCompileEnv] = new(BcCompileEnv{
         prog: prog,
         comps: make([]Ref[BcFnCompiler], 0),
         rules_version: rv,
     })
-    saved_imps := pkg.imports
-    fks := map_keys(pkg.funcs)
+    saved_imps := pkg.Imports
+    fks := map_keys(pkg.Funcs)
     var fi i64 = 0
     for fi < len(fks) {
         if map_has(fn_file, fks[fi]) == 1 {
             fidx := map_get(fn_file, fks[fi])
-            if fidx >= 0 && fidx < len(file_imps) { pkg.imports = file_imps[fidx] }
+            if fidx >= 0 && fidx < len(file_imps) { pkg.Imports = file_imps[fidx] }
         }
-        _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.funcs, fks[fi]), pkg.pkgpath + "::" + fks[fi], file_name)
-        pkg.imports = saved_imps
+        _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.Funcs, fks[fi]), pkg.Pkgpath + "::" + fks[fi], file_name)
+        pkg.Imports = saved_imps
         fi++
     }
-    mks := map_keys(pkg.methods)
+    mks := map_keys(pkg.Methods)
     var mi i64 = 0
     for mi < len(mks) {
         if map_has(meth_file, mks[mi]) == 1 {
             midx := map_get(meth_file, mks[mi])
-            if midx >= 0 && midx < len(file_imps) { pkg.imports = file_imps[midx] }
+            if midx >= 0 && midx < len(file_imps) { pkg.Imports = file_imps[midx] }
         }
-        _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.methods, mks[mi]), pkg.pkgpath + "::M::" + mks[mi], file_name)
-        pkg.imports = saved_imps
+        _ = bcc_compile_func_decl(mut env, pkg, map_get(pkg.Methods, mks[mi]), pkg.Pkgpath + "::M::" + mks[mi], file_name)
+        pkg.Imports = saved_imps
         mi++
     }
     var ii i64 = 0
     for ii < len(init_fns) {
         if ii < len(init_files) && init_files[ii] >= 0 && init_files[ii] < len(file_imps) {
-            pkg.imports = file_imps[init_files[ii]]
+            pkg.Imports = file_imps[init_files[ii]]
         }
-        _ = bcc_compile_func_decl(mut env, pkg, init_fns[ii], pkg.pkgpath + "::init." + i64_to_str(ii), file_name)
-        pkg.imports = saved_imps
+        _ = bcc_compile_func_decl(mut env, pkg, init_fns[ii], pkg.Pkgpath + "::init." + i64_to_str(ii), file_name)
+        pkg.Imports = saved_imps
         ii++
     }
     var vi i64 = 0
     for vi < len(vds) {
         if vi < len(vd_files) && vd_files[vi] >= 0 && vd_files[vi] < len(file_imps) {
-            pkg.imports = file_imps[vd_files[vi]]
+            pkg.Imports = file_imps[vd_files[vi]]
         }
-        _ = bcc_compile_func_decl(mut env, pkg, bcc_var_init_decl(vds[vi], vi), pkg.pkgpath + "::init.var" + i64_to_str(vi), file_name)
-        pkg.imports = saved_imps
+        _ = bcc_compile_func_decl(mut env, pkg, bcc_var_init_decl(vds[vi], vi), pkg.Pkgpath + "::init.var" + i64_to_str(vi), file_name)
+        pkg.Imports = saved_imps
         vi++
     }
-    pkg.imports = saved_imps
-    if len(prog.err) > 0 {
-        return prog.err
+    pkg.Imports = saved_imps
+    if len(prog.Err) > 0 {
+        return prog.Err
     }
     return bc_verify_from(prog, code0, fn0)
 }
@@ -2335,11 +2335,11 @@ func bc_add_package_files(
 // Forgets a package's name -> function entries; its code stays so that ids never change meaning.
 func bc_drop_package_keys(mut prog Ref[BcProgram], ppath str) {
     prefix := ppath + "::"
-    ks := map_keys(prog.func_by_key)
+    ks := map_keys(prog.FuncByKey)
     var i i64 = 0
     for i < len(ks) {
         if len(ks[i]) > len(prefix) && str_slice(ks[i], 0, len(prefix)) == prefix {
-            map_del(mut prog.func_by_key, ks[i])
+            map_del(mut prog.FuncByKey, ks[i])
         }
         i++
     }
@@ -2347,45 +2347,45 @@ func bc_drop_package_keys(mut prog Ref[BcProgram], ppath str) {
 
 // Calls a compiled entry of `ppath` (an init() func or a var initializer) on the bytecode engine.
 func bc_call_init(mut m Ref[GnoMachine], ppath str, key str, args []Ref[GnoVal]) Ref[GnoVal] {
-    prog := m.bc_prog
-    if is_nil(prog) || map_has(prog.func_by_key, ppath + "::" + key) == 0 {
+    prog := m.BcProg
+    if is_nil(prog) || map_has(prog.FuncByKey, ppath + "::" + key) == 0 {
         m_panic(mut m, val_str("bytecode vm: unresolved function " + ppath + "." + key))
-        return val_nil()
+        return ValNil()
     }
-    fid := map_get(prog.func_by_key, ppath + "::" + key)
-    var fv Ref[GnoVal] = make_val(9, "func")
-    fv.pkg_name = ppath
-    fv.fn_decl = prog.funcs[fid].fn_decl
-    fv.bc_fn_id = fid
-    var stats Ref[BcRunStats] = new(BcRunStats{cpu_gas: m.gas_used, max_alloc: 0})
+    fid := map_get(prog.FuncByKey, ppath + "::" + key)
+    var fv Ref[GnoVal] = MakeVal(9, "func")
+    fv.PkgName = ppath
+    fv.FnDecl = prog.Funcs[fid].FnDecl
+    fv.BcFnID = fid
+    var stats Ref[BcRunStats] = new(BcRunStats{CPUGas: m.GasUsed, MaxAlloc: 0})
     return bc_exec_call_reentrant(mut m, prog, fv, args, 0, 1, 0, 0, mut stats)
 }
 
 func bc_disasm(prog Ref[BcProgram]) str {
     var out str = ""
     var fi i64 = 0
-    for fi < len(prog.funcs) {
-        bf := prog.funcs[fi]
-        out = out + "fn[" + i64_to_str(bf.id) + "] " + bf.pkg_path + "." + bf.name
-        out = out + " (params=" + i64_to_str(bf.num_params) + " locals=" + i64_to_str(bf.num_locals) + " upvals=" + i64_to_str(len(bf.upvals)) + ")\n"
-        var ip i64 = bf.entry_ip
-        for ip < bf.end_ip && ip < len(prog.code) {
-            ins := prog.code[ip]
-            out = out + "  " + i64_to_str(ip) + ": " + bc_op_name(ins.op)
-            if ins.a != 0 || ins.op == BC_CONST_INT || ins.op == BC_ADD_CONST || ins.op == BC_LOAD_LOCAL || ins.op == BC_STORE_LOCAL || ins.op == BC_JMP || ins.op == BC_JMP_FALSE || ins.op == BC_JMP_TRUE {
-                out = out + " a=" + i64_to_str(ins.a)
+    for fi < len(prog.Funcs) {
+        bf := prog.Funcs[fi]
+        out = out + "fn[" + i64_to_str(bf.ID) + "] " + bf.PkgPath + "." + bf.Name
+        out = out + " (params=" + i64_to_str(bf.NumParams) + " locals=" + i64_to_str(bf.NumLocals) + " upvals=" + i64_to_str(len(bf.Upvals)) + ")\n"
+        var ip i64 = bf.EntryIP
+        for ip < bf.EndIP && ip < len(prog.Code) {
+            ins := prog.Code[ip]
+            out = out + "  " + i64_to_str(ip) + ": " + BcOpName(ins.Op)
+            if ins.A != 0 || ins.Op == BC_CONST_INT || ins.Op == BC_ADD_CONST || ins.Op == BC_LOAD_LOCAL || ins.Op == BC_STORE_LOCAL || ins.Op == BC_JMP || ins.Op == BC_JMP_FALSE || ins.Op == BC_JMP_TRUE {
+                out = out + " a=" + i64_to_str(ins.A)
             }
-            if ins.b != 0 {
-                out = out + " b=" + i64_to_str(ins.b)
+            if ins.B != 0 {
+                out = out + " b=" + i64_to_str(ins.B)
             }
-            if len(ins.sval) > 0 {
-                out = out + " \"" + ins.sval + "\""
+            if len(ins.Sval) > 0 {
+                out = out + " \"" + ins.Sval + "\""
             }
-            if len(ins.sval2) > 0 {
-                out = out + " ." + ins.sval2
+            if len(ins.Sval2) > 0 {
+                out = out + " ." + ins.Sval2
             }
-            if ins.line > 0 {
-                out = out + " ; L" + i64_to_str(ins.line)
+            if ins.Line > 0 {
+                out = out + " ; L" + i64_to_str(ins.Line)
             }
             out = out + "\n"
             ip++

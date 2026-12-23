@@ -5,66 +5,66 @@ import "../bech32"
 import "../bitarray"
 
 // Polymorphic TM2 PubKeyMultisigThreshold & Multisignature (Ed25519 + secp256k1 sub-keys).
-// Address = tmhash.sum_truncated(amino_any_bytes(PubKeyMultisigThreshold)).
+// Address = tmhash.SumTruncated(amino_any_bytes(PubKeyMultisigThreshold)).
 
 const SUBKEY_KIND_ED25519   i64 = 1
 const SUBKEY_KIND_SECP256K1 i64 = 2
 
 type MultisigSubKey struct {
-    kind i64
-    data []u8
+    Kind i64
+    Data []u8
 }
 
 type PubKeyMultisigThreshold struct {
-    k       i64
-    pubkeys []MultisigSubKey
+    K       i64
+    Pubkeys []MultisigSubKey
 }
 
 type MultisigSigEntry struct {
-    data []u8
+    Data []u8
 }
 
 type Multisignature struct {
-    bit_array CompactBitArray
-    sigs      []MultisigSigEntry
+    BitArray CompactBitArray
+    Sigs     []MultisigSigEntry
 }
 
-func multisig_subkey_ed25519(pk PubKeyEd25519) MultisigSubKey {
-    return MultisigSubKey{kind: SUBKEY_KIND_ED25519, data: pk.data}
+func MultisigSubKeyEd25519(pk PubKeyEd25519) MultisigSubKey {
+    return MultisigSubKey{Kind: SUBKEY_KIND_ED25519, Data: pk.Data}
 }
 
-func multisig_subkey_secp256k1(pk PubKeySecp256k1) MultisigSubKey {
-    return MultisigSubKey{kind: SUBKEY_KIND_SECP256K1, data: pk.data}
+func MultisigSubKeySecp256k1(pk PubKeySecp256k1) MultisigSubKey {
+    return MultisigSubKey{Kind: SUBKEY_KIND_SECP256K1, Data: pk.Data}
 }
 
 func multisig_pubkey_validate(mpk PubKeyMultisigThreshold) str {
-    n := len(mpk.pubkeys)
-    if !multisig_threshold_valid(mpk.k, n) {
+    n := len(mpk.Pubkeys)
+    if !multisig_threshold_valid(mpk.K, n) {
         return "invalid multisig threshold or key count"
     }
     var seen Map[str, i64] = make(Map[str, i64])
     var i i64 = 0
     for i < n {
-        sk := mpk.pubkeys[i]
-        if sk.kind == SUBKEY_KIND_ED25519 {
-            if !ed25519_pubkey_len_valid(len(sk.data)) {
+        sk := mpk.Pubkeys[i]
+        if sk.Kind == SUBKEY_KIND_ED25519 {
+            if !Ed25519PubkeyLenValid(len(sk.Data)) {
                 return "invalid ed25519 sub-pubkey length in multisig"
             }
-            if ed25519_is_small_order(sk.data) {
+            if Ed25519IsSmallOrder(sk.Data) {
                 return "small-order ed25519 sub-pubkey in multisig"
             }
-        } else if sk.kind == SUBKEY_KIND_SECP256K1 {
-            if !secp256k1_pubkey_len_valid(len(sk.data)) {
+        } else if sk.Kind == SUBKEY_KIND_SECP256K1 {
+            if !Secp256k1PubkeyLenValid(len(sk.Data)) {
                 return "invalid secp256k1 sub-pubkey length in multisig"
             }
-            _, perr := secp_point_decompress(sk.data)
+            _, perr := secp_point_decompress(sk.Data)
             if perr != "" {
                 return "invalid secp256k1 sub-pubkey point in multisig: " + perr
             }
         } else {
             return "unsupported sub-pubkey kind in multisig"
         }
-        key := i64_to_str(sk.kind) + ":" + bytes_to_hex(sk.data)
+        key := i64_to_str(sk.Kind) + ":" + BytesToHex(sk.Data)
         if map_has(seen, key) {
             return "duplicate sub-pubkey in multisig"
         }
@@ -74,81 +74,81 @@ func multisig_pubkey_validate(mpk PubKeyMultisigThreshold) str {
     return ""
 }
 
-func new_multisig_pubkey(k i64, pubkeys []MultisigSubKey) (PubKeyMultisigThreshold, str) {
-    mpk := PubKeyMultisigThreshold{k: k, pubkeys: pubkeys}
+func NewMultisigPubkey(k i64, pubkeys []MultisigSubKey) (PubKeyMultisigThreshold, str) {
+    mpk := PubKeyMultisigThreshold{K: k, Pubkeys: pubkeys}
     verr := multisig_pubkey_validate(mpk)
     if verr != "" {
-        return PubKeyMultisigThreshold{k: 0, pubkeys: make([]MultisigSubKey, 0)}, verr
+        return PubKeyMultisigThreshold{K: 0, Pubkeys: make([]MultisigSubKey, 0)}, verr
     }
     return mpk, ""
 }
 
 func multisig_subkey_amino_bytes(sk MultisigSubKey) []u8 {
-    if sk.kind == SUBKEY_KIND_SECP256K1 {
-        return secp256k1_pubkey_amino_bytes(PubKeySecp256k1{data: sk.data})
+    if sk.Kind == SUBKEY_KIND_SECP256K1 {
+        return secp256k1_pubkey_amino_bytes(PubKeySecp256k1{Data: sk.Data})
     }
-    return ed25519_pubkey_amino_bytes(PubKeyEd25519{data: sk.data})
+    return Ed25519PubkeyAminoBytes(PubKeyEd25519{Data: sk.Data})
 }
 
 // Amino Proto3 Any encoding: Any{"/tm.PubKeyMultisig", field1(uvarint k), repeated field2(sub-Any)}.
-func multisig_pubkey_amino_bytes(mpk PubKeyMultisigThreshold) []u8 {
+func MultisigPubkeyAminoBytes(mpk PubKeyMultisigThreshold) []u8 {
     var inner []u8 = make([]u8, 0)
-    _ = amino.encode_field_key(mut inner, 1, amino.TYP3_VARINT)
-    amino.encode_uvarint(mut inner, u64(mpk.k))
+    _ = amino.EncodeFieldKey(mut inner, 1, amino.TYP3_VARINT)
+    amino.EncodeUvarint(mut inner, u64(mpk.K))
     var i i64 = 0
-    for i < len(mpk.pubkeys) {
-        sub_any := multisig_subkey_amino_bytes(mpk.pubkeys[i])
-        _ = amino.encode_field_key(mut inner, 2, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut inner, sub_any)
+    for i < len(mpk.Pubkeys) {
+        sub_any := multisig_subkey_amino_bytes(mpk.Pubkeys[i])
+        _ = amino.EncodeFieldKey(mut inner, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut inner, sub_any)
         i++
     }
-    return amino.marshal_any(TYPE_URL_PUBKEY_MULTISIG, inner)
+    return amino.MarshalAny(TYPE_URL_PUBKEY_MULTISIG, inner)
 }
 
 func decode_multisig_subkey_any(buf []u8) (MultisigSubKey, str) {
-    empty := MultisigSubKey{kind: 0, data: make([]u8, 0)}
-    env, err := amino.unmarshal_any(buf, 0)
+    empty := MultisigSubKey{Kind: 0, Data: make([]u8, 0)}
+    env, err := amino.UnmarshalAny(buf, 0)
     if err != "" {
         return empty, "invalid multisig sub-pubkey Any: " + err
     }
-    if env.type_url != TYPE_URL_PUBKEY_ED25519 && env.type_url != TYPE_URL_PUBKEY_SECP256K1 {
-        return empty, "nested or unsupported sub-pubkey type in multisig: " + env.type_url
+    if env.TypeURL != TYPE_URL_PUBKEY_ED25519 && env.TypeURL != TYPE_URL_PUBKEY_SECP256K1 {
+        return empty, "nested or unsupported sub-pubkey type in multisig: " + env.TypeURL
     }
-    if len(env.value) == 0 {
+    if len(env.Value) == 0 {
         return empty, "empty multisig sub-pubkey value"
     }
-    fnum, typ, hlen, ferr := amino.decode_field_key_at(env.value, 0)
+    fnum, typ, hlen, ferr := amino.DecodeFieldKeyAt(env.Value, 0)
     if ferr != "" || fnum != 1 || typ != amino.TYP3_BYTE_LENGTH {
         return empty, "invalid multisig sub-pubkey value"
     }
-    raw, n, rerr := amino.decode_byte_slice_at(env.value, hlen)
+    raw, n, rerr := amino.DecodeByteSliceAt(env.Value, hlen)
     if rerr != "" {
         return empty, rerr
     }
-    if hlen + n != len(env.value) {
+    if hlen + n != len(env.Value) {
         return empty, "trailing bytes in multisig sub-pubkey value"
     }
-    if env.type_url == TYPE_URL_PUBKEY_ED25519 {
-        return MultisigSubKey{kind: SUBKEY_KIND_ED25519, data: raw}, ""
+    if env.TypeURL == TYPE_URL_PUBKEY_ED25519 {
+        return MultisigSubKey{Kind: SUBKEY_KIND_ED25519, Data: raw}, ""
     }
-    return MultisigSubKey{kind: SUBKEY_KIND_SECP256K1, data: raw}, ""
+    return MultisigSubKey{Kind: SUBKEY_KIND_SECP256K1, Data: raw}, ""
 }
 
-func decode_multisig_pubkey_amino(buf []u8) (PubKeyMultisigThreshold, str) {
-    empty := PubKeyMultisigThreshold{k: 0, pubkeys: make([]MultisigSubKey, 0)}
-    env, err := amino.unmarshal_any(buf, 0)
+func DecodeMultisigPubkeyAmino(buf []u8) (PubKeyMultisigThreshold, str) {
+    empty := PubKeyMultisigThreshold{K: 0, Pubkeys: make([]MultisigSubKey, 0)}
+    env, err := amino.UnmarshalAny(buf, 0)
     if err != "" {
         return empty, "invalid multisig pubkey Any: " + err
     }
-    if env.type_url != TYPE_URL_PUBKEY_MULTISIG {
-        return empty, "unexpected multisig pubkey type_url: " + env.type_url
+    if env.TypeURL != TYPE_URL_PUBKEY_MULTISIG {
+        return empty, "unexpected multisig pubkey type_url: " + env.TypeURL
     }
     var k i64 = 0
     var seen_k bool = false
     var pks []MultisigSubKey = make([]MultisigSubKey, 0)
     var off i64 = 0
-    for off < len(env.value) {
-        fnum, typ, hlen, ferr := amino.decode_field_key_at(env.value, off)
+    for off < len(env.Value) {
+        fnum, typ, hlen, ferr := amino.DecodeFieldKeyAt(env.Value, off)
         if ferr != "" {
             return empty, ferr
         }
@@ -156,7 +156,7 @@ func decode_multisig_pubkey_amino(buf []u8) (PubKeyMultisigThreshold, str) {
         if fnum == 1 && typ == amino.TYP3_VARINT {
             if seen_k { return empty, "duplicate threshold k in multisig pubkey" }
             seen_k = true
-            kv, n, ve := amino.decode_uvarint_at(env.value, off)
+            kv, n, ve := amino.DecodeUvarintAt(env.Value, off)
             if ve != "" { return empty, ve }
             if kv == u64(0) || kv > u64(MAX_MULTISIG_KEYS) {
                 return empty, "invalid multisig threshold k"
@@ -167,7 +167,7 @@ func decode_multisig_pubkey_amino(buf []u8) (PubKeyMultisigThreshold, str) {
             if len(pks) >= MAX_MULTISIG_KEYS {
                 return empty, "multisig pubkey exceeds max key count"
             }
-            sb, n, se := amino.decode_byte_slice_at(env.value, off)
+            sb, n, se := amino.DecodeByteSliceAt(env.Value, off)
             if se != "" { return empty, se }
             sk, ske := decode_multisig_subkey_any(sb)
             if ske != "" { return empty, ske }
@@ -177,52 +177,52 @@ func decode_multisig_pubkey_amino(buf []u8) (PubKeyMultisigThreshold, str) {
             return empty, "unexpected field in PubKeyMultisigThreshold"
         }
     }
-    mpk := PubKeyMultisigThreshold{k: k, pubkeys: pks}
+    mpk := PubKeyMultisigThreshold{K: k, Pubkeys: pks}
     verr := multisig_pubkey_validate(mpk)
     if verr != "" {
         return empty, verr
     }
-    if !bytes_eq_ct(buf, multisig_pubkey_amino_bytes(mpk)) {
+    if !BytesEqCt(buf, MultisigPubkeyAminoBytes(mpk)) {
         return empty, "non-canonical PubKeyMultisigThreshold encoding"
     }
     return mpk, ""
 }
 
-func multisig_pubkey_address(mpk PubKeyMultisigThreshold) Address {
-    return address_from_preimage(multisig_pubkey_amino_bytes(mpk))
+func MultisigPubkeyAddress(mpk PubKeyMultisigThreshold) Address {
+    return AddressFromPreimage(MultisigPubkeyAminoBytes(mpk))
 }
 
-func multisig_pubkey_to_bech32(mpk PubKeyMultisigThreshold) str {
-    s, _ := bech32.encode(BECH32_PUBKEY_PREFIX, multisig_pubkey_amino_bytes(mpk))
+func MultisigPubkeyToBech32(mpk PubKeyMultisigThreshold) str {
+    s, _ := bech32.Encode(BECH32_PUBKEY_PREFIX, MultisigPubkeyAminoBytes(mpk))
     return s
 }
 
 // Bare Amino Multisignature (inside TxSignature.signature): field 1 CompactBitArray, field 2 repeated bytes sigs.
-func encode_multisignature(ms Multisignature) []u8 {
+func EncodeMultisignature(ms Multisignature) []u8 {
     var buf []u8 = make([]u8, 0)
-    ba_bz := bitarray.encode_compact_bit_array(ms.bit_array)
+    ba_bz := bitarray.EncodeCompactBitArray(ms.BitArray)
     if len(ba_bz) > 0 {
-        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, ba_bz)
+        _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, ba_bz)
     }
     var i i64 = 0
-    for i < len(ms.sigs) {
-        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, ms.sigs[i].data)
+    for i < len(ms.Sigs) {
+        _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, ms.Sigs[i].Data)
         i++
     }
     return buf
 }
 
-func decode_multisignature(buf []u8) (Multisignature, str) {
-    empty_ba := CompactBitArray{extra_bits_stored: 0, elems: make([]u8, 0)}
-    empty := Multisignature{bit_array: empty_ba, sigs: make([]MultisigSigEntry, 0)}
+func DecodeMultisignature(buf []u8) (Multisignature, str) {
+    empty_ba := CompactBitArray{ExtraBitsStored: 0, Elems: make([]u8, 0)}
+    empty := Multisignature{BitArray: empty_ba, Sigs: make([]MultisigSigEntry, 0)}
     var ba CompactBitArray = empty_ba
     var seen_ba bool = false
     var sigs []MultisigSigEntry = make([]MultisigSigEntry, 0)
     var off i64 = 0
     for off < len(buf) {
-        fnum, typ, hlen, ferr := amino.decode_field_key_at(buf, off)
+        fnum, typ, hlen, ferr := amino.DecodeFieldKeyAt(buf, off)
         if ferr != "" {
             return empty, ferr
         }
@@ -230,9 +230,9 @@ func decode_multisignature(buf []u8) (Multisignature, str) {
         if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
             if seen_ba { return empty, "duplicate bit_array in Multisignature" }
             seen_ba = true
-            bs, n, be := amino.decode_byte_slice_at(buf, off)
+            bs, n, be := amino.DecodeByteSliceAt(buf, off)
             if be != "" { return empty, be }
-            cba, ce := bitarray.decode_compact_bit_array(bs)
+            cba, ce := bitarray.DecodeCompactBitArray(bs)
             if ce != "" { return empty, "invalid multisig bit_array: " + ce }
             ba = cba
             off = off + n
@@ -240,45 +240,45 @@ func decode_multisignature(buf []u8) (Multisignature, str) {
             if len(sigs) >= MAX_MULTISIG_KEYS {
                 return empty, "multisig signature count exceeds max keys"
             }
-            sb, n, se := amino.decode_byte_slice_at(buf, off)
+            sb, n, se := amino.DecodeByteSliceAt(buf, off)
             if se != "" { return empty, se }
             if len(sb) == 0 {
                 return empty, "empty sub-signature in Multisignature"
             }
-            push(mut sigs, MultisigSigEntry{data: sb})
+            push(mut sigs, MultisigSigEntry{Data: sb})
             off = off + n
         } else {
             return empty, "unexpected field in Multisignature"
         }
     }
-    if !seen_ba || len(ba.elems) == 0 {
+    if !seen_ba || len(ba.Elems) == 0 {
         return empty, "missing bit_array in Multisignature"
     }
     if len(sigs) == 0 {
         return empty, "empty signatures in Multisignature"
     }
-    ms := Multisignature{bit_array: ba, sigs: sigs}
-    if !bytes_eq_ct(buf, encode_multisignature(ms)) {
+    ms := Multisignature{BitArray: ba, Sigs: sigs}
+    if !BytesEqCt(buf, EncodeMultisignature(ms)) {
         return empty, "non-canonical Multisignature encoding"
     }
     return ms, ""
 }
 
-func multisig_subkey_verify(sk MultisigSubKey, msg []u8, sig []u8) bool {
-    if sk.kind == SUBKEY_KIND_SECP256K1 {
-        return secp256k1_pubkey_verify(PubKeySecp256k1{data: sk.data}, msg, sig)
+func MultisigSubKeyVerify(sk MultisigSubKey, msg []u8, sig []u8) bool {
+    if sk.Kind == SUBKEY_KIND_SECP256K1 {
+        return Secp256k1PubkeyVerify(PubKeySecp256k1{Data: sk.Data}, msg, sig)
     }
-    if sk.kind == SUBKEY_KIND_ED25519 {
-        return ed25519_pubkey_verify(PubKeyEd25519{data: sk.data}, msg, sig)
+    if sk.Kind == SUBKEY_KIND_ED25519 {
+        return Ed25519PubkeyVerify(PubKeyEd25519{Data: sk.Data}, msg, sig)
     }
     return false
 }
 
 // Helper to build a Multisignature from (index, sig) pairs in arbitrary order (outputs sorted MSB-first order).
-func multisig_build_signature(n_keys i64, indices []i64, sigs []MultisigSigEntry) (Multisignature, str) {
+func MultisigBuildSignature(n_keys i64, indices []i64, sigs []MultisigSigEntry) (Multisignature, str) {
     empty := Multisignature{
-        bit_array: CompactBitArray{extra_bits_stored: 0, elems: make([]u8, 0)},
-        sigs: make([]MultisigSigEntry, 0),
+        BitArray: CompactBitArray{ExtraBitsStored: 0, Elems: make([]u8, 0)},
+        Sigs: make([]MultisigSigEntry, 0),
     }
     if n_keys <= 0 || n_keys > MAX_MULTISIG_KEYS {
         return empty, "invalid multisig key count"
@@ -286,7 +286,7 @@ func multisig_build_signature(n_keys i64, indices []i64, sigs []MultisigSigEntry
     if len(indices) != len(sigs) || len(indices) == 0 {
         return empty, "indices and signatures length mismatch"
     }
-    cba0, ok := bitarray.new_compact_bit_array(n_keys)
+    cba0, ok := bitarray.NewCompactBitArray(n_keys)
     if !ok {
         return empty, "failed to allocate compact bit array"
     }
@@ -302,16 +302,16 @@ func multisig_build_signature(n_keys i64, indices []i64, sigs []MultisigSigEntry
             return empty, "duplicate multisig signer index"
         }
         map_set(mut by_idx, idx, i)
-        _ = bitarray.cba_set_index(mut cba, idx, true)
+        _ = bitarray.CbaSetIndex(mut cba, idx, true)
         i++
     }
     var ordered []MultisigSigEntry = make([]MultisigSigEntry, 0)
     var k i64 = 0
     for k < n_keys {
-        if bitarray.cba_get_index(cba, k) {
+        if bitarray.CbaGetIndex(cba, k) {
             push(mut ordered, sigs[map_get(by_idx, k)])
         }
         k++
     }
-    return Multisignature{bit_array: cba, sigs: ordered}, ""
+    return Multisignature{BitArray: cba, Sigs: ordered}, ""
 }

@@ -140,7 +140,7 @@ verify_pkg packages/aionland/pkg/gnoland "$CERTS/al_gnoland.cert.json" yes \
 # Phase 3: GnoClient & KeysCLI (2 packages)
 # -------------------------------------------------------------------------
 verify_pkg packages/aionland/pkg/gnoclient "$CERTS/al_gnoclient.cert.json" yes \
-    --gno-fns "client_gas_wanted_valid,client_fee_amount_valid,client_seq_next_safe,client_rpc_port_valid" \
+    --gno-fns "ClientGasWantedValid,client_fee_amount_valid,ClientSeqNextSafe,ClientRPCPortValid" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \

@@ -8,32 +8,32 @@ import "../../sdk/vm"
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
 // - `indexer_limit_valid`: enforces search pagination limit [1, 200]
-// - `indexer_aggregate_consistent`: proves realm_count + pure_count == total_packages
+// - `IndexerAggregateConsistent`: proves RealmCount + PureCount == TotalPackages
 
 const MAX_SEARCH_LIMIT i64 = 200
 
 type IndexedPackage struct {
-    pkg_path      str
-    pkg_name      str
-    is_realm      bool
-    storage_bytes i64
-    cert_hash     str
+    PkgPath      str
+    PkgName      str
+    IsRealm      bool
+    StorageBytes i64
+    CertHash     str
 }
 
 type ChainAggregate struct {
-    chain_id       str
-    latest_height  i64
-    total_packages i64
-    realm_count    i64
-    pure_count     i64
-    total_storage  i64
-    total_txs      i64
+    ChainID       str
+    LatestHeight  i64
+    TotalPackages i64
+    RealmCount    i64
+    PureCount     i64
+    TotalStorage  i64
+    TotalTxs      i64
 }
 
 type SearchHit struct {
-    kind  str // "realm" or "package"
-    path  str
-    title str
+    Kind  str // "realm" or "package"
+    Path  str
+    Title str
 }
 
 // =========================================================================
@@ -51,7 +51,7 @@ func indexer_limit_valid(limit i64) bool
     return true
 }
 
-func indexer_aggregate_consistent(realms i64, pures i64, total i64) bool
+func IndexerAggregateConsistent(realms i64, pures i64, total i64) bool
     nopanic
     ensures result ==> (realms >= 0 && pures >= 0 && total >= 0 && realms + pures == total)
     ensures (realms < 0) ==> !result
@@ -72,46 +72,46 @@ func indexer_aggregate_consistent(realms i64, pures i64, total i64) bool
 // 2. Live Chain Snapshot, ChainMap Aggregates & OmniSearch
 // =========================================================================
 
-func index_from_node(nd Ref[GnoLandNode]) ([]IndexedPackage, ChainAggregate) {
+func IndexFromNode(nd Ref[GnoLandNode]) ([]IndexedPackage, ChainAggregate) {
     var pkgs []IndexedPackage = make([]IndexedPackage, 0)
     var agg ChainAggregate = ChainAggregate{
-        chain_id: "", latest_height: 0, total_packages: 0,
-        realm_count: 0, pure_count: 0, total_storage: 0, total_txs: 0,
+        ChainID: "", LatestHeight: 0, TotalPackages: 0,
+        RealmCount: 0, PureCount: 0, TotalStorage: 0, TotalTxs: 0,
     }
-    if is_nil(nd) || is_nil(nd.app) || is_nil(nd.app.vmk) {
+    if is_nil(nd) || is_nil(nd.App) || is_nil(nd.App.Vmk) {
         return pkgs, agg
     }
-    agg.chain_id = nd.chain_id
-    agg.latest_height = gnoland.gnoland_node_height(nd)
-    agg.total_txs = len(nd.tx_res_list)
+    agg.ChainID = nd.ChainID
+    agg.LatestHeight = gnoland.GnoLandNodeHeight(nd)
+    agg.TotalTxs = len(nd.TxResList)
 
-    metas := nd.app.vmk.pkg_metas
+    metas := nd.App.Vmk.PkgMetas
     var i i64 = 0
     for i < len(metas) {
         m := metas[i]
-        if m.status == vm.PKG_STATUS_ACTIVE {
-            isr := vm.is_realm_path(m.pkg_path)
+        if m.Status == vm.PKG_STATUS_ACTIVE {
+            isr := vm.IsRealmPath(m.PkgPath)
             push(mut pkgs, IndexedPackage{
-                pkg_path: m.pkg_path,
-                pkg_name: m.pkg_name,
-                is_realm: isr,
-                storage_bytes: m.storage_bytes,
-                cert_hash: m.cert_hash,
+                PkgPath: m.PkgPath,
+                PkgName: m.PkgName,
+                IsRealm: isr,
+                StorageBytes: m.StorageBytes,
+                CertHash: m.CertHash,
             })
             if isr {
-                agg.realm_count = agg.realm_count + 1
+                agg.RealmCount = agg.RealmCount + 1
             } else {
-                agg.pure_count = agg.pure_count + 1
+                agg.PureCount = agg.PureCount + 1
             }
-            agg.total_packages = agg.total_packages + 1
-            agg.total_storage = agg.total_storage + m.storage_bytes
+            agg.TotalPackages = agg.TotalPackages + 1
+            agg.TotalStorage = agg.TotalStorage + m.StorageBytes
         }
         i++
     }
     return pkgs, agg
 }
 
-func omnisearch_query(pkgs []IndexedPackage, q str, limit i64) []SearchHit {
+func OmnisearchQuery(pkgs []IndexedPackage, q str, limit i64) []SearchHit {
     var lim i64 = limit
     if !indexer_limit_valid(lim) {
         lim = 50
@@ -120,10 +120,10 @@ func omnisearch_query(pkgs []IndexedPackage, q str, limit i64) []SearchHit {
     var i i64 = 0
     for i < len(pkgs) && len(hits) < lim {
         p := pkgs[i]
-        if q == "" || str_find(p.pkg_path, q) >= 0 || str_find(p.pkg_name, q) >= 0 {
+        if q == "" || str_find(p.PkgPath, q) >= 0 || str_find(p.PkgName, q) >= 0 {
             var k str = "package"
-            if p.is_realm { k = "realm" }
-            push(mut hits, SearchHit{kind: k, path: p.pkg_path, title: p.pkg_name})
+            if p.IsRealm { k = "realm" }
+            push(mut hits, SearchHit{Kind: k, Path: p.PkgPath, Title: p.PkgName})
         }
         i++
     }

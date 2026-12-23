@@ -48,30 +48,30 @@ type WebAlias struct {
 }
 
 type StaticAsset struct {
-    rel_path     str
-    content_type str
-    body         str
+    RelPath     str
+    ContentType str
+    Body        str
 }
 
 type GnoWebResponse struct {
-    status       i64
-    content_type str
-    csp          str
-    location     str
-    etag         str
-    body         str
-    cache_hit    bool
+    Status      i64
+    ContentType str
+    Csp         str
+    Location    str
+    Etag        str
+    Body        str
+    CacheHit    bool
 }
 
 type GnoWebApp struct {
-    cfg          WebConfig
-    node         Ref[GnoLandNode]
-    aliases      []WebAlias
-    static_list  []StaticAsset
-    static_idx   Map[str, i64]
-    cache_list   []WebCacheEntry
-    cache_idx    Map[str, i64]
-    cache_tick   i64
+    Cfg         WebConfig
+    Node        Ref[GnoLandNode]
+    Aliases     []WebAlias
+    StaticList  []StaticAsset
+    StaticIdx   Map[str, i64]
+    CacheList   []WebCacheEntry
+    CacheIdx    Map[str, i64]
+    CacheTick   i64
 }
 
 // =========================================================================
@@ -115,7 +115,7 @@ func gnoweb_static_size_valid(n i64) bool
 // 2. App Construction, Static Registry, Aliases, CSP & HTTP Wire Builder
 // =========================================================================
 
-func default_web_config(chain_id str, domain str) WebConfig {
+func DefaultWebConfig(chain_id str, domain str) WebConfig {
     var dom str = domain
     if dom == "" { dom = "gno.land" }
     return WebConfig{
@@ -130,7 +130,7 @@ func default_csp_header() str {
     return "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; object-src 'none'; frame-ancestors 'none'"
 }
 
-func make_csp_header_with_nonce(nonce str) str {
+func MakeCspHeaderWithNonce(nonce str) str {
     if nonce == "" {
         return default_csp_header()
     }
@@ -138,7 +138,7 @@ func make_csp_header_with_nonce(nonce str) str {
 }
 
 func gnoweb_etag_for_body(body str) str {
-    h := tmhash.sum_hex(str_to_bytes(body))
+    h := tmhash.SumHex(str_to_bytes(body))
     var etag_h str = h
     if len(etag_h) > 16 {
         etag_h = str_slice(etag_h, 0, 16)
@@ -146,40 +146,40 @@ func gnoweb_etag_for_body(body str) str {
     return "W/\"" + etag_h + "\""
 }
 
-func make_web_response(status i64, ct str, csp str, loc str, body str, hit bool) GnoWebResponse {
+func MakeWebResponse(status i64, ct str, csp str, loc str, body str, hit bool) GnoWebResponse {
     var etag str = ""
     if status == 200 {
         etag = gnoweb_etag_for_body(body)
     }
     return GnoWebResponse{
-        status: status,
-        content_type: ct,
-        csp: csp,
-        location: loc,
-        etag: etag,
-        body: body,
-        cache_hit: hit,
+        Status: status,
+        ContentType: ct,
+        Csp: csp,
+        Location: loc,
+        Etag: etag,
+        Body: body,
+        CacheHit: hit,
     }
 }
 
-func gnoweb_apply_conditional_etag(resp GnoWebResponse, if_none_match str) GnoWebResponse {
-    if resp.status == 200 && resp.etag != "" && if_none_match != "" {
-        if str_find(if_none_match, resp.etag) >= 0 || if_none_match == "*" {
+func GnowebApplyConditionalEtag(resp GnoWebResponse, if_none_match str) GnoWebResponse {
+    if resp.Status == 200 && resp.Etag != "" && if_none_match != "" {
+        if str_find(if_none_match, resp.Etag) >= 0 || if_none_match == "*" {
             return GnoWebResponse{
-                status: 304,
-                content_type: resp.content_type,
-                csp: resp.csp,
-                location: "",
-                etag: resp.etag,
-                body: "",
-                cache_hit: true,
+                Status: 304,
+                ContentType: resp.ContentType,
+                Csp: resp.Csp,
+                Location: "",
+                Etag: resp.Etag,
+                Body: "",
+                CacheHit: true,
             }
         }
     }
     return resp
 }
 
-func new_gnoweb_app(cfg WebConfig, nd Ref[GnoLandNode]) Ref[GnoWebApp] {
+func NewGnoWebApp(cfg WebConfig, nd Ref[GnoLandNode]) Ref[GnoWebApp] {
     var c WebConfig = cfg
     if !gnoweb_cache_cap_valid(c.cache_cap) {
         c.cache_cap = 256
@@ -188,126 +188,126 @@ func new_gnoweb_app(cfg WebConfig, nd Ref[GnoLandNode]) Ref[GnoWebApp] {
     push(mut aliases, WebAlias{from_path: "/about", to_path: "/r/gnoland/home"})
     push(mut aliases, WebAlias{from_path: "/blog", to_path: "/r/gnoland/blog"})
     return new(GnoWebApp{
-        cfg: c,
-        node: nd,
-        aliases: aliases,
-        static_list: make([]StaticAsset, 0),
-        static_idx: make(Map[str, i64]),
-        cache_list: make([]WebCacheEntry, 0),
-        cache_idx: make(Map[str, i64]),
-        cache_tick: 0,
+        Cfg: c,
+        Node: nd,
+        Aliases: aliases,
+        StaticList: make([]StaticAsset, 0),
+        StaticIdx: make(Map[str, i64]),
+        CacheList: make([]WebCacheEntry, 0),
+        CacheIdx: make(Map[str, i64]),
+        CacheTick: 0,
     })
 }
 
-func gnoweb_add_alias(mut app Ref[GnoWebApp], from_path str, to_path str) {
+func GnowebAddAlias(mut app Ref[GnoWebApp], from_path str, to_path str) {
     if !is_nil(app) {
-        push(mut app.aliases, WebAlias{from_path: from_path, to_path: to_path})
+        push(mut app.Aliases, WebAlias{from_path: from_path, to_path: to_path})
     }
 }
 
 func mime_type_for_path(p str) str {
-    if vm.has_suffix_str(p, ".css")   { return "text/css; charset=utf-8" }
-    if vm.has_suffix_str(p, ".js")    { return "application/javascript; charset=utf-8" }
-    if vm.has_suffix_str(p, ".svg")   { return "image/svg+xml" }
-    if vm.has_suffix_str(p, ".png")   { return "image/png" }
-    if vm.has_suffix_str(p, ".ico")   { return "image/x-icon" }
-    if vm.has_suffix_str(p, ".woff2") { return "font/woff2" }
-    if vm.has_suffix_str(p, ".json")  { return "application/json; charset=utf-8" }
-    if vm.has_suffix_str(p, ".txt")   { return "text/plain; charset=utf-8" }
+    if vm.HasSuffixStr(p, ".css")   { return "text/css; charset=utf-8" }
+    if vm.HasSuffixStr(p, ".js")    { return "application/javascript; charset=utf-8" }
+    if vm.HasSuffixStr(p, ".svg")   { return "image/svg+xml" }
+    if vm.HasSuffixStr(p, ".png")   { return "image/png" }
+    if vm.HasSuffixStr(p, ".ico")   { return "image/x-icon" }
+    if vm.HasSuffixStr(p, ".woff2") { return "font/woff2" }
+    if vm.HasSuffixStr(p, ".json")  { return "application/json; charset=utf-8" }
+    if vm.HasSuffixStr(p, ".txt")   { return "text/plain; charset=utf-8" }
     return "application/octet-stream"
 }
 
-func gnoweb_register_static(mut app Ref[GnoWebApp], rel_path str, body str) bool {
-    if is_nil(app) || !weburl.is_safe_url_path(rel_path) {
+func GnowebRegisterStatic(mut app Ref[GnoWebApp], rel_path str, body str) bool {
+    if is_nil(app) || !weburl.IsSafeURLPath(rel_path) {
         return false
     }
     if !gnoweb_static_size_valid(len(body)) {
         return false
     }
-    asset := StaticAsset{rel_path: rel_path, content_type: mime_type_for_path(rel_path), body: body}
-    if map_has(app.static_idx, rel_path) {
-        idx := map_get(app.static_idx, rel_path)
-        var sl []StaticAsset = app.static_list
+    asset := StaticAsset{RelPath: rel_path, ContentType: mime_type_for_path(rel_path), Body: body}
+    if map_has(app.StaticIdx, rel_path) {
+        idx := map_get(app.StaticIdx, rel_path)
+        var sl []StaticAsset = app.StaticList
         sl[idx] = asset
-        app.static_list = sl
+        app.StaticList = sl
     } else {
-        idx := len(app.static_list)
-        push(mut app.static_list, asset)
-        map_set(mut app.static_idx, rel_path, idx)
+        idx := len(app.StaticList)
+        push(mut app.StaticList, asset)
+        map_set(mut app.StaticIdx, rel_path, idx)
     }
     return true
 }
 
-func gnoweb_invalidate_cache(mut app Ref[GnoWebApp]) {
+func GnowebInvalidateCache(mut app Ref[GnoWebApp]) {
     if !is_nil(app) {
-        app.cache_list = make([]WebCacheEntry, 0)
-        app.cache_idx = make(Map[str, i64])
-        app.cache_tick = 0
+        app.CacheList = make([]WebCacheEntry, 0)
+        app.CacheIdx = make(Map[str, i64])
+        app.CacheTick = 0
     }
 }
 
 func cache_get(mut app Ref[GnoWebApp], key str) (WebCacheEntry, bool) {
     empty := WebCacheEntry{key: "", status: 0, content_type: "", etag: "", body: "", last_used: 0}
-    if !map_has(app.cache_idx, key) {
+    if !map_has(app.CacheIdx, key) {
         return empty, false
     }
-    idx := map_get(app.cache_idx, key)
-    if idx < 0 || idx >= len(app.cache_list) {
+    idx := map_get(app.CacheIdx, key)
+    if idx < 0 || idx >= len(app.CacheList) {
         return empty, false
     }
-    app.cache_tick = app.cache_tick + 1
-    var cl []WebCacheEntry = app.cache_list
+    app.CacheTick = app.CacheTick + 1
+    var cl []WebCacheEntry = app.CacheList
     var e WebCacheEntry = cl[idx]
     if e.key != key {
         return empty, false
     }
-    e.last_used = app.cache_tick
+    e.last_used = app.CacheTick
     cl[idx] = e
-    app.cache_list = cl
+    app.CacheList = cl
     return e, true
 }
 
 func cache_put(mut app Ref[GnoWebApp], key str, status i64, ct str, body str) {
-    app.cache_tick = app.cache_tick + 1
+    app.CacheTick = app.CacheTick + 1
     etag := gnoweb_etag_for_body(body)
-    entry := WebCacheEntry{key: key, status: status, content_type: ct, etag: etag, body: body, last_used: app.cache_tick}
+    entry := WebCacheEntry{key: key, status: status, content_type: ct, etag: etag, body: body, last_used: app.CacheTick}
     var updated bool = false
-    if map_has(app.cache_idx, key) {
-        idx := map_get(app.cache_idx, key)
-        if idx >= 0 && idx < len(app.cache_list) {
-            var cl []WebCacheEntry = app.cache_list
+    if map_has(app.CacheIdx, key) {
+        idx := map_get(app.CacheIdx, key)
+        if idx >= 0 && idx < len(app.CacheList) {
+            var cl []WebCacheEntry = app.CacheList
             cl[idx] = entry
-            app.cache_list = cl
+            app.CacheList = cl
             updated = true
         }
     }
     if !updated {
         // True LRU eviction: evict the single least-recently-used slot when at capacity!
-        if len(app.cache_list) >= app.cfg.cache_cap && len(app.cache_list) > 0 {
+        if len(app.CacheList) >= app.Cfg.cache_cap && len(app.CacheList) > 0 {
             var victim i64 = 0
-            var min_lu i64 = app.cache_list[0].last_used
+            var min_lu i64 = app.CacheList[0].last_used
             var i i64 = 1
-            for i < len(app.cache_list) {
-                if app.cache_list[i].last_used < min_lu {
-                    min_lu = app.cache_list[i].last_used
+            for i < len(app.CacheList) {
+                if app.CacheList[i].last_used < min_lu {
+                    min_lu = app.CacheList[i].last_used
                     victim = i
                 }
                 i++
             }
-            var cl []WebCacheEntry = app.cache_list
+            var cl []WebCacheEntry = app.CacheList
             cl[victim] = entry
-            app.cache_list = cl
+            app.CacheList = cl
             var nidx Map[str, i64] = make(Map[str, i64])
             var j i64 = 0
-            for j < len(app.cache_list) {
-                map_set(mut nidx, app.cache_list[j].key, j)
+            for j < len(app.CacheList) {
+                map_set(mut nidx, app.CacheList[j].key, j)
                 j++
             }
-            app.cache_idx = nidx
+            app.CacheIdx = nidx
         } else {
-            idx := len(app.cache_list)
-            push(mut app.cache_list, entry)
-            map_set(mut app.cache_idx, key, idx)
+            idx := len(app.CacheList)
+            push(mut app.CacheList, entry)
+            map_set(mut app.CacheIdx, key, idx)
         }
     }
 }
@@ -350,7 +350,7 @@ func has_http_ctl(s str) bool {
     return false
 }
 
-func is_safe_username_ident(s str) bool {
+func IsSafeUsernameIdent(s str) bool {
     if len(s) < 1 || len(s) > 64 {
         return false
     }
@@ -367,42 +367,42 @@ func is_safe_username_ident(s str) bool {
 }
 
 // Formats a GnoWebResponse into a complete HTTP/1.1 wire response string.
-func format_http_response(r GnoWebResponse) str {
-    var code i64 = r.status
+func FormatHTTPResponse(r GnoWebResponse) str {
+    var code i64 = r.Status
     if !gnoweb_http_status_valid(code) {
         code = 500
     }
     var out str = "HTTP/1.1 " + i64_to_str(code) + " " + http_status_reason(code) + "\r\n"
-    out = out + "Content-Type: " + sanitize_http_header_val(r.content_type) + "\r\n"
-    out = out + "Content-Length: " + i64_to_str(len(r.body)) + "\r\n"
-    if r.csp != "" {
-        out = out + "Content-Security-Policy: " + sanitize_http_header_val(r.csp) + "\r\n"
+    out = out + "Content-Type: " + sanitize_http_header_val(r.ContentType) + "\r\n"
+    out = out + "Content-Length: " + i64_to_str(len(r.Body)) + "\r\n"
+    if r.Csp != "" {
+        out = out + "Content-Security-Policy: " + sanitize_http_header_val(r.Csp) + "\r\n"
     }
-    if r.location != "" {
-        out = out + "Location: " + sanitize_http_header_val(r.location) + "\r\n"
+    if r.Location != "" {
+        out = out + "Location: " + sanitize_http_header_val(r.Location) + "\r\n"
     }
-    if r.etag != "" {
-        out = out + "ETag: " + sanitize_http_header_val(r.etag) + "\r\n"
+    if r.Etag != "" {
+        out = out + "ETag: " + sanitize_http_header_val(r.Etag) + "\r\n"
         out = out + "Cache-Control: public, max-age=0, must-revalidate\r\n"
     }
     out = out + "X-Content-Type-Options: nosniff\r\n"
     out = out + "X-Frame-Options: DENY\r\n"
     out = out + "Referrer-Policy: no-referrer\r\n"
-    out = out + "Connection: close\r\n\r\n" + r.body
+    out = out + "Connection: close\r\n\r\n" + r.Body
     return out
 }
 
 // Handles <gno-form> POST-to-GET redirect (303 See Other) matching upstream gnoweb!
 // Converts POST form body (`__gno_path=balances&address=g1...`) into `/r/<realm>:balances?address=g1...`.
-func gnoweb_handle_post_form(realm_path str, req_body str, csp str) GnoWebResponse {
-    if !weburl.is_safe_url_path(realm_path) || has_http_ctl(realm_path) {
-        return make_web_response(400, "text/plain; charset=utf-8", csp, "", "unsafe realm_path", false)
+func GnowebHandlePostForm(realm_path str, req_body str, csp str) GnoWebResponse {
+    if !weburl.IsSafeURLPath(realm_path) || has_http_ctl(realm_path) {
+        return MakeWebResponse(400, "text/plain; charset=utf-8", csp, "", "unsafe realm_path", false)
     }
     var gno_path str = ""
     var q_out str = ""
     if req_body != "" {
         if has_http_ctl(req_body) {
-            return make_web_response(400, "text/plain; charset=utf-8", csp, "", "unsafe control characters in form body", false)
+            return MakeWebResponse(400, "text/plain; charset=utf-8", csp, "", "unsafe control characters in form body", false)
         }
         n := len(req_body)
         var pos i64 = 0
@@ -415,10 +415,10 @@ func gnoweb_handle_post_form(realm_path str, req_body str, csp str) GnoWebRespon
                 k := str_slice(pair, 0, eq)
                 v := str_slice(pair, eq + 1, len(pair))
                 if k == "__gno_path" {
-                    gno_path = weburl.url_decode_basic(v)
+                    gno_path = weburl.URLDecodeBasic(v)
                 } else if len(v) > 0 {
-                    if has_http_ctl(weburl.url_decode_basic(k)) || has_http_ctl(weburl.url_decode_basic(v)) {
-                        return make_web_response(400, "text/plain; charset=utf-8", csp, "", "unsafe encoded control character in form parameter", false)
+                    if has_http_ctl(weburl.URLDecodeBasic(k)) || has_http_ctl(weburl.URLDecodeBasic(v)) {
+                        return MakeWebResponse(400, "text/plain; charset=utf-8", csp, "", "unsafe encoded control character in form parameter", false)
                     }
                     if q_out != "" { q_out = q_out + "&" }
                     q_out = q_out + k + "=" + v
@@ -430,15 +430,15 @@ func gnoweb_handle_post_form(realm_path str, req_body str, csp str) GnoWebRespon
     }
     var loc str = realm_path
     if gno_path != "" {
-        if !weburl.is_safe_url_path(gno_path) || has_http_ctl(gno_path) {
-            return make_web_response(400, "text/plain; charset=utf-8", csp, "", "unsafe __gno_path", false)
+        if !weburl.IsSafeURLPath(gno_path) || has_http_ctl(gno_path) {
+            return MakeWebResponse(400, "text/plain; charset=utf-8", csp, "", "unsafe __gno_path", false)
         }
         loc = loc + ":" + gno_path
     }
     if q_out != "" {
         loc = loc + "?" + q_out
     }
-    return make_web_response(303, "text/plain; charset=utf-8", csp, loc, "See Other: " + loc, false)
+    return MakeWebResponse(303, "text/plain; charset=utf-8", csp, loc, "See Other: " + loc, false)
 }
 
 // =========================================================================
@@ -453,7 +453,7 @@ func wants_json(accept_hdr str) bool {
     return str_find(accept_hdr, "application/json") >= 0
 }
 
-func split_lines_nonempty(s str) []str {
+func SplitLinesNonempty(s str) []str {
     var out []str = make([]str, 0)
     n := len(s)
     var pos i64 = 0
@@ -472,147 +472,147 @@ func split_lines_nonempty(s str) []str {
     return out
 }
 
-func gnoweb_handle_ex(mut app Ref[GnoWebApp], method str, raw_target str, accept_hdr str, req_body str, if_none_match str, csp_nonce str) GnoWebResponse {
-    csp := make_csp_header_with_nonce(csp_nonce)
+func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_hdr str, req_body str, if_none_match str, csp_nonce str) GnoWebResponse {
+    csp := MakeCspHeaderWithNonce(csp_nonce)
     if is_nil(app) {
-        return make_web_response(500, "text/plain; charset=utf-8", csp, "", "nil GnoWebApp", false)
+        return MakeWebResponse(500, "text/plain; charset=utf-8", csp, "", "nil GnoWebApp", false)
     }
     if method == "POST" {
-        u_post := weburl.parse_url(raw_target, app.cfg.domain)
-        if u_post.is_valid && u_post.kind == weburl.KIND_REALM {
-            return gnoweb_handle_post_form(u_post.path, req_body, csp)
+        u_post := weburl.ParseURL(raw_target, app.Cfg.domain)
+        if u_post.IsValid && u_post.Kind == weburl.KIND_REALM {
+            return GnowebHandlePostForm(u_post.Path, req_body, csp)
         }
-        return make_web_response(405, "text/plain; charset=utf-8", csp, "", "Method Not Allowed", false)
+        return MakeWebResponse(405, "text/plain; charset=utf-8", csp, "", "Method Not Allowed", false)
     }
     if method != "GET" && method != "HEAD" {
-        return make_web_response(405, "text/plain; charset=utf-8", csp, "", "Method Not Allowed", false)
+        return MakeWebResponse(405, "text/plain; charset=utf-8", csp, "", "Method Not Allowed", false)
     }
     if raw_target == "/robots.txt" {
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/plain; charset=utf-8", csp, "", "User-agent: *\nAllow: /\n", false), if_none_match)
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/plain; charset=utf-8", csp, "", "User-agent: *\nAllow: /\n", false), if_none_match)
     }
 
-    u := weburl.parse_url(raw_target, app.cfg.domain)
-    if !u.is_valid {
-        meta := PageMeta{title: "Bad Request", description: "", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: raw_target, cert_hash: "", has_static: app.cfg.static_enabled}
-        return make_web_response(400, "text/html; charset=utf-8", csp, "", components.render_view_error(meta, 400, "Bad Request", "Malformed or unsafe URL path"), false)
+    u := weburl.ParseURL(raw_target, app.Cfg.domain)
+    if !u.IsValid {
+        meta := PageMeta{Title: "Bad Request", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: raw_target, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        return MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(meta, 400, "Bad Request", "Malformed or unsafe URL path"), false)
     }
 
     // Check alias redirects
     var ai i64 = 0
-    for ai < len(app.aliases) {
-        if app.aliases[ai].from_path == u.path {
-            return make_web_response(302, "text/plain; charset=utf-8", csp, app.aliases[ai].to_path, "Redirecting to " + app.aliases[ai].to_path, false)
+    for ai < len(app.Aliases) {
+        if app.Aliases[ai].from_path == u.Path {
+            return MakeWebResponse(302, "text/plain; charset=utf-8", csp, app.Aliases[ai].to_path, "Redirecting to " + app.Aliases[ai].to_path, false)
         }
         ai++
     }
 
     // Static assets (/static/... or /public/...)
-    if u.kind == weburl.KIND_STATIC {
-        var rel str = u.path
-        if weburl.url_has_prefix(rel, "/static/") {
+    if u.Kind == weburl.KIND_STATIC {
+        var rel str = u.Path
+        if weburl.URLHasPrefix(rel, "/static/") {
             rel = str_slice(rel, 8, len(rel))
-        } else if weburl.url_has_prefix(rel, "/public/") {
+        } else if weburl.URLHasPrefix(rel, "/public/") {
             rel = str_slice(rel, 8, len(rel))
         }
-        if map_has(app.static_idx, rel) {
-            asset := app.static_list[map_get(app.static_idx, rel)]
-            return gnoweb_apply_conditional_etag(make_web_response(200, asset.content_type, csp, "", asset.body, false), if_none_match)
+        if map_has(app.StaticIdx, rel) {
+            asset := app.StaticList[map_get(app.StaticIdx, rel)]
+            return GnowebApplyConditionalEtag(MakeWebResponse(200, asset.ContentType, csp, "", asset.Body, false), if_none_match)
         }
-        meta := PageMeta{title: "Not Found", description: "", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: u.path, cert_hash: "", has_static: app.cfg.static_enabled}
-        return make_web_response(404, "text/html; charset=utf-8", csp, "", components.render_view_error(meta, 404, "Asset Not Found", rel), false)
+        meta := PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        return MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(meta, 404, "Asset Not Found", rel), false)
     }
 
     // Height-scoped LRU cache key (auto-invalidates when chain advances!)
-    h_now := gnoland.gnoland_node_height(app.node)
+    h_now := gnoland.GnoLandNodeHeight(app.Node)
     cache_key := i64_to_str(h_now) + "|" + raw_target + "|" + accept_hdr
     ce, hit := cache_get(mut app, cache_key)
     if hit {
-        cached := GnoWebResponse{status: ce.status, content_type: ce.content_type, csp: csp, location: "", etag: ce.etag, body: ce.body, cache_hit: true}
-        return gnoweb_apply_conditional_etag(cached, if_none_match)
+        cached := GnoWebResponse{Status: ce.status, ContentType: ce.content_type, Csp: csp, Location: "", Etag: ce.etag, Body: ce.body, CacheHit: true}
+        return GnowebApplyConditionalEtag(cached, if_none_match)
     }
 
     // Helper client bound to live GnoLandNode
-    dummy_signer := gnoclient.new_signer_from_secret("gnoweb-ro", app.cfg.chain_id, "gnoweb-readonly")
-    var cli Ref[GnoClient] = gnoclient.new_inmemory_client(dummy_signer, app.node)
+    dummy_signer := gnoclient.NewSignerFromSecret("gnoweb-ro", app.Cfg.chain_id, "gnoweb-readonly")
+    var cli Ref[GnoClient] = gnoclient.NewInmemoryClient(dummy_signer, app.Node)
 
     // Home page: "/" -> list deployed realms & packages
-    if u.kind == weburl.KIND_HOME {
-        paths_raw, _ := gnoclient.client_qpaths(mut cli, "")
-        paths := split_lines_nonempty(paths_raw)
-        meta := PageMeta{title: "Home", description: "aion.land / gno.land portal", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: "/", cert_hash: "", has_static: app.cfg.static_enabled}
-        html := components.render_view_directory(meta, "Welcome to " + app.cfg.domain + " (height " + i64_to_str(h_now) + ")", paths)
+    if u.Kind == weburl.KIND_HOME {
+        paths_raw, _ := gnoclient.ClientQpaths(mut cli, "")
+        paths := SplitLinesNonempty(paths_raw)
+        meta := PageMeta{Title: "Home", Description: "aion.land / gno.land portal", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        html := components.RenderViewDirectory(meta, "Welcome to " + app.Cfg.domain + " (height " + i64_to_str(h_now) + ")", paths)
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
     // Chain Status: "/status"
-    if u.kind == weburl.KIND_STATUS {
-        st_js, _ := gnoclient.client_status(mut cli)
-        _, agg := indexer.index_from_node(app.node)
+    if u.Kind == weburl.KIND_STATUS {
+        st_js, _ := gnoclient.ClientStatus(mut cli)
+        _, agg := indexer.IndexFromNode(app.Node)
         if wants_json(accept_hdr) {
             cache_put(mut app, cache_key, 200, "application/json; charset=utf-8", st_js)
-            return gnoweb_apply_conditional_etag(make_web_response(200, "application/json; charset=utf-8", csp, "", st_js, false), if_none_match)
+            return GnowebApplyConditionalEtag(MakeWebResponse(200, "application/json; charset=utf-8", csp, "", st_js, false), if_none_match)
         }
-        meta := PageMeta{title: "Status", description: "Chain status", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: "/status", cert_hash: "", has_static: app.cfg.static_enabled}
-        html := components.render_view_status(meta, h_now, st_js, agg.total_packages)
+        meta := PageMeta{Title: "Status", Description: "Chain status", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/status", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        html := components.RenderViewStatus(meta, h_now, st_js, agg.TotalPackages)
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
     // ChainMap: "/map"
-    if u.kind == weburl.KIND_MAP {
-        pkgs, agg := indexer.index_from_node(app.node)
+    if u.Kind == weburl.KIND_MAP {
+        pkgs, agg := indexer.IndexFromNode(app.Node)
         var paths []str = make([]str, 0)
         var i i64 = 0
         for i < len(pkgs) {
-            push(mut paths, pkgs[i].pkg_path)
+            push(mut paths, pkgs[i].PkgPath)
             i++
         }
-        meta := PageMeta{title: "Chain Map", description: "All deployed packages", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: "/map", cert_hash: "", has_static: app.cfg.static_enabled}
-        svg := components.render_dep_graph_svg(app.cfg.domain + " (" + i64_to_str(agg.realm_count) + " realms, " + i64_to_str(agg.pure_count) + " pure)", paths)
-        html := components.render_layout(meta, "<div class=\"card\"><h1>Chain Map</h1><p>Realms: " + i64_to_str(agg.realm_count) + " &middot; Pure packages: " + i64_to_str(agg.pure_count) + " &middot; Storage: " + i64_to_str(agg.total_storage) + " bytes</p>" + svg + "</div>")
+        meta := PageMeta{Title: "Chain Map", Description: "All deployed packages", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/map", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        svg := components.RenderDepGraphSvg(app.Cfg.domain + " (" + i64_to_str(agg.RealmCount) + " realms, " + i64_to_str(agg.PureCount) + " pure)", paths)
+        html := components.RenderLayout(meta, "<div class=\"card\"><h1>Chain Map</h1><p>Realms: " + i64_to_str(agg.RealmCount) + " &middot; Pure packages: " + i64_to_str(agg.PureCount) + " &middot; Storage: " + i64_to_str(agg.TotalStorage) + " bytes</p>" + svg + "</div>")
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
     // OmniSearch: "/search?q=..."
-    if u.kind == weburl.KIND_SEARCH {
-        q := weburl.url_decode_basic(weburl.url_query_get(u.query, "q"))
-        pkgs, _ := indexer.index_from_node(app.node)
-        hits := indexer.omnisearch_query(pkgs, q, 50)
+    if u.Kind == weburl.KIND_SEARCH {
+        q := weburl.URLDecodeBasic(weburl.URLQueryGet(u.Query, "q"))
+        pkgs, _ := indexer.IndexFromNode(app.Node)
+        hits := indexer.OmnisearchQuery(pkgs, q, 50)
         var paths []str = make([]str, 0)
         var i i64 = 0
         for i < len(hits) {
-            push(mut paths, hits[i].path)
+            push(mut paths, hits[i].Path)
             i++
         }
-        meta := PageMeta{title: "Search: " + q, description: "OmniSearch results", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: "/search", cert_hash: "", has_static: app.cfg.static_enabled}
-        html := components.render_view_directory(meta, "Search Results for \"" + q + "\" (" + i64_to_str(len(hits)) + ")", paths)
+        meta := PageMeta{Title: "Search: " + q, Description: "OmniSearch results", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/search", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        html := components.RenderViewDirectory(meta, "Search Results for \"" + q + "\" (" + i64_to_str(len(hits)) + ")", paths)
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
     // Playground & Run views
-    if u.kind == weburl.KIND_PLAYGROUND || u.kind == weburl.KIND_RUN {
-        meta := PageMeta{title: "Playground", description: "Gno interactive playground", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: u.path, cert_hash: "", has_static: app.cfg.static_enabled}
-        html := components.render_layout(meta, "<div class=\"card\"><h1>Gno Playground / MsgRun</h1><p>Execute ephemeral <code>package main</code> scripts against live chain state via <code>gnokey maketx run</code>.</p></div>")
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+    if u.Kind == weburl.KIND_PLAYGROUND || u.Kind == weburl.KIND_RUN {
+        meta := PageMeta{Title: "Playground", Description: "Gno interactive playground", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        html := components.RenderLayout(meta, "<div class=\"card\"><h1>Gno Playground / MsgRun</h1><p>Execute ephemeral <code>package main</code> scripts against live chain state via <code>gnokey maketx run</code>.</p></div>")
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
     // User profile: "/u/<bech32|username>" (resolves @username via r/sys/users with strict allowlist!)
-    if u.kind == weburl.KIND_USER {
-        raw_u := str_slice(u.path, 3, len(u.path))
-        if !is_safe_username_ident(raw_u) {
-            em := PageMeta{title: "Bad Request", description: "", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: u.path, cert_hash: "", has_static: app.cfg.static_enabled}
-            return make_web_response(400, "text/html; charset=utf-8", csp, "", components.render_view_error(em, 400, "Invalid User Identifier", "Username or address contains invalid characters"), false)
+    if u.Kind == weburl.KIND_USER {
+        raw_u := str_slice(u.Path, 3, len(u.Path))
+        if !IsSafeUsernameIdent(raw_u) {
+            em := PageMeta{Title: "Bad Request", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+            return MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 400, "Invalid User Identifier", "Username or address contains invalid characters"), false)
         }
         var addr_s str = raw_u
-        if !weburl.url_has_prefix(raw_u, "g1") && len(raw_u) > 0 {
-            resolved, rerr := gnoclient.client_qeval(mut cli, app.cfg.domain + "/r/sys/users", "Resolve(\"" + raw_u + "\")")
-            if rerr == "" && weburl.url_has_prefix(resolved, "g1") {
+        if !weburl.URLHasPrefix(raw_u, "g1") && len(raw_u) > 0 {
+            resolved, rerr := gnoclient.ClientQeval(mut cli, app.Cfg.domain + "/r/sys/users", "Resolve(\"" + raw_u + "\")")
+            if rerr == "" && weburl.URLHasPrefix(resolved, "g1") {
                 addr_s = resolved
             } else {
-                res2, rerr2 := gnoclient.client_qeval(mut cli, app.cfg.domain + "/r/sys/users", "ResolveName(\"" + raw_u + "\")")
+                res2, rerr2 := gnoclient.ClientQeval(mut cli, app.Cfg.domain + "/r/sys/users", "ResolveName(\"" + raw_u + "\")")
                 if rerr2 == "" && str_find(res2, "g1") >= 0 {
                     g1p := str_find(res2, "g1")
                     if g1p >= 0 && g1p + 40 <= len(res2) {
@@ -621,80 +621,80 @@ func gnoweb_handle_ex(mut app Ref[GnoWebApp], method str, raw_target str, accept
                 }
             }
         }
-        var gapp Ref[GnoLandApp] = app.node.app
-        qa := gnoland.gnoland_query(mut gapp, RequestQuery{path: "auth/accounts/" + addr_s, data: make([]u8, 0), height: 0, prove: false})
-        qb := gnoland.gnoland_query(mut gapp, RequestQuery{path: "bank/balances/" + addr_s, data: make([]u8, 0), height: 0, prove: false})
-        meta := PageMeta{title: raw_u, description: "Account profile", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: u.path, cert_hash: "", has_static: app.cfg.static_enabled}
-        html := components.render_view_user(meta, addr_s, bytes_to_str(qb.value), bytes_to_str(qa.value))
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+        var gapp Ref[GnoLandApp] = app.Node.App
+        qa := gnoland.GnolandQuery(mut gapp, RequestQuery{Path: "auth/accounts/" + addr_s, Data: make([]u8, 0), Height: 0, Prove: false})
+        qb := gnoland.GnolandQuery(mut gapp, RequestQuery{Path: "bank/balances/" + addr_s, Data: make([]u8, 0), Height: 0, Prove: false})
+        meta := PageMeta{Title: raw_u, Description: "Account profile", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        html := components.RenderViewUser(meta, addr_s, bytes_to_str(qb.Value), bytes_to_str(qa.Value))
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
     // Realm (/r/...) & Pure Package (/p/...) routes
-    if u.kind == weburl.KIND_REALM || u.kind == weburl.KIND_PURE {
-        meta_js, merr := gnoclient.client_qpkgmeta(mut cli, u.pkg_path)
+    if u.Kind == weburl.KIND_REALM || u.Kind == weburl.KIND_PURE {
+        meta_js, merr := gnoclient.ClientQpkgmeta(mut cli, u.PkgPath)
         if merr != "" {
-            em := PageMeta{title: "Not Found", description: "", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: u.path, cert_hash: "", has_static: app.cfg.static_enabled}
-            return make_web_response(404, "text/html; charset=utf-8", csp, "", components.render_view_error(em, 404, "Package Not Found", u.pkg_path), false)
+            em := PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+            return MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 404, "Package Not Found", u.PkgPath), false)
         }
-        cert_h := gnoclient.parse_json_str_field(meta_js, "cert_hash")
-        pm := PageMeta{title: u.path, description: u.pkg_path, chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: u.path, cert_hash: cert_h, has_static: app.cfg.static_enabled}
+        cert_h := gnoclient.ParseJSONStrField(meta_js, "cert_hash")
+        pm := PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: cert_h, HasStatic: app.Cfg.static_enabled}
 
         // $source / $file (or default view for /p/ pure packages)
-        if weburl.url_is_source(u) || (u.kind == weburl.KIND_PURE && u.mode == "") {
-            flist_raw, _ := gnoclient.client_qfile(mut cli, u.pkg_path)
-            fnames := split_lines_nonempty(flist_raw)
+        if weburl.URLIsSource(u) || (u.Kind == weburl.KIND_PURE && u.Mode == "") {
+            flist_raw, _ := gnoclient.ClientQfile(mut cli, u.PkgPath)
+            fnames := SplitLinesNonempty(flist_raw)
             var views []SourceFileView = make([]SourceFileView, 0)
             var fi i64 = 0
             for fi < len(fnames) {
-                body, _ := gnoclient.client_qfile(mut cli, u.pkg_path + "/" + fnames[fi])
-                push(mut views, SourceFileView{name: fnames[fi], body: body})
+                body, _ := gnoclient.ClientQfile(mut cli, u.PkgPath + "/" + fnames[fi])
+                push(mut views, SourceFileView{Name: fnames[fi], Body: body})
                 fi++
             }
-            if u.mode == weburl.MODE_RAW && len(views) > 0 {
-                return gnoweb_apply_conditional_etag(make_web_response(200, "text/plain; charset=utf-8", csp, "", views[0].body, false), if_none_match)
+            if u.Mode == weburl.MODE_RAW && len(views) > 0 {
+                return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/plain; charset=utf-8", csp, "", views[0].Body, false), if_none_match)
             }
-            html := components.render_view_source(pm, u.pkg_path, views, u.file_param)
+            html := components.RenderViewSource(pm, u.PkgPath, views, u.FileParam)
             cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
-            return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+            return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
         }
 
         // $help -> wallet-first interactive Actions view (prefilled from txlink query params!)
-        if weburl.url_is_help(u) {
-            fjs, _ := gnoclient.client_qfuncs(mut cli, u.pkg_path)
+        if weburl.URLIsHelp(u) {
+            fjs, _ := gnoclient.ClientQfuncs(mut cli, u.PkgPath)
             if wants_json(accept_hdr) {
-                return gnoweb_apply_conditional_etag(make_web_response(200, "application/json; charset=utf-8", csp, "", fjs, false), if_none_match)
+                return GnowebApplyConditionalEtag(MakeWebResponse(200, "application/json; charset=utf-8", csp, "", fjs, false), if_none_match)
             }
-            html := components.render_view_action_prefilled(pm, u.pkg_path, fjs, u.query, false)
+            html := components.RenderViewActionPrefilled(pm, u.PkgPath, fjs, u.Query, false)
             cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
-            return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+            return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
         }
 
         // $overview / $state -> package metadata + storage + live vars JSON
-        if u.mode == weburl.MODE_OVERVIEW || u.mode == weburl.MODE_STATE {
-            st_raw, _ := gnoclient.client_qstorage(mut cli, u.pkg_path)
-            body := "<div class=\"card\"><h1>Overview: " + markdown.html_escape(u.pkg_path) + "</h1><h2>Metadata</h2><pre>" + markdown.html_escape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.html_escape(st_raw) + "</pre></div>"
-            html := components.render_layout(pm, body)
-            return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+        if u.Mode == weburl.MODE_OVERVIEW || u.Mode == weburl.MODE_STATE {
+            st_raw, _ := gnoclient.ClientQstorage(mut cli, u.PkgPath)
+            body := "<div class=\"card\"><h1>Overview: " + markdown.HTMLEscape(u.PkgPath) + "</h1><h2>Metadata</h2><pre>" + markdown.HTMLEscape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.HTMLEscape(st_raw) + "</pre></div>"
+            html := components.RenderLayout(pm, body)
+            return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
         }
 
         // Default Realm Render(render_args[?query])
-        md_out, rerr := gnoclient.client_render(mut cli, u.pkg_path, weburl.url_encode_render_args(u))
+        md_out, rerr := gnoclient.ClientRender(mut cli, u.PkgPath, weburl.URLEncodeRenderArgs(u))
         if rerr != "" {
-            return make_web_response(500, "text/html; charset=utf-8", csp, "", components.render_view_error(pm, 500, "Render Error", rerr), false)
+            return MakeWebResponse(500, "text/html; charset=utf-8", csp, "", components.RenderViewError(pm, 500, "Render Error", rerr), false)
         }
-        if wants_markdown(accept_hdr) || u.mode == weburl.MODE_RAW {
+        if wants_markdown(accept_hdr) || u.Mode == weburl.MODE_RAW {
             cache_put(mut app, cache_key, 200, "text/markdown; charset=utf-8", md_out)
-            return gnoweb_apply_conditional_etag(make_web_response(200, "text/markdown; charset=utf-8", csp, "", md_out, false), if_none_match)
+            return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/markdown; charset=utf-8", csp, "", md_out, false), if_none_match)
         }
-        html := components.render_view_realm(pm, md_out)
+        html := components.RenderViewRealm(pm, md_out)
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
-        return gnoweb_apply_conditional_etag(make_web_response(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
+        return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
-    meta404 := PageMeta{title: "Not Found", description: "", chain_id: app.cfg.chain_id, domain: app.cfg.domain, path: u.path, cert_hash: "", has_static: app.cfg.static_enabled}
-    return make_web_response(404, "text/html; charset=utf-8", csp, "", components.render_view_error(meta404, 404, "Page Not Found", u.path), false)
+    meta404 := PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+    return MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(meta404, 404, "Page Not Found", u.Path), false)
 }
 
-func gnoweb_handle(mut app Ref[GnoWebApp], method str, raw_target str, accept_hdr str) GnoWebResponse {
-    return gnoweb_handle_ex(mut app, method, raw_target, accept_hdr, "", "", "")
+func GnowebHandle(mut app Ref[GnoWebApp], method str, raw_target str, accept_hdr str) GnoWebResponse {
+    return GnowebHandleEx(mut app, method, raw_target, accept_hdr, "", "", "")
 }

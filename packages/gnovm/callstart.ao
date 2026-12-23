@@ -129,14 +129,14 @@ func pkg_imports_transitive(m Ref[GnoMachine], from_pkg str, target_pkg str, dep
     if from_pkg == target_pkg {
         return 1
     }
-    if depth > 8 || map_has(m.pkgs, from_pkg) == 0 {
+    if depth > 8 || map_has(m.Pkgs, from_pkg) == 0 {
         return 0
     }
-    p := map_get(m.pkgs, from_pkg)
-    ks := map_keys(p.imports)
+    p := map_get(m.Pkgs, from_pkg)
+    ks := map_keys(p.Imports)
     var i i64 = 0
     for i < len(ks) {
-        ip := map_get(p.imports, ks[i])
+        ip := map_get(p.Imports, ks[i])
         if ip == target_pkg {
             return 1
         }
@@ -149,13 +149,13 @@ func pkg_imports_transitive(m Ref[GnoMachine], from_pkg str, target_pkg str, dep
 }
 
 func fn_has_mut_sig(fv Ref[GnoVal]) i64 {
-    if !is_nil(fv.fn_decl) {
-        if fv.fn_decl.has_recv == 1 && type_has_mut(fv.fn_decl.recv_ty) == 1 {
+    if !is_nil(fv.FnDecl) {
+        if fv.FnDecl.HasRecv == 1 && type_has_mut(fv.FnDecl.RecvTy) == 1 {
             return 1
         }
         var i i64 = 0
-        for i < len(fv.fn_decl.params) {
-            if type_has_mut(fv.fn_decl.params[i].ty) == 1 {
+        for i < len(fv.FnDecl.Params) {
+            if type_has_mut(fv.FnDecl.Params[i].Ty) == 1 {
                 return 1
             }
             i++
@@ -174,36 +174,36 @@ func call_start_enter(
     has_realm_arg i64
 ) CallFrameState {
     saved := CallFrameState{
-        saved_pkg: m.cur_pkg,
-        saved_cur_realm: m.cur_realm,
-        saved_frame_realm: m.frame_realm,
-        saved_ro_mode: m.frame_ro_mode,
-        saved_ro_pkg: m.frame_ro_pkg,
-        saved_cross_depth: m.frame_cross_depth,
-        saved_alloc_gen: m.frame_alloc_gen,
-        saved_v3_ro: m.v3_ro,
-        saved_cross_id: m.cur_cross_id,
-        saved_realm_val: m.cur_realm_val,
+        saved_pkg: m.CurPkg,
+        saved_cur_realm: m.CurRealm,
+        saved_frame_realm: m.FrameRealm,
+        saved_ro_mode: m.FrameRoMode,
+        saved_ro_pkg: m.FrameRoPkg,
+        saved_cross_depth: m.FrameCrossDepth,
+        saved_alloc_gen: m.FrameAllocGen,
+        saved_v3_ro: m.V3Ro,
+        saved_cross_id: m.CurCrossID,
+        saved_realm_val: m.CurRealmVal,
     }
 
-    var callee_pkg str = fv.pkg_name
+    var callee_pkg str = fv.PkgName
     if len(callee_pkg) == 0 {
-        callee_pkg = m.cur_pkg
+        callee_pkg = m.CurPkg
     }
     var callee_is_crossing i64 = 0
     var callee_name str = "func"
-    if !is_nil(fv.fn_decl) {
-        callee_is_crossing = fv.fn_decl.is_crossing
-        callee_name = fv.fn_decl.name
-    } else if !is_nil(fv.fn_lit) {
-        callee_is_crossing = fv.fn_lit.is_crossing
+    if !is_nil(fv.FnDecl) {
+        callee_is_crossing = fv.FnDecl.IsCrossing
+        callee_name = fv.FnDecl.Name
+    } else if !is_nil(fv.FnLit) {
+        callee_is_crossing = fv.FnLit.IsCrossing
     }
 
     // Check if both caller and callee are Interrealm v3 (0.10) — bypasses dynamic byValueReadOnly
     var v3_checked i64 = 0
-    cp := m_get_pkg(m, m.cur_pkg)
+    cp := m_get_pkg(m, m.CurPkg)
     tp := m_get_pkg(m, callee_pkg)
-    if !is_nil(cp) && !is_nil(tp) && cp.gno_version == "0.10" && tp.gno_version == "0.10" {
+    if !is_nil(cp) && !is_nil(tp) && cp.GnoVersion == "0.10" && tp.GnoVersion == "0.10" {
         v3_checked = 1
     }
 
@@ -214,39 +214,39 @@ func call_start_enter(
 
     // Rule: calling a non-crossing function with cross(cur) -> refused!
     if is_cross_call == 1 && callee_is_crossing == 0 {
-        m_panic(mut m, val_str(refuse_not_crossing(callee_pkg, callee_name, m.cur_pkg)))
+        m_panic(mut m, val_str(refuse_not_crossing(callee_pkg, callee_name, m.CurPkg)))
         return saved
     }
 
     // Rule: crossing call into callee_pkg -> enters RW for callee_pkg, increments cross_depth & CrossingStamp!
     if is_cross_call == 1 {
         var prev_cell i64 = -1
-        if !is_nil(m.cur_realm_val) {
-            var snap Ref[GnoVal] = val_realm_ex(m.cur_realm_val.sval, m.cur_realm_val.realm_addr, m.cur_realm_val.realm_prev, m.cur_realm_val.realm_cross_id)
-            snap.is_subrealm = m.cur_realm_val.is_subrealm
+        if !is_nil(m.CurRealmVal) {
+            var snap Ref[GnoVal] = val_realm_ex(m.CurRealmVal.Sval, m.CurRealmVal.RealmAddr, m.CurRealmVal.RealmPrev, m.CurRealmVal.RealmCrossID)
+            snap.IsSubrealm = m.CurRealmVal.IsSubrealm
             prev_cell = heap_alloc(mut m, snap)
-        } else if len(m.cur_realm) > 0 {
-            prev_cell = heap_alloc(mut m, val_realm(m.cur_realm))
+        } else if len(m.CurRealm) > 0 {
+            prev_cell = heap_alloc(mut m, val_realm(m.CurRealm))
         } else {
-            var oa str = m.origin_addr
+            var oa str = m.OriginAddr
             if len(oa) == 0 { oa = "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm" }
             prev_cell = heap_alloc(mut m, val_realm_user(oa))
         }
-        if m.next_cross_id >= 0 && m.next_cross_id < BC_MAX_I64 {
-            m.next_cross_id = bump_monotonic_counter(m.next_cross_id)
+        if m.NextCrossID >= 0 && m.NextCrossID < BC_MAX_I64 {
+            m.NextCrossID = bump_monotonic_counter(m.NextCrossID)
         }
-        m.cur_cross_id = m.next_cross_id
-        m.cur_pkg = callee_pkg
-        m.cur_realm = callee_pkg
-        m.frame_realm = callee_pkg
-        m.cur_realm_val = val_realm_ex(callee_pkg, "", prev_cell, m.cur_cross_id)
-        m.frame_ro_mode = 0
-        m.frame_ro_pkg = ""
-        m.v3_ro = 0
-        if m.frame_cross_depth >= 0 && m.frame_cross_depth < BC_MAX_I64 {
-            m.frame_cross_depth = bump_monotonic_counter(m.frame_cross_depth)
+        m.CurCrossID = m.NextCrossID
+        m.CurPkg = callee_pkg
+        m.CurRealm = callee_pkg
+        m.FrameRealm = callee_pkg
+        m.CurRealmVal = val_realm_ex(callee_pkg, "", prev_cell, m.CurCrossID)
+        m.FrameRoMode = 0
+        m.FrameRoPkg = ""
+        m.V3Ro = 0
+        if m.FrameCrossDepth >= 0 && m.FrameCrossDepth < BC_MAX_I64 {
+            m.FrameCrossDepth = bump_monotonic_counter(m.FrameCrossDepth)
         }
-        _ = store_next_stamp(mut m.store)
+        _ = store_next_stamp(mut m.Store)
         return saved
     }
 
@@ -254,152 +254,152 @@ func call_start_enter(
     // - external realm -> refused (refuse_external_cur)
     // - same realm (RW or own RO) -> startKeep (NO byValueReadOnly!)
     if callee_is_crossing == 1 {
-        if is_realm_path(callee_pkg) == 1 && callee_pkg != m.frame_realm && callee_pkg != m.cur_pkg && !(m.frame_ro_mode != 0 && m.frame_ro_pkg == callee_pkg) {
-            m_panic(mut m, val_str(refuse_external_cur(callee_pkg, callee_name, m.cur_pkg)))
+        if IsRealmPath(callee_pkg) == 1 && callee_pkg != m.FrameRealm && callee_pkg != m.CurPkg && !(m.FrameRoMode != 0 && m.FrameRoPkg == callee_pkg) {
+            m_panic(mut m, val_str(refuse_external_cur(callee_pkg, callee_name, m.CurPkg)))
             return saved
         }
-        m.cur_pkg = callee_pkg
+        m.CurPkg = callee_pkg
         return saved
     }
 
     // Non-crossing call into a realm package:
-    if is_realm_path(callee_pkg) == 1 {
-        if callee_pkg == m.frame_realm && m.frame_ro_mode == 0 {
+    if IsRealmPath(callee_pkg) == 1 {
+        if callee_pkg == m.FrameRealm && m.FrameRoMode == 0 {
             // Same realm and currently RW (callstart.go lines 111-114):
             // Named calls, local helpers, in-place literals, live lent literals, or v3-checked stay RW.
             // Any other function value called by value runs by-value RO (R2).
-            if called_by_val == 0 || v3_checked == 1 || lend_live_as(m, fv, m.frame_realm, 0) == 1 {
+            if called_by_val == 0 || v3_checked == 1 || lend_live_as(m, fv, m.FrameRealm, 0) == 1 {
                 if v3_checked == 1 && called_by_val == 1 && fn_has_mut_sig(fv) == 0 {
                     // #6580 D1: non-mut 0.10 function value runs with v3ReadOnly=1 so calls into 0.9 /p/ libs run view-only
-                    m.v3_ro = 1
+                    m.V3Ro = 1
                 }
-                m.cur_pkg = callee_pkg
+                m.CurPkg = callee_pkg
                 return saved
             }
-            m.cur_pkg = callee_pkg
-            m.frame_ro_mode = 2
-            m.frame_ro_pkg = callee_pkg
-            m.next_alloc_gen = m.next_alloc_gen + 1
-            m.frame_alloc_gen = m.next_alloc_gen
+            m.CurPkg = callee_pkg
+            m.FrameRoMode = 2
+            m.FrameRoPkg = callee_pkg
+            m.NextAllocGen = m.NextAllocGen + 1
+            m.FrameAllocGen = m.NextAllocGen
             return saved
         }
         // Same realm's code already inside its own read-only entry (uncrossed or by-value): keep mode!
-        if m.frame_ro_mode != 0 && m.frame_ro_pkg == callee_pkg {
-            m.cur_pkg = callee_pkg
+        if m.FrameRoMode != 0 && m.FrameRoPkg == callee_pkg {
+            m.CurPkg = callee_pkg
             return saved
         }
         // Entering a realm from outside without crossing (or from view-only) -> uncrossed RO (R1)!
-        m.cur_pkg = callee_pkg
-        if m.frame_ro_mode != 1 || m.frame_ro_pkg != callee_pkg {
-            m.frame_ro_mode = 1
-            m.frame_ro_pkg = callee_pkg
-            m.next_alloc_gen = m.next_alloc_gen + 1
-            m.frame_alloc_gen = m.next_alloc_gen
+        m.CurPkg = callee_pkg
+        if m.FrameRoMode != 1 || m.FrameRoPkg != callee_pkg {
+            m.FrameRoMode = 1
+            m.FrameRoPkg = callee_pkg
+            m.NextAllocGen = m.NextAllocGen + 1
+            m.FrameAllocGen = m.NextAllocGen
         }
         return saved
     }
 
     // Non-crossing call into a /p/ library package (callstart.go lines 123-165):
     if is_p_path(callee_pkg) == 1 {
-        m.cur_pkg = callee_pkg
+        m.CurPkg = callee_pkg
         // #6580 D1: calling a 0.9 /p/ library from a v3ReadOnly 0.10 function value runs view-only!
-        if m.v3_ro == 1 && v3_checked == 0 && m.frame_ro_mode == 0 {
-            m.frame_ro_mode = 1
-            m.frame_ro_pkg = ""
-            m.next_alloc_gen = m.next_alloc_gen + 1
-            m.frame_alloc_gen = m.next_alloc_gen
+        if m.V3Ro == 1 && v3_checked == 0 && m.FrameRoMode == 0 {
+            m.FrameRoMode = 1
+            m.FrameRoPkg = ""
+            m.NextAllocGen = m.NextAllocGen + 1
+            m.FrameAllocGen = m.NextAllocGen
             return saved
         }
         // #6495 callstart.go:148-155 (foreignLib): a /p/ method reached through an interface whose defining /p/ package
         // is NOT in the caller's transitive import tree runs view-only (startView)!
-        if fv.bound_recv >= 0 && fv.is_method_val == 0 && len(m.frame_realm) > 0 &&
-           callee_pkg != saved.saved_pkg && callee_pkg != m.frame_realm &&
+        if fv.BoundRecv >= 0 && fv.IsMethodVal == 0 && len(m.FrameRealm) > 0 &&
+           callee_pkg != saved.saved_pkg && callee_pkg != m.FrameRealm &&
            pkg_imports_transitive(m, saved.saved_pkg, callee_pkg, 0) == 0 {
-            m.frame_ro_mode = 1
-            m.frame_ro_pkg = ""
-            m.next_alloc_gen = m.next_alloc_gen + 1
-            m.frame_alloc_gen = m.next_alloc_gen
+            m.FrameRoMode = 1
+            m.FrameRoPkg = ""
+            m.NextAllocGen = m.NextAllocGen + 1
+            m.FrameAllocGen = m.NextAllocGen
             return saved
         }
         // Rule #2 (callstart.go line 157): a direct call on a /p/-owned receiver borrows the /p/ package's realm
         // (outside v3-checked realm callers) so post-init immutability & init-abort boundaries fire.
-        if fv.bound_recv >= 0 && fv.is_method_val == 0 {
-            rv := heap_get(m, fv.bound_recv)
-            var recv_own str = rv.owner_pkg
-            if rv.kind == 7 && rv.target_cell >= 0 {
-                tov := heap_get(m, rv.target_cell).owner_pkg
+        if fv.BoundRecv >= 0 && fv.IsMethodVal == 0 {
+            rv := HeapGet(m, fv.BoundRecv)
+            var recv_own str = rv.OwnerPkg
+            if rv.Kind == 7 && rv.TargetCell >= 0 {
+                tov := HeapGet(m, rv.TargetCell).OwnerPkg
                 if len(tov) > 0 {
                     recv_own = tov
                 }
             }
             if is_p_path(recv_own) == 1 {
                 var caller_v3_r i64 = 0
-                if !is_nil(cp) && cp.gno_version == "0.10" && is_realm_path(m.frame_realm) == 1 {
+                if !is_nil(cp) && cp.GnoVersion == "0.10" && IsRealmPath(m.FrameRealm) == 1 {
                     caller_v3_r = 1
                 }
                 var same_o i64 = 0
-                if recv_own == m.frame_realm {
+                if recv_own == m.FrameRealm {
                     same_o = 1
                 }
                 if p_owned_borrow_decision(1, caller_v3_r, same_o) == 1 {
-                    m.frame_realm = recv_own
-                    m.frame_ro_mode = 0
-                    m.frame_ro_pkg = ""
-                    if m.in_init == 1 {
-                        m.frame_cross_depth = m.frame_cross_depth + 1
+                    m.FrameRealm = recv_own
+                    m.FrameRoMode = 0
+                    m.FrameRoPkg = ""
+                    if m.InInit == 1 {
+                        m.FrameCrossDepth = m.FrameCrossDepth + 1
                     }
                     return saved
                 }
             }
         }
         var view_now i64 = 0
-        if m.frame_ro_mode != 0 {
+        if m.FrameRoMode != 0 {
             view_now = 1
         }
         // A library closure or handle made under another realm/package (e.g. cbattack.Bind or lib.EachVar),
         // or a stored global /p/ handle/closure called from inside a /p/ library (e.g. lib.Each calling defInit/adder),
         // reached through a value (not named, not lent) runs view-only (startView: mode=1, ro_pkg=""),
         // unless we are ALREADY inside a by-value RO stretch (mode == 2, e.g. lib.Guard(f))!
-        if m.frame_ro_mode != 2 && fv.bound_recv < 0 && len(m.frame_realm) > 0 &&
-           ((len(fv.maker_pkg) > 0 && fv.maker_pkg != m.frame_realm) || (fv.is_global == 1 && is_p_path(saved.saved_pkg) == 1)) &&
-           is_direct_named == 0 && lend_live_as(m, fv, m.frame_realm, view_now) == 0 {
-            m.frame_ro_mode = 1
-            m.frame_ro_pkg = ""
-            m.next_alloc_gen = m.next_alloc_gen + 1
-            m.frame_alloc_gen = m.next_alloc_gen
+        if m.FrameRoMode != 2 && fv.BoundRecv < 0 && len(m.FrameRealm) > 0 &&
+           ((len(fv.MakerPkg) > 0 && fv.MakerPkg != m.FrameRealm) || (fv.IsGlobal == 1 && is_p_path(saved.saved_pkg) == 1)) &&
+           is_direct_named == 0 && lend_live_as(m, fv, m.FrameRealm, view_now) == 0 {
+            m.FrameRoMode = 1
+            m.FrameRoPkg = ""
+            m.NextAllocGen = m.NextAllocGen + 1
+            m.FrameAllocGen = m.NextAllocGen
             return saved
         }
         // A /p/ method value bound under another realm, while RO, or on a stored global receiver from outside its defining /p/ pkg runs view-only.
         var recv_is_glob i64 = 0
-        if fv.bound_recv >= 0 {
-            rbv := heap_get(m, fv.bound_recv)
-            if rbv.is_global == 1 {
+        if fv.BoundRecv >= 0 {
+            rbv := HeapGet(m, fv.BoundRecv)
+            if rbv.IsGlobal == 1 {
                 recv_is_glob = 1
-            } else if rbv.kind == 7 && rbv.target_cell >= 0 && heap_get(m, rbv.target_cell).is_global == 1 {
+            } else if rbv.Kind == 7 && rbv.TargetCell >= 0 && HeapGet(m, rbv.TargetCell).IsGlobal == 1 {
                 recv_is_glob = 1
             }
         }
-        if m.frame_ro_mode != 2 && fv.is_method_val == 1 && len(m.frame_realm) > 0 &&
-           ((len(fv.bind_pkg) > 0 && fv.bind_pkg != m.frame_realm) || fv.maker_ro != 0 || (called_by_val == 1 && recv_is_glob == 1 && callee_pkg != saved.saved_pkg)) {
-            m.frame_ro_mode = 1
-            m.frame_ro_pkg = ""
-            m.next_alloc_gen = m.next_alloc_gen + 1
-            m.frame_alloc_gen = m.next_alloc_gen
+        if m.FrameRoMode != 2 && fv.IsMethodVal == 1 && len(m.FrameRealm) > 0 &&
+           ((len(fv.BindPkg) > 0 && fv.BindPkg != m.FrameRealm) || fv.MakerRo != 0 || (called_by_val == 1 && recv_is_glob == 1 && callee_pkg != saved.saved_pkg)) {
+            m.FrameRoMode = 1
+            m.FrameRoPkg = ""
+            m.NextAllocGen = m.NextAllocGen + 1
+            m.FrameAllocGen = m.NextAllocGen
             return saved
         }
         // /p/ callee called by value (e.g., reassigned `each`, method value `mv`, passed/stored alias)
         // runs by-value RO as current realm (callstart.go line 164)!
-        if called_by_val == 1 && v3_checked == 0 && len(m.frame_realm) > 0 && m.frame_ro_mode == 0 &&
-           lend_live_as(m, fv, m.frame_realm, 0) == 0 {
-            m.frame_ro_mode = 2
-            m.frame_ro_pkg = m.frame_realm
-            m.next_alloc_gen = m.next_alloc_gen + 1
-            m.frame_alloc_gen = m.next_alloc_gen
+        if called_by_val == 1 && v3_checked == 0 && len(m.FrameRealm) > 0 && m.FrameRoMode == 0 &&
+           lend_live_as(m, fv, m.FrameRealm, 0) == 0 {
+            m.FrameRoMode = 2
+            m.FrameRoPkg = m.FrameRealm
+            m.NextAllocGen = m.NextAllocGen + 1
+            m.FrameAllocGen = m.NextAllocGen
         }
         return saved
     }
 
-    m.cur_pkg = callee_pkg
+    m.CurPkg = callee_pkg
     return saved
 }
 
@@ -414,16 +414,16 @@ func call_start_leave(mut m Ref[GnoMachine], saved CallFrameState) i64 {
     var cur_sec BcFrameSecState = BcFrameSecState{cur_realm_id: 0, ro_mode: 0, cross_depth: 0, alloc_gen: 0}
     var sav_sec BcFrameSecState = BcFrameSecState{cur_realm_id: 0, ro_mode: s_ro, cross_depth: s_cd, alloc_gen: s_ag}
     _ = call_start_sec_leave(mut cur_sec, sav_sec)
-    m.cur_pkg = saved.saved_pkg
-    m.cur_realm = saved.saved_cur_realm
-    m.frame_realm = saved.saved_frame_realm
-    m.frame_ro_mode = cur_sec.ro_mode
-    m.frame_ro_pkg = saved.saved_ro_pkg
-    m.frame_cross_depth = cur_sec.cross_depth
-    m.frame_alloc_gen = cur_sec.alloc_gen
-    m.v3_ro = saved.saved_v3_ro
-    m.cur_cross_id = saved.saved_cross_id
-    m.cur_realm_val = saved.saved_realm_val
+    m.CurPkg = saved.saved_pkg
+    m.CurRealm = saved.saved_cur_realm
+    m.FrameRealm = saved.saved_frame_realm
+    m.FrameRoMode = cur_sec.ro_mode
+    m.FrameRoPkg = saved.saved_ro_pkg
+    m.FrameCrossDepth = cur_sec.cross_depth
+    m.FrameAllocGen = cur_sec.alloc_gen
+    m.V3Ro = saved.saved_v3_ro
+    m.CurCrossID = saved.saved_cross_id
+    m.CurRealmVal = saved.saved_realm_val
     return 0
 }
 
@@ -431,23 +431,23 @@ func expr_target_name(e Ref[GnoExpr]) str {
     if is_nil(e) {
         return "target"
     }
-    switch e.kind {
+    switch e.Kind {
     case 1:
-        return e.name
+        return e.Name
     case 2:
-        return i64_to_str(e.ival)
+        return i64_to_str(e.Ival)
     case 3:
-        return "\"" + e.text + "\""
+        return "\"" + e.Text + "\""
     case 10:
-        return expr_target_name(e.x) + "." + e.name
+        return expr_target_name(e.X) + "." + e.Name
     case 11:
-        var base str = expr_target_name(e.x)
-        if !is_nil(e.x) && e.x.kind == 7 && e.x.op == "*" {
-            base = "*(" + expr_target_name(e.x.x) + ")"
+        var base str = expr_target_name(e.X)
+        if !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" {
+            base = "*(" + expr_target_name(e.X.X) + ")"
         }
-        return base + "[" + expr_target_name(e.y) + "]"
+        return base + "[" + expr_target_name(e.Y) + "]"
     case 7:
-        return e.op + expr_target_name(e.x)
+        return e.Op + expr_target_name(e.X)
     default:
         return "target"
     }
@@ -455,36 +455,36 @@ func expr_target_name(e Ref[GnoExpr]) str {
 
 // Value-based write guard for maps, slices, pointers, and mutating stdlib natives.
 func check_val_write_guard(mut m Ref[GnoMachine], mut v Ref[GnoVal], target_name str) i64 {
-    if m.in_init == 1 || is_nil(v) {
+    if m.InInit == 1 || is_nil(v) {
         return 0
     }
-    if v.kind == 7 && v.target_cell >= 0 {
-        return check_write_guard(mut m, v.target_cell, -1, target_name)
+    if v.Kind == 7 && v.TargetCell >= 0 {
+        return check_write_guard(mut m, v.TargetCell, -1, target_name)
     }
-    if v.kind == 5 && v.arr_cell >= 0 {
-        if check_write_guard(mut m, v.arr_cell, -1, target_name) == 1 {
+    if v.Kind == 5 && v.ArrCell >= 0 {
+        if check_write_guard(mut m, v.ArrCell, -1, target_name) == 1 {
             return 1
         }
     }
-    owner := v.owner_pkg
-    is_glob := v.is_global
-    agen := v.alloc_gen
+    owner := v.OwnerPkg
+    is_glob := v.IsGlobal
+    agen := v.AllocGen
     if is_glob == 0 && len(owner) == 0 {
-        if m.frame_ro_mode != 0 {
+        if m.FrameRoMode != 0 {
             bc_tx_touch_ref(mut m, v)
-            v.ro_tainted = 1
+            v.RoTainted = 1
         }
         return 0
     }
     if is_p_path(owner) == 1 && (is_glob == 1 || agen == 0) {
         opkg := m_get_pkg(m, owner)
-        if !is_nil(opkg) && opkg.init_done == 1 {
-            if m.frame_ro_mode == 0 && m.frame_realm == owner {
+        if !is_nil(opkg) && opkg.InitDone == 1 {
+            if m.FrameRoMode == 0 && m.FrameRealm == owner {
                 m_panic(mut m, val_str(refuse_immutable_pkg(owner)))
-                m.panic_cross_depth = m.frame_cross_depth + 1
+                m.PanicCrossDepth = m.FrameCrossDepth + 1
                 return 1
             }
-            if is_p_path(m.cur_pkg) == 1 {
+            if is_p_path(m.CurPkg) == 1 {
                 m_panic(mut m, val_str(refuse_lib_write(target_name)))
                 return 1
             }
@@ -492,41 +492,41 @@ func check_val_write_guard(mut m Ref[GnoMachine], mut v Ref[GnoVal], target_name
             return 1
         }
     }
-    if is_realm_path(owner) == 1 && owner != m.frame_realm && !(m.frame_ro_mode == 1 && m.frame_ro_pkg == owner) {
-        if is_p_path(m.cur_pkg) == 1 {
+    if IsRealmPath(owner) == 1 && owner != m.FrameRealm && !(m.FrameRoMode == 1 && m.FrameRoPkg == owner) {
+        if is_p_path(m.CurPkg) == 1 {
             m_panic(mut m, val_str(refuse_lib_write(target_name)))
             return 1
         }
-        if m.frame_ro_mode == 0 {
+        if m.FrameRoMode == 0 {
             m_panic(mut m, val_str(refuse_tainted(target_name)))
             return 1
         }
     }
-    if m.frame_ro_mode != 0 {
-        fag := m.frame_alloc_gen
+    if m.FrameRoMode != 0 {
+        fag := m.FrameAllocGen
         if agen >= 0 && fag >= 0 {
             if ro_write_permitted(is_glob != 0, agen, fag) {
                 bc_tx_touch_ref(mut m, v)
-                v.ro_tainted = 1
+                v.RoTainted = 1
                 return 0
             }
         }
-        if m.frame_ro_mode == 1 {
-            if len(m.frame_ro_pkg) == 0 && is_p_path(m.cur_pkg) == 1 {
+        if m.FrameRoMode == 1 {
+            if len(m.FrameRoPkg) == 0 && is_p_path(m.CurPkg) == 1 {
                 m_panic(mut m, val_str(refuse_lib_write(target_name)))
                 return 1
             }
-            var rpkg str = m.frame_ro_pkg
+            var rpkg str = m.FrameRoPkg
             if len(rpkg) == 0 { rpkg = owner }
             m_panic(mut m, val_str(refuse_uncrossed(rpkg, target_name)))
             return 1
         }
-        if m.frame_ro_mode == 2 {
-            if is_p_path(m.cur_pkg) == 1 {
+        if m.FrameRoMode == 2 {
+            if is_p_path(m.CurPkg) == 1 {
                 m_panic(mut m, val_str(refuse_lib_write(target_name)))
                 return 1
             }
-            var rpkg str = m.frame_ro_pkg
+            var rpkg str = m.FrameRoPkg
             if len(rpkg) == 0 { rpkg = owner }
             m_panic(mut m, val_str(refuse_by_value(rpkg, target_name)))
             return 1
@@ -535,39 +535,39 @@ func check_val_write_guard(mut m Ref[GnoMachine], mut v Ref[GnoVal], target_name
     return 0
 }
 
-// Write guard called before mutating heap cell `target_cell` (or container `container_cell`).
+// Write guard called before mutating heap cell `TargetCell` (or container `container_cell`).
 func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i64, target_name str) i64 {
-    if m.in_init == 1 || target_cell < 0 {
+    if m.InInit == 1 || target_cell < 0 {
         return 0
     }
-    tv := heap_get(m, target_cell)
-    var owner str = tv.owner_pkg
-    var is_glob i64 = tv.is_global
-    var agen i64 = tv.alloc_gen
+    tv := HeapGet(m, target_cell)
+    var owner str = tv.OwnerPkg
+    var is_glob i64 = tv.IsGlobal
+    var agen i64 = tv.AllocGen
     if container_cell >= 0 {
-        cv := heap_get(m, container_cell)
-        if len(cv.owner_pkg) > 0 {
-            owner = cv.owner_pkg
+        cv := HeapGet(m, container_cell)
+        if len(cv.OwnerPkg) > 0 {
+            owner = cv.OwnerPkg
         }
-        if cv.is_global == 1 {
+        if cv.IsGlobal == 1 {
             is_glob = 1
         }
-        if cv.alloc_gen > 0 {
-            agen = cv.alloc_gen
+        if cv.AllocGen > 0 {
+            agen = cv.AllocGen
         }
     }
 
     // Pure local variable of current frame (not a global and not owned by a realm/p object):
     // always writable, but if written during RO mode, taint it so it cannot later be persisted into realm globals!
     if is_glob == 0 && len(owner) == 0 {
-        if m.frame_ro_mode != 0 {
-            var tv_mut Ref[GnoVal] = heap_get(m, target_cell)
+        if m.FrameRoMode != 0 {
+            var tv_mut Ref[GnoVal] = HeapGet(m, target_cell)
             bc_tx_touch_ref(mut m, tv_mut)
-            tv_mut.ro_tainted = 1
+            tv_mut.RoTainted = 1
             if container_cell >= 0 {
-                var cv_mut Ref[GnoVal] = heap_get(m, container_cell)
+                var cv_mut Ref[GnoVal] = HeapGet(m, container_cell)
                 bc_tx_touch_ref(mut m, cv_mut)
-                cv_mut.ro_tainted = 1
+                cv_mut.RoTainted = 1
             }
         }
         return 0
@@ -576,14 +576,14 @@ func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i6
     // Post-init /p/ package immutability (stored /p/ objects only; fresh local temporaries remain writable)
     if is_p_path(owner) == 1 && (is_glob == 1 || agen == 0) {
         opkg := m_get_pkg(m, owner)
-        if !is_nil(opkg) && opkg.init_done == 1 {
-            if m.frame_ro_mode == 0 && m.frame_realm == owner {
+        if !is_nil(opkg) && opkg.InitDone == 1 {
+            if m.FrameRoMode == 0 && m.FrameRealm == owner {
                 m_panic(mut m, val_str(refuse_immutable_pkg(owner)))
                 // Post-init /p/ immutability violation is an unrecoverable abort!
-                m.panic_cross_depth = m.frame_cross_depth + 1
+                m.PanicCrossDepth = m.FrameCrossDepth + 1
                 return 1
             }
-            if is_p_path(m.cur_pkg) == 1 {
+            if is_p_path(m.CurPkg) == 1 {
                 m_panic(mut m, val_str(refuse_lib_write(target_name)))
                 return 1
             }
@@ -594,73 +594,73 @@ func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i6
 
     // Writing another realm's object from library code or a different realm!
     // Checked BEFORE by-value RO mode so writing a foreign realm's object from /p/ reports refuse_lib_write.
-    if is_realm_path(owner) == 1 && owner != m.frame_realm && !(m.frame_ro_mode == 1 && m.frame_ro_pkg == owner) {
-        if is_p_path(m.cur_pkg) == 1 {
+    if IsRealmPath(owner) == 1 && owner != m.FrameRealm && !(m.FrameRoMode == 1 && m.FrameRoPkg == owner) {
+        if is_p_path(m.CurPkg) == 1 {
             m_panic(mut m, val_str(refuse_lib_write(target_name)))
             return 1
         }
-        if m.frame_ro_mode == 0 {
+        if m.FrameRoMode == 0 {
             m_panic(mut m, val_str(refuse_tainted(target_name)))
             return 1
         }
     }
 
     // Read-only mode enforcement (R1 uncrossed / R2 by-value / view-only)
-    if m.frame_ro_mode != 0 {
+    if m.FrameRoMode != 0 {
         // Fresh temporary allocated inside THIS exact RO stretch is writable (e.g., Render() locals),
-        // and marked ro_tainted so it can never be persisted into realm storage!
-        if agen >= 0 && m.frame_alloc_gen >= 0 {
-            if ro_write_permitted(is_glob != 0, agen, m.frame_alloc_gen) {
-                var tv_t Ref[GnoVal] = heap_get(m, target_cell)
+        // and marked RoTainted so it can never be persisted into realm storage!
+        if agen >= 0 && m.FrameAllocGen >= 0 {
+            if ro_write_permitted(is_glob != 0, agen, m.FrameAllocGen) {
+                var tv_t Ref[GnoVal] = HeapGet(m, target_cell)
                 bc_tx_touch_ref(mut m, tv_t)
-                tv_t.ro_tainted = 1
+                tv_t.RoTainted = 1
                 if container_cell >= 0 {
-                    var cv_t Ref[GnoVal] = heap_get(m, container_cell)
+                    var cv_t Ref[GnoVal] = HeapGet(m, container_cell)
                     bc_tx_touch_ref(mut m, cv_t)
-                    cv_t.ro_tainted = 1
+                    cv_t.RoTainted = 1
                 }
                 return 0
             }
         }
         // Unattached (non-global) ephemeral /p/ struct created in caller's own RW frame (not stored in realm state)
-        // remains writable inside by-value RO mode (mode == 2), and is marked ro_tainted so storing it into realm globals is refused!
-        // In startView (mode == 1, frame_ro_pkg == ""), writing another realm's object is immediately refused with refuse_lib_write.
-        if m.frame_ro_mode == 2 && is_glob == 0 && agen > 0 && owner == m.frame_ro_pkg {
-            var cdef str = tv.def_pkg
+        // remains writable inside by-value RO mode (mode == 2), and is marked RoTainted so storing it into realm globals is refused!
+        // In startView (mode == 1, FrameRoPkg == ""), writing another realm's object is immediately refused with refuse_lib_write.
+        if m.FrameRoMode == 2 && is_glob == 0 && agen > 0 && owner == m.FrameRoPkg {
+            var cdef str = tv.DefPkg
             if container_cell >= 0 {
-                cdef = heap_get(m, container_cell).def_pkg
+                cdef = HeapGet(m, container_cell).DefPkg
             }
-            if is_p_path(cdef) == 1 || cdef == m.frame_ro_pkg || len(cdef) == 0 {
-                var tv_t2 Ref[GnoVal] = heap_get(m, target_cell)
+            if is_p_path(cdef) == 1 || cdef == m.FrameRoPkg || len(cdef) == 0 {
+                var tv_t2 Ref[GnoVal] = HeapGet(m, target_cell)
                 bc_tx_touch_ref(mut m, tv_t2)
-                tv_t2.ro_tainted = 1
+                tv_t2.RoTainted = 1
                 if container_cell >= 0 {
-                    var cv_t2 Ref[GnoVal] = heap_get(m, container_cell)
+                    var cv_t2 Ref[GnoVal] = HeapGet(m, container_cell)
                     bc_tx_touch_ref(mut m, cv_t2)
-                    cv_t2.ro_tainted = 1
+                    cv_t2.RoTainted = 1
                 }
                 return 0
             }
         }
-        if m.frame_ro_mode == 1 {
-            // View-only in a /p/ library (frame_ro_pkg == "") writing a realm object reports refuse_lib_write!
-            if len(m.frame_ro_pkg) == 0 && is_p_path(m.cur_pkg) == 1 {
+        if m.FrameRoMode == 1 {
+            // View-only in a /p/ library (FrameRoPkg == "") writing a realm object reports refuse_lib_write!
+            if len(m.FrameRoPkg) == 0 && is_p_path(m.CurPkg) == 1 {
                 m_panic(mut m, val_str(refuse_lib_write(target_name)))
                 return 1
             }
-            var rpkg str = m.frame_ro_pkg
+            var rpkg str = m.FrameRoPkg
             if len(rpkg) == 0 {
                 rpkg = owner
             }
             m_panic(mut m, val_str(refuse_uncrossed(rpkg, target_name)))
             return 1
         }
-        if m.frame_ro_mode == 2 {
-            if is_p_path(m.cur_pkg) == 1 {
+        if m.FrameRoMode == 2 {
+            if is_p_path(m.CurPkg) == 1 {
                 m_panic(mut m, val_str(refuse_lib_write(target_name)))
                 return 1
             }
-            var rpkg str = m.frame_ro_pkg
+            var rpkg str = m.FrameRoPkg
             if len(rpkg) == 0 {
                 rpkg = owner
             }
@@ -674,8 +674,8 @@ func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i6
     }
 
     // Writing another realm's object directly
-    if is_realm_path(owner) == 1 && owner != m.frame_realm {
-        if is_p_path(m.cur_pkg) == 1 {
+    if IsRealmPath(owner) == 1 && owner != m.FrameRealm {
+        if is_p_path(m.CurPkg) == 1 {
             m_panic(mut m, val_str(refuse_lib_write(target_name)))
             return 1
         }
@@ -688,28 +688,28 @@ func check_write_guard(mut m Ref[GnoMachine], target_cell i64, container_cell i6
 
 // PR #6580 R3 One Copy Rule: refuses copying a foreign realm's struct/named type outside its defining realm.
 func check_r3_copy(mut m Ref[GnoMachine], v Ref[GnoVal]) i64 {
-    if is_nil(v) || m.in_init == 1 {
+    if is_nil(v) || m.InInit == 1 {
         return 0
     }
-    if v.kind == 6 && len(v.def_pkg) > 0 && str_find(v.def_pkg, "/r/") >= 0 && v.def_pkg != m.cur_pkg {
+    if v.Kind == 6 && len(v.DefPkg) > 0 && str_find(v.DefPkg, "/r/") >= 0 && v.DefPkg != m.CurPkg {
         // A /p/ library passing an already-boxed interface value (e.g. bptree *any) within its owning realm does not copy the struct.
-        if v.iface_slot == 1 && is_p_path(m.cur_pkg) == 1 && m.frame_realm == v.def_pkg {
+        if v.IfaceSlot == 1 && is_p_path(m.CurPkg) == 1 && m.FrameRealm == v.DefPkg {
             return 0
         }
         // Anonymous struct with ALL exported fields is exempt under PR #6580 R3!
         var is_anon_st i64 = 0
-        if v.type_name == "struct" || (len(v.type_name) >= 7 && str_slice(v.type_name, 0, 7) == "struct{") {
+        if v.TypeName == "struct" || (len(v.TypeName) >= 7 && str_slice(v.TypeName, 0, 7) == "struct{") {
             is_anon_st = 1
         }
-        if is_anon_st == 1 && v.has_unexported == 0 {
+        if is_anon_st == 1 && v.HasUnexported == 0 {
             return 0
         }
-        var tdisp str = v.def_pkg + "." + v.type_name
+        var tdisp str = v.DefPkg + "." + v.TypeName
         if is_anon_st == 1 {
-            tdisp = v.type_name
+            tdisp = v.TypeName
             if tdisp == "struct" { tdisp = "struct{n int}" }
         }
-        m_panic(mut m, val_str(refuse_r3_copy(tdisp, v.def_pkg)))
+        m_panic(mut m, val_str(refuse_r3_copy(tdisp, v.DefPkg)))
         return 1
     }
     return 0
@@ -719,65 +719,65 @@ func check_no_realm_in_val(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
     if is_nil(v) || depth > 32 {
         return 0
     }
-    if v.kind == 12 {
+    if v.Kind == 12 {
         return 1
     }
-    if v.kind == 7 && v.target_cell >= 0 {
-        return check_no_realm_in_val(m, heap_get(m, v.target_cell), depth + 1)
+    if v.Kind == 7 && v.TargetCell >= 0 {
+        return check_no_realm_in_val(m, HeapGet(m, v.TargetCell), depth + 1)
     }
-    if v.kind == 4 {
+    if v.Kind == 4 {
         var ai i64 = 0
-        for ai < len(v.elems) {
-            if check_no_realm_in_val(m, heap_get(m, v.elems[ai]), depth + 1) == 1 { return 1 }
+        for ai < len(v.Elems) {
+            if check_no_realm_in_val(m, HeapGet(m, v.Elems[ai]), depth + 1) == 1 { return 1 }
             ai++
         }
     }
-    if v.kind == 5 && v.arr_cell >= 0 {
-        arr := heap_get(m, v.arr_cell)
+    if v.Kind == 5 && v.ArrCell >= 0 {
+        arr := HeapGet(m, v.ArrCell)
         var si i64 = 0
-        for si < v.length {
-            idx := v.offset + si
-            if idx >= 0 && idx < len(arr.elems) {
-                if check_no_realm_in_val(m, heap_get(m, arr.elems[idx]), depth + 1) == 1 { return 1 }
+        for si < v.Length {
+            idx := v.Offset + si
+            if idx >= 0 && idx < len(arr.Elems) {
+                if check_no_realm_in_val(m, HeapGet(m, arr.Elems[idx]), depth + 1) == 1 { return 1 }
             }
             si++
         }
     }
-    if v.kind == 8 && v.arr_cell >= 0 {
+    if v.Kind == 8 && v.ArrCell >= 0 {
         var mi i64 = 0
-        for mi < len(v.map_keys) {
-            mk := v.map_keys[mi]
-            if map_has(v.map_entries, mk) == 1 {
-                if check_no_realm_in_val(m, heap_get(m, map_get(v.map_entries, mk)), depth + 1) == 1 { return 1 }
+        for mi < len(v.MapKeys) {
+            mk := v.MapKeys[mi]
+            if map_has(v.MapEntries, mk) == 1 {
+                if check_no_realm_in_val(m, HeapGet(m, map_get(v.MapEntries, mk)), depth + 1) == 1 { return 1 }
             }
-            if map_has(v.map_key_cells, mk) == 1 {
-                if check_no_realm_in_val(m, heap_get(m, map_get(v.map_key_cells, mk)), depth + 1) == 1 { return 1 }
+            if map_has(v.MapKeyCells, mk) == 1 {
+                if check_no_realm_in_val(m, HeapGet(m, map_get(v.MapKeyCells, mk)), depth + 1) == 1 { return 1 }
             }
             mi++
         }
     }
-    if v.kind == 6 {
+    if v.Kind == 6 {
         var i i64 = 0
-        for i < len(v.field_names) {
-            fnm := v.field_names[i]
-            if map_has(v.field_cells, fnm) == 1 {
-                if check_no_realm_in_val(m, heap_get(m, map_get(v.field_cells, fnm)), depth + 1) == 1 {
+        for i < len(v.FieldNames) {
+            fnm := v.FieldNames[i]
+            if map_has(v.FieldCells, fnm) == 1 {
+                if check_no_realm_in_val(m, HeapGet(m, map_get(v.FieldCells, fnm)), depth + 1) == 1 {
                     return 1
                 }
             }
             i++
         }
     }
-    if v.kind == 9 {
+    if v.Kind == 9 {
         var ui i64 = 0
-        for ui < len(v.bc_upvals) {
-            if check_no_realm_in_val(m, heap_get(m, v.bc_upvals[ui]), depth + 1) == 1 {
+        for ui < len(v.BcUpvals) {
+            if check_no_realm_in_val(m, HeapGet(m, v.BcUpvals[ui]), depth + 1) == 1 {
                 return 1
             }
             ui++
         }
-        if v.bound_recv >= 0 {
-            if check_no_realm_in_val(m, heap_get(m, v.bound_recv), depth + 1) == 1 {
+        if v.BoundRecv >= 0 {
+            if check_no_realm_in_val(m, HeapGet(m, v.BoundRecv), depth + 1) == 1 {
                 return 1
             }
         }
@@ -785,69 +785,69 @@ func check_no_realm_in_val(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
     return 0
 }
 
-// PR #6495 RO-taint attachment guard: when persisting a value into realm global storage (is_global == 1),
-// refuse if the value (or its pointed-to target / slice/array/map elements) was written by read-only code (`ro_tainted == 1`);
-// otherwise mark it `is_global = 1` (attached to realm storage).
+// PR #6495 RO-taint attachment guard: when persisting a value into realm global storage (IsGlobal == 1),
+// refuse if the value (or its pointed-to target / slice/array/map elements) was written by read-only code (`RoTainted == 1`);
+// otherwise mark it `IsGlobal = 1` (attached to realm storage).
 func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i64], depth i64) i64 {
-    var v Ref[GnoVal] = m.tmp_attach_val
-    m.tmp_attach_val = nil
-    if is_nil(v) || depth > 32 || m.in_init == 1 {
+    var v Ref[GnoVal] = m.TmpAttachVal
+    m.TmpAttachVal = nil
+    if is_nil(v) || depth > 32 || m.InInit == 1 {
         return 0
     }
-    if v.kind == 12 {
+    if v.Kind == 12 {
         m_panic(mut m, val_str("cannot persist realm value: realm values are ephemeral and tied to a call frame"))
         return 1
     }
     var rt i64 = 0
-    if v.ro_tainted != 0 {
+    if v.RoTainted != 0 {
         rt = 1
     }
     if ro_tainted_store_allowed(rt, 1) == 0 {
-        m_panic(mut m, val_str(refuse_ro_tainted_store(m.frame_realm)))
+        m_panic(mut m, val_str(refuse_ro_tainted_store(m.FrameRealm)))
         return 1
     }
     var is_unreal_p i64 = 0
-    if v.is_global == 0 && is_p_path(v.owner_pkg) == 1 {
-        opkg := m_get_pkg(m, v.owner_pkg)
-        if !is_nil(opkg) && opkg.init_done == 1 {
+    if v.IsGlobal == 0 && is_p_path(v.OwnerPkg) == 1 {
+        opkg := m_get_pkg(m, v.OwnerPkg)
+        if !is_nil(opkg) && opkg.InitDone == 1 {
             is_unreal_p = 1
         }
     }
-    if is_unreal_p == 0 && v.is_global == 0 {
+    if is_unreal_p == 0 && v.IsGlobal == 0 {
         bc_tx_touch_ref(mut m, v)
-        v.is_global = 1
+        v.IsGlobal = 1
     }
-    if v.kind == 7 && v.target_cell >= 0 {
-        if map_has(visited, v.target_cell) == 0 {
-            map_set(mut visited, v.target_cell, 1)
-            m.tmp_attach_val = heap_get(m, v.target_cell)
+    if v.Kind == 7 && v.TargetCell >= 0 {
+        if map_has(visited, v.TargetCell) == 0 {
+            map_set(mut visited, v.TargetCell, 1)
+            m.TmpAttachVal = HeapGet(m, v.TargetCell)
             if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
                 return 1
             }
         }
-    } else if v.kind == 4 {
+    } else if v.Kind == 4 {
         var ai i64 = 0
-        for ai < len(v.elems) {
-            ec := v.elems[ai]
+        for ai < len(v.Elems) {
+            ec := v.Elems[ai]
             if ec >= 0 && map_has(visited, ec) == 0 {
                 map_set(mut visited, ec, 1)
-                m.tmp_attach_val = heap_get(m, ec)
+                m.TmpAttachVal = HeapGet(m, ec)
                 if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
                     return 1
                 }
             }
             ai++
         }
-    } else if v.kind == 5 && v.arr_cell >= 0 {
-        arr := arr_get(mut m, v.arr_cell)
+    } else if v.Kind == 5 && v.ArrCell >= 0 {
+        arr := arr_get(mut m, v.ArrCell)
         var i i64 = 0
-        for i < v.length {
-            idx := v.offset + i
-            if idx >= 0 && idx < len(arr.elems) {
-                sc := arr.elems[idx]
+        for i < v.Length {
+            idx := v.Offset + i
+            if idx >= 0 && idx < len(arr.Elems) {
+                sc := arr.Elems[idx]
                 if sc >= 0 && map_has(visited, sc) == 0 {
                     map_set(mut visited, sc, 1)
-                    m.tmp_attach_val = heap_get(m, sc)
+                    m.TmpAttachVal = HeapGet(m, sc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
                         return 1
                     }
@@ -855,25 +855,25 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
             }
             i++
         }
-    } else if v.kind == 8 && v.arr_cell >= 0 {
+    } else if v.Kind == 8 && v.ArrCell >= 0 {
         var mi i64 = 0
-        for mi < len(v.map_keys) {
-            mk := v.map_keys[mi]
-            if map_has(v.map_entries, mk) == 1 {
-                mc := map_get(v.map_entries, mk)
+        for mi < len(v.MapKeys) {
+            mk := v.MapKeys[mi]
+            if map_has(v.MapEntries, mk) == 1 {
+                mc := map_get(v.MapEntries, mk)
                 if mc >= 0 && map_has(visited, mc) == 0 {
                     map_set(mut visited, mc, 1)
-                    m.tmp_attach_val = heap_get(m, mc)
+                    m.TmpAttachVal = HeapGet(m, mc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
                         return 1
                     }
                 }
             }
-            if map_has(v.map_key_cells, mk) == 1 {
-                kc := map_get(v.map_key_cells, mk)
+            if map_has(v.MapKeyCells, mk) == 1 {
+                kc := map_get(v.MapKeyCells, mk)
                 if kc >= 0 && map_has(visited, kc) == 0 {
                     map_set(mut visited, kc, 1)
-                    m.tmp_attach_val = heap_get(m, kc)
+                    m.TmpAttachVal = HeapGet(m, kc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
                         return 1
                     }
@@ -881,15 +881,15 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
             }
             mi++
         }
-    } else if v.kind == 6 {
+    } else if v.Kind == 6 {
         var i i64 = 0
-        for i < len(v.field_names) {
-            fnm := v.field_names[i]
-            if map_has(v.field_cells, fnm) == 1 {
-                fc := map_get(v.field_cells, fnm)
+        for i < len(v.FieldNames) {
+            fnm := v.FieldNames[i]
+            if map_has(v.FieldCells, fnm) == 1 {
+                fc := map_get(v.FieldCells, fnm)
                 if fc >= 0 && map_has(visited, fc) == 0 {
                     map_set(mut visited, fc, 1)
-                    m.tmp_attach_val = heap_get(m, fc)
+                    m.TmpAttachVal = HeapGet(m, fc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
                         return 1
                     }
@@ -897,7 +897,7 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
             }
             i++
         }
-    } else if v.kind == 9 {
+    } else if v.Kind == 9 {
         if check_no_realm_in_val(m, v, depth + 1) == 1 {
             m_panic(mut m, val_str("cannot persist realm value: realm values are ephemeral and tied to a call frame"))
             return 1
@@ -918,15 +918,15 @@ func check_v3_mut_assert_ok(m Ref[GnoMachine], ty Ref[GnoType], xv Ref[GnoVal]) 
     }
     var obj_owner str = ""
     if !is_nil(xv) {
-        obj_owner = xv.owner_pkg
-        if xv.kind == 7 && xv.target_cell >= 0 {
-            tv := heap_get(m, xv.target_cell)
-            if len(tv.owner_pkg) > 0 {
-                obj_owner = tv.owner_pkg
+        obj_owner = xv.OwnerPkg
+        if xv.Kind == 7 && xv.TargetCell >= 0 {
+            tv := HeapGet(m, xv.TargetCell)
+            if len(tv.OwnerPkg) > 0 {
+                obj_owner = tv.OwnerPkg
             }
         }
     }
-    if m.frame_ro_mode != 0 || (len(obj_owner) > 0 && obj_owner != m.frame_realm) {
+    if m.FrameRoMode != 0 || (len(obj_owner) > 0 && obj_owner != m.FrameRealm) {
         return 0
     }
     return 1
@@ -940,24 +940,24 @@ func check_v3_mut_assert(mut m Ref[GnoMachine], ty Ref[GnoType], xv Ref[GnoVal])
     if check_v3_mut_assert_ok(m, ty, xv) == 0 {
         var obj_owner str = ""
         if !is_nil(xv) {
-            obj_owner = xv.owner_pkg
-            if xv.kind == 7 && xv.target_cell >= 0 {
-                tv := heap_get(m, xv.target_cell)
-                if len(tv.owner_pkg) > 0 {
-                    obj_owner = tv.owner_pkg
+            obj_owner = xv.OwnerPkg
+            if xv.Kind == 7 && xv.TargetCell >= 0 {
+                tv := HeapGet(m, xv.TargetCell)
+                if len(tv.OwnerPkg) > 0 {
+                    obj_owner = tv.OwnerPkg
                 }
             }
         }
         var tdisp str = type_to_str(ty)
-        if !is_nil(ty.elem) && ty.kind == 1 && len(ty.elem.pkg) > 0 {
-            pkg := m_get_pkg(m, m.cur_pkg)
-            if !is_nil(pkg) && map_has(pkg.imports, ty.elem.pkg) == 1 {
-                tdisp = "mut *" + map_get(pkg.imports, ty.elem.pkg) + "." + ty.elem.name
+        if !is_nil(ty.Elem) && ty.Kind == 1 && len(ty.Elem.Pkg) > 0 {
+            pkg := m_get_pkg(m, m.CurPkg)
+            if !is_nil(pkg) && map_has(pkg.Imports, ty.Elem.Pkg) == 1 {
+                tdisp = "mut *" + map_get(pkg.Imports, ty.Elem.Pkg) + "." + ty.Elem.Name
             }
-        } else if !is_nil(ty.elem) && ty.kind == 1 && len(ty.elem.pkg) == 0 && len(m.cur_pkg) > 0 && is_builtin_type_name(ty.elem.name) == 0 {
-            tdisp = "mut *" + m.cur_pkg + "." + ty.elem.name
+        } else if !is_nil(ty.Elem) && ty.Kind == 1 && len(ty.Elem.Pkg) == 0 && len(m.CurPkg) > 0 && is_builtin_type_name(ty.Elem.Name) == 0 {
+            tdisp = "mut *" + m.CurPkg + "." + ty.Elem.Name
         }
-        m_panic(mut m, val_str(refuse_v3_mut_assert_owner(tdisp, obj_owner, m.frame_realm)))
+        m_panic(mut m, val_str(refuse_v3_mut_assert_owner(tdisp, obj_owner, m.FrameRealm)))
         return 1
     }
     return 0

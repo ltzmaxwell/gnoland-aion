@@ -7,79 +7,79 @@ import "../crypto/tmhash"
 func test_iavl_exact_node_hash_wire_format() {
     // Verify single-leaf IAVL+ hash matches exact upstream writeHashBytes formula:
     // SHA256(ZigZag(0) || ZigZag(1) || ZigZag(1) || EncodeBytes("alice") || EncodeBytes(SHA256("100")))
-    var t Ref[Tree] = new_tree()
-    assert(!tree_set(mut t, str_to_bytes("alice"), str_to_bytes("100")), "new key alice")
-    h1, v1, err := tree_save_version(mut t)
+    var t Ref[Tree] = NewTree()
+    assert(!TreeSet(mut t, str_to_bytes("alice"), str_to_bytes("100")), "new key alice")
+    h1, v1, err := TreeSaveVersion(mut t)
     assert(err == "" && v1 == 1 && len(h1) == 32, "save v1")
 
     var expected_pre []u8 = make([]u8, 0)
-    amino.encode_varint(mut expected_pre, 0)
-    amino.encode_varint(mut expected_pre, 1)
-    amino.encode_varint(mut expected_pre, 1)
-    amino.encode_byte_slice(mut expected_pre, str_to_bytes("alice"))
-    amino.encode_byte_slice(mut expected_pre, tmhash.sum(str_to_bytes("100")))
-    want_h1 := tmhash.sum(expected_pre)
-    assert(crypto.bytes_eq_ct(h1, want_h1), "exact byte-for-byte IAVL+ leaf hash parity!")
+    amino.EncodeVarint(mut expected_pre, 0)
+    amino.EncodeVarint(mut expected_pre, 1)
+    amino.EncodeVarint(mut expected_pre, 1)
+    amino.EncodeByteSlice(mut expected_pre, str_to_bytes("alice"))
+    amino.EncodeByteSlice(mut expected_pre, tmhash.Sum(str_to_bytes("100")))
+    want_h1 := tmhash.Sum(expected_pre)
+    assert(crypto.BytesEqCt(h1, want_h1), "exact byte-for-byte IAVL+ leaf hash parity!")
 }
 
 func test_iavl_avl_rotations_versions_and_removals() {
-    var t Ref[Tree] = new_tree()
+    var t Ref[Tree] = NewTree()
     // Insert 40 keys in descending + interleaved order to trigger LL, RR, LR, RL rotations!
     var i i64 = 0
     for i < 40 {
         idx := (i * 17 + 13) % 40
         k := "key_" + i64_to_str(100 + idx)
         v := "val_v1_" + i64_to_str(idx)
-        _ = tree_set(mut t, str_to_bytes(k), str_to_bytes(v))
-        assert(node_check_invariants(t.root), "AVL+ invariants hold after every insert")
+        _ = TreeSet(mut t, str_to_bytes(k), str_to_bytes(v))
+        assert(NodeCheckInvariants(t.Root), "AVL+ invariants hold after every insert")
         i++
     }
-    assert(tree_size(t) == 40, "40 keys inserted")
-    h1, v1, e1 := tree_save_version(mut t)
+    assert(TreeSize(t) == 40, "40 keys inserted")
+    h1, v1, e1 := TreeSaveVersion(mut t)
     assert(e1 == "" && v1 == 1 && len(h1) == 32, "saved v1")
 
     // Update 10 keys and remove 15 keys in v2
     i = 0
     for i < 10 {
         k := "key_" + i64_to_str(100 + i)
-        assert(tree_set(mut t, str_to_bytes(k), str_to_bytes("val_v2_" + i64_to_str(i))), "updated existing key")
+        assert(TreeSet(mut t, str_to_bytes(k), str_to_bytes("val_v2_" + i64_to_str(i))), "updated existing key")
         i++
     }
     i = 20
     for i < 35 {
         k := "key_" + i64_to_str(100 + i)
-        rv, ok := tree_remove(mut t, str_to_bytes(k))
+        rv, ok := TreeRemove(mut t, str_to_bytes(k))
         assert(ok && bytes_to_str(rv) == "val_v1_" + i64_to_str(i), "removed key returns old value")
-        assert(node_check_invariants(t.root), "AVL+ invariants hold after every remove")
+        assert(NodeCheckInvariants(t.Root), "AVL+ invariants hold after every remove")
         i++
     }
-    h2, v2, e2 := tree_save_version(mut t)
-    assert(e2 == "" && v2 == 2 && !crypto.bytes_eq_ct(h1, h2), "saved v2 with new root hash")
-    assert(tree_size(t) == 25, "25 keys remain in v2")
+    h2, v2, e2 := TreeSaveVersion(mut t)
+    assert(e2 == "" && v2 == 2 && !crypto.BytesEqCt(h1, h2), "saved v2 with new root hash")
+    assert(TreeSize(t) == 25, "25 keys remain in v2")
 
     // Historical v1 queries remain completely intact (persistent CoW immutability!)
-    v1_val, v1_ok := tree_get_versioned(t, str_to_bytes("key_125"), 1)
+    v1_val, v1_ok := TreeGetVersioned(t, str_to_bytes("key_125"), 1)
     assert(v1_ok && bytes_to_str(v1_val) == "val_v1_25", "v1 still has removed key_125")
-    _, v2_ok := tree_get_versioned(t, str_to_bytes("key_125"), 2)
+    _, v2_ok := TreeGetVersioned(t, str_to_bytes("key_125"), 2)
     assert(!v2_ok, "v2 does not have removed key_125")
 
-    v1_upd, _ := tree_get_versioned(t, str_to_bytes("key_105"), 1)
-    v2_upd, _ := tree_get_versioned(t, str_to_bytes("key_105"), 2)
+    v1_upd, _ := TreeGetVersioned(t, str_to_bytes("key_105"), 1)
+    v2_upd, _ := TreeGetVersioned(t, str_to_bytes("key_105"), 2)
     assert(bytes_to_str(v1_upd) == "val_v1_5" && bytes_to_str(v2_upd) == "val_v2_5", "version isolation on updated key")
 
     // Range scan sorted ascending
-    rks, rvs := tree_range(t, str_to_bytes("key_102"), str_to_bytes("key_106"), true)
-    assert(len(rks) == 4 && bytes_to_str(rks[0].data) == "key_102" && bytes_to_str(rvs[3].data) == "val_v2_5", "sorted range scan")
+    rks, rvs := TreeRange(t, str_to_bytes("key_102"), str_to_bytes("key_106"), true)
+    assert(len(rks) == 4 && bytes_to_str(rks[0].Data) == "key_102" && bytes_to_str(rvs[3].Data) == "val_v2_5", "sorted range scan")
 }
 
 func test_iavl_existence_and_absence_proofs() {
-    var t Ref[Tree] = new_tree()
-    _ = tree_set(mut t, str_to_bytes("b"), str_to_bytes("vb"))
-    _ = tree_set(mut t, str_to_bytes("d"), str_to_bytes("vd"))
-    _ = tree_set(mut t, str_to_bytes("f"), str_to_bytes("vf"))
-    _ = tree_set(mut t, str_to_bytes("h"), str_to_bytes("vh"))
-    _ = tree_set(mut t, str_to_bytes("j"), str_to_bytes("vj"))
-    root, ver, err := tree_save_version(mut t)
+    var t Ref[Tree] = NewTree()
+    _ = TreeSet(mut t, str_to_bytes("b"), str_to_bytes("vb"))
+    _ = TreeSet(mut t, str_to_bytes("d"), str_to_bytes("vd"))
+    _ = TreeSet(mut t, str_to_bytes("f"), str_to_bytes("vf"))
+    _ = TreeSet(mut t, str_to_bytes("h"), str_to_bytes("vh"))
+    _ = TreeSet(mut t, str_to_bytes("j"), str_to_bytes("vj"))
+    root, ver, err := TreeSaveVersion(mut t)
     assert(err == "" && ver == 1, "save v1")
 
     // Existence proof for every present key
@@ -92,10 +92,10 @@ func test_iavl_existence_and_absence_proofs() {
     var i i64 = 0
     for i < len(present) {
         k := present[i]
-        val, ep, ok := tree_get_with_proof(t, str_to_bytes(k), 1)
+        val, ep, ok := TreeGetWithProof(t, str_to_bytes(k), 1)
         assert(ok && bytes_to_str(val) == "v" + k, "get_with_proof ok")
-        assert(verify_existence_proof(ep, root, str_to_bytes(k), val) == "", "existence proof verifies")
-        assert(verify_existence_proof(ep, root, str_to_bytes(k), str_to_bytes("forged")) != "", "tampered value rejected")
+        assert(VerifyExistenceProof(ep, root, str_to_bytes(k), val) == "", "existence proof verifies")
+        assert(VerifyExistenceProof(ep, root, str_to_bytes(k), str_to_bytes("forged")) != "", "tampered value rejected")
         i++
     }
 
@@ -107,80 +107,80 @@ func test_iavl_existence_and_absence_proofs() {
     i = 0
     for i < len(absent) {
         ak := str_to_bytes(absent[i])
-        ap, aerr := tree_prove_absence(t, ak, 1)
+        ap, aerr := TreeProveAbsence(t, ak, 1)
         assert(aerr == "", "build absence proof")
-        assert(verify_absence_proof(ap, root, ak) == "", "absence proof verifies")
+        assert(VerifyAbsenceProof(ap, root, ak) == "", "absence proof verifies")
         // Proof for "e" must NOT verify for present key "d" or "f"
-        assert(verify_absence_proof(ap, root, str_to_bytes("d")) != "", "absence proof rejects existing key")
+        assert(VerifyAbsenceProof(ap, root, str_to_bytes("d")) != "", "absence proof rejects existing key")
         i++
     }
 
     // Red-Team C-2(a): Forged two-sided absence proof for existing key "f" using non-adjacent "b" and "j" with spoofed indices 0,1 MUST FAIL!
-    _, ep_b, ok_b := tree_get_with_proof(t, str_to_bytes("b"), 1)
-    _, ep_j, ok_j := tree_get_with_proof(t, str_to_bytes("j"), 1)
+    _, ep_b, ok_b := TreeGetWithProof(t, str_to_bytes("b"), 1)
+    _, ep_j, ok_j := TreeGetWithProof(t, str_to_bytes("j"), 1)
     assert(ok_b && ok_j, "valid endpoints for forgery test")
     forged_ap_2 := AbsenceProof{
-        has_left: true, left_proof: ep_b, left_idx: 0,
-        has_right: true, right_proof: ep_j, right_idx: 1,
+        HasLeft: true, LeftProof: ep_b, LeftIdx: 0,
+        HasRight: true, RightProof: ep_j, RightIdx: 1,
     }
-    assert(verify_absence_proof(forged_ap_2, root, str_to_bytes("f")) != "", "forged non-adjacent absence proof MUST be rejected")
+    assert(VerifyAbsenceProof(forged_ap_2, root, str_to_bytes("f")) != "", "forged non-adjacent absence proof MUST be rejected")
 
     // Red-Team C-2(b): Forged one-sided absence proof using non-rightmost leaf "b" to prove existing "f" absent MUST FAIL!
-    empty_ep := ExistenceProof{leaf: ProofLeafNode{key: make([]u8, 0), value_hash: make([]u8, 0), version: 0}, path: make([]ProofInnerNode, 0)}
+    empty_ep := ExistenceProof{Leaf: ProofLeafNode{Key: make([]u8, 0), ValueHash: make([]u8, 0), Version: 0}, Path: make([]ProofInnerNode, 0)}
     forged_ap_1l := AbsenceProof{
-        has_left: true, left_proof: ep_b, left_idx: 0,
-        has_right: false, right_proof: empty_ep, right_idx: 0,
+        HasLeft: true, LeftProof: ep_b, LeftIdx: 0,
+        HasRight: false, RightProof: empty_ep, RightIdx: 0,
     }
-    assert(verify_absence_proof(forged_ap_1l, root, str_to_bytes("f")) != "", "forged left-only absence proof on non-rightmost leaf MUST be rejected")
+    assert(VerifyAbsenceProof(forged_ap_1l, root, str_to_bytes("f")) != "", "forged left-only absence proof on non-rightmost leaf MUST be rejected")
     forged_ap_1r := AbsenceProof{
-        has_left: false, left_proof: empty_ep, left_idx: 0,
-        has_right: true, right_proof: ep_j, right_idx: 0,
+        HasLeft: false, LeftProof: empty_ep, LeftIdx: 0,
+        HasRight: true, RightProof: ep_j, RightIdx: 0,
     }
-    assert(verify_absence_proof(forged_ap_1r, root, str_to_bytes("f")) != "", "forged right-only absence proof on non-leftmost leaf MUST be rejected")
+    assert(VerifyAbsenceProof(forged_ap_1r, root, str_to_bytes("f")) != "", "forged right-only absence proof on non-leftmost leaf MUST be rejected")
 
     // Red-Team C-2(c): Forged leaf/inner second-preimage existence proof using {height:0, size:1} inner step MUST FAIL!
     fake_k := str_to_bytes("forged_key")
     fake_v := str_to_bytes("forged_val")
-    fake_vh := tmhash.sum(fake_v)
-    fake_leaf_h := proof_leaf_hash(fake_k, fake_vh, 1)
-    _ = tree_set(mut t, fake_leaf_h, str_to_bytes("anchor"))
-    r2, v2, e2 := tree_save_version(mut t)
+    fake_vh := tmhash.Sum(fake_v)
+    fake_leaf_h := ProofLeafHash(fake_k, fake_vh, 1)
+    _ = TreeSet(mut t, fake_leaf_h, str_to_bytes("anchor"))
+    r2, v2, e2 := TreeSaveVersion(mut t)
     assert(e2 == "" && v2 == 2)
-    _, ep_anchor, ok_a := tree_get_with_proof(t, fake_leaf_h, 2)
+    _, ep_anchor, ok_a := TreeGetWithProof(t, fake_leaf_h, 2)
     assert(ok_a)
     var forged_path []ProofInnerNode = make([]ProofInnerNode, 0)
     var pi i64 = 0
-    for pi < len(ep_anchor.path) {
-        push(mut forged_path, ep_anchor.path[pi])
+    for pi < len(ep_anchor.Path) {
+        push(mut forged_path, ep_anchor.Path[pi])
         pi++
     }
     push(mut forged_path, ProofInnerNode{
-        height: 0, size: 1, version: ep_anchor.leaf.version,
-        left: make([]u8, 0), right: ep_anchor.leaf.value_hash,
+        Height: 0, Size: 1, Version: ep_anchor.Leaf.Version,
+        Left: make([]u8, 0), Right: ep_anchor.Leaf.ValueHash,
     })
     forged_ep := ExistenceProof{
-        leaf: ProofLeafNode{key: fake_k, value_hash: fake_vh, version: 1},
-        path: forged_path,
+        Leaf: ProofLeafNode{Key: fake_k, ValueHash: fake_vh, Version: 1},
+        Path: forged_path,
     }
-    assert(verify_existence_proof(forged_ep, r2, fake_k, fake_v) != "", "leaf/inner second-preimage forgery MUST be rejected")
+    assert(VerifyExistenceProof(forged_ep, r2, fake_k, fake_v) != "", "leaf/inner second-preimage forgery MUST be rejected")
 }
 
 func test_iavl_tree_prune_below_preserves_recent_and_length() {
-    var t Ref[Tree] = new_tree()
+    var t Ref[Tree] = NewTree()
     var v i64 = 1
     for v <= 300 {
-        _ = tree_set(mut t, str_to_bytes("k" + i64_to_str(v % 16)), str_to_bytes("val-" + i64_to_str(v)))
-        _, ver, err := tree_save_version(mut t)
+        _ = TreeSet(mut t, str_to_bytes("k" + i64_to_str(v % 16)), str_to_bytes("val-" + i64_to_str(v)))
+        _, ver, err := TreeSaveVersion(mut t)
         assert(err == "" && ver == v)
         v++
     }
-    tree_prune_below(mut t, 260)
-    assert(len(t.versions) == 301 && is_nil(t.versions[0].root), "versions length and sentinel preserved")
-    assert(is_nil(t.versions[1].root) && is_nil(t.versions[259].root), "old versions nulled")
-    assert(len(t.version_hashes[259].data) == 0, "old version hashes cleared")
-    assert(!is_nil(t.versions[260].root) && !is_nil(t.versions[300].root), "recent versions preserved")
-    val_tip, ok_tip := tree_get_versioned(t, str_to_bytes("k" + i64_to_str(300 % 16)), 300)
+    TreePruneBelow(mut t, 260)
+    assert(len(t.Versions) == 301 && is_nil(t.Versions[0].Root), "versions length and sentinel preserved")
+    assert(is_nil(t.Versions[1].Root) && is_nil(t.Versions[259].Root), "old versions nulled")
+    assert(len(t.VersionHashes[259].Data) == 0, "old version hashes cleared")
+    assert(!is_nil(t.Versions[260].Root) && !is_nil(t.Versions[300].Root), "recent versions preserved")
+    val_tip, ok_tip := TreeGetVersioned(t, str_to_bytes("k" + i64_to_str(300 % 16)), 300)
     assert(ok_tip && bytes_to_str(val_tip) == "val-300")
-    _, ok_pruned := tree_get_versioned(t, str_to_bytes("k1"), 1)
+    _, ok_pruned := TreeGetVersioned(t, str_to_bytes("k1"), 1)
     assert(!ok_pruned, "pruned version returns not found")
 }

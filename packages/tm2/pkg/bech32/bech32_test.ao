@@ -4,51 +4,51 @@ import "std/crypto"
 
 func test_encode_and_decode_shasum() {
     // Upstream TestEncodeAndDecode: sha256("hello world\n") with HRP "shasum"
-    sum := crypto.sha256_sum(str_to_bytes("hello world\n"))
-    bech, err := convert_and_encode("shasum", sum)
+    sum := crypto.Sha256Sum(str_to_bytes("hello world\n"))
+    bech, err := ConvertAndEncode("shasum", sum)
     assert(err == "", "encode shasum no error")
-    hrp, data, err2 := decode_and_convert(bech)
+    hrp, data, err2 := DecodeAndConvert(bech)
     assert(err2 == "", "decode shasum no error")
     assert(hrp == "shasum", "hrp matches shasum")
-    assert(crypto.constant_time_eq(data, sum), "decoded bytes match sha256 sum")
+    assert(crypto.ConstantTimeEq(data, sum), "decoded bytes match sha256 sum")
 }
 
 func test_upstream_gpub_golden_vector() {
     // Exact golden vector from .upstream_gno/tm2/pkg/bech32/bech32_test.go (103 chars > 90-char limit!)
     want_bech := "gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqg5y7u93gpzug38k2p8s8322zpdm96t0ch87ax88sre4vnclz2jcy8uyhst"
     pubkey_hex := "0A132F746D2E5075624B6579536563703235366B3112230A2102284F70B14045C444F6504F03C54A105BB2E96FC5CFEE98E780F3564F1F12A582"
-    bz := crypto.hex_to_bytes(pubkey_hex)
+    bz := crypto.HexToBytes(pubkey_hex)
 
-    got_bech, err := encode("gpub", bz)
+    got_bech, err := Encode("gpub", bz)
     assert(err == "", "encode gpub no error")
     assert(got_bech == want_bech, "exact 1:1 gpub bech32 vector")
 
-    hrp, dec, err2 := decode(want_bech)
+    hrp, dec, err2 := Decode(want_bech)
     assert(err2 == "", "decode gpub no error")
     assert(hrp == "gpub", "decoded hrp == gpub")
-    assert(crypto.constant_time_eq(dec, bz), "decoded bytes match exact upstream pubkeyBytes")
+    assert(crypto.ConstantTimeEq(dec, bz), "decoded bytes match exact upstream pubkeyBytes")
 }
 
 func test_bip173_validation_rules() {
     // Uppercase accepted and normalized to lowercase HRP
-    hrp_up, _, err_up := decode("GPUB1PGFJ7ARD9EG82CJTV4U4XETRWQER2DNTXYFZXZ3PQG5Y7U93GPZUG38K2P8S8322ZPDM96T0CH87AX88SRE4VNCLZ2JCY8UYHST")
+    hrp_up, _, err_up := Decode("GPUB1PGFJ7ARD9EG82CJTV4U4XETRWQER2DNTXYFZXZ3PQG5Y7U93GPZUG38K2P8S8322ZPDM96T0CH87AX88SRE4VNCLZ2JCY8UYHST")
     assert(err_up == "" && hrp_up == "gpub", "all-uppercase valid and hrp normalized")
 
     // Mixed case rejected
-    _, _, err_mix := decode("Gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqg5y7u93gpzug38k2p8s8322zpdm96t0ch87ax88sre4vnclz2jcy8uyhst")
+    _, _, err_mix := Decode("Gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqg5y7u93gpzug38k2p8s8322zpdm96t0ch87ax88sre4vnclz2jcy8uyhst")
     assert(err_mix != "", "mixed case rejected")
 
     // Corrupted checksum rejected
-    _, _, err_chk := decode("gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqg5y7u93gpzug38k2p8s8322zpdm96t0ch87ax88sre4vnclz2jcy8uyhsq")
+    _, _, err_chk := Decode("gpub1pgfj7ard9eg82cjtv4u4xetrwqer2dntxyfzxz3pqg5y7u93gpzug38k2p8s8322zpdm96t0ch87ax88sre4vnclz2jcy8uyhsq")
     assert(err_chk != "", "bad checksum rejected")
 
     // Empty HRP rejected
-    _, err_hrp := encode("", str_to_bytes("abc"))
+    _, err_hrp := Encode("", str_to_bytes("abc"))
     assert(err_hrp != "", "empty hrp rejected")
 
     // Empty data roundtrip
-    enc_e, err_e := encode("g", make([]u8, 0))
+    enc_e, err_e := Encode("g", make([]u8, 0))
     assert(err_e == "", "encode empty payload")
-    hrp_e, dec_e, err_de := decode(enc_e)
+    hrp_e, dec_e, err_de := Decode(enc_e)
     assert(err_de == "" && hrp_e == "g" && len(dec_e) == 0, "decode empty payload")
 }

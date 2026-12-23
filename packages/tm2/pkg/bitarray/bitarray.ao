@@ -3,12 +3,12 @@ package bitarray
 // 1:1 pure-Aion implementation of gnolang/gno/tm2/pkg/bitarray.
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `num_elements`: exact ceil(bits/64) bounds + `ceil_div64_valid` soundness theorem
+// - `num_elements`: exact ceil(bits/64) bounds + `CeilDiv64Valid` soundness theorem
 // - `num_bytes_for_bits`: exact ceil(bits/8) bounds
 // - `bit_word_index`: guarantees every `elems[w]` access is strictly within [0, len(elems))
 // - `bit_offset_in_word`: guarantees every shift count is strictly within [0, 63] (zero UB)
 // - `last_elem_bit_count`: guarantees last word bit width is strictly within [1, 64]
-// - `render_bit_limit` & `validate_elem_count`: DoS-safe bounded rendering and validation
+// - `render_bit_limit` & `ValidateElemCount`: DoS-safe bounded rendering and validation
 //
 // Note: 64-bit words are stored in `elems []i64` as raw 64-bit two's-complement bit patterns
 // and operated on as `u64` via lossless bit-casts (`u64(w)` / `i64(u)`).
@@ -16,8 +16,8 @@ package bitarray
 const BA_MAX_BITS i64 = 1073741824 // 2^30 bits (128 MiB)
 
 type BitArray struct {
-    bits  i64
-    elems []i64
+    Bits  i64
+    Elems []i64
 }
 
 func u64_all_ones() u64 {
@@ -28,7 +28,7 @@ func u64_all_ones() u64 {
 // 1. Formally Verified Index, Sizing & Consistency Kernels (nopanic)
 // =========================================================================
 
-// Exact ceiling division: number of 64-bit words required for `bits` bits.
+// Exact ceiling division: number of 64-bit words required for `Bits` bits.
 func num_elements(bits i64) i64
     nopanic
     requires bits >= 0 && bits <= BA_MAX_BITS
@@ -52,7 +52,7 @@ func num_elements(bits i64) i64
 
 // Formally verified ceiling-division soundness theorem for 64-bit word count:
 // proves q == ceil(bits / 64) iff 64*q >= bits && 64*(q - 1) < bits.
-func ceil_div64_valid(bits i64, q i64) bool
+func CeilDiv64Valid(bits i64, q i64) bool
     nopanic
     requires bits >= 1 && bits <= BA_MAX_BITS
     requires q >= 1 && q <= 16777216
@@ -67,7 +67,7 @@ func ceil_div64_valid(bits i64, q i64) bool
     return true
 }
 
-// Exact ceiling division: number of bytes required for `bits` bits.
+// Exact ceiling division: number of bytes required for `Bits` bits.
 func num_bytes_for_bits(bits i64) i64
     nopanic
     requires bits >= 0 && bits <= BA_MAX_BITS
@@ -156,8 +156,8 @@ func render_bit_limit(bits i64, elems_len i64) i64
     return bits
 }
 
-// Verified consistency check between declared `bits` and allocated `elems_len`.
-func validate_elem_count(bits i64, elems_len i64) bool
+// Verified consistency check between declared `Bits` and allocated `elems_len`.
+func ValidateElemCount(bits i64, elems_len i64) bool
     nopanic
     ensures result ==> (bits >= 0 && bits <= BA_MAX_BITS && elems_len >= 0)
 {
@@ -175,7 +175,7 @@ func validate_elem_count(bits i64, elems_len i64) bool
 // =========================================================================
 
 // NewBitArray returns a new bit array, or nil if bits <= 0 or exceeds BA_MAX_BITS.
-func new_bit_array(bits i64) Ref[BitArray] {
+func NewBitArray(bits i64) Ref[BitArray] {
     if bits <= 0 || bits > BA_MAX_BITS {
         return nil
     }
@@ -186,27 +186,27 @@ func new_bit_array(bits i64) Ref[BitArray] {
         push(mut elems, 0)
         i++
     }
-    return new(BitArray{bits: bits, elems: elems})
+    return new(BitArray{Bits: bits, Elems: elems})
 }
 
 // Size returns the number of bits in the bitarray (0 for nil).
-func size(ba Ref[BitArray]) i64 {
+func Size(ba Ref[BitArray]) i64 {
     if is_nil(ba) {
         return 0
     }
-    return ba.bits
+    return ba.Bits
 }
 
 // GetIndex returns the bit at index i (false if nil or out of bounds).
-func get_index(ba Ref[BitArray], i i64) bool {
+func GetIndex(ba Ref[BitArray], i i64) bool {
     if is_nil(ba) {
         return false
     }
-    nbits := ba.bits
+    nbits := ba.Bits
     if nbits <= 0 || i < 0 {
         return false
     }
-    elen := len(ba.elems)
+    elen := len(ba.Elems)
     if elen <= 0 {
         return false
     }
@@ -216,19 +216,19 @@ func get_index(ba Ref[BitArray], i i64) bool {
     }
     off := bit_offset_in_word(i)
     mask := u64(1) << u64(off)
-    return (u64(ba.elems[w]) & mask) != u64(0)
+    return (u64(ba.Elems[w]) & mask) != u64(0)
 }
 
 // SetIndex sets the bit at index i, returning true if in bounds.
-func set_index(mut ba Ref[BitArray], i i64, v bool) bool {
+func SetIndex(mut ba Ref[BitArray], i i64, v bool) bool {
     if is_nil(ba) {
         return false
     }
-    nbits := ba.bits
+    nbits := ba.Bits
     if nbits <= 0 || i < 0 {
         return false
     }
-    elen := len(ba.elems)
+    elen := len(ba.Elems)
     if elen <= 0 {
         return false
     }
@@ -238,14 +238,14 @@ func set_index(mut ba Ref[BitArray], i i64, v bool) bool {
     }
     off := bit_offset_in_word(i)
     mask := u64(1) << u64(off)
-    var es []i64 = ba.elems
+    var es []i64 = ba.Elems
     cur := u64(es[w])
     if v {
         es[w] = i64(cur | mask)
     } else {
         es[w] = i64(cur & (mask ^ u64_all_ones()))
     }
-    ba.elems = es
+    ba.Elems = es
     return true
 }
 
@@ -256,11 +256,11 @@ func copy_ba(ba Ref[BitArray]) Ref[BitArray] {
     }
     var c []i64 = make([]i64, 0)
     var i i64 = 0
-    for i < len(ba.elems) {
-        push(mut c, ba.elems[i])
+    for i < len(ba.Elems) {
+        push(mut c, ba.Elems[i])
         i++
     }
-    return new(BitArray{bits: ba.bits, elems: c})
+    return new(BitArray{Bits: ba.Bits, Elems: c})
 }
 
 func copy_bits(ba Ref[BitArray], bits i64) Ref[BitArray] {
@@ -271,18 +271,18 @@ func copy_bits(ba Ref[BitArray], bits i64) Ref[BitArray] {
     var c []i64 = make([]i64, 0)
     var i i64 = 0
     for i < ne {
-        if i < len(ba.elems) {
-            push(mut c, ba.elems[i])
+        if i < len(ba.Elems) {
+            push(mut c, ba.Elems[i])
         } else {
             push(mut c, 0)
         }
         i++
     }
-    return new(BitArray{bits: bits, elems: c})
+    return new(BitArray{Bits: bits, Elems: c})
 }
 
 // Or returns bitwise OR, right-padding the smaller array with zeroes (size = max).
-func or_ba(ba Ref[BitArray], o Ref[BitArray]) Ref[BitArray] {
+func OrBa(ba Ref[BitArray], o Ref[BitArray]) Ref[BitArray] {
     if is_nil(ba) && is_nil(o) {
         return nil
     }
@@ -292,104 +292,104 @@ func or_ba(ba Ref[BitArray], o Ref[BitArray]) Ref[BitArray] {
     if is_nil(o) {
         return copy_ba(ba)
     }
-    var max_bits i64 = ba.bits
-    if o.bits > max_bits {
-        max_bits = o.bits
+    var max_bits i64 = ba.Bits
+    if o.Bits > max_bits {
+        max_bits = o.Bits
     }
     var c Ref[BitArray] = copy_bits(ba, max_bits)
     if is_nil(c) {
         return nil
     }
-    var smaller i64 = len(c.elems)
-    if len(o.elems) < smaller {
-        smaller = len(o.elems)
+    var smaller i64 = len(c.Elems)
+    if len(o.Elems) < smaller {
+        smaller = len(o.Elems)
     }
-    var ces []i64 = c.elems
+    var ces []i64 = c.Elems
     var i i64 = 0
     for i < smaller {
-        ces[i] = i64(u64(ces[i]) | u64(o.elems[i]))
+        ces[i] = i64(u64(ces[i]) | u64(o.Elems[i]))
         i++
     }
-    c.elems = ces
+    c.Elems = ces
     return c
 }
 
 // And returns bitwise AND, truncating the larger array to min size (nil if either is nil).
-func and_ba(ba Ref[BitArray], o Ref[BitArray]) Ref[BitArray] {
+func AndBa(ba Ref[BitArray], o Ref[BitArray]) Ref[BitArray] {
     if is_nil(ba) || is_nil(o) {
         return nil
     }
-    var min_bits i64 = ba.bits
-    if o.bits < min_bits {
-        min_bits = o.bits
+    var min_bits i64 = ba.Bits
+    if o.Bits < min_bits {
+        min_bits = o.Bits
     }
     var c Ref[BitArray] = copy_bits(ba, min_bits)
     if is_nil(c) {
         return nil
     }
-    var limit i64 = len(c.elems)
-    if len(o.elems) < limit {
-        limit = len(o.elems)
+    var limit i64 = len(c.Elems)
+    if len(o.Elems) < limit {
+        limit = len(o.Elems)
     }
-    var ces []i64 = c.elems
+    var ces []i64 = c.Elems
     var i i64 = 0
     for i < limit {
-        ces[i] = i64(u64(ces[i]) & u64(o.elems[i]))
+        ces[i] = i64(u64(ces[i]) & u64(o.Elems[i]))
         i++
     }
-    c.elems = ces
+    c.Elems = ces
     return c
 }
 
 // Not returns bitwise NOT of the bit array (nil if nil).
-func not_ba(ba Ref[BitArray]) Ref[BitArray] {
+func NotBa(ba Ref[BitArray]) Ref[BitArray] {
     if is_nil(ba) {
         return nil
     }
     var c Ref[BitArray] = copy_ba(ba)
     ones := u64_all_ones()
-    var ces []i64 = c.elems
+    var ces []i64 = c.Elems
     var i i64 = 0
     for i < len(ces) {
         ces[i] = i64(u64(ces[i]) ^ ones)
         i++
     }
-    c.elems = ces
+    c.Elems = ces
     return c
 }
 
 // Sub returns carryless bitwise subtraction (ba AND NOT o), keeping ba's size.
-func sub_ba(ba Ref[BitArray], o Ref[BitArray]) Ref[BitArray] {
+func SubBa(ba Ref[BitArray], o Ref[BitArray]) Ref[BitArray] {
     if is_nil(ba) || is_nil(o) {
         return nil
     }
-    var c Ref[BitArray] = copy_bits(ba, ba.bits)
+    var c Ref[BitArray] = copy_bits(ba, ba.Bits)
     if is_nil(c) {
         return nil
     }
-    var smaller i64 = len(c.elems)
-    if len(o.elems) < smaller {
-        smaller = len(o.elems)
+    var smaller i64 = len(c.Elems)
+    if len(o.Elems) < smaller {
+        smaller = len(o.Elems)
     }
     ones := u64_all_ones()
-    var ces []i64 = c.elems
+    var ces []i64 = c.Elems
     var i i64 = 0
     for i < smaller {
-        ces[i] = i64(u64(ces[i]) & (u64(o.elems[i]) ^ ones))
+        ces[i] = i64(u64(ces[i]) & (u64(o.Elems[i]) ^ ones))
         i++
     }
-    c.elems = ces
+    c.Elems = ces
     return c
 }
 
 // IsEmpty returns true iff all bits are 0 (or ba is nil).
-func is_empty(ba Ref[BitArray]) bool {
+func IsEmpty(ba Ref[BitArray]) bool {
     if is_nil(ba) {
         return true
     }
     var i i64 = 0
-    for i < len(ba.elems) {
-        if ba.elems[i] != 0 {
+    for i < len(ba.Elems) {
+        if ba.Elems[i] != 0 {
             return false
         }
         i++
@@ -398,28 +398,28 @@ func is_empty(ba Ref[BitArray]) bool {
 }
 
 // IsFull returns true iff all bits in [0, ba.bits) are 1 (or ba is nil / 0 elems).
-func is_full(ba Ref[BitArray]) bool {
+func IsFull(ba Ref[BitArray]) bool {
     if is_nil(ba) {
         return true
     }
-    ne := len(ba.elems)
+    ne := len(ba.Elems)
     if ne == 0 {
         return true
     }
     ones := u64_all_ones()
     var i i64 = 0
     for i < ne - 1 {
-        if u64(ba.elems[i]) != ones {
+        if u64(ba.Elems[i]) != ones {
             return false
         }
         i++
     }
-    nbits := ba.bits
+    nbits := ba.Bits
     if nbits <= 0 || nbits > BA_MAX_BITS {
         return false
     }
     last_bits := last_elem_bit_count(nbits)
-    last_elem := u64(ba.elems[ne - 1])
+    last_elem := u64(ba.Elems[ne - 1])
     if last_bits == 64 {
         return last_elem == ones
     }
@@ -430,17 +430,17 @@ func is_full(ba Ref[BitArray]) bool {
 // GetTrueIndices returns all bit indices set to 1 in ascending order.
 func get_true_indices(ba Ref[BitArray]) []i64 {
     var out []i64 = make([]i64, 0)
-    if is_nil(ba) || !validate_elem_count(ba.bits, len(ba.elems)) {
+    if is_nil(ba) || !ValidateElemCount(ba.Bits, len(ba.Elems)) {
         return out
     }
-    ne := len(ba.elems)
+    ne := len(ba.Elems)
     if ne == 0 {
         return out
     }
     var cur_bit i64 = 0
     var i i64 = 0
     for i < ne - 1 {
-        elem := u64(ba.elems[i])
+        elem := u64(ba.Elems[i])
         if elem == u64(0) {
             cur_bit = cur_bit + 64
         } else {
@@ -455,8 +455,8 @@ func get_true_indices(ba Ref[BitArray]) []i64 {
         }
         i++
     }
-    last_elem := u64(ba.elems[ne - 1])
-    rem := ba.bits - cur_bit
+    last_elem := u64(ba.Elems[ne - 1])
+    rem := ba.Bits - cur_bit
     var k i64 = 0
     for k < rem && k < 64 {
         if (last_elem & (u64(1) << u64(k))) != u64(0) {
@@ -469,7 +469,7 @@ func get_true_indices(ba Ref[BitArray]) []i64 {
 }
 
 // PickRandomSeeded deterministically picks a set bit index using a caller-supplied entropy value.
-func pick_random_seeded(ba Ref[BitArray], rand_val i64) (i64, bool) {
+func PickRandomSeeded(ba Ref[BitArray], rand_val i64) (i64, bool) {
     if is_nil(ba) {
         return 0, false
     }
@@ -490,29 +490,29 @@ func pick_random_seeded(ba Ref[BitArray], rand_val i64) (i64, bool) {
 }
 
 // Update overwrites ba's elements from o (up to min length); no-op if either is nil.
-func update_ba(mut ba Ref[BitArray], o Ref[BitArray]) {
+func UpdateBa(mut ba Ref[BitArray], o Ref[BitArray]) {
     if !is_nil(ba) && !is_nil(o) {
-        var n i64 = len(ba.elems)
-        if len(o.elems) < n {
-            n = len(o.elems)
+        var n i64 = len(ba.Elems)
+        if len(o.Elems) < n {
+            n = len(o.Elems)
         }
-        var es []i64 = ba.elems
+        var es []i64 = ba.Elems
         var i i64 = 0
         for i < n {
-            es[i] = o.elems[i]
+            es[i] = o.Elems[i]
             i++
         }
-        ba.elems = es
+        ba.Elems = es
     }
 }
 
 // Bytes returns the little-endian byte representation of length ceil(bits / 8).
-func to_bytes(ba Ref[BitArray]) []u8 {
+func ToBytes(ba Ref[BitArray]) []u8 {
     var out []u8 = make([]u8, 0)
     if is_nil(ba) {
         return out
     }
-    nbits := ba.bits
+    nbits := ba.Bits
     if nbits <= 0 || nbits > BA_MAX_BITS {
         return out
     }
@@ -521,8 +521,8 @@ func to_bytes(ba Ref[BitArray]) []u8 {
     for i < nbytes {
         w := i / 8
         bshift := (i % 8) * 8
-        if w < len(ba.elems) {
-            v := (u64(ba.elems[w]) >> u64(bshift)) & u64(255)
+        if w < len(ba.Elems) {
+            v := (u64(ba.Elems[w]) >> u64(bshift)) & u64(255)
             push(mut out, u8(v))
         } else {
             push(mut out, u8(0))
@@ -537,20 +537,20 @@ func string_indented(ba Ref[BitArray], indent str) str {
     if is_nil(ba) {
         return "nil-BitArray"
     }
-    var bits_nonneg i64 = ba.bits
+    var bits_nonneg i64 = ba.Bits
     if bits_nonneg < 0 {
         bits_nonneg = 0
     }
-    var elen i64 = len(ba.elems)
+    var elen i64 = len(ba.Elems)
     if elen > 16777216 {
         elen = 16777216
     }
     num_bits := render_bit_limit(bits_nonneg, elen)
-    var buf []u8 = str_to_bytes("BA{" + i64_to_str(ba.bits) + ":")
+    var buf []u8 = str_to_bytes("BA{" + i64_to_str(ba.Bits) + ":")
     var ind_bytes []u8 = str_to_bytes(indent)
     var i i64 = 0
     for i < num_bits {
-        if get_index(ba, i) {
+        if GetIndex(ba, i) {
             push(mut buf, u8(120)) // 'x'
         } else {
             push(mut buf, u8(95))  // '_'
@@ -578,8 +578,8 @@ func string_indented(ba Ref[BitArray], indent str) str {
         }
         i++
     }
-    if ba.bits > num_bits {
-        unset_s := str_to_bytes("<" + i64_to_str(ba.bits - num_bits) + " unset>")
+    if ba.Bits > num_bits {
+        unset_s := str_to_bytes("<" + i64_to_str(ba.Bits - num_bits) + " unset>")
         var u i64 = 0
         for u < len(unset_s) {
             push(mut buf, unset_s[u])
@@ -590,34 +590,34 @@ func string_indented(ba Ref[BitArray], indent str) str {
     return bytes_to_str(buf)
 }
 
-func to_string(ba Ref[BitArray]) str {
+func ToString(ba Ref[BitArray]) str {
     return string_indented(ba, "")
 }
 
 // ValidateBasic verifies that Elems has the exact length required by Bits.
-func validate_basic(ba Ref[BitArray]) str {
+func ValidateBasic(ba Ref[BitArray]) str {
     if is_nil(ba) {
         return ""
     }
-    if !validate_elem_count(ba.bits, len(ba.elems)) {
-        return "mismatch between specified number of bits " + i64_to_str(ba.bits) + " and number of elements " + i64_to_str(len(ba.elems))
+    if !ValidateElemCount(ba.Bits, len(ba.Elems)) {
+        return "mismatch between specified number of bits " + i64_to_str(ba.Bits) + " and number of elements " + i64_to_str(len(ba.Elems))
     }
     return ""
 }
 
 // MarshalJSON encodes BitArray as "null" (for nil) or "\"x_x...\"".
-func marshal_json(ba Ref[BitArray]) (str, str) {
+func MarshalJSON(ba Ref[BitArray]) (str, str) {
     if is_nil(ba) {
         return "null", ""
     }
-    if !validate_elem_count(ba.bits, len(ba.elems)) {
+    if !ValidateElemCount(ba.Bits, len(ba.Elems)) {
         return "", "cannot marshal inconsistent BitArray"
     }
     var buf []u8 = make([]u8, 0)
     push(mut buf, u8(34)) // '"'
     var i i64 = 0
-    for i < ba.bits {
-        if get_index(ba, i) {
+    for i < ba.Bits {
+        if GetIndex(ba, i) {
             push(mut buf, u8(120)) // 'x'
         } else {
             push(mut buf, u8(95))  // '_'
@@ -629,7 +629,7 @@ func marshal_json(ba Ref[BitArray]) (str, str) {
 }
 
 // UnmarshalJSON decodes "null", "\"\"", or "\"[x_]*\"" into a BitArray.
-func unmarshal_json(raw str) (Ref[BitArray], str) {
+func UnmarshalJSON(raw str) (Ref[BitArray], str) {
     if raw == "null" {
         return nil, ""
     }
@@ -649,14 +649,14 @@ func unmarshal_json(raw str) (Ref[BitArray], str) {
         }
         i++
     }
-    var ba Ref[BitArray] = new_bit_array(num_bits)
+    var ba Ref[BitArray] = NewBitArray(num_bits)
     if is_nil(ba) {
         return nil, "BitArray bit count out of bounds"
     }
     i = 0
     for i < num_bits {
         if str_byte(raw, i + 1) == 120 {
-            _ = set_index(mut ba, i, true)
+            _ = SetIndex(mut ba, i, true)
         }
         i++
     }

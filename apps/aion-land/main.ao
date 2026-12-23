@@ -45,7 +45,7 @@ func apply_tx(
         addr := split_field(line, 1)
         amt := str_to_i64(split_field(line, 2))
         if amt >= 0 {
-            bank.mint(mut balances, addr, amt)
+            bank.Mint(mut balances, addr, amt)
             return 1
         }
         return 0
@@ -55,7 +55,7 @@ func apply_tx(
         to := split_field(line, 2)
         amt := str_to_i64(split_field(line, 3))
         if amt >= 0 {
-            return bank.transfer(mut balances, from, to, amt)
+            return bank.Transfer(mut balances, from, to, amt)
         }
         return 0
     }
@@ -65,22 +65,22 @@ func apply_tx(
         fee := str_to_i64(split_field(line, 3))
         body := split_field(line, 4)
         if fee >= 0 {
-            return boards.create_post(mut posts, mut balances, author, "treasury", id, body, fee)
+            return boards.CreatePost(mut posts, mut balances, author, "treasury", id, body, fee)
         }
         return 0
     }
     if kind == "vault_deposit" {
         amt := str_to_i64(split_field(line, 1))
-        if v.balance >= 0 && amt >= 0 && v.balance + amt <= v.limit {
-            vault.deposit(mut v, amt)
+        if v.Balance >= 0 && amt >= 0 && v.Balance + amt <= v.Limit {
+            vault.Deposit(mut v, amt)
             return 1
         }
         return 0
     }
     if kind == "vault_withdraw" {
         amt := str_to_i64(split_field(line, 1))
-        if amt >= 0 && v.balance >= amt {
-            vault.withdraw(mut v, amt)
+        if amt >= 0 && v.Balance >= amt {
+            vault.Withdraw(mut v, amt)
             return 1
         }
         return 0
@@ -89,9 +89,9 @@ func apply_tx(
 }
 
 func compute_state_root(balances Map[str, i64], posts Map[str, str], v Vault) str {
-    jb := encoding.json_map_i64(balances)
-    jp := encoding.json_map_str(posts)
-    return sha256_hex(jb + "|" + jp + "|" + i64_to_str(v.balance))
+    jb := encoding.JSONMapI64(balances)
+    jp := encoding.JSONMapStr(posts)
+    return sha256_hex(jb + "|" + jp + "|" + i64_to_str(v.Balance))
 }
 
 func replay_persisted(
@@ -161,7 +161,7 @@ func main() i64 {
 
     var balances = make(Map[str, i64])
     var posts = make(Map[str, str])
-    var v = Vault{balance: 100, limit: 500}
+    var v = Vault{Balance: 100, Limit: 500}
     var tx_count i64 = replay_persisted(txlog, mut balances, mut posts, mut v)
 
     var lfd i64 = -1
@@ -196,41 +196,41 @@ func main() i64 {
                 if len(raw) == 0 {
                     running = 0
                 } else {
-                    method := http.parse_method(raw)
-                    target := http.parse_target(raw)
-                    path := http.parse_path(target)
-                    query := http.parse_query(target)
-                    body := http.parse_body(raw)
+                    method := http.ParseMethod(raw)
+                    target := http.ParseTarget(raw)
+                    path := http.ParsePath(target)
+                    query := http.ParseQuery(target)
+                    body := http.ParseBody(raw)
 
                     var resp str = ""
                     if method == "GET" && path == "/" {
                         root := compute_state_root(balances, posts, v)
-                        resp = http.response(200, "text/html; charset=utf-8", render_home(root, tx_count, cert_dir))
+                        resp = http.NewResponse(200, "text/html; charset=utf-8", render_home(root, tx_count, cert_dir))
                     } else if method == "GET" && path == "/state" {
                         root := compute_state_root(balances, posts, v)
                         jb := "{\"state_root\":\"" + root + "\",\"tx_count\":" + i64_to_str(tx_count) +
-                            ",\"vault_balance\":" + i64_to_str(v.balance) +
-                            ",\"bank\":" + encoding.json_map_i64(balances) +
-                            ",\"posts\":" + encoding.json_map_str(posts) + "}"
-                        resp = http.response(200, "application/json", jb)
+                            ",\"vault_balance\":" + i64_to_str(v.Balance) +
+                            ",\"bank\":" + encoding.JSONMapI64(balances) +
+                            ",\"posts\":" + encoding.JSONMapStr(posts) + "}"
+                        resp = http.NewResponse(200, "application/json", jb)
                     } else if method == "GET" && path == "/r/bank" {
-                        md := bank.render(balances)
-                        resp = http.response(200, "text/plain; charset=utf-8", md)
+                        md := bank.Render(balances)
+                        resp = http.NewResponse(200, "text/plain; charset=utf-8", md)
                     } else if method == "GET" && path == "/r/boards" {
-                        md := boards.render(posts)
-                        resp = http.response(200, "text/plain; charset=utf-8", md)
+                        md := boards.Render(posts)
+                        resp = http.NewResponse(200, "text/plain; charset=utf-8", md)
                     } else if method == "GET" && path == "/r/vault" {
-                        md := "# r/vault\nbalance=" + i64_to_str(v.balance) + " limit=" + i64_to_str(v.limit) + "\n"
-                        resp = http.response(200, "text/plain; charset=utf-8", md)
+                        md := "# r/vault\nbalance=" + i64_to_str(v.Balance) + " limit=" + i64_to_str(v.Limit) + "\n"
+                        resp = http.NewResponse(200, "text/plain; charset=utf-8", md)
                     } else if method == "GET" && path == "/r/ai" {
                         var pr str = map_get(query, "prompt")
                         if len(pr) == 0 {
                             pr = "to_be_or_not"
                         }
-                        gen := ai.infer(ckpt, pr, 24)
-                        jb := "{\"realm\":\"r/ai\",\"prompt\":\"" + encoding.json_escape(pr) +
-                            "\",\"generated\":\"" + encoding.json_escape(gen) + "\"}"
-                        resp = http.response(200, "application/json", jb)
+                        gen := ai.Infer(ckpt, pr, 24)
+                        jb := "{\"realm\":\"r/ai\",\"prompt\":\"" + encoding.JSONEscape(pr) +
+                            "\",\"generated\":\"" + encoding.JSONEscape(gen) + "\"}"
+                        resp = http.NewResponse(200, "application/json", jb)
                     } else if method == "POST" && path == "/tx" {
                         ok := apply_tx(mut balances, mut posts, mut v, body)
                         if ok == 1 {
@@ -238,19 +238,19 @@ func main() i64 {
                             tx_count++
                             root := compute_state_root(balances, posts, v)
                             jb := "{\"ok\":true,\"tx_count\":" + i64_to_str(tx_count) + ",\"state_root\":\"" + root + "\"}"
-                            resp = http.response(200, "application/json", jb)
+                            resp = http.NewResponse(200, "application/json", jb)
                         } else {
-                            resp = http.response(400, "application/json", "{\"ok\":false,\"error\":\"tx_rejected\"}")
+                            resp = http.NewResponse(400, "application/json", "{\"ok\":false,\"error\":\"tx_rejected\"}")
                         }
                     } else if method == "POST" && path == "/shutdown" {
                         if pipe_mode == 1 {
-                            resp = http.response(200, "application/json", "{\"status\":\"bye\"}")
+                            resp = http.NewResponse(200, "application/json", "{\"status\":\"bye\"}")
                             running = 0
                         } else {
-                            resp = http.response(403, "application/json", "{\"error\":\"shutdown_disabled\"}")
+                            resp = http.NewResponse(403, "application/json", "{\"error\":\"shutdown_disabled\"}")
                         }
                     } else {
-                        resp = http.response(404, "application/json", "{\"error\":\"not_found\"}")
+                        resp = http.NewResponse(404, "application/json", "{\"error\":\"not_found\"}")
                     }
                     tcp_write(wfd, resp)
                 }

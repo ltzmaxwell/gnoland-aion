@@ -19,16 +19,16 @@ const FORMAT_JSON    i64 = 1
 const MAX_LOG_RING i64 = 100000
 
 type LogField struct {
-    key str
-    val str
+    Key str
+    Val str
 }
 
 type LogRecord struct {
-    level   i64
-    ts_sec  i64
-    module  str
-    msg     str
-    fields  []LogField
+    Level   i64
+    TsSec   i64
+    Module  str
+    Msg     str
+    Fields  []LogField
 }
 
 type Logger struct {
@@ -98,7 +98,7 @@ func level_name(lvl i64) str {
     return "UNKNOWN"
 }
 
-func parse_level(s str) (i64, bool) {
+func ParseLevel(s str) (i64, bool) {
     if s == "debug" || s == "DEBUG" { return LEVEL_DEBUG, true }
     if s == "info"  || s == "INFO"  { return LEVEL_INFO, true }
     if s == "warn"  || s == "WARN" || s == "warning" { return LEVEL_WARN, true }
@@ -130,38 +130,38 @@ func json_escape_log(s str) str {
     return out
 }
 
-func format_console(rec LogRecord) str {
-    var line str = level_name(rec.level) + " ts=" + i64_to_str(rec.ts_sec)
-    if rec.module != "" {
-        line = line + " module=" + rec.module
+func FormatConsole(rec LogRecord) str {
+    var line str = level_name(rec.Level) + " ts=" + i64_to_str(rec.TsSec)
+    if rec.Module != "" {
+        line = line + " module=" + rec.Module
     }
-    line = line + " msg=\"" + json_escape_log(rec.msg) + "\""
+    line = line + " msg=\"" + json_escape_log(rec.Msg) + "\""
     var i i64 = 0
-    for i < len(rec.fields) {
-        f := rec.fields[i]
-        line = line + " " + f.key + "=" + f.val
+    for i < len(rec.Fields) {
+        f := rec.Fields[i]
+        line = line + " " + f.Key + "=" + f.Val
         i++
     }
     return line
 }
 
 func format_json(rec LogRecord) str {
-    var out str = "{\"level\":\"" + level_name(rec.level) + "\",\"ts\":" + i64_to_str(rec.ts_sec)
-    if rec.module != "" {
-        out = out + ",\"module\":\"" + json_escape_log(rec.module) + "\""
+    var out str = "{\"level\":\"" + level_name(rec.Level) + "\",\"ts\":" + i64_to_str(rec.TsSec)
+    if rec.Module != "" {
+        out = out + ",\"module\":\"" + json_escape_log(rec.Module) + "\""
     }
-    out = out + ",\"msg\":\"" + json_escape_log(rec.msg) + "\""
+    out = out + ",\"msg\":\"" + json_escape_log(rec.Msg) + "\""
     var i i64 = 0
-    for i < len(rec.fields) {
-        f := rec.fields[i]
-        out = out + ",\"" + json_escape_log(f.key) + "\":\"" + json_escape_log(f.val) + "\""
+    for i < len(rec.Fields) {
+        f := rec.Fields[i]
+        out = out + ",\"" + json_escape_log(f.Key) + "\":\"" + json_escape_log(f.Val) + "\""
         i++
     }
     out = out + "}"
     return out
 }
 
-func new_logger(min_level i64, format i64, module str) Ref[Logger] {
+func NewLogger(min_level i64, format i64, module str) Ref[Logger] {
     var ml i64 = min_level
     if !log_level_valid(ml) {
         ml = LEVEL_INFO
@@ -179,9 +179,9 @@ func new_logger(min_level i64, format i64, module str) Ref[Logger] {
     })
 }
 
-func logger_with_module(lg Ref[Logger], module str) Ref[Logger] {
+func LoggerWithModule(lg Ref[Logger], module str) Ref[Logger] {
     if is_nil(lg) {
-        return new_logger(LEVEL_INFO, FORMAT_CONSOLE, module)
+        return NewLogger(LEVEL_INFO, FORMAT_CONSOLE, module)
     }
     return new(Logger{
         min_level: lg.min_level,
@@ -206,12 +206,12 @@ func logger_emit(mut lg Ref[Logger], lvl i64, ts_sec i64, msg str, fields []LogF
     if !log_level_allows(lvl, ml) {
         return false
     }
-    rec := LogRecord{level: lvl, ts_sec: ts_sec, module: lg.module, msg: msg, fields: fields}
+    rec := LogRecord{Level: lvl, TsSec: ts_sec, Module: lg.module, Msg: msg, Fields: fields}
     var line str = ""
     if lg.format == FORMAT_JSON {
         line = format_json(rec)
     } else {
-        line = format_console(rec)
+        line = FormatConsole(rec)
     }
     if log_ring_cap_valid(lg.max_ring) && len(lg.entries) >= lg.max_ring {
         var trimmed []str = make([]str, 0)
@@ -226,23 +226,23 @@ func logger_emit(mut lg Ref[Logger], lvl i64, ts_sec i64, msg str, fields []LogF
     return true
 }
 
-func logger_info(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
+func LoggerInfo(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
     return logger_emit(mut lg, LEVEL_INFO, ts_sec, msg, fields)
 }
 
-func logger_warn(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
+func LoggerWarn(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
     return logger_emit(mut lg, LEVEL_WARN, ts_sec, msg, fields)
 }
 
-func logger_error(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
+func LoggerError(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
     return logger_emit(mut lg, LEVEL_ERROR, ts_sec, msg, fields)
 }
 
-func logger_debug(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
+func LoggerDebug(mut lg Ref[Logger], ts_sec i64, msg str, fields []LogField) bool {
     return logger_emit(mut lg, LEVEL_DEBUG, ts_sec, msg, fields)
 }
 
-func logger_count(lg Ref[Logger]) i64 {
+func LoggerCount(lg Ref[Logger]) i64 {
     if is_nil(lg) {
         return 0
     }

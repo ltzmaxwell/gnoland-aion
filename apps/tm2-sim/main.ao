@@ -17,7 +17,7 @@ func has_bft_quorum(power i64, total i64) bool
 
 func wal_frame(h i64, bh str, ah str) str {
     body := "H=" + i64_to_str(h) + "|BH=" + bh + "|AH=" + ah
-    chk := str_slice(crypto.hash_hex("WAL:" + body), 0, 8)
+    chk := str_slice(crypto.HashHex("WAL:" + body), 0, 8)
     return "AWAL|" + body + "|C=" + chk + "\n"
 }
 
@@ -40,7 +40,7 @@ func wal_recover_valid_frames(raw str) i64 {
                 if cpos > 5 && cpos + 11 == len(line) {
                     body := str_slice(line, 5, cpos)
                     got_chk := str_slice(line, cpos + 3, len(line))
-                    want_chk := str_slice(crypto.hash_hex("WAL:" + body), 0, 8)
+                    want_chk := str_slice(crypto.HashHex("WAL:" + body), 0, 8)
                     if got_chk == want_chk {
                         valid = valid + 1
                     }
@@ -64,7 +64,7 @@ func verify_commit_cert_oracle(pubs []str, h i64, round i64, bh str, vote_vids [
         vsig := vote_sigs[i]
         if vid >= 0 && vid < 4 && counted[vid] == 0 {
             vmsg := "PRECOMMIT:" + i64_to_str(h) + ":" + i64_to_str(round) + ":" + bh + ":" + i64_to_str(vid)
-            if crypto.verify_sig(pubs[vid], vmsg, vsig) == 1 {
+            if crypto.VerifySig(pubs[vid], vmsg, vsig) == 1 {
                 counted[vid] = 1
                 verified_power = verified_power + 10
             }
@@ -97,7 +97,7 @@ func wal_extract_height_body(raw str, target_h i64) str {
                 if cpos > 5 && cpos + 11 == len(line) {
                     body := str_slice(line, 5, cpos)
                     got_chk := str_slice(line, cpos + 3, len(line))
-                    want_chk := str_slice(crypto.hash_hex("WAL:" + body), 0, 8)
+                    want_chk := str_slice(crypto.HashHex("WAL:" + body), 0, 8)
                     if got_chk == want_chk && len(line) > len(want_prefix) && str_slice(line, 0, len(want_prefix)) == want_prefix {
                         found = body
                     }
@@ -150,9 +150,9 @@ func run_validator(net Net, clk Clock, d Dir, val_id i64, seed str, pubs []str, 
                             bh := str_slice(r3, 0, p4)
                             psig := str_slice(r3, p4 + 1, len(r3))
                             prop_msg := "PROP:" + h_str + ":" + rnd_str + ":" + bh
-                            if crypto.verify_sig(pubs[pi], prop_msg, psig) == 1 {
+                            if crypto.VerifySig(pubs[pi], prop_msg, psig) == 1 {
                                 vote_msg := "PRECOMMIT:" + h_str + ":" + rnd_str + ":" + bh + ":" + i64_to_str(val_id)
-                                vsig := crypto.sign_msg(seed, vote_msg)
+                                vsig := crypto.SignMsg(seed, vote_msg)
                                 _ = net.write(cfd, "OK|" + i64_to_str(val_id) + "|" + vsig)
                             } else {
                                 _ = net.write(cfd, "BADSIG")
@@ -224,7 +224,7 @@ func main(os OS) i64 {
     var pubs []str = make([]str, 4)
     var k i64 = 0
     for k < 4 {
-        pubs[k] = crypto.derive_pubkey(seeds[k])
+        pubs[k] = crypto.DerivePubkey(seeds[k])
         k = k + 1
     }
 
@@ -266,16 +266,16 @@ func main(os OS) i64 {
     for h <= 5 && safety_failed == 0 {
         tx_k := "acct_" + i64_to_str(h)
         tx_v := "bal_" + i64_to_str(h * 100)
-        next_root := avl.set(state_root, tx_k, tx_v)
-        ah := avl.tree_hash(next_root)
-        bh := crypto.hash_hex("BLOCK:" + i64_to_str(h) + ":" + prev_hash + ":" + ah)
+        next_root := avl.Set(state_root, tx_k, tx_v)
+        ah := avl.TreeHash(next_root)
+        bh := crypto.HashHex("BLOCK:" + i64_to_str(h) + ":" + prev_hash + ":" + ah)
 
         var committed i64 = 0
         var round i64 = 0
         for committed == 0 && round < 40 {
             prop_idx := (h + round) % 4
             prop_msg := "PROP:" + i64_to_str(h) + ":" + i64_to_str(round) + ":" + bh
-            psig := crypto.sign_msg(seeds[prop_idx], prop_msg)
+            psig := crypto.SignMsg(seeds[prop_idx], prop_msg)
             req := "VOTE|" + i64_to_str(h) + "|" + i64_to_str(round) + "|" + i64_to_str(prop_idx) + "|" + bh + "|" + psig
 
             var commit_power i64 = 0
@@ -297,7 +297,7 @@ func main(os OS) i64 {
                             vsig := str_slice(r1, sep + 1, len(r1))
                             if vid >= 0 && vid < 4 && seen[vid] == 0 {
                                 vmsg := "PRECOMMIT:" + i64_to_str(h) + ":" + i64_to_str(round) + ":" + bh + ":" + i64_to_str(vid)
-                                if crypto.verify_sig(pubs[vid], vmsg, vsig) == 1 {
+                                if crypto.VerifySig(pubs[vid], vmsg, vsig) == 1 {
                                     seen[vid] = 1
                                     commit_power = commit_power + 10
                                     push(mut vote_vids, vid)
@@ -427,6 +427,6 @@ func main(os OS) i64 {
         ch = ch + 1
     }
 
-    io.println("BFT2_SIM_OK height=5 app_hash=" + str_slice(avl.tree_hash(state_root), 0, 16) + " t=" + i64_to_str(clk.now_ms()))
+    io.println("BFT2_SIM_OK height=5 app_hash=" + str_slice(avl.TreeHash(state_root), 0, 16) + " t=" + i64_to_str(clk.now_ms()))
     return 0
 }

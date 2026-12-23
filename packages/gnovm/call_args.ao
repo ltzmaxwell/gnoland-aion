@@ -71,18 +71,18 @@ func is_byte_type(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) i64 {
     var cur Ref[GnoType] = ty
     var cpkg Ref[GnoPkg] = pkg
     var depth i64 = 0
-    for depth < 32 && !is_nil(cur) && cur.kind == 0 {
-        if len(cur.pkg) > 0 {
-            if is_nil(cpkg) || map_has(cpkg.imports, cur.pkg) == 0 { return 0 }
-            cpkg = m_get_pkg(m, map_get(cpkg.imports, cur.pkg))
+    for depth < 32 && !is_nil(cur) && cur.Kind == 0 {
+        if len(cur.Pkg) > 0 {
+            if is_nil(cpkg) || map_has(cpkg.Imports, cur.Pkg) == 0 { return 0 }
+            cpkg = m_get_pkg(m, map_get(cpkg.Imports, cur.Pkg))
             if is_nil(cpkg) { return 0 }
         }
-        if !is_nil(cpkg) && map_has(cpkg.aliases, cur.name) == 1 {
-            cur = map_get(cpkg.aliases, cur.name)
+        if !is_nil(cpkg) && map_has(cpkg.Aliases, cur.Name) == 1 {
+            cur = map_get(cpkg.Aliases, cur.Name)
             depth++
             continue
         }
-        if len(cur.pkg) == 0 && (cur.name == "byte" || cur.name == "uint8") {
+        if len(cur.Pkg) == 0 && (cur.Name == "byte" || cur.Name == "uint8") {
             return 1
         }
         return 0
@@ -90,50 +90,50 @@ func is_byte_type(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) i64 {
     return 0
 }
 
-// Converts the text of one MsgCall argument to a value of the parameter type `ty` of a function in `pkg`.
+// Converts the text of one MsgCall argument to a value of the parameter type `Ty` of a function in `Pkg`.
 func convert_call_arg(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], s str) (Ref[GnoVal], str) {
     var base Ref[GnoType] = ty
     var bpkg Ref[GnoPkg] = pkg
     var named str = ""
     var named_pkg str = ""
     var depth i64 = 0
-    for depth < 32 && !is_nil(base) && base.kind == 0 {
-        if len(base.pkg) > 0 {
-            if map_has(bpkg.imports, base.pkg) == 0 { break }
-            bpkg = m_get_pkg(m, map_get(bpkg.imports, base.pkg))
+    for depth < 32 && !is_nil(base) && base.Kind == 0 {
+        if len(base.Pkg) > 0 {
+            if map_has(bpkg.Imports, base.Pkg) == 0 { break }
+            bpkg = m_get_pkg(m, map_get(bpkg.Imports, base.Pkg))
             if is_nil(bpkg) { break }
         }
-        if map_has(bpkg.aliases, base.name) == 1 {
-            base = map_get(bpkg.aliases, base.name)
-        } else if map_has(bpkg.types, base.name) == 1 {
+        if map_has(bpkg.Aliases, base.Name) == 1 {
+            base = map_get(bpkg.Aliases, base.Name)
+        } else if map_has(bpkg.Types, base.Name) == 1 {
             if len(named) == 0 {
-                named = base.name
-                named_pkg = bpkg.pkgpath
+                named = base.Name
+                named_pkg = bpkg.Pkgpath
             }
-            base = map_get(bpkg.types, base.name)
+            base = map_get(bpkg.Types, base.Name)
         } else {
             break
         }
         depth++
     }
-    var v Ref[GnoVal] = val_nil()
-    if !is_nil(base) && base.kind == 0 && len(base.pkg) == 0 {
+    var v Ref[GnoVal] = ValNil()
+    if !is_nil(base) && base.Kind == 0 && len(base.Pkg) == 0 {
         var bits i64 = 0
         var is_signed i64 = 1
-        switch base.name {
+        switch base.Name {
         case "string":
             v = val_str(s)
         case "address":
             v = val_str(s)
-            v.type_name = "address"
+            v.TypeName = "address"
         case "bool":
             if s != "true" && s != "false" { return nil, "unexpected bool value \"" + s + "\"" }
             v = val_bool(0)
             if s == "true" { v = val_bool(1) }
         case "float32", "float64":
-            f, ferr := parse_float_arg(s, base.name)
+            f, ferr := parse_float_arg(s, base.Name)
             if len(ferr) > 0 { return nil, ferr }
-            v = val_float(f, base.name)
+            v = val_float(f, base.Name)
         case "int", "int64":
             bits = 64
         case "int8":
@@ -156,16 +156,16 @@ func convert_call_arg(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], s
             is_signed = 0
         }
         if bits > 0 {
-            n, nerr := parse_int_arg(s, base.name, bits, is_signed)
+            n, nerr := parse_int_arg(s, base.Name, bits, is_signed)
             if len(nerr) > 0 { return nil, nerr }
-            v = val_int(n, base.name)
+            v = ValInt(n, base.Name)
         }
-    } else if !is_nil(base) && base.kind == 2 && is_byte_type(m, bpkg, base.elem) == 1 {
+    } else if !is_nil(base) && base.Kind == 2 && is_byte_type(m, bpkg, base.Elem) == 1 {
         bz, berr := stdlib_b64_decode(s, 0)
         if len(berr) > 0 { return nil, "error parsing byte array \"" + s + "\": " + berr }
         if stdlib_b64_encode(bz, 0, 0) != s { return nil, "error parsing byte array \"" + s + "\": not in canonical form" }
-        v = eval_type_conv(mut m, pkg, new(GnoType{kind: 2, elem: new_type_named("", "uint8")}), val_str(bytes_to_str(bz)))
-    } else if !is_nil(base) && base.kind == 3 && is_byte_type(m, bpkg, base.elem) == 1 {
+        v = eval_type_conv(mut m, pkg, new(GnoType{Kind: 2, Elem: new_type_named("", "uint8")}), val_str(bytes_to_str(bz)))
+    } else if !is_nil(base) && base.Kind == 3 && is_byte_type(m, bpkg, base.Elem) == 1 {
         n := resolve_array_len(m, bpkg, base)
         if n < 0 || n > MAX_BUILT_ARRAY {
             return nil, "error parsing byte array: array length out of range"
@@ -192,21 +192,21 @@ func convert_call_arg(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], s
         if n > 0 && m_charge(mut m, n) == 1 {
             return nil, "out of gas parsing byte array"
         }
-        var av Ref[GnoVal] = make_val(4, "[" + i64_to_str(n) + "]uint8")
-        av.elem_type = "uint8"
-        av.length = n
+        var av Ref[GnoVal] = MakeVal(4, "[" + i64_to_str(n) + "]uint8")
+        av.ElemType = "uint8"
+        av.Length = n
         var bi i64 = 0
         for bi < n {
-            cid := heap_alloc(mut m, val_int(i64(bz[bi]) & 255, "uint8"))
-            if m.panicking == 1 || m.oog == 1 {
+            cid := heap_alloc(mut m, ValInt(i64(bz[bi]) & 255, "uint8"))
+            if m.Panicking == 1 || m.Oog == 1 {
                 return nil, "out of gas parsing byte array"
             }
-            push(mut av.elems, cid)
+            push(mut av.Elems, cid)
             bi++
         }
         v = av
     }
-    if v.kind == 0 { return nil, "unexpected type in contract arg: " + type_to_str(ty) }
+    if v.Kind == 0 { return nil, "unexpected type in contract arg: " + type_to_str(ty) }
     if len(named) > 0 { return val_retype_header(v, named, named_pkg), "" }
     return v, ""
 }

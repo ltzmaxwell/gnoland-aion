@@ -155,7 +155,7 @@ func ws_base64_encode(data []u8) str {
     return bytes_to_str(out)
 }
 
-func ws_compute_accept_key(client_key str) str {
+func WsComputeAcceptKey(client_key str) str {
     return ws_base64_encode(ws_sha1(str_to_bytes(client_key + WS_MAGIC_GUID)))
 }
 
@@ -173,13 +173,13 @@ func ws_trim_spaces(s str) str {
 
 // Checks whether an incoming HTTP request is an RFC 6455 WebSocket upgrade request on /websocket
 // and returns (sec_websocket_key, is_upgrade).
-func ws_is_upgrade_request(raw str) (str, bool) {
-    if http_find_substr(raw, "GET /websocket") != 0 {
+func WsIsUpgradeRequest(raw str) (str, bool) {
+    if HTTPFindSubstr(raw, "GET /websocket") != 0 {
         return "", false
     }
-    var kpos i64 = http_find_substr(raw, "Sec-WebSocket-Key:")
+    var kpos i64 = HTTPFindSubstr(raw, "Sec-WebSocket-Key:")
     if kpos < 0 {
-        kpos = http_find_substr(raw, "sec-websocket-key:")
+        kpos = HTTPFindSubstr(raw, "sec-websocket-key:")
     }
     if kpos < 0 {
         return "", false
@@ -196,13 +196,13 @@ func ws_is_upgrade_request(raw str) (str, bool) {
     return key, true
 }
 
-func ws_format_handshake_response(client_key str) str {
-    accept := ws_compute_accept_key(client_key)
+func WsFormatHandshakeResponse(client_key str) str {
+    accept := WsComputeAcceptKey(client_key)
     return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n"
 }
 
 // Encodes an unmasked server-to-client RFC 6455 frame (FIN=1, opcode=1 text or 10 pong).
-func ws_encode_frame(opcode i64, payload []u8) []u8 {
+func WsEncodeFrame(opcode i64, payload []u8) []u8 {
     var out []u8 = make([]u8, 0)
     push(mut out, u8(128 | (opcode & 15)))
     plen := len(payload)
@@ -232,13 +232,13 @@ func ws_encode_frame(opcode i64, payload []u8) []u8 {
     return out
 }
 
-func ws_encode_text_frame(text str) []u8 {
-    return ws_encode_frame(WS_OP_TEXT, str_to_bytes(text))
+func WsEncodeTextFrame(text str) []u8 {
+    return WsEncodeFrame(WS_OP_TEXT, str_to_bytes(text))
 }
 
 // Decodes one RFC 6455 WebSocket frame (handles both masked client frames & unmasked frames).
 // Returns (opcode, unmasked_payload, bytes_consumed, err).
-func ws_decode_frame(buf []u8) (i64, []u8, i64, str) {
+func WsDecodeFrame(buf []u8) (i64, []u8, i64, str) {
     if len(buf) < 2 {
         return 0, make([]u8, 0), 0, "incomplete ws frame header"
     }

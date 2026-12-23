@@ -5,9 +5,9 @@ import "../crypto"
 // 1:1 pure-Aion implementation of gnolang/gno/tm2/pkg/p2p Switch, Peer, Envelope & AddrBook.
 
 type Envelope struct {
-    from_id str
-    ch_id   u8
-    msg     []u8
+    FromID str
+    ChID   u8
+    Msg    []u8
 }
 
 type AddrBookEntry struct {
@@ -22,20 +22,20 @@ type AddrBook struct {
 }
 
 type Peer struct {
-    id          str
-    info        NodeInfo
-    mconn       Ref[MConnection]
-    is_outbound bool
-    is_stopped  bool
+    ID         str
+    Info       NodeInfo
+    Mconn      Ref[MConnection]
+    IsOutbound bool
+    IsStopped  bool
 }
 
 type Switch struct {
-    node_key   NodeKey
-    node_info  NodeInfo
-    channels   []ChannelDescriptor
-    peers      []Peer
-    addrbook   Ref[AddrBook]
-    inbox      []Envelope
+    NodeKey   NodeKey
+    NodeInfo  NodeInfo
+    Channels  []ChannelDescriptor
+    Peers     []Peer
+    AddrBook  Ref[AddrBook]
+    Inbox     []Envelope
 }
 
 func new_addrbook(self_id str) Ref[AddrBook] {
@@ -48,7 +48,7 @@ func new_addrbook(self_id str) Ref[AddrBook] {
 func addrbook_find(entries []AddrBookEntry, id str) i64 {
     var i i64 = 0
     for i < len(entries) {
-        if entries[i].addr.id == id {
+        if entries[i].addr.ID == id {
             return i
         }
         i++
@@ -60,13 +60,13 @@ func addrbook_add_address(mut ab Ref[AddrBook], na NetAddress) str {
     if is_nil(ab) {
         return "nil AddrBook"
     }
-    if na.id == ab.self_id {
+    if na.ID == ab.self_id {
         return "cannot add self address to AddrBook"
     }
-    if !net_port_valid(na.port) {
+    if !NetPortValid(na.Port) {
         return "invalid port in NetAddress"
     }
-    idx := addrbook_find(ab.entries, na.id)
+    idx := addrbook_find(ab.entries, na.ID)
     if idx >= 0 {
         return ""
     }
@@ -102,7 +102,7 @@ func addrbook_mark_bad(mut ab Ref[AddrBook], id str) {
     }
 }
 
-func addrbook_is_banned(ab Ref[AddrBook], id str) bool {
+func AddrBookIsBanned(ab Ref[AddrBook], id str) bool {
     if is_nil(ab) {
         return false
     }
@@ -113,14 +113,14 @@ func addrbook_is_banned(ab Ref[AddrBook], id str) bool {
     return ab.entries[idx].is_banned
 }
 
-func addrbook_size(ab Ref[AddrBook]) i64 {
+func AddrBookSize(ab Ref[AddrBook]) i64 {
     if is_nil(ab) {
         return 0
     }
     return len(ab.entries)
 }
 
-func default_tm2_channels() []ChannelDescriptor {
+func DefaultTm2Channels() []ChannelDescriptor {
     var cs []ChannelDescriptor = make([]ChannelDescriptor, 0)
     push(mut cs, ChannelDescriptor{id: CH_PEX, priority: 1, send_queue_cap: 16, recv_buf_cap: 65536, recv_msg_cap: 65536})
     push(mut cs, ChannelDescriptor{id: CH_CONS_STATE, priority: 6, send_queue_cap: 64, recv_buf_cap: 1048576, recv_msg_cap: 1048576})
@@ -131,8 +131,8 @@ func default_tm2_channels() []ChannelDescriptor {
     return cs
 }
 
-func new_switch(nk NodeKey, chain_id str, moniker str, ip str, port i64, chs []ChannelDescriptor) Ref[Switch] {
-    nid := node_key_id(nk)
+func NewSwitch(nk NodeKey, chain_id str, moniker str, ip str, port i64, chs []ChannelDescriptor) Ref[Switch] {
+    nid := NodeKeyID(nk)
     var ch_ids []u8 = make([]u8, 0)
     var i i64 = 0
     for i < len(chs) {
@@ -140,28 +140,28 @@ func new_switch(nk NodeKey, chain_id str, moniker str, ip str, port i64, chs []C
         i++
     }
     ni := NodeInfo{
-        net_address: NetAddress{id: nid, ip: ip, port: port},
-        network: chain_id,
-        software: "tm2-aion",
-        version: "0.7.0",
-        channels: ch_ids,
-        moniker: moniker,
-        rpc_address: "tcp://0.0.0.0:26657",
+        NetAddress: NetAddress{ID: nid, IP: ip, Port: port},
+        Network: chain_id,
+        Software: "tm2-aion",
+        Version: "0.7.0",
+        Channels: ch_ids,
+        Moniker: moniker,
+        RPCAddress: "tcp://0.0.0.0:26657",
     }
     return new(Switch{
-        node_key: nk,
-        node_info: ni,
-        channels: chs,
-        peers: make([]Peer, 0),
-        addrbook: new_addrbook(nid),
-        inbox: make([]Envelope, 0),
+        NodeKey: nk,
+        NodeInfo: ni,
+        Channels: chs,
+        Peers: make([]Peer, 0),
+        AddrBook: new_addrbook(nid),
+        Inbox: make([]Envelope, 0),
     })
 }
 
 func switch_find_peer(peers []Peer, id str) i64 {
     var i i64 = 0
     for i < len(peers) {
-        if peers[i].id == id && !peers[i].is_stopped {
+        if peers[i].ID == id && !peers[i].IsStopped {
             return i
         }
         i++
@@ -169,14 +169,14 @@ func switch_find_peer(peers []Peer, id str) i64 {
     return -1
 }
 
-func switch_num_peers(sw Ref[Switch]) i64 {
+func SwitchNumPeers(sw Ref[Switch]) i64 {
     if is_nil(sw) {
         return 0
     }
     var n i64 = 0
     var i i64 = 0
-    for i < len(sw.peers) {
-        if !sw.peers[i].is_stopped {
+    for i < len(sw.Peers) {
+        if !sw.Peers[i].IsStopped {
             n++
         }
         i++
@@ -185,126 +185,126 @@ func switch_num_peers(sw Ref[Switch]) i64 {
 }
 
 // Performs full STS SecretConnection handshake + NodeInfo compatibility validation + Peer registration on BOTH switches.
-func switch_connect_peers(mut sw_a Ref[Switch], eph_a []u8, mut sw_b Ref[Switch], eph_b []u8) str {
+func SwitchConnectPeers(mut sw_a Ref[Switch], eph_a []u8, mut sw_b Ref[Switch], eph_b []u8) str {
     if is_nil(sw_a) || is_nil(sw_b) {
         return "nil Switch"
     }
-    id_a := sw_a.node_info.net_address.id
-    id_b := sw_b.node_info.net_address.id
+    id_a := sw_a.NodeInfo.NetAddress.ID
+    id_b := sw_b.NodeInfo.NetAddress.ID
     if id_a == id_b {
         return "cannot dial self"
     }
-    if addrbook_is_banned(sw_a.addrbook, id_b) || addrbook_is_banned(sw_b.addrbook, id_a) {
+    if AddrBookIsBanned(sw_a.AddrBook, id_b) || AddrBookIsBanned(sw_b.AddrBook, id_a) {
         return "peer is banned"
     }
-    if switch_find_peer(sw_a.peers, id_b) >= 0 || switch_find_peer(sw_b.peers, id_a) >= 0 {
+    if switch_find_peer(sw_a.Peers, id_b) >= 0 || switch_find_peer(sw_b.Peers, id_a) >= 0 {
         return "duplicate peer connection"
     }
-    va := node_info_validate(sw_a.node_info)
+    va := NodeInfoValidate(sw_a.NodeInfo)
     if va != "" { return "invalid local NodeInfo: " + va }
-    vb := node_info_validate(sw_b.node_info)
+    vb := NodeInfoValidate(sw_b.NodeInfo)
     if vb != "" { return "invalid remote NodeInfo: " + vb }
-    comp := node_info_compatible(sw_a.node_info, sw_b.node_info)
+    comp := node_info_compatible(sw_a.NodeInfo, sw_b.NodeInfo)
     if comp != "" { return comp }
 
-    sc_a, sc_b, herr := secret_connection_handshake_pair(sw_a.node_key, eph_a, sw_b.node_key, eph_b)
+    sc_a, sc_b, herr := SecretConnectionHandshakePair(sw_a.NodeKey, eph_a, sw_b.NodeKey, eph_b)
     if herr != "" {
         return herr
     }
     // Verify authenticated remote pubkey matches expected peer NodeID (MITM defense!)
-    rem_id_a := crypto.address_to_bech32(crypto.ed25519_pubkey_address(sc_a.rem_pubkey))
-    rem_id_b := crypto.address_to_bech32(crypto.ed25519_pubkey_address(sc_b.rem_pubkey))
+    rem_id_a := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc_a.RemPubkey))
+    rem_id_b := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc_b.RemPubkey))
     if rem_id_a != id_b || rem_id_b != id_a {
         return "authenticated remote pubkey does not match peer NodeID"
     }
 
-    mc_a := new_mconnection(sc_a, sw_a.channels, 900, 10485760)
-    mc_b := new_mconnection(sc_b, sw_b.channels, 900, 10485760)
+    mc_a := NewMConnection(sc_a, sw_a.Channels, 900, 10485760)
+    mc_b := NewMConnection(sc_b, sw_b.Channels, 900, 10485760)
 
-    var pa []Peer = sw_a.peers
-    push(mut pa, Peer{id: id_b, info: sw_b.node_info, mconn: mc_a, is_outbound: true, is_stopped: false})
-    sw_a.peers = pa
+    var pa []Peer = sw_a.Peers
+    push(mut pa, Peer{ID: id_b, Info: sw_b.NodeInfo, Mconn: mc_a, IsOutbound: true, IsStopped: false})
+    sw_a.Peers = pa
 
-    var pb []Peer = sw_b.peers
-    push(mut pb, Peer{id: id_a, info: sw_a.node_info, mconn: mc_b, is_outbound: false, is_stopped: false})
-    sw_b.peers = pb
+    var pb []Peer = sw_b.Peers
+    push(mut pb, Peer{ID: id_a, Info: sw_a.NodeInfo, Mconn: mc_b, IsOutbound: false, IsStopped: false})
+    sw_b.Peers = pb
 
-    var ab_a Ref[AddrBook] = sw_a.addrbook
-    _ = addrbook_add_address(mut ab_a, sw_b.node_info.net_address)
+    var ab_a Ref[AddrBook] = sw_a.AddrBook
+    _ = addrbook_add_address(mut ab_a, sw_b.NodeInfo.NetAddress)
     addrbook_mark_good(mut ab_a, id_b)
 
-    var ab_b Ref[AddrBook] = sw_b.addrbook
-    _ = addrbook_add_address(mut ab_b, sw_a.node_info.net_address)
+    var ab_b Ref[AddrBook] = sw_b.AddrBook
+    _ = addrbook_add_address(mut ab_b, sw_a.NodeInfo.NetAddress)
     addrbook_mark_good(mut ab_b, id_a)
     return ""
 }
 
 // Sends a message from sw_from to peer_id on sw_to through full MConnection + SecretConnection encryption/decryption!
-func switch_send_to_peer(mut sw_from Ref[Switch], mut sw_to Ref[Switch], ch_id u8, msg []u8) str {
+func SwitchSendToPeer(mut sw_from Ref[Switch], mut sw_to Ref[Switch], ch_id u8, msg []u8) str {
     if is_nil(sw_from) || is_nil(sw_to) {
         return "nil Switch"
     }
-    from_id := sw_from.node_info.net_address.id
-    to_id := sw_to.node_info.net_address.id
-    idx_a := switch_find_peer(sw_from.peers, to_id)
+    from_id := sw_from.NodeInfo.NetAddress.ID
+    to_id := sw_to.NodeInfo.NetAddress.ID
+    idx_a := switch_find_peer(sw_from.Peers, to_id)
     if idx_a < 0 {
         return "peer not connected on sender switch"
     }
-    idx_b := switch_find_peer(sw_to.peers, from_id)
+    idx_b := switch_find_peer(sw_to.Peers, from_id)
     if idx_b < 0 {
         return "peer not connected on receiver switch"
     }
-    var mc_from Ref[MConnection] = sw_from.peers[idx_a].mconn
+    var mc_from Ref[MConnection] = sw_from.Peers[idx_a].Mconn
     frames, serr := mconn_send_msg(mut mc_from, ch_id, msg)
     if serr != "" {
         return serr
     }
-    var mc_to Ref[MConnection] = sw_to.peers[idx_b].mconn
+    var mc_to Ref[MConnection] = sw_to.Peers[idx_b].Mconn
     var i i64 = 0
     for i < len(frames) {
-        r_ch, full_msg, complete, rerr := mconn_recv_frame(mut mc_to, frames[i].data)
+        r_ch, full_msg, complete, rerr := MconnRecvFrame(mut mc_to, frames[i].data)
         if rerr != "" {
             return rerr
         }
         if complete {
-            var ib []Envelope = sw_to.inbox
-            push(mut ib, Envelope{from_id: from_id, ch_id: r_ch, msg: full_msg})
-            sw_to.inbox = ib
+            var ib []Envelope = sw_to.Inbox
+            push(mut ib, Envelope{FromID: from_id, ChID: r_ch, Msg: full_msg})
+            sw_to.Inbox = ib
         }
         i++
     }
     return ""
 }
 
-func switch_stop_peer_for_error(mut sw Ref[Switch], peer_id str, ban bool) {
+func SwitchStopPeerForError(mut sw Ref[Switch], peer_id str, ban bool) {
     if !is_nil(sw) {
-        idx := switch_find_peer(sw.peers, peer_id)
+        idx := switch_find_peer(sw.Peers, peer_id)
         if idx >= 0 {
-            var ps []Peer = sw.peers
+            var ps []Peer = sw.Peers
             var p Peer = ps[idx]
-            p.is_stopped = true
+            p.IsStopped = true
             ps[idx] = p
-            sw.peers = ps
+            sw.Peers = ps
         }
         if ban {
-            var ab Ref[AddrBook] = sw.addrbook
+            var ab Ref[AddrBook] = sw.AddrBook
             addrbook_mark_bad(mut ab, peer_id)
         }
     }
 }
 
-func switch_pop_inbox(mut sw Ref[Switch]) (Envelope, bool) {
-    empty := Envelope{from_id: "", ch_id: 0, msg: make([]u8, 0)}
-    if is_nil(sw) || len(sw.inbox) == 0 {
+func SwitchPopInbox(mut sw Ref[Switch]) (Envelope, bool) {
+    empty := Envelope{FromID: "", ChID: 0, Msg: make([]u8, 0)}
+    if is_nil(sw) || len(sw.Inbox) == 0 {
         return empty, false
     }
-    ev := sw.inbox[0]
+    ev := sw.Inbox[0]
     var rest []Envelope = make([]Envelope, 0)
     var i i64 = 1
-    for i < len(sw.inbox) {
-        push(mut rest, sw.inbox[i])
+    for i < len(sw.Inbox) {
+        push(mut rest, sw.Inbox[i])
         i++
     }
-    sw.inbox = rest
+    sw.Inbox = rest
     return ev, true
 }

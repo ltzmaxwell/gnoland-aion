@@ -17,19 +17,19 @@ import "../types"
 const STATE_MAX_I64 i64 = 9223372036854775806
 
 type State struct {
-    chain_id                             str
-    last_block_height                    i64
-    last_block_total_txs                 i64
-    last_block_id                        BlockID
-    last_block_time_sec                  i64
-    next_validators                      Ref[ValidatorSet]
-    validators                           Ref[ValidatorSet]
-    last_validators                      Ref[ValidatorSet]
-    last_height_validators_changed       i64
-    consensus_params                     ConsensusParams
-    last_height_consensus_params_changed i64
-    last_results_hash                    []u8
-    app_hash                             []u8
+    ChainID                          str
+    LastBlockHeight                  i64
+    LastBlockTotalTxs                i64
+    LastBlockID                      BlockID
+    LastBlockTimeSec                 i64
+    NextValidators                   Ref[ValidatorSet]
+    Validators                       Ref[ValidatorSet]
+    LastValidators                   Ref[ValidatorSet]
+    LastHeightValidatorsChanged      i64
+    ConsensusParams                  ConsensusParams
+    LastHeightConsensusParamsChanged i64
+    LastResultsHash                  []u8
+    AppHash                          []u8
 }
 
 // =========================================================================
@@ -87,43 +87,43 @@ func state_time_monotonic(last_t i64, blk_t i64, height i64) bool
 // 2. Genesis State, Block Validation, Results Hash & State Update
 // =========================================================================
 
-func make_genesis_state(gen GenesisDoc) (State, str) {
+func MakeGenesisState(gen GenesisDoc) (State, str) {
     empty_st := State{
-        chain_id: "",
-        last_block_height: 0,
-        last_block_total_txs: 0,
-        last_block_id: types.zero_block_id(),
-        last_block_time_sec: 0,
-        next_validators: nil,
-        validators: nil,
-        last_validators: nil,
-        last_height_validators_changed: 1,
-        consensus_params: abci.default_consensus_params(),
-        last_height_consensus_params_changed: 1,
-        last_results_hash: make([]u8, 0),
-        app_hash: make([]u8, 0),
+        ChainID: "",
+        LastBlockHeight: 0,
+        LastBlockTotalTxs: 0,
+        LastBlockID: types.ZeroBlockID(),
+        LastBlockTimeSec: 0,
+        NextValidators: nil,
+        Validators: nil,
+        LastValidators: nil,
+        LastHeightValidatorsChanged: 1,
+        ConsensusParams: abci.DefaultConsensusParams(),
+        LastHeightConsensusParamsChanged: 1,
+        LastResultsHash: make([]u8, 0),
+        AppHash: make([]u8, 0),
     }
-    if len(gen.chain_id) == 0 {
+    if len(gen.ChainID) == 0 {
         return empty_st, "genesis chain_id cannot be empty"
     }
-    vs, err := types.new_validator_set(gen.validators)
+    vs, err := types.NewValidatorSet(gen.Validators)
     if err != "" {
         return empty_st, err
     }
     return State{
-        chain_id: gen.chain_id,
-        last_block_height: 0,
-        last_block_total_txs: 0,
-        last_block_id: types.zero_block_id(),
-        last_block_time_sec: gen.genesis_time_sec,
-        next_validators: types.valset_copy(vs),
-        validators: types.valset_copy(vs),
-        last_validators: nil,
-        last_height_validators_changed: 1,
-        consensus_params: gen.consensus_params,
-        last_height_consensus_params_changed: 1,
-        last_results_hash: make([]u8, 0),
-        app_hash: gen.app_hash,
+        ChainID: gen.ChainID,
+        LastBlockHeight: 0,
+        LastBlockTotalTxs: 0,
+        LastBlockID: types.ZeroBlockID(),
+        LastBlockTimeSec: gen.GenesisTimeSec,
+        NextValidators: types.ValsetCopy(vs),
+        Validators: types.ValsetCopy(vs),
+        LastValidators: nil,
+        LastHeightValidatorsChanged: 1,
+        ConsensusParams: gen.ConsensusParams,
+        LastHeightConsensusParamsChanged: 1,
+        LastResultsHash: make([]u8, 0),
+        AppHash: gen.AppHash,
     }, ""
 }
 
@@ -132,148 +132,148 @@ func make_genesis_state(gen GenesisDoc) (State, str) {
 // Gas is left out because gas numbers differ from Go on purpose.
 func deliver_result_bytes(base ResponseBase) []u8 {
     var buf []u8 = make([]u8, 0)
-    if base.code != 0 {
+    if base.Code != 0 {
         var msg []u8 = make([]u8, 0)
-        _ = amino.encode_field_key(mut msg, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut msg, i64_to_str(base.code))
-        _ = amino.encode_field_key(mut buf, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, amino.marshal_any("/abci.StringError", msg))
+        _ = amino.EncodeFieldKey(mut msg, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut msg, i64_to_str(base.Code))
+        _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, amino.MarshalAny("/abci.StringError", msg))
     }
-    if len(base.data) > 0 {
-        _ = amino.encode_field_key(mut buf, 2, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, base.data)
+    if len(base.Data) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, base.Data)
     }
     var i i64 = 0
-    for i < len(base.events) {
-        ev := base.events[i]
+    for i < len(base.Events) {
+        ev := base.Events[i]
         var ebz []u8 = make([]u8, 0)
-        _ = amino.encode_field_key(mut ebz, 1, amino.TYP3_BYTE_LENGTH)
-        amino.encode_string(mut ebz, ev.kind)
+        _ = amino.EncodeFieldKey(mut ebz, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeString(mut ebz, ev.Kind)
         var j i64 = 0
-        for j < len(ev.attrs) {
+        for j < len(ev.Attrs) {
             var abz []u8 = make([]u8, 0)
-            _ = amino.encode_field_key(mut abz, 1, amino.TYP3_BYTE_LENGTH)
-            amino.encode_string(mut abz, ev.attrs[j].key)
-            if len(ev.attrs[j].value) > 0 {
-                _ = amino.encode_field_key(mut abz, 2, amino.TYP3_BYTE_LENGTH)
-                amino.encode_string(mut abz, ev.attrs[j].value)
+            _ = amino.EncodeFieldKey(mut abz, 1, amino.TYP3_BYTE_LENGTH)
+            amino.EncodeString(mut abz, ev.Attrs[j].Key)
+            if len(ev.Attrs[j].Value) > 0 {
+                _ = amino.EncodeFieldKey(mut abz, 2, amino.TYP3_BYTE_LENGTH)
+                amino.EncodeString(mut abz, ev.Attrs[j].Value)
             }
-            _ = amino.encode_field_key(mut ebz, 2, amino.TYP3_BYTE_LENGTH)
-            amino.encode_byte_slice(mut ebz, abz)
+            _ = amino.EncodeFieldKey(mut ebz, 2, amino.TYP3_BYTE_LENGTH)
+            amino.EncodeByteSlice(mut ebz, abz)
             j++
         }
-        _ = amino.encode_field_key(mut buf, 3, amino.TYP3_BYTE_LENGTH)
-        amino.encode_byte_slice(mut buf, amino.marshal_any("/tm.Event", ebz))
+        _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, amino.MarshalAny("/tm.Event", ebz))
         i++
     }
     return buf
 }
 
-func deliver_results_hash(results []ResponseDeliverTx) []u8 {
+func DeliverResultsHash(results []ResponseDeliverTx) []u8 {
     if len(results) == 0 {
         return make([]u8, 0)
     }
     var bzs []Bytes = make([]Bytes, 0)
     var i i64 = 0
     for i < len(results) {
-        push(mut bzs, merkle.bytes_of(deliver_result_bytes(results[i].base)))
+        push(mut bzs, merkle.BytesOf(deliver_result_bytes(results[i].Base)))
         i++
     }
-    return merkle.simple_hash_from_byte_slices(bzs)
+    return merkle.SimpleHashFromByteSlices(bzs)
 }
 
-func validate_block(st State, blk Block) str {
-    h := blk.header
-    if h.chain_id != st.chain_id {
+func ValidateBlock(st State, blk Block) str {
+    h := blk.Header
+    if h.ChainID != st.ChainID {
         return "wrong block chain_id"
     }
-    lh := st.last_block_height
+    lh := st.LastBlockHeight
     if lh < 0 {
         return "invalid state height"
     }
     if lh > STATE_MAX_I64 {
         return "invalid state height"
     }
-    if !state_next_height_ok(lh, h.height) {
+    if !state_next_height_ok(lh, h.Height) {
         return "wrong block height (expected last_block_height + 1)"
     }
-    var hh i64 = h.height
+    var hh i64 = h.Height
     if hh < 1 {
         return "invalid block height"
     }
-    if !state_time_monotonic(st.last_block_time_sec, h.time_sec, hh) {
+    if !state_time_monotonic(st.LastBlockTimeSec, h.TimeSec, hh) {
         return "block timestamp is not strictly monotonic"
     }
-    if h.time_sec < 0 || h.time_sec >= amino.MAX_TIME_SECONDS - 3600 {
+    if h.TimeSec < 0 || h.TimeSec >= amino.MAX_TIME_SECONDS - 3600 {
         return "block timestamp out of valid canonical range"
     }
-    if h.num_txs != len(blk.txs) {
+    if h.NumTxs != len(blk.Txs) {
         return "header num_txs mismatch"
     }
     // Enforce ConsensusParams block tx/data byte limits
     var tot_tx_bytes i64 = 0
     var ti i64 = 0
-    for ti < len(blk.txs) {
-        tlen := len(blk.txs[ti].data)
-        if st.consensus_params.block.max_tx_bytes > 0 && tlen > st.consensus_params.block.max_tx_bytes {
+    for ti < len(blk.Txs) {
+        tlen := len(blk.Txs[ti].Data)
+        if st.ConsensusParams.Block.MaxTxBytes > 0 && tlen > st.ConsensusParams.Block.MaxTxBytes {
             return "tx exceeds ConsensusParams.Block.MaxTxBytes"
         }
         tot_tx_bytes = tot_tx_bytes + tlen
-        if st.consensus_params.block.max_data_bytes > 0 && tot_tx_bytes > st.consensus_params.block.max_data_bytes {
+        if st.ConsensusParams.Block.MaxDataBytes > 0 && tot_tx_bytes > st.ConsensusParams.Block.MaxDataBytes {
             return "block txs exceed ConsensusParams.Block.MaxDataBytes"
         }
         ti++
     }
-    var lt i64 = st.last_block_total_txs
+    var lt i64 = st.LastBlockTotalTxs
     if lt < 0 {
         return "invalid total_txs"
     }
     if lt > STATE_MAX_I64 {
         return "invalid total_txs"
     }
-    var ntxs i64 = h.num_txs
+    var ntxs i64 = h.NumTxs
     if ntxs < 0 {
         return "negative num_txs"
     }
     exp_tot, tok := state_total_txs_next(lt, ntxs)
-    if !tok || h.total_txs != exp_tot {
+    if !tok || h.TotalTxs != exp_tot {
         return "header total_txs mismatch"
     }
-    if !types.block_id_equals(h.last_block_id, st.last_block_id) {
+    if !types.BlockIDEquals(h.LastBlockID, st.LastBlockID) {
         return "wrong last_block_id"
     }
-    if !crypto.bytes_eq_ct(h.last_commit_hash, types.commit_hash(blk.last_commit)) {
+    if !crypto.BytesEqCt(h.LastCommitHash, types.CommitHash(blk.LastCommit)) {
         return "wrong last_commit_hash"
     }
-    if !crypto.bytes_eq_ct(h.data_hash, types.txs_hash(blk.txs)) {
+    if !crypto.BytesEqCt(h.DataHash, types.TxsHash(blk.Txs)) {
         return "wrong data_hash"
     }
-    if !crypto.bytes_eq_ct(h.validators_hash, types.valset_hash(st.validators)) {
+    if !crypto.BytesEqCt(h.ValidatorsHash, types.ValsetHash(st.Validators)) {
         return "wrong validators_hash"
     }
-    if !crypto.bytes_eq_ct(h.next_validators_hash, types.valset_hash(st.next_validators)) {
+    if !crypto.BytesEqCt(h.NextValidatorsHash, types.ValsetHash(st.NextValidators)) {
         return "wrong next_validators_hash"
     }
-    if !crypto.bytes_eq_ct(h.consensus_hash, types.consensus_params_hash(st.consensus_params)) {
+    if !crypto.BytesEqCt(h.ConsensusHash, types.ConsensusParamsHash(st.ConsensusParams)) {
         return "wrong consensus_hash"
     }
-    if !crypto.bytes_eq_ct(h.app_hash, st.app_hash) {
+    if !crypto.BytesEqCt(h.AppHash, st.AppHash) {
         return "wrong app_hash"
     }
-    if !crypto.bytes_eq_ct(h.last_results_hash, st.last_results_hash) {
+    if !crypto.BytesEqCt(h.LastResultsHash, st.LastResultsHash) {
         return "wrong last_results_hash"
     }
-    _, _, has_prop := types.valset_get_by_address(st.validators, h.proposer_address)
+    _, _, has_prop := types.ValsetGetByAddress(st.Validators, h.ProposerAddress)
     if !has_prop {
         return "block proposer not in validator set"
     }
     // Verify LastCommit: empty for height 1, valid +2/3 commit for height > 1
-    if h.height == 1 {
-        if len(blk.last_commit.precommits) != 0 || !types.block_id_is_zero(blk.last_commit.block_id) {
+    if h.Height == 1 {
+        if len(blk.LastCommit.Precommits) != 0 || !types.BlockIDIsZero(blk.LastCommit.BlockID) {
             return "block at height 1 must have empty LastCommit"
         }
-    } else if h.height > 1 {
-        cerr := types.verify_commit(st.last_validators, st.chain_id, st.last_block_id, st.last_block_height, blk.last_commit)
+    } else if h.Height > 1 {
+        cerr := types.VerifyCommit(st.LastValidators, st.ChainID, st.LastBlockID, st.LastBlockHeight, blk.LastCommit)
         if cerr != "" {
             return "invalid LastCommit: " + cerr
         }
@@ -282,30 +282,30 @@ func validate_block(st State, blk Block) str {
 }
 
 // MakeBlock constructs a valid candidate Block from current State, txs, commit, and proposer.
-func state_make_block(st State, height i64, txs []Bytes, last_commit Commit, proposer Address, time_sec i64) Block {
+func StateMakeBlock(st State, height i64, txs []Bytes, last_commit Commit, proposer Address, time_sec i64) Block {
     hdr := Header{
-        version: "0.1",
-        chain_id: st.chain_id,
-        height: height,
-        time_sec: time_sec,
-        num_txs: len(txs),
-        total_txs: st.last_block_total_txs + len(txs),
-        app_version: "1",
-        last_block_id: st.last_block_id,
-        last_commit_hash: types.commit_hash(last_commit),
-        data_hash: types.txs_hash(txs),
-        validators_hash: types.valset_hash(st.validators),
-        next_validators_hash: types.valset_hash(st.next_validators),
-        consensus_hash: types.consensus_params_hash(st.consensus_params),
-        app_hash: st.app_hash,
-        last_results_hash: st.last_results_hash,
-        proposer_address: proposer,
+        Version: "0.1",
+        ChainID: st.ChainID,
+        Height: height,
+        TimeSec: time_sec,
+        NumTxs: len(txs),
+        TotalTxs: st.LastBlockTotalTxs + len(txs),
+        AppVersion: "1",
+        LastBlockID: st.LastBlockID,
+        LastCommitHash: types.CommitHash(last_commit),
+        DataHash: types.TxsHash(txs),
+        ValidatorsHash: types.ValsetHash(st.Validators),
+        NextValidatorsHash: types.ValsetHash(st.NextValidators),
+        ConsensusHash: types.ConsensusParamsHash(st.ConsensusParams),
+        AppHash: st.AppHash,
+        LastResultsHash: st.LastResultsHash,
+        ProposerAddress: proposer,
     }
-    return types.make_block(hdr, txs, last_commit)
+    return types.MakeBlock(hdr, txs, last_commit)
 }
 
 // UpdateState transitions State after executing & committing a validated Block.
-func update_state(
+func UpdateState(
     st State,
     bid BlockID,
     hdr Header,
@@ -313,31 +313,31 @@ func update_state(
     val_updates []ValidatorUpdate,
     new_app_hash []u8
 ) (State, str) {
-    var next_vals Ref[ValidatorSet] = types.valset_copy(st.next_validators)
-    var val_changed_h i64 = st.last_height_validators_changed
+    var next_vals Ref[ValidatorSet] = types.ValsetCopy(st.NextValidators)
+    var val_changed_h i64 = st.LastHeightValidatorsChanged
     if len(val_updates) > 0 {
-        nv, err := types.valset_update_with_changes(next_vals, val_updates)
+        nv, err := types.ValsetUpdateWithChanges(next_vals, val_updates)
         if err != "" {
             return st, err
         }
         next_vals = nv
-        val_changed_h = hdr.height + 2
+        val_changed_h = hdr.Height + 2
     }
-    types.valset_increment_proposer_priority(mut next_vals, 1)
+    types.ValsetIncrementProposerPriority(mut next_vals, 1)
 
     return State{
-        chain_id: st.chain_id,
-        last_block_height: hdr.height,
-        last_block_total_txs: hdr.total_txs,
-        last_block_id: bid,
-        last_block_time_sec: hdr.time_sec,
-        next_validators: next_vals,
-        validators: types.valset_copy(st.next_validators),
-        last_validators: types.valset_copy(st.validators),
-        last_height_validators_changed: val_changed_h,
-        consensus_params: st.consensus_params,
-        last_height_consensus_params_changed: st.last_height_consensus_params_changed,
-        last_results_hash: deliver_results_hash(deliver_res),
-        app_hash: new_app_hash,
+        ChainID: st.ChainID,
+        LastBlockHeight: hdr.Height,
+        LastBlockTotalTxs: hdr.TotalTxs,
+        LastBlockID: bid,
+        LastBlockTimeSec: hdr.TimeSec,
+        NextValidators: next_vals,
+        Validators: types.ValsetCopy(st.NextValidators),
+        LastValidators: types.ValsetCopy(st.Validators),
+        LastHeightValidatorsChanged: val_changed_h,
+        ConsensusParams: st.ConsensusParams,
+        LastHeightConsensusParamsChanged: st.LastHeightConsensusParamsChanged,
+        LastResultsHash: DeliverResultsHash(deliver_res),
+        AppHash: new_app_hash,
     }, ""
 }

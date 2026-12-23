@@ -17,8 +17,8 @@ import "../upgrades"
 //   TM2 BFT2 + GnoVM + sdk/vm + gnoland + gnoclient + keyscli + gnoweb + upgrades.
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `integration_height_advanced`: proves end_h > start_h >= 0
-// - `integration_balance_conserved`: proves sender_after + recv_after + fees == sender_before + recv_before
+// - `IntegrationHeightAdvanced`: proves end_h > start_h >= 0
+// - `IntegrationBalanceConserved`: proves sender_after + recv_after + fees == sender_before + recv_before
 
 const INTEG_MAX_I64 i64 = 9223372036854775807
 
@@ -26,7 +26,7 @@ const INTEG_MAX_I64 i64 = 9223372036854775807
 // 1. Formally Verified Integration Invariant Kernels (nopanic)
 // =========================================================================
 
-func integration_height_advanced(start_h i64, end_h i64) bool
+func IntegrationHeightAdvanced(start_h i64, end_h i64) bool
     nopanic
     ensures result ==> (start_h >= 0 && end_h > start_h)
     ensures (start_h < 0) ==> !result
@@ -37,7 +37,7 @@ func integration_height_advanced(start_h i64, end_h i64) bool
     return true
 }
 
-func integration_balance_conserved(
+func IntegrationBalanceConserved(
     s_before i64, r_before i64,
     s_after i64, r_after i64, fees i64
 ) bool
@@ -67,23 +67,23 @@ type TestingCluster struct {
     web      Ref[GnoWebApp]
 }
 
-func new_testing_cluster(chain_id str, init_ugnot i64) (Ref[TestingCluster], str) {
-    var kb Ref[KeyBase] = keyscli.new_keybase()
-    alice, e1 := keyscli.keybase_add_from_secret(mut kb, "alice", "integ-alice-" + chain_id)
+func NewTestingCluster(chain_id str, init_ugnot i64) (Ref[TestingCluster], str) {
+    var kb Ref[KeyBase] = keyscli.NewKeyBase()
+    alice, e1 := keyscli.KeyBaseAddFromSecret(mut kb, "alice", "integ-alice-" + chain_id)
     if e1 != "" { return nil, e1 }
-    bob, e2 := keyscli.keybase_add_from_secret(mut kb, "bob", "integ-bob-" + chain_id)
+    bob, e2 := keyscli.KeyBaseAddFromSecret(mut kb, "bob", "integ-bob-" + chain_id)
     if e2 != "" { return nil, e2 }
-    gov, e3 := keyscli.keybase_add_from_secret(mut kb, "gov", "integ-gov-" + chain_id)
+    gov, e3 := keyscli.KeyBaseAddFromSecret(mut kb, "gov", "integ-gov-" + chain_id)
     if e3 != "" { return nil, e3 }
 
-    var gs GnoGenesisState = gnoland.default_genesis_state(chain_id)
-    push(mut gs.balances, GenesisBalance{address: alice.address, amount: vm.ugnot_coins(init_ugnot), lock_until_height: 0})
-    push(mut gs.balances, GenesisBalance{address: bob.address, amount: vm.ugnot_coins(1000000), lock_until_height: 0})
-    push(mut gs.balances, GenesisBalance{address: gov.address, amount: vm.ugnot_coins(10000000), lock_until_height: 0})
+    var gs GnoGenesisState = gnoland.DefaultGenesisState(chain_id)
+    push(mut gs.Balances, GenesisBalance{Address: alice.Address, Amount: vm.UgnotCoins(init_ugnot), LockUntilHeight: 0})
+    push(mut gs.Balances, GenesisBalance{Address: bob.Address, Amount: vm.UgnotCoins(1000000), LockUntilHeight: 0})
+    push(mut gs.Balances, GenesisBalance{Address: gov.Address, Amount: vm.UgnotCoins(10000000), LockUntilHeight: 0})
 
-    nd, _, nerr := gnoland.new_inmemory_node(chain_id, gs, gnoland.default_app_options("integ-node"))
+    nd, _, nerr := gnoland.NewInmemoryNode(chain_id, gs, gnoland.DefaultAppOptions("integ-node"))
     if nerr != "" { return nil, nerr }
-    web := gnoweb.new_gnoweb_app(gnoweb.default_web_config(chain_id, "gno.land"), nd)
+    web := gnoweb.NewGnoWebApp(gnoweb.DefaultWebConfig(chain_id, "gno.land"), nd)
 
     return new(TestingCluster{
         chain_id: chain_id,
@@ -93,41 +93,41 @@ func new_testing_cluster(chain_id str, init_ugnot i64) (Ref[TestingCluster], str
     }), ""
 }
 
-func cluster_client_for(c Ref[TestingCluster], key_name str) (Ref[GnoClient], str) {
+func ClusterClientFor(c Ref[TestingCluster], key_name str) (Ref[GnoClient], str) {
     if is_nil(c) {
         return nil, "nil TestingCluster"
     }
-    return keyscli.keyscli_make_client(c.kb, key_name, c.chain_id, c.node)
+    return keyscli.KeyscliMakeClient(c.kb, key_name, c.chain_id, c.node)
 }
 
-func cluster_upgrade_ledger_smoke(chain_id str) bool {
+func ClusterUpgradeLedgerSmoke(chain_id str) bool {
     var entries []UpgradeEntry = make([]UpgradeEntry, 0)
     push(mut entries, UpgradeEntry{
-        kind: upgrades.KIND_GENESIS, version: "v1.0.0",
-        commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        has_halt_height: false, halt_height: 0, halt_min_version: "",
-        has_proposal: false, proposal: 0, image_ref: "aionland:v1.0.0", image_digest: "", release_url: "",
+        Kind: upgrades.KIND_GENESIS, Version: "v1.0.0",
+        Commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        HasHaltHeight: false, HaltHeight: 0, HaltMinVersion: "",
+        HasProposal: false, Proposal: 0, ImageRef: "aionland:v1.0.0", ImageDigest: "", ReleaseURL: "",
     })
     push(mut entries, UpgradeEntry{
-        kind: upgrades.KIND_UPGRADE, version: "v1.1.0",
-        commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        has_halt_height: true, halt_height: 100, halt_min_version: "v1.1.0",
-        has_proposal: true, proposal: 1, image_ref: "aionland:v1.1.0", image_digest: "", release_url: "",
+        Kind: upgrades.KIND_UPGRADE, Version: "v1.1.0",
+        Commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        HasHaltHeight: true, HaltHeight: 100, HaltMinVersion: "v1.1.0",
+        HasProposal: true, Proposal: 1, ImageRef: "aionland:v1.1.0", ImageDigest: "", ReleaseURL: "",
     })
     l := Ledger{
-        schema_version: upgrades.SCHEMA_VERSION,
-        chain_id: chain_id,
-        genesis_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        genesis_time: "2026-12-09T00:00:00Z",
-        entries: entries,
+        SchemaVersion: upgrades.SCHEMA_VERSION,
+        ChainID: chain_id,
+        GenesisSha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        GenesisTime: "2026-12-09T00:00:00Z",
+        Entries: entries,
     }
-    if upgrades.ledger_validate(l) != "" {
+    if upgrades.LedgerValidate(l) != "" {
         return false
     }
-    v, ok := upgrades.ledger_version_for_height(l, 50)
+    v, ok := upgrades.LedgerVersionForHeight(l, 50)
     if !ok || v != "v1.0.0" {
         return false
     }
-    md := upgrades.ledger_render_markdown(l)
-    return upgrades.ledger_check_markdown_sync(l, md)
+    md := upgrades.LedgerRenderMarkdown(l)
+    return upgrades.LedgerCheckMarkdownSync(l, md)
 }

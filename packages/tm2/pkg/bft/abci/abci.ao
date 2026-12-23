@@ -5,9 +5,9 @@ import "../../crypto"
 // 1:1 pure-Aion implementation of gnolang/gno/tm2/pkg/bft/abci/types.
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `block_params_valid`: proves max_tx_bytes >= 1, max_data_bytes >= 1, max_gas >= -1
-// - `validator_update_power_valid`: proves update power >= 0 && <= MAX_VAL_UPDATE_POWER
-// - `tx_gas_usage_valid`: proves gas_used >= 0 && gas_wanted >= 0
+// - `BlockParamsValid`: proves MaxTxBytes >= 1, MaxDataBytes >= 1, MaxGas >= -1
+// - `ValidatorUpdatePowerValid`: proves update power >= 0 && <= MAX_VAL_UPDATE_POWER
+// - `tx_gas_usage_valid`: proves GasUsed >= 0 && GasWanted >= 0
 
 const CODE_TYPE_OK i64 = 0
 
@@ -18,46 +18,46 @@ const MAX_BLOCK_BYTES_LIMIT i64 = 104857600           // 100 MiB
 const MAX_VAL_UPDATE_POWER  i64 = 1152921504606846975 // (1 << 60) - 1
 
 type EventAttribute struct {
-    key   str
-    value str
+    Key   str
+    Value str
 }
 
 type Event struct {
-    kind  str
-    attrs []EventAttribute
+    Kind  str
+    Attrs []EventAttribute
 }
 
 type BlockParams struct {
-    max_tx_bytes    i64
-    max_data_bytes  i64
-    max_block_bytes i64
-    max_gas         i64
-    time_iota_ms    i64
+    MaxTxBytes    i64
+    MaxDataBytes  i64
+    MaxBlockBytes i64
+    MaxGas        i64
+    TimeIotaMs    i64
 }
 
 type ValidatorParams struct {
-    pub_key_type_urls []str
+    PubKeyTypeURLs []str
 }
 
 type ConsensusParams struct {
-    block     BlockParams
-    validator ValidatorParams
+    Block     BlockParams
+    Validator ValidatorParams
 }
 
 type ValidatorUpdate struct {
-    address Address
-    pub_key PubKeyEd25519
-    power   i64
+    Address Address
+    PubKey  PubKeyEd25519
+    Power   i64
 }
 
 type ABCIHeader struct {
-    chain_id          str
-    height            i64
-    time_sec          i64
-    num_txs           i64
-    total_txs         i64
-    app_hash          []u8
-    proposer_address  Address
+    ChainID          str
+    Height           i64
+    TimeSec          i64
+    NumTxs           i64
+    TotalTxs         i64
+    AppHash          []u8
+    ProposerAddress  Address
 }
 
 type RequestInitChain struct {
@@ -70,36 +70,36 @@ type RequestInitChain struct {
 }
 
 type RequestBeginBlock struct {
-    hash   []u8
-    header ABCIHeader
+    Hash   []u8
+    Header ABCIHeader
 }
 
 type RequestCheckTx struct {
-    tx        []u8
-    check_typ i64
+    Tx       []u8
+    CheckTyp i64
 }
 
 type RequestDeliverTx struct {
-    tx []u8
+    Tx []u8
 }
 
 type RequestEndBlock struct {
-    height i64
+    Height i64
 }
 
 type RequestQuery struct {
-    data   []u8
-    path   str
-    height i64
-    prove  bool
+    Data   []u8
+    Path   str
+    Height i64
+    Prove  bool
 }
 
 type ResponseBase struct {
-    code   i64
-    err    str
-    data   []u8
-    events []Event
-    log    str
+    Code   i64
+    Err    str
+    Data   []u8
+    Events []Event
+    Log    str
 }
 
 type ResponseInfo struct {
@@ -115,44 +115,44 @@ type ResponseInitChain struct {
 }
 
 type ResponseBeginBlock struct {
-    base ResponseBase
+    Base ResponseBase
 }
 
 type ResponseCheckTx struct {
-    base       ResponseBase
-    gas_wanted i64
-    gas_used   i64
+    Base      ResponseBase
+    GasWanted i64
+    GasUsed   i64
 }
 
 type ResponseDeliverTx struct {
-    base       ResponseBase
-    gas_wanted i64
-    gas_used   i64
+    Base      ResponseBase
+    GasWanted i64
+    GasUsed   i64
 }
 
 type ResponseEndBlock struct {
-    base              ResponseBase
-    validator_updates []ValidatorUpdate
+    Base             ResponseBase
+    ValidatorUpdates []ValidatorUpdate
 }
 
 type ResponseCommit struct {
-    base ResponseBase
-    data []u8 // AppHash (32 bytes)
+    Base ResponseBase
+    Data []u8 // AppHash (32 bytes)
 }
 
 type ResponseQuery struct {
-    base   ResponseBase
-    key    []u8
-    value  []u8
-    height i64
-    proof_ok bool
+    Base   ResponseBase
+    Key    []u8
+    Value  []u8
+    Height i64
+    ProofOK bool
 }
 
 // =========================================================================
 // 1. Formally Verified ABCI Parameter & Power Invariants (nopanic)
 // =========================================================================
 
-func block_params_valid(max_tx_bytes i64, max_data_bytes i64, max_block_bytes i64, max_gas i64, time_iota_ms i64) bool
+func BlockParamsValid(max_tx_bytes i64, max_data_bytes i64, max_block_bytes i64, max_gas i64, time_iota_ms i64) bool
     nopanic
     ensures result ==> (max_tx_bytes >= 1 && max_data_bytes >= max_tx_bytes && max_block_bytes >= 0 && max_block_bytes <= MAX_BLOCK_BYTES_LIMIT && max_gas >= -1 && time_iota_ms >= 1)
     ensures (max_tx_bytes < 1) ==> !result
@@ -183,7 +183,7 @@ func block_params_valid(max_tx_bytes i64, max_data_bytes i64, max_block_bytes i6
     return true
 }
 
-func validator_update_power_valid(power i64) bool
+func ValidatorUpdatePowerValid(power i64) bool
     nopanic
     ensures result ==> (power >= 0 && power <= MAX_VAL_UPDATE_POWER)
     ensures (power < 0) ==> !result
@@ -198,7 +198,7 @@ func validator_update_power_valid(power i64) bool
     return true
 }
 
-func tx_gas_accounting_valid(gas_wanted i64, gas_used i64) bool
+func TxGasAccountingValid(gas_wanted i64, gas_used i64) bool
     nopanic
     ensures result ==> (gas_wanted >= 0 && gas_used >= 0)
     ensures (gas_wanted < 0) ==> !result
@@ -217,45 +217,45 @@ func tx_gas_accounting_valid(gas_wanted i64, gas_used i64) bool
 // 2. Constructors & Helpers
 // =========================================================================
 
-func default_consensus_params() ConsensusParams {
+func DefaultConsensusParams() ConsensusParams {
     var pkts []str = make([]str, 0)
     push(mut pkts, crypto.TYPE_URL_PUBKEY_ED25519)
     return ConsensusParams{
-        block: BlockParams{
-            max_tx_bytes: 1000000,
-            max_data_bytes: 2000000,
-            max_block_bytes: 0,
-            max_gas: 3000000000,
-            time_iota_ms: 100,
+        Block: BlockParams{
+            MaxTxBytes: 1000000,
+            MaxDataBytes: 2000000,
+            MaxBlockBytes: 0,
+            MaxGas: 3000000000,
+            TimeIotaMs: 100,
         },
-        validator: ValidatorParams{pub_key_type_urls: pkts},
+        Validator: ValidatorParams{PubKeyTypeURLs: pkts},
     }
 }
 
-func response_ok(data []u8) ResponseBase {
+func ResponseOK(data []u8) ResponseBase {
     return ResponseBase{
-        code: CODE_TYPE_OK,
-        err: "",
-        data: data,
-        events: make([]Event, 0),
-        log: "",
+        Code: CODE_TYPE_OK,
+        Err: "",
+        Data: data,
+        Events: make([]Event, 0),
+        Log: "",
     }
 }
 
-func response_err(code i64, msg str) ResponseBase {
+func ResponseErr(code i64, msg str) ResponseBase {
     var c i64 = code
     if c == 0 {
         c = 1
     }
     return ResponseBase{
-        code: c,
-        err: msg,
-        data: make([]u8, 0),
-        events: make([]Event, 0),
-        log: msg,
+        Code: c,
+        Err: msg,
+        Data: make([]u8, 0),
+        Events: make([]Event, 0),
+        Log: msg,
     }
 }
 
-func response_is_ok(r ResponseBase) bool {
-    return r.code == CODE_TYPE_OK && r.err == ""
+func ResponseIsOK(r ResponseBase) bool {
+    return r.Code == CODE_TYPE_OK && r.Err == ""
 }

@@ -17,18 +17,18 @@ const HRS_ADVANCE i64 = 1
 const HRS_SAME    i64 = 2
 
 type LastSignState struct {
-    height     i64
-    round      i64
-    step       i64
-    sign_bytes []u8
-    signature  []u8
+    Height    i64
+    Round     i64
+    Step      i64
+    SignBytes []u8
+    Signature []u8
 }
 
 type FilePV struct {
-    priv_key PrivKeyEd25519
-    pub_key  PubKeyEd25519
-    address  Address
-    state    LastSignState
+    PrivKey PrivKeyEd25519
+    PubKey  PubKeyEd25519
+    Address Address
+    State   LastSignState
 }
 
 // =========================================================================
@@ -38,7 +38,7 @@ type FilePV struct {
 // Strictly compares (new_h, new_r, new_s) against (last_h, last_r, last_s):
 // - 0 (HRS_REJECT):  regression — MUST refuse to sign
 // - 1 (HRS_ADVANCE): strictly advanced — safe to sign new payload and update state
-// - 2 (HRS_SAME):    exact same HRS — MUST ONLY return cached signature if sign_bytes match
+// - 2 (HRS_SAME):    exact same HRS — MUST ONLY return cached signature if SignBytes match
 func check_hrs_transition(last_h i64, last_r i64, last_s i64, new_h i64, new_r i64, new_s i64) i64
     nopanic
     requires last_h >= 0 && last_r >= 0 && last_s >= 0 && last_s <= 3
@@ -98,25 +98,25 @@ func vote_type_to_step(vtype i64) i64
 // 2. FilePV Operations (SignVote / SignProposal with Anti-Double-Sign Guard)
 // =========================================================================
 
-func new_file_pv(pv PrivKeyEd25519) Ref[FilePV] {
-    pk := crypto.ed25519_privkey_pubkey(pv)
-    addr := crypto.ed25519_pubkey_address(pk)
+func NewFilePV(pv PrivKeyEd25519) Ref[FilePV] {
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
     return new(FilePV{
-        priv_key: pv,
-        pub_key: pk,
-        address: addr,
-        state: LastSignState{
-            height: 0,
-            round: 0,
-            step: STEP_NONE,
-            sign_bytes: make([]u8, 0),
-            signature: make([]u8, 0),
+        PrivKey: pv,
+        PubKey: pk,
+        Address: addr,
+        State: LastSignState{
+            Height: 0,
+            Round: 0,
+            Step: STEP_NONE,
+            SignBytes: make([]u8, 0),
+            Signature: make([]u8, 0),
         },
     })
 }
 
-func new_file_pv_from_secret(secret []u8) Ref[FilePV] {
-    return new_file_pv(crypto.ed25519_gen_privkey_from_secret(secret))
+func NewFilePVFromSecret(secret []u8) Ref[FilePV] {
+    return NewFilePV(crypto.Ed25519GenPrivkeyFromSecret(secret))
 }
 
 func privval_sign_hrs(mut fpv Ref[FilePV], height i64, round i64, step i64, sign_bytes []u8) ([]u8, str) {
@@ -135,9 +135,9 @@ func privval_sign_hrs(mut fpv Ref[FilePV], height i64, round i64, step i64, sign
     if step > 3 {
         return make([]u8, 0), "invalid HRS step"
     }
-    var lh i64 = fpv.state.height
-    var lr i64 = fpv.state.round
-    var ls i64 = fpv.state.step
+    var lh i64 = fpv.State.Height
+    var lr i64 = fpv.State.Round
+    var ls i64 = fpv.State.Step
     if lh < 0 {
         return make([]u8, 0), "corrupted LastSignState"
     }
@@ -155,63 +155,63 @@ func privval_sign_hrs(mut fpv Ref[FilePV], height i64, round i64, step i64, sign
         return make([]u8, 0), "refusing to sign: HRS regression (double-sign prevented)"
     }
     if tr == HRS_SAME {
-        if len(fpv.state.sign_bytes) == 0 || len(fpv.state.signature) == 0 {
+        if len(fpv.State.SignBytes) == 0 || len(fpv.State.Signature) == 0 {
             return make([]u8, 0), "refusing to sign: missing cached SignBytes at same HRS"
         }
-        if crypto.bytes_eq_ct(fpv.state.sign_bytes, sign_bytes) {
-            return fpv.state.signature, ""
+        if crypto.BytesEqCt(fpv.State.SignBytes, sign_bytes) {
+            return fpv.State.Signature, ""
         }
         return make([]u8, 0), "refusing to sign: conflicting data at same HRS (double-sign prevented)"
     }
     // Strictly advanced HRS -> sign and atomically advance LastSignState
-    sig, serr := crypto.ed25519_privkey_sign(fpv.priv_key, sign_bytes)
+    sig, serr := crypto.Ed25519PrivkeySign(fpv.PrivKey, sign_bytes)
     if serr != "" {
         return make([]u8, 0), serr
     }
-    fpv.state = LastSignState{
-        height: height,
-        round: round,
-        step: step,
-        sign_bytes: sign_bytes,
-        signature: sig,
+    fpv.State = LastSignState{
+        Height: height,
+        Round: round,
+        Step: step,
+        SignBytes: sign_bytes,
+        Signature: sig,
     }
     return sig, ""
 }
 
-func privval_sign_vote(mut fpv Ref[FilePV], chain_id str, v Vote) (Vote, str) {
+func PrivvalSignVote(mut fpv Ref[FilePV], chain_id str, v Vote) (Vote, str) {
     if is_nil(fpv) {
         return v, "nil FilePV"
     }
-    step := vote_type_to_step(v.vote_type)
+    step := vote_type_to_step(v.VoteType)
     if step == 0 {
         return v, "unknown vote type"
     }
-    sb, sberr := types.vote_sign_bytes(chain_id, v)
+    sb, sberr := types.VoteSignBytes(chain_id, v)
     if sberr != "" {
         return v, sberr
     }
-    sig, err := privval_sign_hrs(mut fpv, v.height, v.round, step, sb)
+    sig, err := privval_sign_hrs(mut fpv, v.Height, v.Round, step, sb)
     if err != "" {
         return v, err
     }
     var out Vote = v
-    out.signature = sig
+    out.Signature = sig
     return out, ""
 }
 
-func privval_sign_proposal(mut fpv Ref[FilePV], chain_id str, p Proposal) (Proposal, str) {
+func PrivvalSignProposal(mut fpv Ref[FilePV], chain_id str, p Proposal) (Proposal, str) {
     if is_nil(fpv) {
         return p, "nil FilePV"
     }
-    sb, sberr := types.proposal_sign_bytes(chain_id, p)
+    sb, sberr := types.ProposalSignBytes(chain_id, p)
     if sberr != "" {
         return p, sberr
     }
-    sig, err := privval_sign_hrs(mut fpv, p.height, p.round, STEP_PROPOSE, sb)
+    sig, err := privval_sign_hrs(mut fpv, p.Height, p.Round, STEP_PROPOSE, sb)
     if err != "" {
         return p, err
     }
     var out Proposal = p
-    out.signature = sig
+    out.Signature = sig
     return out, ""
 }

@@ -9,15 +9,15 @@ import "std/avl"
 // - Durable disk-backed IavlStore per validator + verified Block-Sync Catch-Up after crash/restart
 
 type Validator struct {
-    id      str
-    pub_hex str
-    addr    str
-    power   i64
+    ID     str
+    PubHex str
+    Addr   str
+    Power  i64
 }
 
 type ValidatorSet struct {
-    vals        []Validator
-    total_power i64
+    Vals       []Validator
+    TotalPower i64
 }
 
 type BftVote struct {
@@ -31,15 +31,15 @@ type BftVote struct {
 }
 
 type BftProposal struct {
-    height      i64
-    round       i64
-    prev_hash   str
-    txs_payload str
-    app_hash    str
-    block_hash  str
-    proposer_id str
-    pub_hex     str
-    sig_hex     str
+    Height     i64
+    Round      i64
+    PrevHash   str
+    TxsPayload str
+    AppHash    str
+    BlockHash  str
+    ProposerID str
+    PubHex     str
+    SigHex     str
 }
 
 type BftCommit struct {
@@ -66,29 +66,29 @@ type BftNode struct {
     alive        i64
 }
 
-func new_validator(id str, pub_hex str, power i64) Validator {
+func NewValidator(id str, pub_hex str, power i64) Validator {
     return Validator{
-        id: id,
-        pub_hex: pub_hex,
-        addr: ed25519_tm2_address_hex(pub_hex),
-        power: power,
+        ID: id,
+        PubHex: pub_hex,
+        Addr: Ed25519Tm2AddressHex(pub_hex),
+        Power: power,
     }
 }
 
-func new_validator_set(vals []Validator) ValidatorSet {
+func NewValidatorSet(vals []Validator) ValidatorSet {
     var tot i64 = 0
     var i i64 = 0
     for i < len(vals) {
-        tot = tot + vals[i].power
+        tot = tot + vals[i].Power
         i++
     }
-    return ValidatorSet{vals: vals, total_power: tot}
+    return ValidatorSet{Vals: vals, TotalPower: tot}
 }
 
-func valset_proposer(vs ValidatorSet, height i64, round i64) Validator {
-    n := len(vs.vals)
+func ValsetProposer(vs ValidatorSet, height i64, round i64) Validator {
+    n := len(vs.Vals)
     if n <= 0 {
-        return Validator{id: "", pub_hex: "", addr: "", power: 0}
+        return Validator{ID: "", PubHex: "", Addr: "", Power: 0}
     }
     var idx i64 = height + round
     if idx < 0 {
@@ -96,16 +96,16 @@ func valset_proposer(vs ValidatorSet, height i64, round i64) Validator {
     }
     rem := idx % n
     if rem >= 0 && rem < n {
-        return vs.vals[rem]
+        return vs.Vals[rem]
     }
-    return vs.vals[0]
+    return vs.Vals[0]
 }
 
 func valset_power_of(vs ValidatorSet, val_id str) i64 {
     var i i64 = 0
-    for i < len(vs.vals) {
-        if vs.vals[i].id == val_id {
-            return vs.vals[i].power
+    for i < len(vs.Vals) {
+        if vs.Vals[i].ID == val_id {
+            return vs.Vals[i].Power
         }
         i++
     }
@@ -114,9 +114,9 @@ func valset_power_of(vs ValidatorSet, val_id str) i64 {
 
 func valset_pubkey_of(vs ValidatorSet, val_id str) str {
     var i i64 = 0
-    for i < len(vs.vals) {
-        if vs.vals[i].id == val_id {
-            return vs.vals[i].pub_hex
+    for i < len(vs.Vals) {
+        if vs.Vals[i].ID == val_id {
+            return vs.Vals[i].PubHex
         }
         i++
     }
@@ -129,7 +129,7 @@ const TM2_MAX_POWER i64 = 1152921504606846975 // MaxInt64 / 8 (matching pkg/bft/
 // Formally verified Tendermint BFT2 Byzantine Quorum Intersection Theorem (overflow-safe, nopanic):
 // Any two +2/3 voting-power quorums (3*p1 > 2*total and 3*p2 > 2*total) intersect in strictly > 1/3
 // voting power (>= 1 honest validator when f < n/3), ruling out conflicting commits.
-func bft_quorum_intersection_theorem(total i64, p1 i64, p2 i64) i64
+func BftQuorumIntersectionTheorem(total i64, p1 i64, p2 i64) i64
     nopanic
     requires total > 0 && total <= TM2_MAX_POWER
     requires p1 >= 0 && p1 <= total
@@ -146,7 +146,7 @@ func bft_quorum_intersection_theorem(total i64, p1 i64, p2 i64) i64
     return overlap
 }
 
-func valset_quorum_check(total i64, power_sum i64) i64
+func ValsetQuorumCheck(total i64, power_sum i64) i64
     nopanic
     requires total > 0 && total <= TM2_MAX_POWER
     requires power_sum >= 0 && power_sum <= TM2_MAX_POWER
@@ -160,7 +160,7 @@ func valset_quorum_check(total i64, power_sum i64) i64
     return 0
 }
 
-func bft_next_height(cur_h i64) i64
+func BftNextHeight(cur_h i64) i64
     nopanic
     requires cur_h >= 0 && cur_h < TM2_MAX_I64
     ensures result == cur_h + 1
@@ -184,10 +184,10 @@ func bft_has_quorum_bool(total i64, power_sum i64) bool
 }
 
 func valset_has_quorum(vs ValidatorSet, power_sum i64) i64 {
-    if vs.total_power <= 0 || power_sum < 0 {
+    if vs.TotalPower <= 0 || power_sum < 0 {
         return 0
     }
-    tot := vs.total_power
+    tot := vs.TotalPower
     if tot > 0 && tot <= TM2_MAX_POWER {
         if power_sum >= 0 && power_sum <= TM2_MAX_POWER {
             if bft_has_quorum_bool(tot, power_sum) {
@@ -206,11 +206,11 @@ func bft_prop_sign_bytes(chain_id str, height i64, round i64, prev_hash str, app
     return "TM2PROP|" + chain_id + "|" + i64_to_str(height) + "|" + i64_to_str(round) + "|" + prev_hash + "|" + app_hash + "|" + block_hash
 }
 
-func bft_block_hash(chain_id str, height i64, prev_hash str, txs_payload str, app_hash str) str {
+func BftBlockHash(chain_id str, height i64, prev_hash str, txs_payload str, app_hash str) str {
     return sha256_hex("TM2BLK|" + chain_id + "|" + i64_to_str(height) + "|" + prev_hash + "|" + txs_payload + "|" + app_hash)
 }
 
-func bft_sign_vote(val_id str, seed_hex str, chain_id str, vtype i64, height i64, round i64, block_hash str) BftVote {
+func BftSignVote(val_id str, seed_hex str, chain_id str, vtype i64, height i64, round i64, block_hash str) BftVote {
     pub := ed25519_pubkey(seed_hex)
     msg := bft_vote_sign_bytes(chain_id, vtype, height, round, block_hash)
     sig := ed25519_sign(seed_hex, msg)
@@ -231,24 +231,24 @@ func bft_verify_vote(vs ValidatorSet, chain_id str, v BftVote) i64 {
         return 0
     }
     msg := bft_vote_sign_bytes(chain_id, v.vote_type, v.height, v.round, v.block_hash)
-    return ed25519_verify_strict(pub, msg, v.sig_hex)
+    return Ed25519VerifyStrict(pub, msg, v.sig_hex)
 }
 
-func bft_verify_proposal(vs ValidatorSet, chain_id str, p BftProposal) i64 {
-    pub := valset_pubkey_of(vs, p.proposer_id)
-    if len(pub) == 0 || pub != p.pub_hex {
+func BftVerifyProposal(vs ValidatorSet, chain_id str, p BftProposal) i64 {
+    pub := valset_pubkey_of(vs, p.ProposerID)
+    if len(pub) == 0 || pub != p.PubHex {
         return 0
     }
-    want_bh := bft_block_hash(chain_id, p.height, p.prev_hash, p.txs_payload, p.app_hash)
-    if want_bh != p.block_hash {
+    want_bh := BftBlockHash(chain_id, p.Height, p.PrevHash, p.TxsPayload, p.AppHash)
+    if want_bh != p.BlockHash {
         return 0
     }
-    msg := bft_prop_sign_bytes(chain_id, p.height, p.round, p.prev_hash, p.app_hash, p.block_hash)
-    return ed25519_verify_strict(pub, msg, p.sig_hex)
+    msg := bft_prop_sign_bytes(chain_id, p.Height, p.Round, p.PrevHash, p.AppHash, p.BlockHash)
+    return Ed25519VerifyStrict(pub, msg, p.SigHex)
 }
 
-func bft_verify_commit(vs ValidatorSet, chain_id str, c BftCommit) i64 {
-    want_bh := bft_block_hash(chain_id, c.height, c.prev_hash, c.txs_payload, c.app_hash)
+func BftVerifyCommit(vs ValidatorSet, chain_id str, c BftCommit) i64 {
+    want_bh := BftBlockHash(chain_id, c.height, c.prev_hash, c.txs_payload, c.app_hash)
     if want_bh != c.block_hash {
         return 0
     }
@@ -291,7 +291,7 @@ func apply_payload_to_root(root Ref[AvlNode], payload str) Ref[AvlNode] {
             if eq > 0 && eq + 1 <= len(rest) {
                 k := str_slice(rest, 0, eq)
                 v := str_slice(rest, eq + 1, len(rest))
-                r = avl.set(r, k, v)
+                r = avl.Set(r, k, v)
             }
         }
         pos = end + 1
@@ -314,7 +314,7 @@ func apply_payload_to_store(mut st Ref[IavlStore], payload str) i64 {
             if eq > 0 && eq + 1 <= len(rest) {
                 k := str_slice(rest, 0, eq)
                 v := str_slice(rest, eq + 1, len(rest))
-                _ = iavl_set(mut st, k, v)
+                _ = IavlSet(mut st, k, v)
             }
         }
         pos = end + 1
@@ -322,12 +322,12 @@ func apply_payload_to_store(mut st Ref[IavlStore], payload str) i64 {
     return 0
 }
 
-func bft_node_open(val_id str, seed_hex str, chain_id str, vs ValidatorSet, wal_path str, truncate i64) Ref[BftNode] {
-    st := iavl_open(wal_path, truncate)
+func BftNodeOpen(val_id str, seed_hex str, chain_id str, vs ValidatorSet, wal_path str, truncate i64) Ref[BftNode] {
+    st := IavlOpen(wal_path, truncate)
     pub := ed25519_pubkey(seed_hex)
     var lh str = "0000000000000000000000000000000000000000000000000000000000000000"
-    if st.version > 0 {
-        lh = iavl_root_hash(st)
+    if st.Version > 0 {
+        lh = IavlRootHash(st)
     }
     return new(BftNode{
         val_id: val_id,
@@ -335,7 +335,7 @@ func bft_node_open(val_id str, seed_hex str, chain_id str, vs ValidatorSet, wal_
         pub_hex: pub,
         chain_id: chain_id,
         valset: vs,
-        height: st.version,
+        height: st.Version,
         last_hash: lh,
         store: st,
         commits: make([]BftCommit, 0),
@@ -343,33 +343,33 @@ func bft_node_open(val_id str, seed_hex str, chain_id str, vs ValidatorSet, wal_
     })
 }
 
-func bft_node_propose(mut nd Ref[BftNode], height i64, round i64, txs_payload str) BftProposal {
-    preview_root := apply_payload_to_root(nd.store.root, txs_payload)
-    ah := avl.tree_hash(preview_root)
-    bh := bft_block_hash(nd.chain_id, height, nd.last_hash, txs_payload, ah)
+func BftNodePropose(mut nd Ref[BftNode], height i64, round i64, txs_payload str) BftProposal {
+    preview_root := apply_payload_to_root(nd.store.Root, txs_payload)
+    ah := avl.TreeHash(preview_root)
+    bh := BftBlockHash(nd.chain_id, height, nd.last_hash, txs_payload, ah)
     msg := bft_prop_sign_bytes(nd.chain_id, height, round, nd.last_hash, ah, bh)
     sig := ed25519_sign(nd.seed_hex, msg)
     return BftProposal{
-        height: height,
-        round: round,
-        prev_hash: nd.last_hash,
-        txs_payload: txs_payload,
-        app_hash: ah,
-        block_hash: bh,
-        proposer_id: nd.val_id,
-        pub_hex: nd.pub_hex,
-        sig_hex: sig,
+        Height: height,
+        Round: round,
+        PrevHash: nd.last_hash,
+        TxsPayload: txs_payload,
+        AppHash: ah,
+        BlockHash: bh,
+        ProposerID: nd.val_id,
+        PubHex: nd.pub_hex,
+        SigHex: sig,
     }
 }
 
-func bft_build_commit(vs ValidatorSet, chain_id str, p BftProposal, precommits []BftVote) BftCommit {
+func BftBuildCommit(vs ValidatorSet, chain_id str, p BftProposal, precommits []BftVote) BftCommit {
     var pwr i64 = 0
     var valid []BftVote = make([]BftVote, 0)
     var seen Map[str, i64] = make(Map[str, i64])
     var i i64 = 0
     for i < len(precommits) {
         v := precommits[i]
-        if v.vote_type == 2 && v.height == p.height && v.block_hash == p.block_hash && map_has(seen, v.val_id) == 0 {
+        if v.vote_type == 2 && v.height == p.Height && v.block_hash == p.BlockHash && map_has(seen, v.val_id) == 0 {
             if bft_verify_vote(vs, chain_id, v) == 1 {
                 map_set(mut seen, v.val_id, 1)
                 pwr = pwr + valset_power_of(vs, v.val_id)
@@ -379,12 +379,12 @@ func bft_build_commit(vs ValidatorSet, chain_id str, p BftProposal, precommits [
         i++
     }
     return BftCommit{
-        height: p.height,
-        round: p.round,
-        prev_hash: p.prev_hash,
-        txs_payload: p.txs_payload,
-        app_hash: p.app_hash,
-        block_hash: p.block_hash,
+        height: p.Height,
+        round: p.Round,
+        prev_hash: p.PrevHash,
+        txs_payload: p.TxsPayload,
+        app_hash: p.AppHash,
+        block_hash: p.BlockHash,
         precommits: valid,
         commit_power: pwr,
     }
@@ -394,11 +394,11 @@ func bft_node_apply_commit(mut nd Ref[BftNode], c BftCommit) i64 {
     if c.height != nd.height + 1 {
         return 0
     }
-    if bft_verify_commit(nd.valset, nd.chain_id, c) == 0 {
+    if BftVerifyCommit(nd.valset, nd.chain_id, c) == 0 {
         return 0
     }
     _ = apply_payload_to_store(mut nd.store, c.txs_payload)
-    ver, ah := iavl_save_version(mut nd.store)
+    ver, ah := IavlSaveVersion(mut nd.store)
     if ah != c.app_hash || ver != c.height {
         return 0
     }
@@ -409,7 +409,7 @@ func bft_node_apply_commit(mut nd Ref[BftNode], c BftCommit) i64 {
 }
 
 // Verified Block-Sync Catch-Up: replays missed commits from a peer after verifying every +2/3 Ed25519 commit!
-func bft_node_sync_from(mut nd Ref[BftNode], peer_commits []BftCommit) i64 {
+func BftNodeSyncFrom(mut nd Ref[BftNode], peer_commits []BftCommit) i64 {
     var applied i64 = 0
     var i i64 = 0
     for i < len(peer_commits) {

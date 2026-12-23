@@ -1,58 +1,58 @@
 package db
 
 func test_memdb_iterators_batch_and_snapshot() {
-    var m Ref[MemDB] = new_mem_db()
-    assert(memdb_set(mut m, str_to_bytes("b"), str_to_bytes("2")) == "", "set b")
-    assert(memdb_set(mut m, str_to_bytes("a"), str_to_bytes("1")) == "", "set a")
-    assert(memdb_set(mut m, str_to_bytes("d"), str_to_bytes("4")) == "", "set d")
-    assert(memdb_set(mut m, str_to_bytes("c"), str_to_bytes("3")) == "", "set c")
+    var m Ref[MemDB] = NewMemDB()
+    assert(MemDBSet(mut m, str_to_bytes("b"), str_to_bytes("2")) == "", "set b")
+    assert(MemDBSet(mut m, str_to_bytes("a"), str_to_bytes("1")) == "", "set a")
+    assert(MemDBSet(mut m, str_to_bytes("d"), str_to_bytes("4")) == "", "set d")
+    assert(MemDBSet(mut m, str_to_bytes("c"), str_to_bytes("3")) == "", "set c")
 
     // Snapshot isolates point-in-time view before subsequent writes
-    snap, serr := memdb_snapshot(m)
+    snap, serr := MemDBSnapshot(m)
     assert(serr == "", "snapshot ok")
 
     // Forward iterator over [b, d) -> b, c
     var it Ref[MemIterator] = nil
-    it, _ = memdb_iterator(m, str_to_bytes("b"), str_to_bytes("d"), true, false)
+    it, _ = MemDBIterator(m, str_to_bytes("b"), str_to_bytes("d"), true, false)
     var keys []str = make([]str, 0)
-    for iter_valid(it) {
-        push(mut keys, bytes_to_str(iter_key(it)))
-        iter_next(mut it)
+    for IterValid(it) {
+        push(mut keys, bytes_to_str(IterKey(it)))
+        IterNext(mut it)
     }
-    iter_close(mut it)
+    IterClose(mut it)
     assert(len(keys) == 2 && keys[0] == "b" && keys[1] == "c", "forward [b, d)")
 
     // Reverse iterator over [a, d) -> c, b, a
     var rit Ref[MemIterator] = nil
-    rit, _ = memdb_iterator(m, str_to_bytes("a"), str_to_bytes("d"), true, true)
+    rit, _ = MemDBIterator(m, str_to_bytes("a"), str_to_bytes("d"), true, true)
     var rkeys []str = make([]str, 0)
-    for iter_valid(rit) {
-        push(mut rkeys, bytes_to_str(iter_key(rit)))
-        iter_next(mut rit)
+    for IterValid(rit) {
+        push(mut rkeys, bytes_to_str(IterKey(rit)))
+        IterNext(mut rit)
     }
-    iter_close(mut rit)
+    IterClose(mut rit)
     assert(len(rkeys) == 3 && rkeys[0] == "c" && rkeys[1] == "b" && rkeys[2] == "a", "reverse [a, d)")
 
     // Atomic batch write + uncommitted batch close discard
-    var b1 Ref[MemBatch] = memdb_new_batch(m)
-    assert(batch_set(mut b1, str_to_bytes("e"), str_to_bytes("5")) == "", "batch set e")
-    assert(batch_delete(mut b1, str_to_bytes("a")) == "", "batch del a")
-    assert(batch_write(mut b1) == "", "batch write")
+    var b1 Ref[MemBatch] = MemDBNewBatch(m)
+    assert(BatchSet(mut b1, str_to_bytes("e"), str_to_bytes("5")) == "", "batch set e")
+    assert(BatchDelete(mut b1, str_to_bytes("a")) == "", "batch del a")
+    assert(BatchWrite(mut b1) == "", "batch write")
 
-    has_a, _ := memdb_has(m, str_to_bytes("a"))
-    ve, has_e, _ := memdb_get(m, str_to_bytes("e"))
+    has_a, _ := MemDBHas(m, str_to_bytes("a"))
+    ve, has_e, _ := MemDBGet(m, str_to_bytes("e"))
     assert(!has_a && has_e && bytes_to_str(ve) == "5", "batch applied")
 
     // Snapshot still sees "a" and not "e"
-    snap_a, _ := memdb_has(snap, str_to_bytes("a"))
-    snap_e, _ := memdb_has(snap, str_to_bytes("e"))
+    snap_a, _ := MemDBHas(snap, str_to_bytes("a"))
+    snap_e, _ := MemDBHas(snap, str_to_bytes("e"))
     assert(snap_a && !snap_e, "snapshot isolated")
 
     // Uncommitted batch discarded on close
-    var b2 Ref[MemBatch] = memdb_new_batch(m)
-    assert(batch_set(mut b2, str_to_bytes("z"), str_to_bytes("9")) == "", "batch2 set z")
-    batch_close(mut b2)
-    has_z, _ := memdb_has(m, str_to_bytes("z"))
+    var b2 Ref[MemBatch] = MemDBNewBatch(m)
+    assert(BatchSet(mut b2, str_to_bytes("z"), str_to_bytes("9")) == "", "batch2 set z")
+    BatchClose(mut b2)
+    has_z, _ := MemDBHas(m, str_to_bytes("z"))
     assert(!has_z, "closed uncommitted batch discarded")
 }
 
@@ -61,53 +61,53 @@ func test_prefixdb_and_cp_incr() {
     var b1 []u8 = make([]u8, 0)
     push(mut b1, u8(0))
     push(mut b1, u8(255))
-    inc1, ok1 := cp_incr(b1)
+    inc1, ok1 := CpIncr(b1)
     assert(ok1 && len(inc1) == 2 && i64(inc1[0]) == 1 && i64(inc1[1]) == 0, "0x00FF -> 0x0100")
 
     var bmax []u8 = make([]u8, 0)
     push(mut bmax, u8(255))
     push(mut bmax, u8(255))
-    _, ok_ovf := cp_incr(bmax)
+    _, ok_ovf := CpIncr(bmax)
     assert(!ok_ovf, "0xFFFF overflows -> false")
 
-    var root Ref[MemDB] = new_mem_db()
-    _ = memdb_set(mut root, str_to_bytes("other/k"), str_to_bytes("nope"))
-    var pdb Ref[PrefixDB] = new_prefix_db(root, str_to_bytes("ns/"))
-    assert(prefixdb_set(mut pdb, str_to_bytes("k2"), str_to_bytes("v2")) == "", "pdb set k2")
-    assert(prefixdb_set(mut pdb, str_to_bytes("k1"), str_to_bytes("v1")) == "", "pdb set k1")
+    var root Ref[MemDB] = NewMemDB()
+    _ = MemDBSet(mut root, str_to_bytes("other/k"), str_to_bytes("nope"))
+    var pdb Ref[PrefixDB] = NewPrefixDB(root, str_to_bytes("ns/"))
+    assert(PrefixDBSet(mut pdb, str_to_bytes("k2"), str_to_bytes("v2")) == "", "pdb set k2")
+    assert(PrefixDBSet(mut pdb, str_to_bytes("k1"), str_to_bytes("v1")) == "", "pdb set k1")
 
     var it Ref[MemIterator] = nil
-    it, _ = prefixdb_iterator(pdb, make([]u8, 0), make([]u8, 0), false, false)
+    it, _ = PrefixDBIterator(pdb, make([]u8, 0), make([]u8, 0), false, false)
     var got []str = make([]str, 0)
-    for iter_valid(it) {
-        push(mut got, bytes_to_str(iter_key(it)) + "=" + bytes_to_str(iter_value(it)))
-        iter_next(mut it)
+    for IterValid(it) {
+        push(mut got, bytes_to_str(IterKey(it)) + "=" + bytes_to_str(IterValue(it)))
+        IterNext(mut it)
     }
-    iter_close(mut it)
+    IterClose(mut it)
     assert(len(got) == 2 && got[0] == "k1=v1" && got[1] == "k2=v2", "prefixdb strips prefix and isolates domain")
 }
 
 func test_wal_frame_roundtrip_and_crash_tail() {
-    f1, e1 := wal_encode_frame(WAL_OP_SET, str_to_bytes("acct/alice"), str_to_bytes("1000"))
-    f2, e2 := wal_encode_frame(WAL_OP_COMMIT, str_to_bytes("v1"), str_to_bytes("root"))
+    f1, e1 := WalEncodeFrame(WAL_OP_SET, str_to_bytes("acct/alice"), str_to_bytes("1000"))
+    f2, e2 := WalEncodeFrame(WAL_OP_COMMIT, str_to_bytes("v1"), str_to_bytes("root"))
     assert(e1 == "" && e2 == "", "encode wal frames")
 
-    var log []u8 = concat_bytes(f1, f2)
+    var log []u8 = ConcatBytes(f1, f2)
     // Append partial crashed tail bytes
     push(mut log, u8(84))
     push(mut log, u8(77))
     push(mut log, u8(50))
 
-    op1, k1, v1, off1, ok1 := wal_decode_frame_at(log, 0)
+    op1, k1, v1, off1, ok1 := WalDecodeFrameAt(log, 0)
     assert(ok1 && op1 == WAL_OP_SET && bytes_to_str(k1) == "acct/alice" && bytes_to_str(v1) == "1000", "frame 1")
-    op2, k2, v2, off2, ok2 := wal_decode_frame_at(log, off1)
+    op2, k2, v2, off2, ok2 := WalDecodeFrameAt(log, off1)
     assert(ok2 && op2 == WAL_OP_COMMIT && bytes_to_str(k2) == "v1" && bytes_to_str(v2) == "root", "frame 2")
-    _, _, _, _, ok3 := wal_decode_frame_at(log, off2)
+    _, _, _, _, ok3 := WalDecodeFrameAt(log, off2)
     assert(!ok3, "crashed truncated tail safely rejected")
 
     // Corrupted payload byte rejected by checksum
-    var bad []u8 = copy_bytes(f1)
+    var bad []u8 = CopyBytes(f1)
     bad[14] = u8(i64(bad[14]) ^ 1)
-    _, _, _, _, ok_bad := wal_decode_frame_at(bad, 0)
+    _, _, _, _, ok_bad := WalDecodeFrameAt(bad, 0)
     assert(!ok_bad, "corrupted wal frame rejected")
 }

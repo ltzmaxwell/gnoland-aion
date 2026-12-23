@@ -15,6 +15,7 @@ GNOLAND="${AION_GNOLAND:-$ROOT/bin/gnoland}"
 GNOKEY="${AION_GNOKEY:-$ROOT/bin/gnokey}"
 OLD_REV=01e6352
 BASE="${UPG_PORT_BASE:-42300}"   # p2p = BASE, rpc = BASE+1 (range 42300-42349)
+. "$ROOT/scripts/old_aion.sh"
 CHAIN=upg-sched
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/upg_sched.XXXXXX")"
 PID=""
@@ -39,15 +40,16 @@ fail() {
 
 # Copies a source tree into $1 (old revision or this tree), points aion/llm at AION_ROOT and builds it.
 prepare_tree() {
-    local dir="$1" src="$2"
+    local dir="$1" src="$2" aion="$AION_ABS"
     mkdir -p "$dir"
     if [[ "$src" == "old" ]]; then
         git -C "$ROOT" archive "$OLD_REV" | tar -x -C "$dir"
         python3 "$ROOT/scripts/patch_old_rev_v01.py" "$dir"
+        aion="$OLD_AION"
     else
         tar -cf - aion.mod apps packages | tar -x -C "$dir"
     fi
-    sed "s#^replace aion/llm => .*#replace aion/llm => $AION_ABS/packages/llm#" "$dir/aion.mod" >"$dir/aion.mod.new"
+    sed "s#^replace aion/llm => .*#replace aion/llm => $aion/packages/llm#" "$dir/aion.mod" >"$dir/aion.mod.new"
     mv "$dir/aion.mod.new" "$dir/aion.mod"
 }
 patch_const() {  # dir, name, value
@@ -56,8 +58,8 @@ patch_const() {  # dir, name, value
     mv "$f.new" "$f"
     grep -q "^const $2 i64 = $3\$" "$f" || fail "patching $2=$3 in $f"
 }
-build_tree() {
-    (cd "$1" && "$AIONC" build --c-src apps/gnoland/net_sigpipe.c -o "$1/gnoland" apps/gnoland/main.ao) >"$1.build.log" 2>&1
+build_tree() {  # dir, compiler (default: AIONC)
+    (cd "$1" && "${2:-$AIONC}" build --c-src apps/gnoland/net_sigpipe.c -o "$1/gnoland" apps/gnoland/main.ao) >"$1.build.log" 2>&1
 }
 
 AUTH="$("$GNOKEY" addr alice aion-dev-alice | sed -n 's/.*g1=\([^ ]*\).*/\1/p')"
@@ -109,12 +111,14 @@ tip() { echo $(($(wc -c <"$1/blockstore.db.idx") / 24)); }
 snap_fmt() { head -n 1 "$1" | LC_ALL=C cut -d ' ' -f 2; }
 
 echo "[0/11] build $OLD_REV and two patched builds of this tree (MIN_RULES=3, MAX_RULES=1)"
+OLD_AION="$TMP/old_aion"
+build_old_aion "$AION_ABS" "$OLD_AION" >"$TMP/old_aion.log" 2>&1 || { LOG="$TMP/old_aion.log"; fail "build aion $OLD_AION_REV"; }
 prepare_tree "$TMP/old" old
 prepare_tree "$TMP/min3" new
 patch_const "$TMP/min3" MIN_RULES 3
 prepare_tree "$TMP/max1" new
 patch_const "$TMP/max1" MAX_RULES 1
-build_tree "$TMP/old" & B1=$!
+build_tree "$TMP/old" "$OLD_AION/bin/aionc" & B1=$!
 build_tree "$TMP/min3" & B2=$!
 build_tree "$TMP/max1" & B3=$!
 wait "$B1" || { LOG="$TMP/old.build.log"; fail "old build"; }

@@ -9,8 +9,8 @@ package weburl
 //   /status, /search, /map, /playground, /run
 //
 // Essential-path formal proofs (`nopanic`, Tier-1 + Tier-2 Viper/Silicon):
-// - `weburl_len_valid`: enforces max URL length cap (4096 bytes)
-// - `weburl_depth_valid`: enforces max path depth [0, 32] against traversal/DoS
+// - `WeburlLenValid`: enforces max URL length cap (4096 bytes)
+// - `WeburlDepthValid`: enforces max path depth [0, 32] against traversal/DoS
 
 const MAX_WEBURL_LEN   i64 = 4096
 const MAX_WEBURL_DEPTH i64 = 32
@@ -36,23 +36,23 @@ const MODE_RAW      str = "raw"
 const MODE_OVERVIEW str = "overview"
 
 type GnoURL struct {
-    raw          str
-    domain       str
-    kind         i64
-    path         str // e.g. "/r/demo/boards"
-    pkg_path     str // e.g. "gno.land/r/demo/boards"
-    render_args  str // e.g. "post/1" after ':'
-    mode         str // "", "source", "help", "file", "state", "raw", "overview"
-    query        str // raw query string after '?'
-    file_param   str // extracted "file=..." param if present
-    is_valid     bool
+    Raw         str
+    Domain      str
+    Kind        i64
+    Path        str // e.g. "/r/demo/boards"
+    PkgPath     str // e.g. "gno.land/r/demo/boards"
+    RenderArgs  str // e.g. "post/1" after ':'
+    Mode        str // "", "source", "help", "file", "state", "raw", "overview"
+    Query       str // raw query string after '?'
+    FileParam   str // extracted "file=..." param if present
+    IsValid     bool
 }
 
 // =========================================================================
 // 1. Formally Verified URL Length & Depth Guards (nopanic)
 // =========================================================================
 
-func weburl_len_valid(n i64) bool
+func WeburlLenValid(n i64) bool
     nopanic
     ensures result ==> (n >= 1 && n <= MAX_WEBURL_LEN)
     ensures (n < 1) ==> !result
@@ -63,7 +63,7 @@ func weburl_len_valid(n i64) bool
     return true
 }
 
-func weburl_depth_valid(depth i64) bool
+func WeburlDepthValid(depth i64) bool
     nopanic
     ensures result ==> (depth >= 0 && depth <= MAX_WEBURL_DEPTH)
     ensures (depth < 0) ==> !result
@@ -78,12 +78,12 @@ func weburl_depth_valid(depth i64) bool
 // 2. Query Parameter & Path Parsing Helpers
 // =========================================================================
 
-func url_has_prefix(s str, pre str) bool {
+func URLHasPrefix(s str, pre str) bool {
     if len(s) < len(pre) { return false }
     return str_slice(s, 0, len(pre)) == pre
 }
 
-func url_query_get(query str, key str) str {
+func URLQueryGet(query str, key str) str {
     if query == "" || key == "" {
         return ""
     }
@@ -116,7 +116,7 @@ func hex_digit_val(b i64) i64 {
 }
 
 // Full RFC 3986 percent-decoder (handles all %00..%FF bytes including multi-byte UTF-8).
-func url_decode_basic(s str) str {
+func URLDecodeBasic(s str) str {
     var buf []u8 = make([]u8, 0)
     var i i64 = 0
     n := len(s)
@@ -143,7 +143,7 @@ func url_decode_basic(s str) str {
     return bytes_to_str(buf)
 }
 
-func is_safe_url_path(p str) bool {
+func IsSafeURLPath(p str) bool {
     if str_find(p, "..") >= 0 {
         return false
     }
@@ -162,20 +162,20 @@ func is_safe_url_path(p str) bool {
         }
         i++
     }
-    return weburl_depth_valid(depth)
+    return WeburlDepthValid(depth)
 }
 
 // Parses a gno.land / aion.land HTTP request target into a structured GnoURL.
-func parse_url(raw_target str, domain str) GnoURL {
+func ParseURL(raw_target str, domain str) GnoURL {
     var dom str = domain
     if dom == "" {
         dom = "gno.land"
     }
     invalid := GnoURL{
-        raw: raw_target, domain: dom, kind: KIND_OTHER, path: "", pkg_path: "",
-        render_args: "", mode: "", query: "", file_param: "", is_valid: false,
+        Raw: raw_target, Domain: dom, Kind: KIND_OTHER, Path: "", PkgPath: "",
+        RenderArgs: "", Mode: "", Query: "", FileParam: "", IsValid: false,
     }
-    if !weburl_len_valid(len(raw_target)) {
+    if !WeburlLenValid(len(raw_target)) {
         return invalid
     }
     var path_part str = raw_target
@@ -188,7 +188,7 @@ func parse_url(raw_target str, domain str) GnoURL {
     if path_part == "" {
         path_part = "/"
     }
-    if !is_safe_url_path(path_part) {
+    if !IsSafeURLPath(path_part) {
         return invalid
     }
 
@@ -216,12 +216,12 @@ func parse_url(raw_target str, domain str) GnoURL {
         }
     }
     // Check both $source&file=... and ?file=...
-    file_param := url_decode_basic(url_query_get(merged_query, "file"))
+    file_param := URLDecodeBasic(URLQueryGet(merged_query, "file"))
     if mode == "" && file_param != "" {
         mode = MODE_SOURCE
     }
 
-    // Extract :render_args for realms (e.g. /r/demo/boards:testboard/1)
+    // Extract :RenderArgs for realms (e.g. /r/demo/boards:testboard/1)
     var render_args str = ""
     cidx := str_find(path_part, ":")
     if cidx >= 0 {
@@ -238,13 +238,13 @@ func parse_url(raw_target str, domain str) GnoURL {
     var pkg_path str = ""
     if path_part == "/" {
         kind = KIND_HOME
-    } else if url_has_prefix(path_part, "/r/") {
+    } else if URLHasPrefix(path_part, "/r/") {
         kind = KIND_REALM
         pkg_path = dom + path_part
-    } else if url_has_prefix(path_part, "/p/") {
+    } else if URLHasPrefix(path_part, "/p/") {
         kind = KIND_PURE
         pkg_path = dom + path_part
-    } else if url_has_prefix(path_part, "/u/") {
+    } else if URLHasPrefix(path_part, "/u/") {
         kind = KIND_USER
     } else if path_part == "/status" {
         kind = KIND_STATUS
@@ -256,36 +256,36 @@ func parse_url(raw_target str, domain str) GnoURL {
         kind = KIND_PLAYGROUND
     } else if path_part == "/run" {
         kind = KIND_RUN
-    } else if url_has_prefix(path_part, "/static/") || url_has_prefix(path_part, "/public/") {
+    } else if URLHasPrefix(path_part, "/static/") || URLHasPrefix(path_part, "/public/") {
         kind = KIND_STATIC
     }
 
     return GnoURL{
-        raw: raw_target,
-        domain: dom,
-        kind: kind,
-        path: path_part,
-        pkg_path: pkg_path,
-        render_args: render_args,
-        mode: mode,
-        query: merged_query,
-        file_param: file_param,
-        is_valid: true,
+        Raw: raw_target,
+        Domain: dom,
+        Kind: kind,
+        Path: path_part,
+        PkgPath: pkg_path,
+        RenderArgs: render_args,
+        Mode: mode,
+        Query: merged_query,
+        FileParam: file_param,
+        IsValid: true,
     }
 }
 
 // Encodes realm Render(path) argument matching upstream weburl.EncodeArgs(): "<args>[?<query>]".
-func url_encode_render_args(u GnoURL) str {
-    if u.mode != "" || u.query == "" {
-        return u.render_args
+func URLEncodeRenderArgs(u GnoURL) str {
+    if u.Mode != "" || u.Query == "" {
+        return u.RenderArgs
     }
-    return u.render_args + "?" + u.query
+    return u.RenderArgs + "?" + u.Query
 }
 
-func url_is_source(u GnoURL) bool {
-    return u.mode == MODE_SOURCE || u.mode == MODE_FILE
+func URLIsSource(u GnoURL) bool {
+    return u.Mode == MODE_SOURCE || u.Mode == MODE_FILE
 }
 
-func url_is_help(u GnoURL) bool {
-    return u.mode == MODE_HELP
+func URLIsHelp(u GnoURL) bool {
+    return u.Mode == MODE_HELP
 }

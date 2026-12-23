@@ -73,7 +73,7 @@ func load_import_recursive(ws Dir, ext_root Dir, mut m Ref[GnoMachine], parent_p
         }
         si++
     }
-    if map_has(m.pkgs, ipath) == 1 || map_has(visiting, ipath) == 1 {
+    if map_has(m.Pkgs, ipath) == 1 || map_has(visiting, ipath) == 1 {
         return ""
     }
     map_set(mut visiting, ipath, 1)
@@ -124,11 +124,11 @@ func load_import_recursive(ws Dir, ext_root Dir, mut m Ref[GnoMachine], parent_p
             } else {
                 src = ws.read_str(dir + "/" + fn)
             }
-            f, perrs := gnovm.parse_gno_file(src)
+            f, perrs := gnovm.ParseGnoFile(src)
             if len(perrs) == 0 {
                 var j i64 = 0
-                for j < len(f.imports) {
-                    sub_err := load_import_recursive(ws, ext_root, mut m, ipath, f.imports[j].path, mut visiting, mut next_stack)
+                for j < len(f.Imports) {
+                    sub_err := load_import_recursive(ws, ext_root, mut m, ipath, f.Imports[j].Path, mut visiting, mut next_stack)
                     if len(sub_err) > 0 {
                         return sub_err
                     }
@@ -144,7 +144,7 @@ func load_import_recursive(ws Dir, ext_root Dir, mut m Ref[GnoMachine], parent_p
     }
 
     // Deploy all files in the package directory at exact import path `ipath`
-    var err str = gnovm.deploy_package_files(mut m, ipath, srcs)
+    var err str = gnovm.DeployPackageFiles(mut m, ipath, srcs)
     if len(err) > 0 {
         return err
     }
@@ -338,7 +338,7 @@ func main(os OS) i64 {
         _ = io.println("file not found: " + path)
         return 1
     }
-    f, perrs := gnovm.parse_gno_file(src)
+    f, perrs := gnovm.ParseGnoFile(src)
     if len(perrs) > 0 {
         var pe i64 = 0
         for pe < len(perrs) {
@@ -367,14 +367,14 @@ func main(os OS) i64 {
 
     if mode == 1 {
         var ws_c Dir = os.dir(".")
-        var m_c Ref[GnoMachine] = gnovm.new_machine(gas_limit)
+        var m_c Ref[GnoMachine] = gnovm.NewMachine(gas_limit)
         var need_ext i64 = 0
-        if f.gno_version == "0.10" {
+        if f.GnoVersion == "0.10" {
             need_ext = 1
         }
         var ic0 i64 = 0
-        for ic0 < len(f.imports) {
-            if str_find(f.imports[ic0].path, "/r/") >= 0 || str_find(f.imports[ic0].path, "/p/") >= 0 || str_find(f.imports[ic0].path, "filetests/") == 0 {
+        for ic0 < len(f.Imports) {
+            if str_find(f.Imports[ic0].Path, "/r/") >= 0 || str_find(f.Imports[ic0].Path, "/p/") >= 0 || str_find(f.Imports[ic0].Path, "filetests/") == 0 {
                 need_ext = 1
             }
             ic0++
@@ -382,23 +382,23 @@ func main(os OS) i64 {
         if need_ext == 1 {
             var vis_c Map[str, i64] = make(Map[str, i64])
             var stk_c []str = make([]str, 0)
-            var rp_c str = f.pkgpath
-            if len(rp_c) == 0 { rp_c = f.pkg_name }
+            var rp_c str = f.Pkgpath
+            if len(rp_c) == 0 { rp_c = f.PkgName }
             var ic i64 = 0
-            for ic < len(f.imports) {
-                _ = load_import_recursive(ws_c, ext_root, mut m_c, rp_c, f.imports[ic].path, mut vis_c, mut stk_c)
+            for ic < len(f.Imports) {
+                _ = load_import_recursive(ws_c, ext_root, mut m_c, rp_c, f.Imports[ic].Path, mut vis_c, mut stk_c)
                 ic++
             }
         }
-        r1 := gnovm.check_file_with_pkgs(f, 2000000, make(Map[str, i64]), m_c.pkgs)
-        r_dg := gnovm.check_v3_deploy_gate(f, m_c.pkgs)
+        r1 := gnovm.CheckFileWithPkgs(f, 2000000, make(Map[str, i64]), m_c.Pkgs)
+        r_dg := gnovm.CheckV3DeployGate(f, m_c.Pkgs)
         var is_gno_file i64 = 0
         if ends_with(path, ".gno") == 1 { is_gno_file = 1 }
-        r2 := gnovm.check_file_6344_ex(f, 2000000, 1, is_gno_file, m_c.pkgs)
+        r2 := gnovm.CheckFile6344Ex(f, 2000000, 1, is_gno_file, m_c.Pkgs)
         var total_errs i64 = 0
         var e1 i64 = 0
-        for e1 < len(r1.errs) {
-            _ = io.println(r1.errs[e1])
+        for e1 < len(r1.Errs) {
+            _ = io.println(r1.Errs[e1])
             total_errs++
             e1++
         }
@@ -409,8 +409,8 @@ func main(os OS) i64 {
             edg++
         }
         var e2 i64 = 0
-        for e2 < len(r2.errs) {
-            _ = io.println(r2.errs[e2])
+        for e2 < len(r2.Errs) {
+            _ = io.println(r2.Errs[e2])
             total_errs++
             e2++
         }
@@ -421,40 +421,40 @@ func main(os OS) i64 {
     }
 
     if mode == 2 {
-        cert := gnovm.prove_gno_contract(f, src)
-        ok_verify := gnovm.verify_gno_proof_cert(cert, src)
-        _ = io.println("pkgpath:     " + cert.pkgpath)
-        _ = io.println("status:      " + cert.status)
-        _ = io.println("proven:      " + i64_to_str(cert.proven_count))
-        _ = io.println("failed:      " + i64_to_str(cert.failed_count))
-        _ = io.println("source_hash: " + cert.source_hash)
-        _ = io.println("cert_hash:   " + cert.cert_hash)
+        cert := gnovm.ProveGnoContract(f, src)
+        ok_verify := gnovm.VerifyGnoProofCert(cert, src)
+        _ = io.println("pkgpath:     " + cert.Pkgpath)
+        _ = io.println("status:      " + cert.Status)
+        _ = io.println("proven:      " + i64_to_str(cert.ProvenCount))
+        _ = io.println("failed:      " + i64_to_str(cert.FailedCount))
+        _ = io.println("source_hash: " + cert.SourceHash)
+        _ = io.println("cert_hash:   " + cert.CertHash)
         _ = io.println("cert_valid:  " + i64_to_str(ok_verify))
         var di i64 = 0
-        for di < len(cert.diagnostics) {
-            _ = io.println("diag:        " + cert.diagnostics[di])
+        for di < len(cert.Diagnostics) {
+            _ = io.println("diag:        " + cert.Diagnostics[di])
             di++
         }
-        if cert.status == "failed" {
+        if cert.Status == "failed" {
             return 1
         }
         return 0
     }
 
     var ws Dir = os.dir(".")
-    var m Ref[GnoMachine] = gnovm.new_machine(gas_limit)
+    var m Ref[GnoMachine] = gnovm.NewMachine(gas_limit)
     if engine != "bc" {
-        gnovm.m_set_ast_engine(mut m)
+        gnovm.MSetAstEngine(mut m)
     }
     var visiting Map[str, i64] = make(Map[str, i64])
     var stack []str = make([]str, 0)
-    var root_pkg str = f.pkgpath
+    var root_pkg str = f.Pkgpath
     if len(root_pkg) == 0 {
-        root_pkg = f.pkg_name
+        root_pkg = f.PkgName
     }
     var i i64 = 0
-    for i < len(f.imports) {
-        ierr := load_import_recursive(ws, ext_root, mut m, root_pkg, f.imports[i].path, mut visiting, mut stack)
+    for i < len(f.Imports) {
+        ierr := load_import_recursive(ws, ext_root, mut m, root_pkg, f.Imports[i].Path, mut visiting, mut stack)
         if len(ierr) > 0 {
             _ = io.println(ierr)
             return 1
@@ -463,10 +463,10 @@ func main(os OS) i64 {
     }
 
     // Run #6580 static checks on Gno 0.10 files
-    if f.gno_version == "0.10" {
-        res := gnovm.check_file_with_pkgs(f, 1000000, make(Map[str, i64]), m.pkgs)
-        if len(res.errs) > 0 {
-            _ = io.println(res.errs[0])
+    if f.GnoVersion == "0.10" {
+        res := gnovm.CheckFileWithPkgs(f, 1000000, make(Map[str, i64]), m.Pkgs)
+        if len(res.Errs) > 0 {
+            _ = io.println(res.Errs[0])
             return 1
         }
     }
@@ -474,7 +474,7 @@ func main(os OS) i64 {
     if mode == 0 {
         var is_gno_run i64 = 0
         if ends_with(path, ".gno") == 1 { is_gno_run = 1 }
-        gate_errs := gnovm.tc_check_run_gate(f, 2000000, is_gno_run, m.pkgs)
+        gate_errs := gnovm.TcCheckRunGate(f, 2000000, is_gno_run, m.Pkgs)
         if len(gate_errs) > 0 {
             var gi i64 = 0
             for gi < len(gate_errs) {
@@ -490,9 +490,9 @@ func main(os OS) i64 {
     if sl_pos >= 0 && sl_pos + 1 < len(path) {
         fname_base = str_slice(path, sl_pos + 1, len(path))
     }
-    m.cur_file_name = fname_base
+    m.CurFileName = fname_base
     if mode == 3 {
-        dis := gnovm.disasm_file_bc(mut m, src)
+        dis := gnovm.DisasmFileBc(mut m, src)
         _ = io.print(dis)
         return 0
     }
@@ -500,38 +500,38 @@ func main(os OS) i64 {
         max_alloc = parse_maxalloc_header(src)
     }
     if engine == "bc" {
-        err, st := gnovm.run_file_bc(mut m, src, max_alloc)
+        err, st := gnovm.RunFileBc(mut m, src, max_alloc)
         if len(err) > 0 {
             _ = io.println(err)
             return 1
         }
-        _ = io.print(m.stdout)
+        _ = io.print(m.Stdout)
         if print_gas == 1 {
-            _ = io.println("AION_GNOVM_GAS=" + i64_to_str(m.gas_used))
+            _ = io.println("AION_GNOVM_GAS=" + i64_to_str(m.GasUsed))
         }
         if print_bc_stats == 1 {
-            _ = io.println("AION_GNOVM_BC_STATS=instrs=" + i64_to_str(st.instructions) + " alloc_bytes=" + i64_to_str(st.alloc_bytes) + " storage_delta=" + i64_to_str(st.storage_bytes_delta) + " storage_gas=" + i64_to_str(st.storage_gas) + " max_stack=" + i64_to_str(st.max_sp) + " max_frames=" + i64_to_str(st.max_depth) + " fns=" + i64_to_str(st.compiled_fns) + " ops=" + i64_to_str(st.compiled_ops) + " root=" + st.state_root)
+            _ = io.println("AION_GNOVM_BC_STATS=instrs=" + i64_to_str(st.Instructions) + " alloc_bytes=" + i64_to_str(st.AllocBytes) + " storage_delta=" + i64_to_str(st.StorageBytesDelta) + " storage_gas=" + i64_to_str(st.StorageGas) + " max_stack=" + i64_to_str(st.MaxSp) + " max_frames=" + i64_to_str(st.MaxDepth) + " fns=" + i64_to_str(st.CompiledFns) + " ops=" + i64_to_str(st.CompiledOps) + " root=" + st.StateRoot)
         }
         if print_realm == 1 {
             _ = io.println("AION_GNOVM_REALM_BEGIN")
-            if len(st.realm_diff) > 0 {
-                _ = io.print(st.realm_diff)
+            if len(st.RealmDiff) > 0 {
+                _ = io.print(st.RealmDiff)
             }
-            if len(st.state_root) > 0 {
-                _ = io.println("state_root=" + st.state_root)
+            if len(st.StateRoot) > 0 {
+                _ = io.println("state_root=" + st.StateRoot)
             }
             _ = io.println("AION_GNOVM_REALM_END")
         }
         return 0
     }
-    err := gnovm.run_file(mut m, src)
+    err := gnovm.RunFile(mut m, src)
     if len(err) > 0 {
         _ = io.println(err)
         return 1
     }
-    _ = io.print(m.stdout)
+    _ = io.print(m.Stdout)
     if print_gas == 1 {
-        _ = io.println("AION_GNOVM_GAS=" + i64_to_str(m.gas_used))
+        _ = io.println("AION_GNOVM_GAS=" + i64_to_str(m.GasUsed))
     }
     if print_realm == 1 {
         _ = io.println("AION_GNOVM_REALM_BEGIN")
