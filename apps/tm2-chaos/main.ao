@@ -32,14 +32,14 @@ const RESEND_MS i64 = 250
 type Node struct {
     id           i64
     byz          bool
-    cs           Ref[ConsensusState]
+    cs           Ref[consensus.ConsensusState]
     lfd          i64
     hstep        i64
     step_start   i64
     wait_start   i64
     own          []str
     own_mask     []i64
-    blocks       []Block
+    blocks       []types.Block
     pend         []str
     voted        []str
     last_resend  i64
@@ -116,7 +116,7 @@ func dec_msg(raw str) (Msg, str) {
     return m, ""
 }
 
-func enc_proposal(p Proposal) []u8 {
+func enc_proposal(p types.Proposal) []u8 {
     var buf []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_VARINT)
     amino.EncodeVarint(mut buf, p.Height)
@@ -133,8 +133,8 @@ func enc_proposal(p Proposal) []u8 {
     return buf
 }
 
-func dec_proposal(buf []u8) (Proposal, str) {
-    var p Proposal = Proposal{Height: 0, Round: 0, PolRound: -1, BlockID: types.ZeroBlockID(), TimestampSec: 0, Signature: make([]u8, 0)}
+func dec_proposal(buf []u8) (types.Proposal, str) {
+    var p types.Proposal = types.Proposal{Height: 0, Round: 0, PolRound: -1, BlockID: types.ZeroBlockID(), TimestampSec: 0, Signature: make([]u8, 0)}
     var off i64 = 0
     for off < len(buf) {
         fnum, tp, hl, err := amino.DecodeFieldKeyAt(buf, off)
@@ -250,13 +250,13 @@ func block_time(h i64, r i64) i64 {
     return 1700000000 + h * 1000 + r
 }
 
-func make_txs(h i64, tag str) []Bytes {
-    var txs []Bytes = make([]Bytes, 0)
+func make_txs(h i64, tag str) []merkle.Bytes {
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txs, merkle.BytesStr("tx-h" + i64_to_str(h) + tag))
     return txs
 }
 
-func cache_block(mut nd Ref[Node], blk Block) bool {
+func cache_block(mut nd Ref[Node], blk types.Block) bool {
     bh := types.BlockHash(blk)
     var i i64 = 0
     for i < len(nd.blocks) {
@@ -265,13 +265,13 @@ func cache_block(mut nd Ref[Node], blk Block) bool {
         }
         i++
     }
-    var bs []Block = nd.blocks
+    var bs []types.Block = nd.blocks
     push(mut bs, blk)
     nd.blocks = bs
     return true
 }
 
-func find_block(mut nd Ref[Node], hash []u8) (Block, bool) {
+func find_block(mut nd Ref[Node], hash []u8) (types.Block, bool) {
     var i i64 = 0
     for i < len(nd.blocks) {
         if crypto.BytesEqCt(types.BlockHash(nd.blocks[i]), hash) {
@@ -282,24 +282,24 @@ func find_block(mut nd Ref[Node], hash []u8) (Block, bool) {
     return consensus.EmptyBlockVal(), false
 }
 
-func raw_sign_vote(mut nd Ref[Node], v Vote) Vote {
+func raw_sign_vote(mut nd Ref[Node], v types.Vote) types.Vote {
     sb, _ := types.VoteSignBytes(CHAIN_ID, v)
     sig, _ := crypto.Ed25519PrivkeySign(nd.cs.PrivVal.PrivKey, sb)
-    var out Vote = v
+    var out types.Vote = v
     out.Signature = sig
     return out
 }
 
-func raw_sign_proposal(mut nd Ref[Node], p Proposal) Proposal {
+func raw_sign_proposal(mut nd Ref[Node], p types.Proposal) types.Proposal {
     sb, _ := types.ProposalSignBytes(CHAIN_ID, p)
     sig, _ := crypto.Ed25519PrivkeySign(nd.cs.PrivVal.PrivKey, sb)
-    var out Proposal = p
+    var out types.Proposal = p
     out.Signature = sig
     return out
 }
 
 // Byzantine: sign prevote + precommit for `bid` (once per block id per round), bypassing privval.
-func byz_vote_for(net Net, mut w Ref[World], mut nd Ref[Node], bid BlockID, h i64, r i64, mask i64) bool {
+func byz_vote_for(net Net, mut w Ref[World], mut nd Ref[Node], bid types.BlockID, h i64, r i64, mask i64) bool {
     key := i64_to_str(r) + ":" + bytes_to_str(bid.Hash)
     var i i64 = 0
     for i < len(nd.voted) {
@@ -314,10 +314,10 @@ func byz_vote_for(net Net, mut w Ref[World], mut nd Ref[Node], bid BlockID, h i6
     for t < 2 {
         var vt i64 = types.PREVOTE_TYPE
         if t == 1 { vt = types.PRECOMMIT_TYPE }
-        raw := Vote{VoteType: vt, Height: h, Round: r, BlockID: bid, TimestampSec: block_time(h, r),
+        raw := types.Vote{VoteType: vt, Height: h, Round: r, BlockID: bid, TimestampSec: block_time(h, r),
             ValidatorAddress: nd.cs.PrivVal.Address, ValidatorIndex: vidx, Signature: make([]u8, 0)}
         sv := raw_sign_vote(mut nd, raw)
-        var cs Ref[ConsensusState] = nd.cs
+        var cs Ref[consensus.ConsensusState] = nd.cs
         _, _, _ = consensus.CsAddVote(mut cs, sv)
         msg := enc_msg(MSG_VOTE, nd.id, h, blockchain.EncodeVote(sv), make([]u8, 0))
         _ = send_mask(net, mut w, nd.id, msg, mask)
@@ -328,7 +328,7 @@ func byz_vote_for(net Net, mut w Ref[World], mut nd Ref[Node], bid BlockID, h i6
 }
 
 func start_round(net Net, mut w Ref[World], mut nd Ref[Node], r i64, now i64) bool {
-    var cs Ref[ConsensusState] = nd.cs
+    var cs Ref[consensus.ConsensusState] = nd.cs
     err := consensus.CsEnterNewRound(mut cs, r)
     if err != "" { return false }
     if r > 0 { w.rounds = w.rounds + 1 }
@@ -352,8 +352,8 @@ func start_round(net Net, mut w Ref[World], mut nd Ref[Node], r i64, now i64) bo
             if k == 1 { tag = "-B" }
             blk := state.StateMakeBlock(cs.State, h, make_txs(h, tag), cs.LastCommit, cs.PrivVal.Address, block_time(h, r))
             ps := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-            bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
-            raw := Proposal{Height: h, Round: r, PolRound: -1, BlockID: bid, TimestampSec: block_time(h, r), Signature: make([]u8, 0)}
+            bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+            raw := types.Proposal{Height: h, Round: r, PolRound: -1, BlockID: bid, TimestampSec: block_time(h, r), Signature: make([]u8, 0)}
             sp := raw_sign_proposal(mut nd, raw)
             _ = cache_block(mut nd, blk)
             msg := enc_msg(MSG_PROPOSAL, nd.id, h, enc_proposal(sp), blockchain.EncodeBlock(blk))
@@ -401,7 +401,7 @@ func start_round(net Net, mut w Ref[World], mut nd Ref[Node], r i64, now i64) bo
     return true
 }
 
-func record_commit(mut w Ref[World], mut nd Ref[Node], h i64, blk Block) bool {
+func record_commit(mut w Ref[World], mut nd Ref[Node], h i64, blk types.Block) bool {
     if nd.byz { return false }
     key := bytes_to_str(types.BlockHash(blk))
     var c []str = w.committed
@@ -420,8 +420,8 @@ func record_commit(mut w Ref[World], mut nd Ref[Node], h i64, blk Block) bool {
 }
 
 func try_commit(net Net, mut w Ref[World], mut nd Ref[Node], r i64, now i64) bool {
-    var cs Ref[ConsensusState] = nd.cs
-    var hvs Ref[HeightVoteSet] = cs.Votes
+    var cs Ref[consensus.ConsensusState] = nd.cs
+    var hvs Ref[consensus.HeightVoteSet] = cs.Votes
     pc := consensus.HvsPrecommits(mut hvs, r)
     maj, ok := types.VoteSetTwoThirdsMajority(pc)
     if !ok || types.BlockIDIsZero(maj) { return false }
@@ -431,12 +431,12 @@ func try_commit(net Net, mut w Ref[World], mut nd Ref[Node], r i64, now i64) boo
     cs.ProposalBlock = blk
     cs.ProposalParts = types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
     h := cs.Height
-    _, cb, err := consensus.CsFinalizeCommit(mut cs, r, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), str_to_bytes("app-" + i64_to_str(h)))
+    _, cb, err := consensus.CsFinalizeCommit(mut cs, r, make([]abci.ResponseDeliverTx, 0), make([]abci.ValidatorUpdate, 0), str_to_bytes("app-" + i64_to_str(h)))
     if err != "" { return false }
     _ = record_commit(mut w, mut nd, h, cb)
     nd.own = make([]str, 0)
     nd.own_mask = make([]i64, 0)
-    nd.blocks = make([]Block, 0)
+    nd.blocks = make([]types.Block, 0)
     nd.pend = make([]str, 0)
     nd.voted = make([]str, 0)
     _ = start_round(net, mut w, mut nd, 0, now)
@@ -459,7 +459,7 @@ func send_catchup(net Net, mut w Ref[World], mut nd Ref[Node], to i64, h i64, no
 func on_message(net Net, mut w Ref[World], mut nd Ref[Node], raw str, now i64) bool {
     m, err := dec_msg(raw)
     if err != "" { return false }
-    var cs Ref[ConsensusState] = nd.cs
+    var cs Ref[consensus.ConsensusState] = nd.cs
     if m.height < cs.Height {
         _ = send_catchup(net, mut w, mut nd, m.from, m.height, now)
         return false
@@ -528,7 +528,7 @@ func on_message(net Net, mut w Ref[World], mut nd Ref[Node], raw str, now i64) b
 }
 
 func do_prevote(net Net, mut nd Ref[Node]) bool {
-    var cs Ref[ConsensusState] = nd.cs
+    var cs Ref[consensus.ConsensusState] = nd.cs
     w0 := nd.id
     r0 := cs.Round
     h0 := cs.Height
@@ -543,7 +543,7 @@ func do_prevote(net Net, mut nd Ref[Node]) bool {
 }
 
 func do_precommit(net Net, mut nd Ref[Node]) bool {
-    var cs Ref[ConsensusState] = nd.cs
+    var cs Ref[consensus.ConsensusState] = nd.cs
     r0 := cs.Round
     h0 := cs.Height
     v, ok, err := consensus.CsEnterPrecommit(mut cs, r0, block_time(h0, r0))
@@ -562,7 +562,7 @@ func last_own(mut nd Ref[Node]) str {
 }
 
 func tick(net Net, mut w Ref[World], mut nd Ref[Node], now i64) bool {
-    var cs Ref[ConsensusState] = nd.cs
+    var cs Ref[consensus.ConsensusState] = nd.cs
     // 1. Commit on +2/3 precommits for a block in any round of this height.
     var i i64 = 0
     for i < len(cs.Votes.Rounds) {
@@ -589,7 +589,7 @@ func tick(net Net, mut w Ref[World], mut nd Ref[Node], now i64) bool {
     // 3. Step machine (honest only).
     if !nd.byz {
         r := cs.Round
-        var hvs Ref[HeightVoteSet] = cs.Votes
+        var hvs Ref[consensus.HeightVoteSet] = cs.Votes
         if nd.hstep == 0 {
             if cs.HasProposalBlock || now - nd.step_start >= TO_PROPOSE + r * TO_DELTA {
                 _ = do_prevote(net, mut nd)
@@ -661,8 +661,8 @@ func main(os OS) i64 {
         ai++
     }
 
-    var pvs []Ref[FilePV] = make([]Ref[FilePV], 0)
-    var vals []Validator = make([]Validator, 0)
+    var pvs []Ref[privval.FilePV] = make([]Ref[privval.FilePV], 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     var i i64 = 0
     for i < NV {
         pv := privval.NewFilePVFromSecret(str_to_bytes("chaos-val-" + i64_to_str(i)))
@@ -670,7 +670,7 @@ func main(os OS) i64 {
         push(mut vals, types.NewValidator(pv.PubKey, 10))
         i++
     }
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: CHAIN_ID,
         InitialHeight: 1,
@@ -691,7 +691,7 @@ func main(os OS) i64 {
         ports[i] = net.port(lfd)
         w.ports = ports
         push(mut nodes, new(Node{id: i, byz: i >= NV - n_byz, cs: cs, lfd: lfd, hstep: 0, step_start: 0, wait_start: -1,
-            own: make([]str, 0), own_mask: make([]i64, 0), blocks: make([]Block, 0), pend: make([]str, 0), voted: make([]str, 0),
+            own: make([]str, 0), own_mask: make([]i64, 0), blocks: make([]types.Block, 0), pend: make([]str, 0), voted: make([]str, 0),
             last_resend: 0, catchup_sent: make([]i64, NV)}))
         i++
     }

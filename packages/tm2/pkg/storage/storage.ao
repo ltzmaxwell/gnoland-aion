@@ -338,7 +338,7 @@ type DiskKV struct {
     Path             str
     Fd               i64
     WriteOff         i64
-    Mem              Ref[MemDB]
+    Mem              Ref[db.MemDB]
     TotalWrites      i64
     LiveKeys         i64
     AutoCompactMin   i64
@@ -391,7 +391,7 @@ func encode_disk_kv_frame(op u8, k []u8, v []u8) ([]u8, str) {
 
 // Opens or creates a persistent CRC32C DiskKV log, replaying intact records & truncating crash tails.
 func DiskKVOpen(path str) (Ref[DiskKV], str) {
-    var m Ref[MemDB] = db.NewMemDB()
+    var m Ref[db.MemDB] = db.NewMemDB()
     var valid_off i64 = 0
     var tot_w i64 = 0
     var live_k i64 = 0
@@ -494,7 +494,7 @@ func DiskKVSetNosync(mut dkv Ref[DiskKV], k []u8, v []u8) str {
     w := file_pwrite(dkv.Fd, dkv.WriteOff, frame)
     if w != len(frame) { return "short write to DiskKV" }
     dkv.WriteOff = dkv.WriteOff + w
-    var m Ref[MemDB] = dkv.Mem
+    var m Ref[db.MemDB] = dkv.Mem
     _, existed, _ := db.MemDBGet(m, k)
     db.MemDBSet(mut m, k, v)
     if !existed { dkv.LiveKeys = dkv.LiveKeys + 1 }
@@ -520,7 +520,7 @@ func DiskKVSet(mut dkv Ref[DiskKV], k []u8, v []u8) str {
     if w != len(frame) { return "short write to DiskKV" }
     if file_fsync(dkv.Fd) < 0 { return "DiskKV fsync failed" }
     dkv.WriteOff = dkv.WriteOff + w
-    var m Ref[MemDB] = dkv.Mem
+    var m Ref[db.MemDB] = dkv.Mem
     _, existed, _ := db.MemDBGet(m, k)
     db.MemDBSet(mut m, k, v)
     if !existed { dkv.LiveKeys = dkv.LiveKeys + 1 }
@@ -538,7 +538,7 @@ func DiskKVDelete(mut dkv Ref[DiskKV], k []u8) str {
     if w != len(frame) { return "short write to DiskKV" }
     if file_fsync(dkv.Fd) < 0 { return "DiskKV fsync failed" }
     dkv.WriteOff = dkv.WriteOff + w
-    var m Ref[MemDB] = dkv.Mem
+    var m Ref[db.MemDB] = dkv.Mem
     _, existed, _ := db.MemDBGet(m, k)
     db.MemDBDelete(mut m, k)
     if existed && dkv.LiveKeys > 0 { dkv.LiveKeys = dkv.LiveKeys - 1 }
@@ -566,15 +566,15 @@ func DiskKVClose(mut dkv Ref[DiskKV]) {
 // 4. Persistent Atomic FilePV (priv_validator_key.json & priv_validator_state.json)
 // =========================================================================
 
-func SavePrivValidatorKey(path str, pv PrivKeyEd25519) str {
+func SavePrivValidatorKey(path str, pv crypto.PrivKeyEd25519) str {
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     addr := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(pk))
     js := "{\"address\":\"" + addr + "\",\"pub_key\":\"" + crypto.BytesToHex(pk.Data) + "\",\"priv_key_seed\":\"" + crypto.BytesToHex(pv.Seed) + "\"}\n"
     return WriteFileAtomic(path, str_to_bytes(js))
 }
 
-func LoadPrivValidatorKey(path str) (PrivKeyEd25519, str) {
-    empty := PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
+func LoadPrivValidatorKey(path str) (crypto.PrivKeyEd25519, str) {
+    empty := crypto.PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
     bz, err := ReadFileAll(path)
     if err != "" { return empty, err }
     doc := bytes_to_str(bz)
@@ -588,7 +588,7 @@ func LoadPrivValidatorKey(path str) (PrivKeyEd25519, str) {
     return pv, ""
 }
 
-func SavePrivValidatorState(path str, fpv Ref[FilePV]) str {
+func SavePrivValidatorState(path str, fpv Ref[privval.FilePV]) str {
     if is_nil(fpv) {
         return "nil FilePV"
     }
@@ -597,8 +597,8 @@ func SavePrivValidatorState(path str, fpv Ref[FilePV]) str {
     return WriteFileAtomic(path, str_to_bytes(js))
 }
 
-func LoadPrivValidatorState(state_path str, pv PrivKeyEd25519) (Ref[FilePV], str) {
-    var fpv Ref[FilePV] = privval.NewFilePV(pv)
+func LoadPrivValidatorState(state_path str, pv crypto.PrivKeyEd25519) (Ref[privval.FilePV], str) {
+    var fpv Ref[privval.FilePV] = privval.NewFilePV(pv)
     if !file_exists(state_path) {
         return fpv, ""
     }
@@ -614,7 +614,7 @@ func LoadPrivValidatorState(state_path str, pv PrivKeyEd25519) (Ref[FilePV], str
     if h < 0 || r < 0 || s < 0 || s > 3 {
         return nil, "invalid HRS bounds in priv_validator_state.json"
     }
-    var lss LastSignState = fpv.State
+    var lss privval.LastSignState = fpv.State
     lss.Height = h
     lss.Round = r
     lss.Step = s
@@ -645,7 +645,7 @@ func LoadPrivValidatorState(state_path str, pv PrivKeyEd25519) (Ref[FilePV], str
 }
 
 // Signs a Vote and ATOMICALLY fsyncs `priv_validator_state.json` BEFORE returning the signature!
-func DiskPvSignVote(mut fpv Ref[FilePV], state_path str, chain_id str, v Vote) (Vote, str) {
+func DiskPvSignVote(mut fpv Ref[privval.FilePV], state_path str, chain_id str, v types.Vote) (types.Vote, str) {
     sv, err := privval.PrivvalSignVote(mut fpv, chain_id, v)
     if err != "" {
         return v, err
@@ -658,7 +658,7 @@ func DiskPvSignVote(mut fpv Ref[FilePV], state_path str, chain_id str, v Vote) (
 }
 
 // Signs a Proposal and ATOMICALLY fsyncs `priv_validator_state.json` BEFORE returning the signature!
-func DiskPvSignProposal(mut fpv Ref[FilePV], state_path str, chain_id str, p Proposal) (Proposal, str) {
+func DiskPvSignProposal(mut fpv Ref[privval.FilePV], state_path str, chain_id str, p types.Proposal) (types.Proposal, str) {
     sp, err := privval.PrivvalSignProposal(mut fpv, chain_id, p)
     if err != "" {
         return p, err
@@ -678,11 +678,11 @@ type DiskWAL struct {
     Path     str
     Fd       i64
     WriteOff i64
-    Cwal     Ref[ConsensusWAL]
+    Cwal     Ref[wal.ConsensusWAL]
 }
 
 func DiskWALOpen(path str) (Ref[DiskWAL], str) {
-    var cw Ref[ConsensusWAL] = wal.NewWal()
+    var cw Ref[wal.ConsensusWAL] = wal.NewWal()
     var woff i64 = 0
     if file_exists(path) {
         raw, rerr := ReadFileAll(path)
@@ -709,13 +709,13 @@ func DiskWALWrite(mut dw Ref[DiskWAL], kind i64, height i64, payload []u8) str {
     if is_nil(dw) || dw.Fd < 0 {
         return "closed DiskWAL"
     }
-    frame, err := wal.WalEncodeRecord(WALRecord{Kind: kind, Height: height, Payload: payload})
+    frame, err := wal.WalEncodeRecord(wal.WALRecord{Kind: kind, Height: height, Payload: payload})
     if err != "" { return err }
     w := file_pwrite(dw.Fd, dw.WriteOff, frame)
     if w != len(frame) { return "short write to DiskWAL" }
     if file_fsync(dw.Fd) < 0 { return "DiskWAL fsync failed" }
     dw.WriteOff = dw.WriteOff + w
-    var cw Ref[ConsensusWAL] = dw.Cwal
+    var cw Ref[wal.ConsensusWAL] = dw.Cwal
     return wal.WalWrite(mut cw, kind, height, payload)
 }
 
@@ -739,7 +739,7 @@ type DiskBlockStore struct {
     WriteOff      i64
     BaseHeight    i64 // 1 for genesis-synced homes; H > 1 for peer-snapshot-joined homes
     IndexedHeight i64
-    Bs            Ref[BlockStore]
+    Bs            Ref[blockstore.BlockStore]
     SaveErr       str // first failed save; the node must stop, later blocks cannot be saved
 }
 
@@ -830,7 +830,7 @@ func decode_bs_idx_entry(rec []u8) (i64, i64, i64, bool) {
     return h, off, flen, true
 }
 
-func encode_bs_record(blk Block, seen Commit) ([]u8, str) {
+func encode_bs_record(blk types.Block, seen types.Commit) ([]u8, str) {
     var pay []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut pay, 1, amino.TYP3_BYTE_LENGTH)
     amino.EncodeByteSlice(mut pay, blockchain.EncodeBlock(blk))
@@ -853,11 +853,11 @@ func encode_bs_record(blk Block, seen Commit) ([]u8, str) {
     return frame, ""
 }
 
-func decode_bs_payload(pay []u8) (Block, Commit, str) {
+func decode_bs_payload(pay []u8) (types.Block, types.Commit, str) {
     eb := blockchain.EmptyBlock()
     ec := types.EmptyCommit()
-    var blk Block = eb
-    var cm Commit = ec
+    var blk types.Block = eb
+    var cm types.Commit = ec
     var off i64 = 0
     for off < len(pay) {
         fn, tp, hl, err := amino.DecodeFieldKeyAt(pay, off)
@@ -885,7 +885,7 @@ func decode_bs_payload(pay []u8) (Block, Commit, str) {
 }
 
 func DiskBsOpen(path str) (Ref[DiskBlockStore], str) {
-    var bs Ref[BlockStore] = blockstore.NewBlockStore()
+    var bs Ref[blockstore.BlockStore] = blockstore.NewBlockStore()
     var valid_off i64 = 0
     base_h, berr := disk_bs_read_base(path)
     if berr != "" {
@@ -1030,7 +1030,7 @@ func DiskBsOpenIndexed(path str) (Ref[DiskBlockStore], str) {
 
 // Strict O(1) random-access block loader using binary `blocks.idx` (24B pread + 1 block frame pread).
 // Verifies BOTH index CRC32C and block frame CRC32C + decoded height without scanning any other block!
-func DiskBsLoadBlockIndexed(dbs Ref[DiskBlockStore], height i64) (Block, Commit, str) {
+func DiskBsLoadBlockIndexed(dbs Ref[DiskBlockStore], height i64) (types.Block, types.Commit, str) {
     eb := blockchain.EmptyBlock()
     ec := types.EmptyCommit()
     if is_nil(dbs) || dbs.Fd < 0 || dbs.IdxFd < 0 {
@@ -1090,7 +1090,7 @@ func DiskBsLoadBlockIndexed(dbs Ref[DiskBlockStore], height i64) (Block, Commit,
     return blk, cm, ""
 }
 
-func DiskBsSaveBlock(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSet], seen Commit) str {
+func DiskBsSaveBlock(mut dbs Ref[DiskBlockStore], blk types.Block, parts Ref[types.PartSet], seen types.Commit) str {
     if is_nil(dbs) || dbs.Fd < 0 {
         return "closed DiskBlockStore"
     }
@@ -1131,12 +1131,12 @@ func DiskBsSaveBlock(mut dbs Ref[DiskBlockStore], blk Block, parts Ref[PartSet],
             dbs.IndexedHeight = h
         }
     }
-    var bs Ref[BlockStore] = dbs.Bs
+    var bs Ref[blockstore.BlockStore] = dbs.Bs
     return blockstore.BsSaveBlock(mut bs, blk, parts, seen)
 }
 
 // Fast indexed save without duplicating full historical blocks in RAM (for large-scale block stores).
-func DiskBsSaveBlockIndexedOnly(mut dbs Ref[DiskBlockStore], blk Block, seen Commit, do_sync bool) str {
+func DiskBsSaveBlockIndexedOnly(mut dbs Ref[DiskBlockStore], blk types.Block, seen types.Commit, do_sync bool) str {
     if is_nil(dbs) || dbs.Fd < 0 || dbs.IdxFd < 0 {
         return "closed DiskBlockStore"
     }
@@ -1191,13 +1191,13 @@ func DiskBsClose(mut dbs Ref[DiskBlockStore]) {
 // 6. NodeKey & GenesisFile JSON Persistence for `--home <dir>`
 // =========================================================================
 
-func SaveNodeKey(path str, nk NodeKey) str {
+func SaveNodeKey(path str, nk p2p.NodeKey) str {
     js := "{\"node_id\":\"" + p2p.NodeKeyID(nk) + "\",\"priv_key_seed\":\"" + crypto.BytesToHex(nk.PrivKey.Seed) + "\"}\n"
     return WriteFileAtomic(path, str_to_bytes(js))
 }
 
-func LoadNodeKey(path str) (NodeKey, str) {
-    empty := NodeKey{PrivKey: PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}}
+func LoadNodeKey(path str) (p2p.NodeKey, str) {
+    empty := p2p.NodeKey{PrivKey: crypto.PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}}
     bz, err := ReadFileAll(path)
     if err != "" { return empty, err }
     s_hex, ok := json_find_str(bytes_to_str(bz), "priv_key_seed")
@@ -1206,16 +1206,16 @@ func LoadNodeKey(path str) (NodeKey, str) {
     }
     pv, perr := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(s_hex))
     if perr != "" { return empty, perr }
-    return NodeKey{PrivKey: pv}, ""
+    return p2p.NodeKey{PrivKey: pv}, ""
 }
 
 type GenesisAccount struct {
-    Address Address
+    Address crypto.Address
     Coins   str
 }
 
 type GenesisBundle struct {
-    Doc      GenesisDoc
+    Doc      types.GenesisDoc
     Accounts []GenesisAccount
 }
 
@@ -1257,12 +1257,12 @@ func SplitChar(s str, ch i64) []str {
 }
 
 func LoadGenesisBundle(path str) (GenesisBundle, str) {
-    empty_doc := GenesisDoc{
+    empty_doc := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: "",
         InitialHeight: 1,
         ConsensusParams: abci.DefaultConsensusParams(),
-        Validators: make([]Validator, 0),
+        Validators: make([]types.Validator, 0),
         AppHash: make([]u8, 0),
         AppStateJSON: "{}",
     }
@@ -1270,8 +1270,8 @@ func LoadGenesisBundle(path str) (GenesisBundle, str) {
     bz, err := ReadFileAll(path)
     if err != "" { return empty, err }
     lines := SplitChar(bytes_to_str(bz), 10)
-    var doc GenesisDoc = empty_doc
-    var vals []Validator = make([]Validator, 0)
+    var doc types.GenesisDoc = empty_doc
+    var vals []types.Validator = make([]types.Validator, 0)
     var accs []GenesisAccount = make([]GenesisAccount, 0)
     var i i64 = 0
     for i < len(lines) {
@@ -1287,7 +1287,7 @@ func LoadGenesisBundle(path str) (GenesisBundle, str) {
         } else if len(ln) >= 4 && str_slice(ln, 0, 4) == "val=" {
             parts := SplitChar(str_slice(ln, 4, len(ln)), 44)
             if len(parts) == 2 {
-                pk := PubKeyEd25519{Data: crypto.HexToBytes(parts[0])}
+                pk := crypto.PubKeyEd25519{Data: crypto.HexToBytes(parts[0])}
                 vp, ok := ParseI64Dec(parts[1])
                 if ok && len(pk.Data) == 32 && vp > 0 {
                     push(mut vals, types.NewValidator(pk, vp))
@@ -1341,7 +1341,7 @@ func DiskKVCompact(mut dkv Ref[DiskKV]) str {
         _ = file_remove(tmp)
         return ierr
     }
-    var it Ref[MemIterator] = it0
+    var it Ref[db.MemIterator] = it0
     var off i64 = 0
     for db.IterValid(it) {
         k := db.IterKey(it)

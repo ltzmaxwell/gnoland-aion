@@ -7,15 +7,15 @@ import "../privval"
 import "../types"
 
 func test_genesis_validate_and_state_transition() {
-    var pv1 Ref[FilePV] = privval.NewFilePVFromSecret(str_to_bytes("st-v1"))
-    var pv2 Ref[FilePV] = privval.NewFilePVFromSecret(str_to_bytes("st-v2"))
-    var pv3 Ref[FilePV] = privval.NewFilePVFromSecret(str_to_bytes("st-v3"))
-    var vals []Validator = make([]Validator, 0)
+    var pv1 Ref[privval.FilePV] = privval.NewFilePVFromSecret(str_to_bytes("st-v1"))
+    var pv2 Ref[privval.FilePV] = privval.NewFilePVFromSecret(str_to_bytes("st-v2"))
+    var pv3 Ref[privval.FilePV] = privval.NewFilePVFromSecret(str_to_bytes("st-v3"))
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, types.NewValidator(pv1.PubKey, 10))
     push(mut vals, types.NewValidator(pv2.PubKey, 10))
     push(mut vals, types.NewValidator(pv3.PubKey, 10))
 
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: "state-test-1",
         InitialHeight: 1,
@@ -29,7 +29,7 @@ func test_genesis_validate_and_state_transition() {
 
     // Build & validate Block 1
     prop1, _ := types.ValsetGetProposer(st0.Validators)
-    var txs1 []Bytes = make([]Bytes, 0)
+    var txs1 []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txs1, merkle.BytesStr("tx-1"))
     blk1 := StateMakeBlock(st0, 1, txs1, types.EmptyCommit(), prop1.Address, 1700000005)
     assert(ValidateBlock(st0, blk1) == "", "block 1 validates")
@@ -37,52 +37,52 @@ func test_genesis_validate_and_state_transition() {
     // Produce +2/3 Commit for Block 1
     bh1 := types.BlockHash(blk1)
     ps1 := types.NewPartSetFromData(bh1, 65536)
-    bid1 := BlockID{Hash: bh1, PartsHeader: types.PartSetHeaderOf(ps1)}
-    var vset1 Ref[VoteSet] = nil
+    bid1 := types.BlockID{Hash: bh1, PartsHeader: types.PartSetHeaderOf(ps1)}
+    var vset1 Ref[types.VoteSet] = nil
     vset1, _ = types.NewVoteSet("state-test-1", 1, 0, types.PRECOMMIT_TYPE, st0.Validators)
 
     idx1, _, _ := types.ValsetGetByAddress(st0.Validators, pv1.Address)
-    v1_raw := Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 1700000006, ValidatorAddress: pv1.Address, ValidatorIndex: idx1, Signature: make([]u8, 0)}
+    v1_raw := types.Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 1700000006, ValidatorAddress: pv1.Address, ValidatorIndex: idx1, Signature: make([]u8, 0)}
     v1_sig, _ := privval.PrivvalSignVote(mut pv1, "state-test-1", v1_raw)
     _, _, _ = types.VoteSetAddVote(mut vset1, v1_sig)
 
     idx2, _, _ := types.ValsetGetByAddress(st0.Validators, pv2.Address)
-    v2_raw := Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 1700000006, ValidatorAddress: pv2.Address, ValidatorIndex: idx2, Signature: make([]u8, 0)}
+    v2_raw := types.Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 1700000006, ValidatorAddress: pv2.Address, ValidatorIndex: idx2, Signature: make([]u8, 0)}
     v2_sig, _ := privval.PrivvalSignVote(mut pv2, "state-test-1", v2_raw)
     _, _, _ = types.VoteSetAddVote(mut vset1, v2_sig)
 
     idx3, _, _ := types.ValsetGetByAddress(st0.Validators, pv3.Address)
-    v3_raw := Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 1700000006, ValidatorAddress: pv3.Address, ValidatorIndex: idx3, Signature: make([]u8, 0)}
+    v3_raw := types.Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 1700000006, ValidatorAddress: pv3.Address, ValidatorIndex: idx3, Signature: make([]u8, 0)}
     v3_sig, _ := privval.PrivvalSignVote(mut pv3, "state-test-1", v3_raw)
     _, _, _ = types.VoteSetAddVote(mut vset1, v3_sig)
 
     c1, cerr1 := types.VoteSetMakeCommit(vset1)
     assert(cerr1 == "", "commit 1 created")
 
-    var deliv1 []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
-    push(mut deliv1, ResponseDeliverTx{Base: abci.ResponseOK(str_to_bytes("ok")), GasWanted: 1000, GasUsed: 500})
+    var deliv1 []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
+    push(mut deliv1, abci.ResponseDeliverTx{Base: abci.ResponseOK(str_to_bytes("ok")), GasWanted: 1000, GasUsed: 500})
     app_h1 := str_to_bytes("0123456789abcdef0123456789abcdef")
 
-    st1, uerr1 := UpdateState(st0, bid1, blk1.Header, deliv1, make([]ValidatorUpdate, 0), app_h1)
+    st1, uerr1 := UpdateState(st0, bid1, blk1.Header, deliv1, make([]abci.ValidatorUpdate, 0), app_h1)
     assert(uerr1 == "" && st1.LastBlockHeight == 1 && st1.LastBlockTotalTxs == 1, "state transitioned to H=1")
 
     // Build & validate Block 2 with LastCommit = c1
     prop2, _ := types.ValsetGetProposer(st1.Validators)
-    blk2 := StateMakeBlock(st1, 2, make([]Bytes, 0), c1, prop2.Address, 1700000010)
+    blk2 := StateMakeBlock(st1, 2, make([]merkle.Bytes, 0), c1, prop2.Address, 1700000010)
     assert(ValidateBlock(st1, blk2) == "", "block 2 validates with verified LastCommit")
 
     // Non-monotonic timestamp on Block 2 MUST be rejected!
-    blk2_bad_time := StateMakeBlock(st1, 2, make([]Bytes, 0), c1, prop2.Address, 1700000005)
+    blk2_bad_time := StateMakeBlock(st1, 2, make([]merkle.Bytes, 0), c1, prop2.Address, 1700000005)
     assert(ValidateBlock(st1, blk2_bad_time) != "", "non-monotonic timestamp rejected")
 }
 
 // Expected hashes come from Go's types.ABCIResults.Hash() on the same results.
 func test_results_hash_matches_go_vectors_and_ignores_gas() {
-    ok_data := ResponseDeliverTx{Base: abci.ResponseOK(str_to_bytes("(1 int)\n\n")), GasWanted: 1000, GasUsed: 500}
-    ok_empty := ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 1000, GasUsed: 500}
-    ok_text := ResponseDeliverTx{Base: abci.ResponseOK(str_to_bytes("ok")), GasWanted: 1000, GasUsed: 500}
+    ok_data := abci.ResponseDeliverTx{Base: abci.ResponseOK(str_to_bytes("(1 int)\n\n")), GasWanted: 1000, GasUsed: 500}
+    ok_empty := abci.ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 1000, GasUsed: 500}
+    ok_text := abci.ResponseDeliverTx{Base: abci.ResponseOK(str_to_bytes("ok")), GasWanted: 1000, GasUsed: 500}
 
-    var rs []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+    var rs []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
     assert(crypto.BytesToHex(DeliverResultsHash(rs)) == "", "no txs")
     push(mut rs, ok_data)
     assert(crypto.BytesToHex(DeliverResultsHash(rs)) == "4f49fa627273b4ec7b9f12150ec7b469660494bd7f6901c6e8ddd4c1aef20d9d", "one success")
@@ -92,20 +92,20 @@ func test_results_hash_matches_go_vectors_and_ignores_gas() {
     assert(h3 == "4571e4a1b7e28d3b203f3398999ef6bcb91a6b7c7c7ae4197a7cee80d8979039", "three successes")
 
     // The same results with other gas numbers hash the same.
-    rs[1] = ResponseDeliverTx{Base: ok_empty.Base, GasWanted: 7, GasUsed: 6}
+    rs[1] = abci.ResponseDeliverTx{Base: ok_empty.Base, GasWanted: 7, GasUsed: 6}
     assert(crypto.BytesToHex(DeliverResultsHash(rs)) == h3, "gas is not hashed")
 
     // Failures: only the code counts, never the log text.
-    var f1 []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
-    push(mut f1, ResponseDeliverTx{Base: abci.ResponseErr(5, "used 1234 gas"), GasWanted: 9, GasUsed: 9})
+    var f1 []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
+    push(mut f1, abci.ResponseDeliverTx{Base: abci.ResponseErr(5, "used 1234 gas"), GasWanted: 9, GasUsed: 9})
     assert(crypto.BytesToHex(DeliverResultsHash(f1)) == "75707a1ad1e96eda81371d81cd7157d643dcce8da592b2f6fd8a6f5813675f6e", "failure with code 5")
 
-    var attrs []EventAttribute = make([]EventAttribute, 0)
-    push(mut attrs, EventAttribute{Key: "k", Value: "v"})
-    push(mut attrs, EventAttribute{Key: "a", Value: "b"})
-    var eb ResponseBase = abci.ResponseOK(str_to_bytes("ok"))
-    push(mut eb.Events, Event{Kind: "T", Attrs: attrs})
-    var e1 []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
-    push(mut e1, ResponseDeliverTx{Base: eb, GasWanted: 9, GasUsed: 9})
+    var attrs []abci.EventAttribute = make([]abci.EventAttribute, 0)
+    push(mut attrs, abci.EventAttribute{Key: "k", Value: "v"})
+    push(mut attrs, abci.EventAttribute{Key: "a", Value: "b"})
+    var eb abci.ResponseBase = abci.ResponseOK(str_to_bytes("ok"))
+    push(mut eb.Events, abci.Event{Kind: "T", Attrs: attrs})
+    var e1 []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
+    push(mut e1, abci.ResponseDeliverTx{Base: eb, GasWanted: 9, GasUsed: 9})
     assert(crypto.BytesToHex(DeliverResultsHash(e1)) == "d5517705450fab63b7e47277b61253fed27a2f154e700437bc416bf752730c61", "event without pkg_path")
 }

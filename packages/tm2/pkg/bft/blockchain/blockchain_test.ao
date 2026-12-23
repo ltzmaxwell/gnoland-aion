@@ -8,9 +8,9 @@ import "../blockstore"
 import "../state"
 import "../types"
 
-func make_test_validators() ([]PrivKeyEd25519, []Validator) {
-    var pvs []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
-    var vals []Validator = make([]Validator, 0)
+func make_test_validators() ([]crypto.PrivKeyEd25519, []types.Validator) {
+    var pvs []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     var i i64 = 0
     for i < 4 {
         var seed []u8 = make([]u8, 32)
@@ -24,17 +24,17 @@ func make_test_validators() ([]PrivKeyEd25519, []Validator) {
     return pvs, vals
 }
 
-func build_signed_commit(chain_id str, vs Ref[ValidatorSet], pvs []PrivKeyEd25519, bid BlockID, h i64, ts i64) Commit {
+func build_signed_commit(chain_id str, vs Ref[types.ValidatorSet], pvs []crypto.PrivKeyEd25519, bid types.BlockID, h i64, ts i64) types.Commit {
     vset0, err := types.NewVoteSet(chain_id, h, 0, types.PRECOMMIT_TYPE, vs)
     assert(err == "")
-    var vset Ref[VoteSet] = vset0
+    var vset Ref[types.VoteSet] = vset0
     var i i64 = 0
     for i < len(pvs) {
         pk := crypto.Ed25519PrivkeyPubkey(pvs[i])
         addr := crypto.Ed25519PubkeyAddress(pk)
         vidx, _, ok := types.ValsetGetByAddress(vs, addr)
         assert(ok)
-        var v Vote = Vote{
+        var v types.Vote = types.Vote{
             VoteType: types.PRECOMMIT_TYPE,
             Height: h,
             Round: 0,
@@ -60,7 +60,7 @@ func build_signed_commit(chain_id str, vs Ref[ValidatorSet], pvs []PrivKeyEd2551
 
 func test_fast_sync_over_encrypted_p2p_and_byzantine_peer_ban() {
     pvs, vals := make_test_validators()
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: "gnoland-sync",
         InitialHeight: 1,
@@ -73,21 +73,21 @@ func test_fast_sync_over_encrypted_p2p_and_byzantine_peer_ban() {
     assert(gerr == "")
 
     // Leader builds and commits 4 valid signed blocks (heights 1..4) into its BlockStore
-    var bs_leader Ref[BlockStore] = blockstore.NewBlockStore()
-    var last_commit Commit = types.EmptyCommit()
-    var st State = st_leader
+    var bs_leader Ref[blockstore.BlockStore] = blockstore.NewBlockStore()
+    var last_commit types.Commit = types.EmptyCommit()
+    var st state.State = st_leader
     var h i64 = 1
     for h <= 4 {
         prop, pok := types.ValsetGetProposer(st.Validators)
         assert(pok)
-        var txs []Bytes = make([]Bytes, 0)
-        push(mut txs, Bytes{Data: str_to_bytes("tx_at_h_" + i64_to_str(h))})
+        var txs []merkle.Bytes = make([]merkle.Bytes, 0)
+        push(mut txs, merkle.Bytes{Data: str_to_bytes("tx_at_h_" + i64_to_str(h))})
         blk := state.StateMakeBlock(st, h, txs, last_commit, prop.Address, 1700000000 + h)
         parts := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-        bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
+        bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
         cm := build_signed_commit(st.ChainID, st.Validators, pvs, bid, h, 1700000000 + h)
         assert(blockstore.BsSaveBlock(mut bs_leader, blk, parts, cm) == "")
-        nst, uerr := state.UpdateState(st, bid, blk.Header, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), make([]u8, 0))
+        nst, uerr := state.UpdateState(st, bid, blk.Header, make([]abci.ResponseDeliverTx, 0), make([]abci.ValidatorUpdate, 0), make([]u8, 0))
         assert(uerr == "")
         st = nst
         last_commit = cm
@@ -97,8 +97,8 @@ func test_fast_sync_over_encrypted_p2p_and_byzantine_peer_ban() {
 
     // Wire encrypted P2P Switches between leader and catching-up follower!
     chs := p2p.DefaultTm2Channels()
-    var sw_lead Ref[Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("leader-p2p-seed-1234567890123456")), "gnoland-sync", "leader", "127.0.0.1", 26656, chs)
-    var sw_foll Ref[Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("follow-p2p-seed-1234567890123456")), "gnoland-sync", "follower", "127.0.0.1", 26657, chs)
+    var sw_lead Ref[p2p.Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("leader-p2p-seed-1234567890123456")), "gnoland-sync", "leader", "127.0.0.1", 26656, chs)
+    var sw_foll Ref[p2p.Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("follow-p2p-seed-1234567890123456")), "gnoland-sync", "follower", "127.0.0.1", 26657, chs)
     var eph1 []u8 = make([]u8, 32)
     var eph2 []u8 = make([]u8, 32)
     eph1[0] = 5
@@ -144,9 +144,9 @@ func test_fast_sync_over_encrypted_p2p_and_byzantine_peer_ban() {
     }
 
     // 4. Follower verifies blocks 1..3 using block(H+1).last_commit (cryptographic PeekTwoBlocks!)
-    var bs_foll Ref[BlockStore] = blockstore.NewBlockStore()
+    var bs_foll Ref[blockstore.BlockStore] = blockstore.NewBlockStore()
     st_foll0, _ := state.MakeGenesisState(gen)
-    var st_foll State = st_foll0
+    var st_foll state.State = st_foll0
     var synced i64 = 0
     for synced < 3 {
         first, second, _, has_two := BpPeekTwoBlocks(bp)
@@ -154,8 +154,8 @@ func test_fast_sync_over_encrypted_p2p_and_byzantine_peer_ban() {
         // Verify & save `first` using `second.last_commit`!
         assert(ReactorVerifyAndSaveBlock(st_foll, mut bs_foll, first, second.LastCommit) == "")
         parts := types.BlockMakePartSet(first, types.BLOCK_PART_SIZE_BYTES)
-        bid := BlockID{Hash: types.BlockHash(first), PartsHeader: types.PartSetHeaderOf(parts)}
-        nst, uerr := state.UpdateState(st_foll, bid, first.Header, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), make([]u8, 0))
+        bid := types.BlockID{Hash: types.BlockHash(first), PartsHeader: types.PartSetHeaderOf(parts)}
+        nst, uerr := state.UpdateState(st_foll, bid, first.Header, make([]abci.ResponseDeliverTx, 0), make([]abci.ValidatorUpdate, 0), make([]u8, 0))
         assert(uerr == "")
         st_foll = nst
         assert(BpPopRequest(mut bp) == "")
@@ -208,9 +208,9 @@ func test_upstream_go_blockchain_amino_any_golden_vectors() {
         h32[i] = u8(160 + i)
         i++
     }
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txs, merkle.BytesOf(str_to_bytes("hello")))
-    blk := types.MakeBlock(Header{
+    blk := types.MakeBlock(types.Header{
         Version: "v1.0.0-rc.0", ChainID: "gnoland-live", Height: 1, TimeSec: 1700000000,
         NumTxs: 1, TotalTxs: 1, AppVersion: "", LastBlockID: types.ZeroBlockID(),
         LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),

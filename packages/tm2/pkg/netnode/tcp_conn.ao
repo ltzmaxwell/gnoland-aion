@@ -154,7 +154,7 @@ func TCPReadExact(fd i64, want i64) ([]u8, str) {
 
 // Performs the exact upstream TM2 SecretConnection handshake over a live POSIX TCP socket
 // within a bounded monotonic deadline, rejecting invalid 3-byte ephemeral headers immediately.
-func TCPMakeSecretConnectionTimeout(fd i64, loc_nk NodeKey, timeout_ms i64) (Ref[SecretConnection], str) {
+func TCPMakeSecretConnectionTimeout(fd i64, loc_nk p2p.NodeKey, timeout_ms i64) (Ref[p2p.SecretConnection], str) {
     if fd <= 0 {
         return nil, "invalid socket fd"
     }
@@ -219,7 +219,7 @@ func TCPMakeSecretConnectionTimeout(fd i64, loc_nk NodeKey, timeout_ms i64) (Ref
     if init_err != "" {
         return nil, init_err
     }
-    var sc Ref[SecretConnection] = sc0
+    var sc Ref[p2p.SecretConnection] = sc0
 
     // Step 3: Sign challenge, seal 101-byte TM2 AuthSigMessage into 1044-byte frame 0, exchange!
     loc_pk := p2p.NodeKeyPubkey(loc_nk)
@@ -260,12 +260,12 @@ func TCPMakeSecretConnectionTimeout(fd i64, loc_nk NodeKey, timeout_ms i64) (Ref
     return sc, ""
 }
 
-func TCPMakeSecretConnection(fd i64, loc_nk NodeKey) (Ref[SecretConnection], str) {
+func TCPMakeSecretConnection(fd i64, loc_nk p2p.NodeKey) (Ref[p2p.SecretConnection], str) {
     return TCPMakeSecretConnectionTimeout(fd, loc_nk, DEFAULT_STS_DEADLINE_MS)
 }
 
 // Sends arbitrary bytes over an established TCP SecretConnection in exact 1044-byte ChaCha20-Poly1305 frames.
-func TCPSecretWrite(fd i64, mut sc Ref[SecretConnection], data []u8) str {
+func TCPSecretWrite(fd i64, mut sc Ref[p2p.SecretConnection], data []u8) str {
     var off i64 = 0
     for off < len(data) {
         rem := len(data) - off
@@ -307,7 +307,7 @@ func NewMConnStreamState() Ref[MConnStreamState] {
 
 // Reads one decrypted chunk (<= 1024B) preserving partial STS frame bytes in `RawBuf` on timeout,
 // enforcing an absolute monotonic deadline so slow-drip peers cannot stall frame assembly.
-func TCPSecretReadChunkBufferedDeadline(fd i64, mut sc Ref[SecretConnection], mut raw_buf []u8, deadline i64) ([]u8, str) {
+func TCPSecretReadChunkBufferedDeadline(fd i64, mut sc Ref[p2p.SecretConnection], mut raw_buf []u8, deadline i64) ([]u8, str) {
     if fd <= 0 {
         return make([]u8, 0), "invalid socket fd"
     }
@@ -346,12 +346,12 @@ func TCPSecretReadChunkBufferedDeadline(fd i64, mut sc Ref[SecretConnection], mu
     return plain, oerr
 }
 
-func TCPSecretReadChunkBuffered(fd i64, mut sc Ref[SecretConnection], mut raw_buf []u8) ([]u8, str) {
+func TCPSecretReadChunkBuffered(fd i64, mut sc Ref[p2p.SecretConnection], mut raw_buf []u8) ([]u8, str) {
     return TCPSecretReadChunkBufferedDeadline(fd, mut sc, mut raw_buf, time_ms() + DEFAULT_STS_DEADLINE_MS)
 }
 
 // Reads one decrypted chunk (<= 1024B) from an established TCP SecretConnection within timeout_ms.
-func tcp_secret_read_chunk_deadline(fd i64, mut sc Ref[SecretConnection], timeout_ms i64) ([]u8, str) {
+func tcp_secret_read_chunk_deadline(fd i64, mut sc Ref[p2p.SecretConnection], timeout_ms i64) ([]u8, str) {
     sealed, rerr := TCPReadExactDeadline(fd, p2p.SECRET_MAX_WIRE_FRAME, timeout_ms)
     if rerr != "" {
         return make([]u8, 0), rerr
@@ -360,16 +360,16 @@ func tcp_secret_read_chunk_deadline(fd i64, mut sc Ref[SecretConnection], timeou
     return plain, oerr
 }
 
-func TCPSecretReadChunk(fd i64, mut sc Ref[SecretConnection]) ([]u8, str) {
+func TCPSecretReadChunk(fd i64, mut sc Ref[p2p.SecretConnection]) ([]u8, str) {
     return tcp_secret_read_chunk_deadline(fd, mut sc, DEFAULT_STS_DEADLINE_MS)
 }
 
 // Exchanges exact upstream Amino-sized NodeInfo over an established SecretConnection,
 // reading via the stream buffer so multi-chunk NodeInfo AND coalesced trailing MConnection
 // packets in the peer's initial TCP burst are preserved intact in `RxBuf`.
-func TCPExchangeNodeInfoStream(fd i64, mut sc Ref[SecretConnection], local_ni NodeInfo, mut rx_buf []u8) (NodeInfo, str) {
-    empty := NodeInfo{
-        NetAddress: NetAddress{ID: "", IP: "", Port: 0},
+func TCPExchangeNodeInfoStream(fd i64, mut sc Ref[p2p.SecretConnection], local_ni p2p.NodeInfo, mut rx_buf []u8) (p2p.NodeInfo, str) {
+    empty := p2p.NodeInfo{
+        NetAddress: p2p.NetAddress{ID: "", IP: "", Port: 0},
         Network: "", Software: "", Version: "",
         Channels: make([]u8, 0), Moniker: "", RPCAddress: "",
     }
@@ -397,21 +397,21 @@ func TCPExchangeNodeInfoStream(fd i64, mut sc Ref[SecretConnection], local_ni No
 }
 
 // Exchanges exact upstream Amino-sized NodeInfo over an established SecretConnection!
-func TCPExchangeNodeInfo(fd i64, mut sc Ref[SecretConnection], local_ni NodeInfo) (NodeInfo, str) {
+func TCPExchangeNodeInfo(fd i64, mut sc Ref[p2p.SecretConnection], local_ni p2p.NodeInfo) (p2p.NodeInfo, str) {
     var rx_buf []u8 = make([]u8, 0)
     return TCPExchangeNodeInfoStream(fd, mut sc, local_ni, mut rx_buf)
 }
 
-func TCPMconnSendPing(fd i64, mut sc Ref[SecretConnection]) str {
+func TCPMconnSendPing(fd i64, mut sc Ref[p2p.SecretConnection]) str {
     return TCPSecretWrite(fd, mut sc, p2p.EncodeMconnPing())
 }
 
-func TCPMconnSendPong(fd i64, mut sc Ref[SecretConnection]) str {
+func TCPMconnSendPong(fd i64, mut sc Ref[p2p.SecretConnection]) str {
     return TCPSecretWrite(fd, mut sc, p2p.EncodeMconnPong())
 }
 
 // Sends a multiplexed MConnection channel message using EXACT upstream Go TM2 amino.MarshalAnySized framing!
-func TCPMconnSendMsg(fd i64, mut sc Ref[SecretConnection], ch_id u8, msg []u8) str {
+func TCPMconnSendMsg(fd i64, mut sc Ref[p2p.SecretConnection], ch_id u8, msg []u8) str {
     var off i64 = 0
     var done bool = false
     for !done {
@@ -428,7 +428,7 @@ func TCPMconnSendMsg(fd i64, mut sc Ref[SecretConnection], ch_id u8, msg []u8) s
         }
         off = off + take
         is_eof := off >= len(msg)
-        pm := p2p.EncodeMconnMsg(PacketMsg{ChannelID: ch_id, EOF: is_eof, Bytes: chunk})
+        pm := p2p.EncodeMconnMsg(p2p.PacketMsg{ChannelID: ch_id, EOF: is_eof, Bytes: chunk})
         sealed, serr := p2p.SecretSealChunk(mut sc, pm)
         if serr != "" {
             return serr
@@ -444,7 +444,7 @@ func TCPMconnSendMsg(fd i64, mut sc Ref[SecretConnection], ch_id u8, msg []u8) s
     return ""
 }
 
-func PeerConnMconnSendPong(c PeerConn, mut sc Ref[SecretConnection]) str {
+func PeerConnMconnSendPong(c PeerConn, mut sc Ref[p2p.SecretConnection]) str {
     if PeerConnIsClosed(c) {
         return "peer connection closed"
     }
@@ -455,7 +455,7 @@ func PeerConnMconnSendPong(c PeerConn, mut sc Ref[SecretConnection]) str {
     return PeerConnWriteAll(c, sealed)
 }
 
-func PeerConnMconnSendMsg(c PeerConn, mut sc Ref[SecretConnection], ch_id u8, msg []u8) str {
+func PeerConnMconnSendMsg(c PeerConn, mut sc Ref[p2p.SecretConnection], ch_id u8, msg []u8) str {
     var off i64 = 0
     var done bool = false
     for !done {
@@ -475,7 +475,7 @@ func PeerConnMconnSendMsg(c PeerConn, mut sc Ref[SecretConnection], ch_id u8, ms
         }
         off = off + take
         is_eof := off >= len(msg)
-        pm := p2p.EncodeMconnMsg(PacketMsg{ChannelID: ch_id, EOF: is_eof, Bytes: chunk})
+        pm := p2p.EncodeMconnMsg(p2p.PacketMsg{ChannelID: ch_id, EOF: is_eof, Bytes: chunk})
         sealed, serr := p2p.SecretSealChunk(mut sc, pm)
         if serr != "" {
             return serr
@@ -492,7 +492,7 @@ func PeerConnMconnSendMsg(c PeerConn, mut sc Ref[SecretConnection], ch_id u8, ms
 }
 
 // Reads one amino.MarshalAnySized MConnection packet within timeout_ms, preserving trailing bytes in RxBuf.
-func tcp_mconn_read_raw_packet_deadline(fd i64, mut sc Ref[SecretConnection], mut rx_buf []u8, timeout_ms i64) ([]u8, str) {
+func tcp_mconn_read_raw_packet_deadline(fd i64, mut sc Ref[p2p.SecretConnection], mut rx_buf []u8, timeout_ms i64) ([]u8, str) {
     var pkt_len i64 = 0
     var hdr_n i64 = 0
     var empty_chunks i64 = 0
@@ -580,11 +580,11 @@ func tcp_mconn_read_raw_packet_deadline(fd i64, mut sc Ref[SecretConnection], mu
     return pkt, ""
 }
 
-func tcp_mconn_read_raw_packet(fd i64, mut sc Ref[SecretConnection], mut rx_buf []u8) ([]u8, str) {
+func tcp_mconn_read_raw_packet(fd i64, mut sc Ref[p2p.SecretConnection], mut rx_buf []u8) ([]u8, str) {
     return tcp_mconn_read_raw_packet_deadline(fd, mut sc, mut rx_buf, DEFAULT_STS_DEADLINE_MS)
 }
 
-func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[SecretConnection], mut st Ref[MConnStreamState]) ([]u8, str) {
+func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState]) ([]u8, str) {
     var pkt_len i64 = 0
     var hdr_n i64 = 0
     var rx_buf []u8 = st.RxBuf
@@ -687,7 +687,7 @@ func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[SecretConnection], mu
 
 // Lossless per-channel MConnection packet receiver: preserves partial STS frames, coalesced packets,
 // and interleaved per-channel chunks across poll timeouts, while rejecting 0-byte non-EOF DoS chunks.
-func TCPMconnRecvPacketStateful(fd i64, mut sc Ref[SecretConnection], mut st Ref[MConnStreamState]) (i64, u8, []u8, str) {
+func TCPMconnRecvPacketStateful(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState]) (i64, u8, []u8, str) {
     var steps i64 = 0
     for steps < 64 {
         steps++
@@ -743,7 +743,7 @@ func TCPMconnRecvPacketStateful(fd i64, mut sc Ref[SecretConnection], mut st Ref
 }
 
 // Reads and reassembles one complete MConnection message (or Ping/Pong) within timeout_ms.
-func TCPMconnRecvPacketStreamTimeout(fd i64, mut sc Ref[SecretConnection], mut rx_buf []u8, timeout_ms i64) (i64, u8, []u8, str) {
+func TCPMconnRecvPacketStreamTimeout(fd i64, mut sc Ref[p2p.SecretConnection], mut rx_buf []u8, timeout_ms i64) (i64, u8, []u8, str) {
     var acc []u8 = make([]u8, 0)
     var cur_ch u8 = 0
     var has_ch bool = false
@@ -802,18 +802,18 @@ func TCPMconnRecvPacketStreamTimeout(fd i64, mut sc Ref[SecretConnection], mut r
     return 0, 0, make([]u8, 0), "MConnection chunk count exceeded"
 }
 
-func TCPMconnRecvPacketStream(fd i64, mut sc Ref[SecretConnection], mut rx_buf []u8) (i64, u8, []u8, str) {
+func TCPMconnRecvPacketStream(fd i64, mut sc Ref[p2p.SecretConnection], mut rx_buf []u8) (i64, u8, []u8, str) {
     return TCPMconnRecvPacketStreamTimeout(fd, mut sc, mut rx_buf, DEFAULT_STS_DEADLINE_MS)
 }
 
 // Single-shot wrapper for callers without a persistent RxBuf.
-func TCPMconnRecvPacket(fd i64, mut sc Ref[SecretConnection]) (i64, u8, []u8, str) {
+func TCPMconnRecvPacket(fd i64, mut sc Ref[p2p.SecretConnection]) (i64, u8, []u8, str) {
     var rx_buf []u8 = make([]u8, 0)
     return TCPMconnRecvPacketStream(fd, mut sc, mut rx_buf)
 }
 
 // Convenience wrapper that skips Ping/Pong control packets within a total timeout_ms budget.
-func TCPMconnRecvMsgTimeout(fd i64, mut sc Ref[SecretConnection], timeout_ms i64) (u8, []u8, str) {
+func TCPMconnRecvMsgTimeout(fd i64, mut sc Ref[p2p.SecretConnection], timeout_ms i64) (u8, []u8, str) {
     var eff_ms i64 = timeout_ms
     if eff_ms <= 0 {
         eff_ms = DEFAULT_STS_DEADLINE_MS
@@ -838,7 +838,7 @@ func TCPMconnRecvMsgTimeout(fd i64, mut sc Ref[SecretConnection], timeout_ms i64
     return 0, make([]u8, 0), "too many MConnection control packets"
 }
 
-func TCPMconnRecvMsg(fd i64, mut sc Ref[SecretConnection]) (u8, []u8, str) {
+func TCPMconnRecvMsg(fd i64, mut sc Ref[p2p.SecretConnection]) (u8, []u8, str) {
     return TCPMconnRecvMsgTimeout(fd, mut sc, DEFAULT_STS_DEADLINE_MS)
 }
 
@@ -846,7 +846,7 @@ func TCPMconnRecvMsg(fd i64, mut sc Ref[SecretConnection]) (u8, []u8, str) {
 // 4. Consensus Proposal+Block & Vote Wire Codecs for CH_CONS_DATA / CH_CONS_VOTE
 // =========================================================================
 
-func encode_proposal(p Proposal) []u8 {
+func encode_proposal(p types.Proposal) []u8 {
     var buf []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_VARINT)
     amino.EncodeVarint(mut buf, p.Height)
@@ -863,12 +863,12 @@ func encode_proposal(p Proposal) []u8 {
     return buf
 }
 
-func decode_proposal(buf []u8) (Proposal, str) {
-    empty := Proposal{
+func decode_proposal(buf []u8) (types.Proposal, str) {
+    empty := types.Proposal{
         Height: 0, Round: 0, PolRound: -1, BlockID: types.ZeroBlockID(),
         TimestampSec: 0, Signature: make([]u8, 0),
     }
-    var p Proposal = empty
+    var p types.Proposal = empty
     var off i64 = 0
     for off < len(buf) {
         fn, tp, hl, err := amino.DecodeFieldKeyAt(buf, off)
@@ -913,7 +913,7 @@ func decode_proposal(buf []u8) (Proposal, str) {
     return p, ""
 }
 
-func EncodeProposalAndBlock(p Proposal, blk Block) []u8 {
+func EncodeProposalAndBlock(p types.Proposal, blk types.Block) []u8 {
     var buf []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
     amino.EncodeByteSlice(mut buf, encode_proposal(p))
@@ -922,11 +922,11 @@ func EncodeProposalAndBlock(p Proposal, blk Block) []u8 {
     return buf
 }
 
-func DecodeProposalAndBlock(buf []u8) (Proposal, Block, str) {
-    ep := Proposal{Height: 0, Round: 0, PolRound: -1, BlockID: types.ZeroBlockID(), TimestampSec: 0, Signature: make([]u8, 0)}
+func DecodeProposalAndBlock(buf []u8) (types.Proposal, types.Block, str) {
+    ep := types.Proposal{Height: 0, Round: 0, PolRound: -1, BlockID: types.ZeroBlockID(), TimestampSec: 0, Signature: make([]u8, 0)}
     eb := blockchain.EmptyBlock()
-    var p Proposal = ep
-    var blk Block = eb
+    var p types.Proposal = ep
+    var blk types.Block = eb
     var off i64 = 0
     for off < len(buf) {
         fn, tp, hl, err := amino.DecodeFieldKeyAt(buf, off)

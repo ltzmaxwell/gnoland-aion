@@ -7,6 +7,9 @@ import "../../../tm2/pkg/iavl"
 import "../../../tm2/pkg/sdk"
 import "../../../tm2/pkg/store"
 import "../sdk/vm"
+import "../../../tm2/pkg/bft/abci"
+import "../../../tm2/pkg/crypto/merkle"
+import "../../../tm2/pkg/std"
 
 // Snapshot of the committed non-VM app state (D4, D7, D8). Header line
 // `AIONSNAP <format_version> <RulesVersion> <height> <AppHashHex> <body_sha256_hex>`, then a body of
@@ -153,7 +156,7 @@ func snap_r_count(mut r Ref[SnapRd]) i64 {
 // 2. IAVL trees: every version, each node written once (keyed by its hash)
 // =========================================================================
 
-func snap_iavl_node(mut t Ref[SnapNodeTab], n Ref[Node]) i64 {
+func snap_iavl_node(mut t Ref[SnapNodeTab], n Ref[iavl.Node]) i64 {
     if is_nil(n) { return -1 }
     hk := BytesToHex(n.Hash)
     if map_has(t.idx, hk) { return map_get(t.idx, hk) }
@@ -174,7 +177,7 @@ func snap_iavl_node(mut t Ref[SnapNodeTab], n Ref[Node]) i64 {
     return id
 }
 
-func SnapEncodeIavl(mut b []u8, tr Ref[Tree]) {
+func SnapEncodeIavl(mut b []u8, tr Ref[iavl.Tree]) {
     var tab Ref[SnapNodeTab] = new(SnapNodeTab{idx: make(Map[str, i64]), n: 0, out: make([]u8, 0)})
     var roots []i64 = make([]i64, 0)
     var v i64 = 0
@@ -199,7 +202,7 @@ func SnapEncodeIavl(mut b []u8, tr Ref[Tree]) {
     }
 }
 
-func snap_node_at(mut r Ref[SnapRd], nodes []Ref[Node], idx i64) Ref[Node] {
+func snap_node_at(mut r Ref[SnapRd], nodes []Ref[iavl.Node], idx i64) Ref[iavl.Node] {
     if idx < -1 || idx >= len(nodes) {
         snap_fail(mut r, "bad node index in snapshot body")
         return nil
@@ -224,11 +227,11 @@ func snap_bytes_eq(a []u8, b []u8) bool {
 // Rebuilds every node hash and checks what the hash does not cover: inner key = smallest
 // key of the right subtree, ordered keys, size/height sums, child versions <= parent version,
 // root of version v made at or before v (or the tree version), working root = latest root.
-func SnapDecodeIavl(mut r Ref[SnapRd]) Ref[Tree] {
+func SnapDecodeIavl(mut r Ref[SnapRd]) Ref[iavl.Tree] {
     cnt := snap_r_count(mut r)
-    var nodes []Ref[Node] = make([]Ref[Node], 0)
-    var mins []Bytes = make([]Bytes, 0)
-    var maxs []Bytes = make([]Bytes, 0)
+    var nodes []Ref[iavl.Node] = make([]Ref[iavl.Node], 0)
+    var mins []merkle.Bytes = make([]merkle.Bytes, 0)
+    var maxs []merkle.Bytes = make([]merkle.Bytes, 0)
     var i i64 = 0
     for i < cnt && r.err == "" {
         key := snap_r_bytes(mut r)
@@ -252,8 +255,8 @@ func SnapDecodeIavl(mut r Ref[SnapRd]) Ref[Tree] {
                 return nil
             }
             h = iavl.LeafNodeHash(key, val, ver)
-            push(mut mins, Bytes{Data: key})
-            push(mut maxs, Bytes{Data: key})
+            push(mut mins, merkle.Bytes{Data: key})
+            push(mut maxs, merkle.Bytes{Data: key})
         } else if li >= 0 && ri >= 0 {
             var mh i64 = left.Height
             if right.Height > mh { mh = right.Height }
@@ -266,13 +269,13 @@ func SnapDecodeIavl(mut r Ref[SnapRd]) Ref[Tree] {
                 return nil
             }
             h = iavl.InnerNodeHash(ht, sz, ver, left.Hash, right.Hash)
-            push(mut mins, Bytes{Data: mins[li].Data})
-            push(mut maxs, Bytes{Data: maxs[ri].Data})
+            push(mut mins, merkle.Bytes{Data: mins[li].Data})
+            push(mut maxs, merkle.Bytes{Data: maxs[ri].Data})
         } else {
             snap_fail(mut r, "inner node with one child in snapshot body")
             return nil
         }
-        push(mut nodes, new(Node{Key: key, Value: val, Hash: h, Version: ver, Size: sz, Height: ht, Left: left, Right: right}))
+        push(mut nodes, new(iavl.Node{Key: key, Value: val, Hash: h, Version: ver, Size: sz, Height: ht, Left: left, Right: right}))
         i++
     }
     tver := SnapRI64(mut r)
@@ -285,8 +288,8 @@ func SnapDecodeIavl(mut r Ref[SnapRd]) Ref[Tree] {
         snap_fail(mut r, "tree version count mismatch in snapshot body")
         return nil
     }
-    var vers []VersionRoot = make([]VersionRoot, 0)
-    var hashes []HashBytes = make([]HashBytes, 0)
+    var vers []iavl.VersionRoot = make([]iavl.VersionRoot, 0)
+    var hashes []iavl.HashBytes = make([]iavl.HashBytes, 0)
     var last_idx i64 = -1
     i = 0
     for i < nv && r.err == "" {
@@ -299,11 +302,11 @@ func SnapDecodeIavl(mut r Ref[SnapRd]) Ref[Tree] {
             return nil
         }
         last_idx = ridx
-        push(mut vers, VersionRoot{Root: vr})
+        push(mut vers, iavl.VersionRoot{Root: vr})
         if is_nil(vr) {
-            push(mut hashes, HashBytes{Data: make([]u8, 0)})
+            push(mut hashes, iavl.HashBytes{Data: make([]u8, 0)})
         } else {
-            push(mut hashes, HashBytes{Data: vr.Hash})
+            push(mut hashes, iavl.HashBytes{Data: vr.Hash})
         }
         i++
     }
@@ -312,18 +315,18 @@ func SnapDecodeIavl(mut r Ref[SnapRd]) Ref[Tree] {
     }
     wroot := snap_node_at(mut r, nodes, work)
     if r.err != "" { return nil }
-    return new(Tree{Root: wroot, Version: tver, Versions: vers, VersionHashes: hashes})
+    return new(iavl.Tree{Root: wroot, Version: tver, Versions: vers, VersionHashes: hashes})
 }
 
 // =========================================================================
 // 3. Keeper, VM-store counters, app fields
 // =========================================================================
 
-func snap_w_addr(mut b []u8, a Address) {
+func snap_w_addr(mut b []u8, a crypto.Address) {
     SnapWBytes(mut b, a.Data)
 }
 
-func snap_w_vm_params(mut b []u8, p VMParams) {
+func snap_w_vm_params(mut b []u8, p vm.VMParams) {
     snap_w_str(mut b, p.SysnamesPkgpath)
     snap_w_str(mut b, p.ChainDomain)
     snap_w_str(mut b, p.ChainDenom)
@@ -336,7 +339,7 @@ func snap_w_vm_params(mut b []u8, p VMParams) {
     snap_w_addr(mut b, p.Approver)
 }
 
-func snap_r_vm_params(mut r Ref[SnapRd]) VMParams {
+func snap_r_vm_params(mut r Ref[SnapRd]) vm.VMParams {
     sp := snap_r_str(mut r)
     cd := snap_r_str(mut r)
     cn := snap_r_str(mut r)
@@ -347,11 +350,11 @@ func snap_r_vm_params(mut r Ref[SnapRd]) VMParams {
     im := snap_r_bool(mut r)
     ha := snap_r_bool(mut r)
     ap := snap_r_bytes(mut r)
-    return VMParams{SysnamesPkgpath: sp, ChainDomain: cd, ChainDenom: cn, DefaultDeposit: dd, StoragePrice: pr,
-        MaxQueryOutputBytes: mq, QueryMaxGas: qg, InertModeEnabled: im, HasApprover: ha, Approver: Address{Data: ap}}
+    return vm.VMParams{SysnamesPkgpath: sp, ChainDomain: cd, ChainDenom: cn, DefaultDeposit: dd, StoragePrice: pr,
+        MaxQueryOutputBytes: mq, QueryMaxGas: qg, InertModeEnabled: im, HasApprover: ha, Approver: crypto.Address{Data: ap}}
 }
 
-func snap_w_meta(mut b []u8, m PackageMeta) {
+func snap_w_meta(mut b []u8, m vm.PackageMeta) {
     snap_w_str(mut b, m.PkgPath)
     snap_w_str(mut b, m.PkgName)
     SnapWI64(mut b, m.Status)
@@ -373,7 +376,7 @@ func snap_w_meta(mut b []u8, m PackageMeta) {
     }
 }
 
-func snap_r_meta(mut r Ref[SnapRd]) PackageMeta {
+func snap_r_meta(mut r Ref[SnapRd]) vm.PackageMeta {
     pp := snap_r_str(mut r)
     pn := snap_r_str(mut r)
     st := SnapRI64(mut r)
@@ -386,21 +389,21 @@ func snap_r_meta(mut r Ref[SnapRd]) PackageMeta {
     ch := snap_r_str(mut r)
     cp := SnapRI64(mut r)
     rr := snap_r_str(mut r)
-    var files []MemFile = make([]MemFile, 0)
+    var files []vm.MemFile = make([]vm.MemFile, 0)
     nf := snap_r_count(mut r)
     var i i64 = 0
     for i < nf && r.err == "" {
         fname := snap_r_str(mut r)
         fbody := snap_r_str(mut r)
-        push(mut files, MemFile{Name: fname, Body: fbody})
+        push(mut files, vm.MemFile{Name: fname, Body: fbody})
         i++
     }
-    return PackageMeta{PkgPath: pp, PkgName: pn, Status: st, Creator: Address{Data: cr}, SubmitHeight: sh,
+    return vm.PackageMeta{PkgPath: pp, PkgName: pn, Status: st, Creator: crypto.Address{Data: cr}, SubmitHeight: sh,
         EnableHeight: eh, PkgHash: ph, StorageBytes: sb, DepositLocked: dl, CertHash: ch,
         CertProvenCount: cp, RejectReason: rr, Files: files}
 }
 
-func snap_w_gno_store(mut b []u8, gs Ref[GnoStore]) {
+func snap_w_gno_store(mut b []u8, gs Ref[gnovm.GnoStore]) {
     if is_nil(gs) {
         SnapWI64(mut b, 0)
         SnapWI64(mut b, 0)
@@ -434,13 +437,13 @@ func snap_w_gno_store(mut b []u8, gs Ref[GnoStore]) {
 
 type SnapGnoStore struct {
     pkg_seq      Map[str, i64]
-    pkg_meta     Map[str, Ref[ObjMeta]]
+    pkg_meta     Map[str, Ref[gnovm.ObjMeta]]
     global_stamp i64
 }
 
 func snap_r_gno_store(mut r Ref[SnapRd]) SnapGnoStore {
     var seq Map[str, i64] = make(Map[str, i64])
-    var meta Map[str, Ref[ObjMeta]] = make(Map[str, Ref[ObjMeta]])
+    var meta Map[str, Ref[gnovm.ObjMeta]] = make(Map[str, Ref[gnovm.ObjMeta]])
     var n i64 = snap_r_count(mut r)
     var i i64 = 0
     for i < n && r.err == "" {
@@ -458,7 +461,7 @@ func snap_r_gno_store(mut r Ref[SnapRd]) SnapGnoStore {
         ro := SnapRI64(mut r)
         dirty := SnapRI64(mut r)
         cs := SnapRI64(mut r)
-        map_set(mut meta, k, new(ObjMeta{ObjectID: oid, PkgID: pid, OwnerID: own, IsReadonly: ro, IsDirty: dirty, CrossingStamp: cs}))
+        map_set(mut meta, k, new(gnovm.ObjMeta{ObjectID: oid, PkgID: pid, OwnerID: own, IsReadonly: ro, IsDirty: dirty, CrossingStamp: cs}))
         i++
     }
     stamp := SnapRI64(mut r)
@@ -470,8 +473,8 @@ func snap_r_gno_store(mut r Ref[SnapRd]) SnapGnoStore {
 // =========================================================================
 
 // The keeper's machine, then the base app's.
-func SnapMachines(app Ref[GnoLandApp]) []Ref[GnoMachine] {
-    var ms []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
+func SnapMachines(app Ref[GnoLandApp]) []Ref[gnovm.GnoMachine] {
+    var ms []Ref[gnovm.GnoMachine] = make([]Ref[gnovm.GnoMachine], 0)
     push(mut ms, app.Vmk.Machine)
     push(mut ms, app.Base.VM)
     return ms
@@ -608,22 +611,22 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     mgp_amt := SnapRI64(mut r)
     mgp_gas := SnapRI64(mut r)
     ev := SnapRI64(mut r)
-    var vus []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    var vus []abci.ValidatorUpdate = make([]abci.ValidatorUpdate, 0)
     nvu := snap_r_count(mut r)
     var i i64 = 0
     for i < nvu && r.err == "" {
         va := snap_r_bytes(mut r)
         vk := snap_r_bytes(mut r)
         vp := SnapRI64(mut r)
-        push(mut vus, ValidatorUpdate{Address: Address{Data: va}, PubKey: PubKeyEd25519{Data: vk}, Power: vp})
+        push(mut vus, abci.ValidatorUpdate{Address: crypto.Address{Data: va}, PubKey: crypto.PubKeyEd25519{Data: vk}, Power: vp})
         i++
     }
     chain_id := snap_r_str(mut r)
     dh := SnapRI64(mut r)
     dt := SnapRI64(mut r)
     cver := SnapRI64(mut r)
-    var stores []NamedStore = make([]NamedStore, 0)
-    var infos []StoreInfo = make([]StoreInfo, 0)
+    var stores []store.NamedStore = make([]store.NamedStore, 0)
+    var infos []store.StoreInfo = make([]store.StoreInfo, 0)
     ns_cnt := snap_r_count(mut r)
     i = 0
     for i < ns_cnt && r.err == "" {
@@ -635,11 +638,11 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
         }
         tr := SnapDecodeIavl(mut r)
         if r.err != "" { break }
-        push(mut stores, NamedStore{Name: name, Kind: kind, Tree: tr, BpTree: nil, PlainDb: nil})
+        push(mut stores, store.NamedStore{Name: name, Kind: kind, Tree: tr, BpTree: nil, PlainDb: nil})
         if tr.Version != cver {
             return "snapshot store " + name + " is at version " + i64_to_str(tr.Version) + ", commit version is " + i64_to_str(cver)
         }
-        push(mut infos, StoreInfo{Name: name, CommitID: CommitID{Version: tr.Version, Hash: tr.VersionHashes[len(tr.VersionHashes) - 1].Data}})
+        push(mut infos, store.StoreInfo{Name: name, CommitID: store.CommitID{Version: tr.Version, Hash: tr.VersionHashes[len(tr.VersionHashes) - 1].Data}})
         i++
     }
     params := snap_r_vm_params(mut r)
@@ -650,8 +653,8 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
         push(mut prefixes, snap_r_str(mut r))
         i++
     }
-    dep_addr := Address{Data: snap_r_bytes(mut r)}
-    var metas []PackageMeta = make([]PackageMeta, 0)
+    dep_addr := crypto.Address{Data: snap_r_bytes(mut r)}
+    var metas []vm.PackageMeta = make([]vm.PackageMeta, 0)
     nm := snap_r_count(mut r)
     i = 0
     for i < nm && r.err == "" {
@@ -668,9 +671,9 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     }
     kst := snap_r_gno_store(mut r)
     bst := snap_r_gno_store(mut r)
-    var ms []Ref[GnoMachine] = make([]Ref[GnoMachine], 0)
+    var ms []Ref[gnovm.GnoMachine] = make([]Ref[gnovm.GnoMachine], 0)
     if r.err == "" {
-        var vr Ref[VsRd] = new(VsRd{Bz: bz, Pos: r.pos, Err: ""})
+        var vr Ref[gnovm.VsRd] = new(gnovm.VsRd{Bz: bz, Pos: r.pos, Err: ""})
         ms = gnovm.VMSnapshotDecodeVer(mut vr, fv)
         r.pos = vr.Pos
         if vr.Err != "" { r.err = vr.Err }
@@ -728,18 +731,18 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     }
     var rebuilt []u8 = make([]u8, 0)
     if cver > 0 {
-        rebuilt = store.CommitInfoHash(CommitInfo{Version: cver, StoreInfos: infos})
+        rebuilt = store.CommitInfoHash(store.CommitInfo{Version: cver, StoreInfos: infos})
     }
     if BytesToHex(rebuilt) != hdr[4] {
         return "snapshot app hash mismatch: header " + hdr[4] + ", rebuilt " + BytesToHex(rebuilt)
     }
     if BytesToHex(app_hash) != hdr[4] { return "snapshot body app_hash differs from the rebuilt app hash" }
 
-    var rms Ref[RootMultiStore] = app.Base.Rms
+    var rms Ref[store.RootMultiStore] = app.Base.Rms
     old_stores := rms.Stores
     old_cid := rms.LastCommitID
     rms.Stores = stores
-    rms.LastCommitID = CommitID{Version: cver, Hash: rebuilt}
+    rms.LastCommitID = store.CommitID{Version: cver, Hash: rebuilt}
     // The header sits outside the body checksum: it must name the params-store value (D5).
     body_rv := sdk.CmsRulesVersion(store.RmsCacheMultiStore(rms))
     if body_rv != rv {
@@ -773,7 +776,7 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
             mi++
         }
     }
-    var base Ref[BaseApp] = app.Base
+    var base Ref[sdk.BaseApp] = app.Base
     base.Name = opts.Moniker
     base.ChainID = chain_id
     base.DeliverHeight = dh
@@ -781,11 +784,11 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     base.DeliverCms = nil
     base.CheckCms = nil
     base.HasMinGp = false
-    base.MinGasPrice = GasPrice{Gas: 1, Price: Coin{Denom: "ugnot", Amount: 0}}
+    base.MinGasPrice = std.GasPrice{Gas: 1, Price: std.Coin{Denom: "ugnot", Amount: 0}}
     if opts.HasMinGp {
         sdk.BaseAppSetMinGasPrice(mut base, opts.MinGasPrice)
     }
-    var vmk Ref[VMKeeper] = app.Vmk
+    var vmk Ref[vm.VMKeeper] = app.Vmk
     vmk.Machine = ms[0]
     base.VM = ms[1]
     if fv == 1 {
@@ -797,11 +800,11 @@ func DecodeNonVM(bz []u8, opts AppOptions, mut app Ref[GnoLandApp]) str {
     vmk.DepositAddr = dep_addr
     vmk.PkgMetas = metas
     vmk.PkgIdx = pidx
-    var ks Ref[GnoStore] = vmk.Machine.Store
+    var ks Ref[gnovm.GnoStore] = vmk.Machine.Store
     ks.PkgSeq = kst.pkg_seq
     ks.PkgMeta = kst.pkg_meta
     ks.GlobalStamp = kst.global_stamp
-    var bs Ref[GnoStore] = base.VM.Store
+    var bs Ref[gnovm.GnoStore] = base.VM.Store
     bs.PkgSeq = bst.pkg_seq
     bs.PkgMeta = bst.pkg_meta
     bs.GlobalStamp = bst.global_stamp

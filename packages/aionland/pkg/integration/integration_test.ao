@@ -23,9 +23,9 @@ func test_full_aionland_vertical_slice_e2e() {
     cli_a0, ea := ClusterClientFor(c, "alice")
     cli_g0, eg := ClusterClientFor(c, "gov")
     assert(ea == "" && eg == "")
-    var cli_a Ref[GnoClient] = cli_a0
-    var cli_g Ref[GnoClient] = cli_g0
-    var web Ref[GnoWebApp] = c.web
+    var cli_a Ref[gnoclient.GnoClient] = cli_a0
+    var cli_g Ref[gnoclient.GnoClient] = cli_g0
+    var web Ref[gnoweb.GnoWebApp] = c.web
 
     cfg := gnoclient.DefaultTxCfg(3000000, 1000, "e2e")
     start_h := gnoland.GnoLandNodeHeight(c.node)
@@ -42,35 +42,35 @@ func test_full_aionland_vertical_slice_e2e() {
     assert(IntegrationBalanceConserved(50000000, 1000000, a_after, b_after, 1000))
 
     // 2. Deploy a pure library package (/p/demo/util) & a stateful boards realm (/r/demo/boards)
-    var pfiles []MemFile = make([]MemFile, 0)
-    push(mut pfiles, MemFile{Name: "util.gno", Body: "package util\nfunc Prefix(s string) string { return \"[AION] \" + s }\n"})
-    _, e_p := gnoclient.ClientAddPackage(mut cli_a, cfg, MemPackage{Name: "util", Path: "gno.land/p/demo/util", Files: pfiles}, make([]Coin, 0), vm.UgnotCoins(5000000))
+    var pfiles []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut pfiles, vm.MemFile{Name: "util.gno", Body: "package util\nfunc Prefix(s string) string { return \"[AION] \" + s }\n"})
+    _, e_p := gnoclient.ClientAddPackage(mut cli_a, cfg, vm.MemPackage{Name: "util", Path: "gno.land/p/demo/util", Files: pfiles}, make([]std.Coin, 0), vm.UgnotCoins(5000000))
     assert(e_p == "")
 
     b_src := "package boards\nvar posts string = \"\"\nvar count int = 0\nfunc Post(title string) int {\n\tcount = count + 1\n\tposts = posts + \"- \" + title + \"\\n\"\n\treturn count\n}\nfunc BadPost() int {\n\tcount = 999\n\tpanic(\"rollback-check\")\n}\nfunc Render(path string) string {\n\treturn \"# Aion Boards\\n\\n\" + posts\n}\n"
-    var rfiles []MemFile = make([]MemFile, 0)
-    push(mut rfiles, MemFile{Name: "boards.gno", Body: b_src})
-    _, e_r := gnoclient.ClientAddPackage(mut cli_a, cfg, MemPackage{Name: "boards", Path: "gno.land/r/demo/boards", Files: rfiles}, make([]Coin, 0), vm.UgnotCoins(5000000))
+    var rfiles []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut rfiles, vm.MemFile{Name: "boards.gno", Body: b_src})
+    _, e_r := gnoclient.ClientAddPackage(mut cli_a, cfg, vm.MemPackage{Name: "boards", Path: "gno.land/r/demo/boards", Files: rfiles}, make([]std.Coin, 0), vm.UgnotCoins(5000000))
     assert(e_r == "")
 
     // 3. Call Post("Genesis Launch") -> count=1
     var args1 []str = make([]str, 0)
     push(mut args1, "Genesis Launch")
-    bc_post, ep1 := gnoclient.ClientCall(mut cli_a, cfg, "gno.land/r/demo/boards", "Post", args1, make([]Coin, 0), make([]Coin, 0))
+    bc_post, ep1 := gnoclient.ClientCall(mut cli_a, cfg, "gno.land/r/demo/boards", "Post", args1, make([]std.Coin, 0), make([]std.Coin, 0))
     assert(ep1 == "" && bytes_to_str(bc_post.DeliverTx.Base.Data) == "1")
 
     // 4. Call BadPost() -> panics & atomically rolls back `count` (still 1, NOT 999!)
-    _, ep_bad := gnoclient.ClientCall(mut cli_a, cfg, "gno.land/r/demo/boards", "BadPost", make([]str, 0), make([]Coin, 0), make([]Coin, 0))
+    _, ep_bad := gnoclient.ClientCall(mut cli_a, cfg, "gno.land/r/demo/boards", "BadPost", make([]str, 0), make([]std.Coin, 0), make([]std.Coin, 0))
     assert(ep_bad != "")
     ev_cnt, ev_err := gnoclient.ClientQeval(mut cli_a, "gno.land/r/demo/boards", "Post(\"probe\")")
     assert(ev_err == "" && ev_cnt == "2") // proves count remained 1 after BadPost rollback!
 
     // 5. Switch VM into Inert governance mode -> submit inert realm -> approve via gov -> render!
-    var vmk Ref[VMKeeper] = c.node.App.Vmk
+    var vmk Ref[vm.VMKeeper] = c.node.App.Vmk
     vm.VMSetInertMode(mut vmk, true, gov_rec.Address)
-    var ifiles []MemFile = make([]MemFile, 0)
-    push(mut ifiles, MemFile{Name: "dao.gno", Body: "package dao\nfunc Render(p string) string { return \"# GovDAO Active\" }\n"})
-    _, e_in := gnoclient.ClientAddPackage(mut cli_a, cfg, MemPackage{Name: "dao", Path: "gno.land/r/demo/dao", Files: ifiles}, make([]Coin, 0), vm.UgnotCoins(5000000))
+    var ifiles []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut ifiles, vm.MemFile{Name: "dao.gno", Body: "package dao\nfunc Render(p string) string { return \"# GovDAO Active\" }\n"})
+    _, e_in := gnoclient.ClientAddPackage(mut cli_a, cfg, vm.MemPackage{Name: "dao", Path: "gno.land/r/demo/dao", Files: ifiles}, make([]std.Coin, 0), vm.UgnotCoins(5000000))
     assert(e_in == "")
 
     inert_list, e_il := gnoclient.ClientQinertpaths(mut cli_a, "")

@@ -41,21 +41,21 @@ func test_rpc_proofs_and_dispatch() {
     assert(!badp)
 
     // 2. Wire real BaseApp + BlockStore + CListMempool + Switch + State into RPC Environment
-    var app Ref[BaseApp] = sdk.NewBaseApp("gnoland")
+    var app Ref[sdk.BaseApp] = sdk.NewBaseApp("gnoland")
     pv_alice := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("alice-rpc-seed-12345678901234567"))
     pv_bob := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("bob-rpc-seed-1234567890123456789"))
     alice := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_alice))
     bob := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_bob))
-    var addrs []Address = make([]Address, 0)
+    var addrs []crypto.Address = make([]crypto.Address, 0)
     push(mut addrs, alice)
     var bals []str = make([]str, 0)
     push(mut bals, "1000000ugnot")
     assert(sdk.BaseAppInitChain(mut app, "gnoland-rpc", addrs, bals) == "")
     _ = sdk.BaseAppCommit(mut app)
 
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, types.NewValidator(crypto.Ed25519PrivkeyPubkey(pv_alice), 10))
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: "gnoland-rpc",
         InitialHeight: 1,
@@ -67,9 +67,9 @@ func test_rpc_proofs_and_dispatch() {
     st, gerr := state.MakeGenesisState(gen)
     assert(gerr == "")
 
-    var bs Ref[BlockStore] = blockstore.NewBlockStore()
-    var mp Ref[CListMempool] = mempool.NewCListMempool(mempool.DefaultConfig(), 1)
-    var sw Ref[Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("rpc-node-seed-123456789012345678")), "gnoland-rpc", "rpc-node", "127.0.0.1", 26656, p2p.DefaultTm2Channels())
+    var bs Ref[blockstore.BlockStore] = blockstore.NewBlockStore()
+    var mp Ref[mempool.CListMempool] = mempool.NewCListMempool(mempool.DefaultConfig(), 1)
+    var sw Ref[p2p.Switch] = p2p.NewSwitch(p2p.NodeKeyFromSeed(str_to_bytes("rpc-node-seed-123456789012345678")), "gnoland-rpc", "rpc-node", "127.0.0.1", 26656, p2p.DefaultTm2Channels())
 
     var env Ref[Environment] = NewEnvironment(gen, st, bs, mp, app, sw)
 
@@ -95,9 +95,9 @@ func test_rpc_proofs_and_dispatch() {
     assert(derr == "" && std.CoinsAmountOf(acc.Coins, "ugnot") == 1000000)
 
     // broadcast_tx_sync: real Ed25519-signed MsgSend passes BaseApp CheckTx & enters CListMempool!
-    var send_cs []Coin = make([]Coin, 0)
-    push(mut send_cs, Coin{Denom: "ugnot", Amount: 5000})
-    fee := Fee{GasWanted: 50000, GasFee: Coin{Denom: "ugnot", Amount: 100}}
+    var send_cs []std.Coin = make([]std.Coin, 0)
+    push(mut send_cs, std.Coin{Denom: "ugnot", Amount: 5000})
+    fee := std.Fee{GasWanted: 50000, GasFee: std.Coin{Denom: "ugnot", Amount: 100}}
     tx_bz := sdk.BuildSignedSendTx(pv_alice, "gnoland-rpc", 0, 0, bob, send_cs, fee, "via rpc")
     var breq RPCRequest = empty_req("5", "broadcast_tx_sync")
     breq.TxBytes = tx_bz
@@ -122,11 +122,11 @@ func test_rpc_proofs_and_dispatch() {
     assert(!r_cs.HasError && r_cs.Height == 1)
 
     // tx_search (index 1 tx at height 1 and search by tx.height=1, tx.height>=1, tx.hash=...)
-    var dtxs []Bytes = make([]Bytes, 0)
-    push(mut dtxs, Bytes{Data: tx_bz})
-    var dres []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
-    push(mut dres, ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 50000, GasUsed: 12000})
-    EnvIndexBlockResults(mut env, 1, dtxs, dres, ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]ValidatorUpdate, 0)})
+    var dtxs []merkle.Bytes = make([]merkle.Bytes, 0)
+    push(mut dtxs, merkle.Bytes{Data: tx_bz})
+    var dres []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
+    push(mut dres, abci.ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 50000, GasUsed: 12000})
+    EnvIndexBlockResults(mut env, 1, dtxs, dres, abci.ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]abci.ValidatorUpdate, 0)})
 
     var sreq RPCRequest = empty_req("11", "tx_search")
     sreq.Path = "tx.height=1"
@@ -146,15 +146,15 @@ func test_rpc_proofs_and_dispatch() {
     // Indexing > RPC_MAX_BLOCK_RESULTS heights and > RPC_MAX_TX_INDEX txs stays strictly bounded.
     var h i64 = 2
     for h <= 600 {
-        var btxs []Bytes = make([]Bytes, 0)
-        var bres []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+        var btxs []merkle.Bytes = make([]merkle.Bytes, 0)
+        var bres []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
         var j i64 = 0
         for j < 4 {
-            push(mut btxs, Bytes{Data: str_to_bytes("tx-" + i64_to_str(h) + "-" + i64_to_str(j))})
-            push(mut bres, ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 1000, GasUsed: 500})
+            push(mut btxs, merkle.Bytes{Data: str_to_bytes("tx-" + i64_to_str(h) + "-" + i64_to_str(j))})
+            push(mut bres, abci.ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: 1000, GasUsed: 500})
             j++
         }
-        EnvIndexBlockResults(mut env, h, btxs, bres, ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]ValidatorUpdate, 0)})
+        EnvIndexBlockResults(mut env, h, btxs, bres, abci.ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]abci.ValidatorUpdate, 0)})
         h++
     }
     assert(len(env.BlockResults) == RPC_MAX_BLOCK_RESULTS, "block_results capped at 512")

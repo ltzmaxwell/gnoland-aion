@@ -14,8 +14,8 @@ import "../abci"
 // - UpdateWithChangeSet (add/update/remove validators with atomic validation)
 
 type Validator struct {
-    Address          Address
-    PubKey           PubKeyEd25519
+    Address          crypto.Address
+    PubKey           crypto.PubKeyEd25519
     VotingPower      i64
     ProposerPriority i64
 }
@@ -48,7 +48,7 @@ func safe_sub_clip(a i64, b i64) i64 {
     return -9223372036854775807 - 1
 }
 
-func NewValidator(pk PubKeyEd25519, voting_power i64) Validator {
+func NewValidator(pk crypto.PubKeyEd25519, voting_power i64) Validator {
     return Validator{
         Address: crypto.Ed25519PubkeyAddress(pk),
         PubKey: pk,
@@ -270,10 +270,10 @@ func ValsetSize(vs Ref[ValidatorSet]) i64 {
     return len(vs.Validators)
 }
 
-func ValsetGetByAddress(vs Ref[ValidatorSet], addr Address) (i64, Validator, bool) {
+func ValsetGetByAddress(vs Ref[ValidatorSet], addr crypto.Address) (i64, Validator, bool) {
     empty_v := Validator{
         Address: crypto.ZeroAddress(),
-        PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+        PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)},
         VotingPower: 0,
         ProposerPriority: 0,
     }
@@ -293,7 +293,7 @@ func ValsetGetByAddress(vs Ref[ValidatorSet], addr Address) (i64, Validator, boo
 func ValsetGetByIndex(vs Ref[ValidatorSet], idx i64) (Validator, bool) {
     empty_v := Validator{
         Address: crypto.ZeroAddress(),
-        PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+        PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)},
         VotingPower: 0,
         ProposerPriority: 0,
     }
@@ -317,7 +317,7 @@ func ValsetHash(vs Ref[ValidatorSet]) []u8 {
     if is_nil(vs) || len(vs.Validators) == 0 {
         return make([]u8, 0)
     }
-    var bzs []Bytes = make([]Bytes, 0)
+    var bzs []merkle.Bytes = make([]merkle.Bytes, 0)
     var i i64 = 0
     for i < len(vs.Validators) {
         push(mut bzs, merkle.BytesOf(ValidatorBytes(vs.Validators[i])))
@@ -327,7 +327,7 @@ func ValsetHash(vs Ref[ValidatorSet]) []u8 {
 }
 
 // Applies ABCI ValidatorUpdates (power == 0 removes, power > 0 inserts/updates) and re-centers priorities.
-func ValsetUpdateWithChanges(vs Ref[ValidatorSet], updates []ValidatorUpdate) (Ref[ValidatorSet], str) {
+func ValsetUpdateWithChanges(vs Ref[ValidatorSet], updates []abci.ValidatorUpdate) (Ref[ValidatorSet], str) {
     if is_nil(vs) {
         return nil, "nil validator set"
     }
@@ -357,7 +357,7 @@ func ValsetUpdateWithChanges(vs Ref[ValidatorSet], updates []ValidatorUpdate) (R
         i++
     }
     // Pass 1: apply removals and power updates on existing validators first (matches TM2 UpdateWithChangeSet).
-    var added_updates []ValidatorUpdate = make([]ValidatorUpdate, 0)
+    var added_updates []abci.ValidatorUpdate = make([]abci.ValidatorUpdate, 0)
     i = 0
     for i < len(updates) {
         u := updates[i]

@@ -15,8 +15,8 @@ type NodeWrap struct {
 }
 
 func make_4_node_cluster(chain_id str) []NodeWrap {
-    var pvs []Ref[FilePV] = make([]Ref[FilePV], 0)
-    var vals []Validator = make([]Validator, 0)
+    var pvs []Ref[privval.FilePV] = make([]Ref[privval.FilePV], 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     var i i64 = 0
     for i < 4 {
         pv := privval.NewFilePVFromSecret(str_to_bytes("cluster-val-" + i64_to_str(i)))
@@ -24,7 +24,7 @@ func make_4_node_cluster(chain_id str) []NodeWrap {
         push(mut vals, types.NewValidator(pv.PubKey, 10))
         i++
     }
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: chain_id,
         InitialHeight: 1,
@@ -61,7 +61,7 @@ func test_4_validator_consensus_5_heights_and_round_change() {
                 cs.Step = ROUND_STEP_PROPOSE // skip propose (offline proposer)
                 i++
             }
-            var r0_pvs []Vote = make([]Vote, 0)
+            var r0_pvs []types.Vote = make([]types.Vote, 0)
             i = 0
             for i < 4 {
                 var cs Ref[ConsensusState] = nodes[i].cs
@@ -86,12 +86,12 @@ func test_4_validator_consensus_5_heights_and_round_change() {
         }
 
         // Enter active_round & propose
-        var prop Proposal = EmptyProposalVal()
-        var blk Block = EmptyBlockVal()
-        var ps Ref[PartSet] = nil
+        var prop types.Proposal = EmptyProposalVal()
+        var blk types.Block = EmptyBlockVal()
+        var ps Ref[types.PartSet] = nil
         var got_prop bool = false
 
-        var txs []Bytes = make([]Bytes, 0)
+        var txs []merkle.Bytes = make([]merkle.Bytes, 0)
         push(mut txs, merkle.BytesStr("tx-h-" + i64_to_str(h)))
 
         var i i64 = 0
@@ -121,7 +121,7 @@ func test_4_validator_consensus_5_heights_and_round_change() {
         }
 
         // Prevote phase (all 4 nodes)
-        var pvotes []Vote = make([]Vote, 0)
+        var pvotes []types.Vote = make([]types.Vote, 0)
         i = 0
         for i < 4 {
             var cs Ref[ConsensusState] = nodes[i].cs
@@ -142,7 +142,7 @@ func test_4_validator_consensus_5_heights_and_round_change() {
         }
 
         // Precommit phase (all 4 nodes lock & precommit)
-        var pcommits []Vote = make([]Vote, 0)
+        var pcommits []types.Vote = make([]types.Vote, 0)
         i = 0
         for i < 4 {
             var cs Ref[ConsensusState] = nodes[i].cs
@@ -169,7 +169,7 @@ func test_4_validator_consensus_5_heights_and_round_change() {
         i = 0
         for i < 4 {
             var cs Ref[ConsensusState] = nodes[i].cs
-            _, cb, err := CsFinalizeCommit(mut cs, active_round, make([]ResponseDeliverTx, 0), make([]ValidatorUpdate, 0), app_h)
+            _, cb, err := CsFinalizeCommit(mut cs, active_round, make([]abci.ResponseDeliverTx, 0), make([]abci.ValidatorUpdate, 0), app_h)
             assert(err == "" && cs.Height == h + 1, "finalized commit")
             assert(blockstore.BsHeight(cs.BlockStore) == h, "blockstore saved h")
             if i == 0 {
@@ -203,11 +203,11 @@ func test_bft_locking_safety_prevents_conflicting_prevote() {
 
     // Build two distinct blocks A and B at height 1
     prop0, _ := CsProposerForRound(cs0, 0)
-    var txsA []Bytes = make([]Bytes, 0)
+    var txsA []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txsA, merkle.BytesStr("block-A"))
     blkA := state.StateMakeBlock(cs0.State, 1, txsA, types.EmptyCommit(), prop0.Address, 1700000005)
     psA := types.NewPartSetFromData(types.BlockHash(blkA), 65536)
-    bidA := BlockID{Hash: types.BlockHash(blkA), PartsHeader: types.PartSetHeaderOf(psA)}
+    bidA := types.BlockID{Hash: types.BlockHash(blkA), PartsHeader: types.PartSetHeaderOf(psA)}
 
     // Lock cs0 on block A at round 0
     cs0.LockedRound = 0
@@ -218,13 +218,13 @@ func test_bft_locking_safety_prevents_conflicting_prevote() {
     // Advance to round 1 where proposer proposes conflicting block B with pol_round = -1
     assert(CsEnterNewRound(mut cs0, 1) == "", "r1")
     prop1, _ := CsProposerForRound(cs0, 1)
-    var txsB []Bytes = make([]Bytes, 0)
+    var txsB []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txsB, merkle.BytesStr("block-B-conflicting"))
     blkB := state.StateMakeBlock(cs0.State, 1, txsB, types.EmptyCommit(), prop1.Address, 1700000006)
     psB := types.NewPartSetFromData(types.BlockHash(blkB), 65536)
-    bidB := BlockID{Hash: types.BlockHash(blkB), PartsHeader: types.PartSetHeaderOf(psB)}
+    bidB := types.BlockID{Hash: types.BlockHash(blkB), PartsHeader: types.PartSetHeaderOf(psB)}
     cs0.HasProposal = true
-    cs0.Proposal = Proposal{Height: 1, Round: 1, PolRound: -1, BlockID: bidB, TimestampSec: 1700000006, Signature: make([]u8, 0)}
+    cs0.Proposal = types.Proposal{Height: 1, Round: 1, PolRound: -1, BlockID: bidB, TimestampSec: 1700000006, Signature: make([]u8, 0)}
     cs0.HasProposalBlock = true
     cs0.ProposalBlock = blkB
     cs0.ProposalParts = psB
@@ -237,10 +237,10 @@ func test_bft_locking_safety_prevents_conflicting_prevote() {
 }
 
 // Signs with the raw key: FilePV refuses to go back to an earlier round.
-func mk_test_vote(i i64, vs Ref[ValidatorSet], vote_type i64, height i64, round i64, bid BlockID, t i64) Vote {
+func mk_test_vote(i i64, vs Ref[types.ValidatorSet], vote_type i64, height i64, round i64, bid types.BlockID, t i64) types.Vote {
     pv := privval.NewFilePVFromSecret(str_to_bytes("cluster-val-" + i64_to_str(i)))
     idx, _, _ := types.ValsetGetByAddress(vs, pv.Address)
-    var v Vote = Vote{
+    var v types.Vote = types.Vote{
         VoteType: vote_type, Height: height, Round: round, BlockID: bid, TimestampSec: t, TimestampNsec: 0,
         ValidatorAddress: pv.Address, ValidatorIndex: idx, Signature: make([]u8, 0),
     }
@@ -250,10 +250,10 @@ func mk_test_vote(i i64, vs Ref[ValidatorSet], vote_type i64, height i64, round 
     return v
 }
 
-func mk_test_bid(tag str) BlockID {
-    return BlockID{
+func mk_test_bid(tag str) types.BlockID {
+    return types.BlockID{
         Hash: tmhash.Sum(str_to_bytes(tag)),
-        PartsHeader: PartSetHeader{Total: 1, Hash: tmhash.Sum(str_to_bytes(tag + "-parts"))},
+        PartsHeader: types.PartSetHeader{Total: 1, Hash: tmhash.Sum(str_to_bytes(tag + "-parts"))},
     }
 }
 

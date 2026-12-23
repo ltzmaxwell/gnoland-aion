@@ -1,6 +1,7 @@
 package vm
 
 import "../../../../gnovm"
+import "../../../../tm2/pkg/std"
 
 // Each of these packages compiles in the VM but is not valid Gno, so it must not deploy.
 func test_deploy_refuses_ill_typed_packages() {
@@ -39,14 +40,14 @@ func test_deploy_checks_the_whole_package() {
     var mp MemPackage = tc_pkg("two", "gno.land/r/demo/two", "package two\n\nimport \"strings\"\n\ntype Item struct{ Name string }\n\nfunc Up(s string) string { return strings.ToUpper(s) }\n")
     push(mut mp.Files, MemFile{Name: "b.gno", Body: "package two\n\nimport \"strings\"\n\nvar last Item\n\nfunc Set(cur realm, admin address, names ...string) string {\n\tif admin == \"\" || !admin.IsValid() {\n\t\tlast = Item{Name: strings.Join(names, \",\")}\n\t}\n\treturn Up(last.Name)\n}\n"})
     _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
-        Creator: tc.alice, Pkg: mp, Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
+        Creator: tc.alice, Pkg: mp, Send: make([]std.Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     assert(err == "", err)
 
     var bad MemPackage = tc_pkg("two2", "gno.land/r/demo/two2", "package two2\n\nfunc Up(s string) string { return s }\n")
     push(mut bad.Files, MemFile{Name: "b.gno", Body: "package two2\n\nfunc Set(cur realm) string { return Up(1, 2) }\n"})
     _, berr := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
-        Creator: tc.alice, Pkg: bad, Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
+        Creator: tc.alice, Pkg: bad, Send: make([]std.Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     assert(str_find(berr, "typecheck error: ") == 0, berr)
 
@@ -63,7 +64,7 @@ func test_typecheck_gas_is_charged() {
         i++
     }
     _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
-        Creator: tc.alice, Pkg: tc_pkg("big", "gno.land/r/demo/big", body), Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
+        Creator: tc.alice, Pkg: tc_pkg("big", "gno.land/r/demo/big", body), Send: make([]std.Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 9000)
     assert(str_find(err, "out of gas") >= 0 || str_find(err, "insufficient gas") >= 0, err)
     assert(!VMHasMeta(tc.vmk, "gno.land/r/demo/big"))
@@ -103,7 +104,7 @@ func tc_deploy_two(mut tc Ref[TestChain], name str, body_a str, body_b str) str 
     var mp MemPackage = tc_pkg(name, "gno.land/r/demo/" + name, body_a)
     push(mut mp.Files, MemFile{Name: "b.gno", Body: body_b})
     _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
-        Creator: tc.alice, Pkg: mp, Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
+        Creator: tc.alice, Pkg: mp, Send: make([]std.Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     return err
 }
@@ -345,14 +346,14 @@ func test_gnoprove_deploy_gate_rejects_failed_and_tampered_certs() {
     assert(gnovm.VerifyGnoProofCert(pcert, good_src + "\n") == 0)
 
     // Forged CertHash or status tampering must be rejected.
-    var bad_hash Ref[GnoProofCert] = new(GnoProofCert{
+    var bad_hash Ref[gnovm.GnoProofCert] = new(gnovm.GnoProofCert{
         Pkgpath: pcert.Pkgpath, SourceHash: pcert.SourceHash, Status: pcert.Status,
         ProvenCount: pcert.ProvenCount, FailedCount: 0, AssumedCount: 0,
         CertHash: "sha256:0000", Diagnostics: make([]str, 0),
     })
     assert(gnovm.VerifyGnoProofCert(bad_hash, good_src) == 0)
 
-    var forged_fail Ref[GnoProofCert] = new(GnoProofCert{
+    var forged_fail Ref[gnovm.GnoProofCert] = new(gnovm.GnoProofCert{
         Pkgpath: pcert.Pkgpath, SourceHash: pcert.SourceHash, Status: "failed",
         ProvenCount: pcert.ProvenCount, FailedCount: 1, AssumedCount: 0,
         CertHash: pcert.CertHash, Diagnostics: make([]str, 0),

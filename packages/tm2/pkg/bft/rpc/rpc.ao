@@ -9,6 +9,8 @@ import "../blockstore"
 import "../mempool"
 import "../state"
 import "../types"
+import "../../crypto/merkle"
+import "../../store"
 
 // 1:1 pure-Aion implementation of gnolang/gno/tm2/pkg/bft/rpc (JSON-RPC 2.0 core & handlers).
 //
@@ -216,13 +218,13 @@ type TxResultEntry struct {
     Height    i64
     Index     i64
     Tx        []u8
-    Result    ResponseDeliverTx
+    Result    abci.ResponseDeliverTx
 }
 
 type BlockResultsEntry struct {
     Height     i64
-    DeliverTxs []ResponseDeliverTx
-    EndBlock   ResponseEndBlock
+    DeliverTxs []abci.ResponseDeliverTx
+    EndBlock   abci.ResponseEndBlock
 }
 
 type RPCRequest struct {
@@ -260,24 +262,24 @@ type RPCResponse struct {
 
 type Environment struct {
     ChainID      str
-    Genesis      GenesisDoc
-    State        State
-    BlockStore   Ref[BlockStore]
-    Mempool      Ref[CListMempool]
-    App          Ref[BaseApp]
-    P2pSwitch    Ref[Switch]
+    Genesis      types.GenesisDoc
+    State        state.State
+    BlockStore   Ref[blockstore.BlockStore]
+    Mempool      Ref[mempool.CListMempool]
+    App          Ref[sdk.BaseApp]
+    P2pSwitch    Ref[p2p.Switch]
     CatchingUp   bool
     TxIndex      []TxResultEntry
     BlockResults []BlockResultsEntry
 }
 
 func NewEnvironment(
-    gen GenesisDoc,
-    st State,
-    bs Ref[BlockStore],
-    mp Ref[CListMempool],
-    app Ref[BaseApp],
-    sw Ref[Switch]
+    gen types.GenesisDoc,
+    st state.State,
+    bs Ref[blockstore.BlockStore],
+    mp Ref[mempool.CListMempool],
+    app Ref[sdk.BaseApp],
+    sw Ref[p2p.Switch]
 ) Ref[Environment] {
     return new(Environment{
         ChainID: gen.ChainID,
@@ -299,9 +301,9 @@ const RPC_MAX_TX_INDEX i64 = 2048
 func EnvIndexBlockResults(
     mut env Ref[Environment],
     height i64,
-    txs []Bytes,
-    deliver_res []ResponseDeliverTx,
-    end_res ResponseEndBlock
+    txs []merkle.Bytes,
+    deliver_res []abci.ResponseDeliverTx,
+    end_res abci.ResponseEndBlock
 ) {
     if !is_nil(env) {
         var brs []BlockResultsEntry = env.BlockResults
@@ -606,12 +608,12 @@ func rpc_broadcast_tx_sync(mut env Ref[Environment], id str, tx_bytes []u8) RPCR
     if !RPCReqSizeOK(len(tx_bytes)) {
         return RPCErr(id, JSONRPC_ERR_INVALID_PARAMS, "tx exceeds max RPC body size")
     }
-    var app Ref[BaseApp] = env.App
-    var prev_check_cms Ref[CacheMultiStore] = nil
+    var app Ref[sdk.BaseApp] = env.App
+    var prev_check_cms Ref[store.CacheMultiStore] = nil
     if !is_nil(app.CheckCms) {
         prev_check_cms = store.CmsClone(app.CheckCms)
     }
-    cres := sdk.BaseAppCheckTx(mut app, RequestCheckTx{Tx: tx_bytes, CheckTyp: 0})
+    cres := sdk.BaseAppCheckTx(mut app, abci.RequestCheckTx{Tx: tx_bytes, CheckTyp: 0})
     tx_h := tmhash.SumHex(tx_bytes)
     if cres.Base.Code != 0 {
         js := "{\"code\":" + i64_to_str(cres.Base.Code) + ",\"log\":\"" + RPCJSONEscape(cres.Base.Log) + "\",\"hash\":\"" + tx_h + "\"}"
@@ -620,7 +622,7 @@ func rpc_broadcast_tx_sync(mut env Ref[Environment], id str, tx_bytes []u8) RPCR
         r.TxHashHex = tx_h
         return r
     }
-    var mp Ref[CListMempool] = env.Mempool
+    var mp Ref[mempool.CListMempool] = env.Mempool
     merr := mempool.MpCheckTx(mut mp, tx_bytes, cres.GasWanted)
     if merr != "" {
         // Restore check_cms so mempool rejection never advances sender sequence (prevents sequence lockout DoS)

@@ -4,12 +4,15 @@ import "../../../tm2/pkg/bft/blockstore"
 import "../../../tm2/pkg/iavl"
 import "../../../tm2/pkg/store"
 import "../sdk/vm"
+import "../../../tm2/pkg/bft/abci"
+import "../../../tm2/pkg/crypto/merkle"
+import "../../../tm2/pkg/bft/rpc"
 
 // A node restored from disk skips empty blocks; it must end up exactly like a twin that ran them.
 
 // One block with a single alice -> bob send (alice's sequence `seq`).
 func twin_send_block(mut app Ref[GnoLandApp], h i64, seq i64) str {
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txs, snap_test_send("alice", 0, seq, "bob", 100 + h))
     _, hx := snap_test_block(mut app, h, txs)
     return hx
@@ -27,12 +30,12 @@ func twin_gap_middle() (Ref[GnoLandApp], Ref[GnoLandApp]) {
     var d Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
     _, _ = snap_test_block(mut d, 1, snap_test_txs(1, 100))
     base_ver := d.Base.Rms.LastCommitID.Version - 1
-    var rd Ref[RootMultiStore] = d.Base.Rms
+    var rd Ref[store.RootMultiStore] = d.Base.Rms
     FastForwardRmsVersion(mut rd, base_ver + 3 - 1, d.AppHash)
     _ = twin_send_block(mut d, 3, 1)
     var n Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
     _, _ = snap_test_block(mut n, 1, snap_test_txs(1, 100))
-    _, _ = snap_test_block(mut n, 2, make([]Bytes, 0))
+    _, _ = snap_test_block(mut n, 2, make([]merkle.Bytes, 0))
     _ = twin_send_block(mut n, 3, 1)
     return d, n
 }
@@ -54,15 +57,15 @@ func test_restore_twin_gap_tip() {
     RestoreAppAtTip(mut d, base_ver + 4, 4, 1700000000 + 4 * 5, true)
     var n Ref[GnoLandApp] = snap_test_app(snap_test_opts("twin", 0))
     snap_test_history(mut n, 1, 2, 100)
-    _, _ = snap_test_block(mut n, 3, make([]Bytes, 0))
-    _, _ = snap_test_block(mut n, 4, make([]Bytes, 0))
+    _, _ = snap_test_block(mut n, 3, make([]merkle.Bytes, 0))
+    _, _ = snap_test_block(mut n, 4, make([]merkle.Bytes, 0))
     twin_same_snapshot(d, n, "gap at the tip")
     _, hd := snap_test_block(mut d, 5, snap_test_txs(3, 100))
     _, hn := snap_test_block(mut n, 5, snap_test_txs(3, 100))
     assert(hd == hn, "block 5 hash after the tip gap")
 }
 
-func twin_proof_str(ep ExistenceProof) str {
+func twin_proof_str(ep iavl.ExistenceProof) str {
     var s str = BytesToHex(ep.Leaf.Key) + "/" + BytesToHex(ep.Leaf.ValueHash) + "/" + i64_to_str(ep.Leaf.Version)
     var i i64 = 0
     for i < len(ep.Path) {
@@ -73,7 +76,7 @@ func twin_proof_str(ep ExistenceProof) str {
     return s
 }
 
-func twin_absence_str(ap AbsenceProof, err str) str {
+func twin_absence_str(ap iavl.AbsenceProof, err str) str {
     return err + ";" + bool_to_str(ap.HasLeft) + ":" + i64_to_str(ap.LeftIdx) + ":" + twin_proof_str(ap.LeftProof) + ";" + bool_to_str(ap.HasRight) + ":" + i64_to_str(ap.RightIdx) + ":" + twin_proof_str(ap.RightProof)
 }
 
@@ -92,8 +95,8 @@ func test_restore_twin_old_heights() {
         tn := n.Base.Rms.Stores[si].Tree
         assert(td.Version == tn.Version && len(td.Versions) == len(tn.Versions), "versions of " + name)
         ks0, _ := iavl.TreeRange(td, make([]u8, 0), make([]u8, 0), false)
-        var ks []HashBytes = ks0
-        push(mut ks, HashBytes{Data: str_to_bytes("~twin-missing")})
+        var ks []iavl.HashBytes = ks0
+        push(mut ks, iavl.HashBytes{Data: str_to_bytes("~twin-missing")})
         var v i64 = 0
         for v <= td.Version {
             at := name + " v" + i64_to_str(v)
@@ -142,7 +145,7 @@ func twin_node_halt(halt i64, upgrade_halt i64) Ref[GnoLandNode] {
     return nd
 }
 
-func twin_produce(mut nd Ref[GnoLandNode], h i64, tx Bytes, with_tx bool) {
+func twin_produce(mut nd Ref[GnoLandNode], h i64, tx merkle.Bytes, with_tx bool) {
     if with_tx {
         _, serr := GnoLandNodeSubmitTx(mut nd, tx.Data)
         assert(serr == "", "submit at " + i64_to_str(h) + ": " + serr)
@@ -155,10 +158,10 @@ func twin_produce(mut nd Ref[GnoLandNode], h i64, tx Bytes, with_tx bool) {
 func test_restore_twin_real_path() {
     var a Ref[GnoLandNode] = twin_node()
     twin_produce(mut a, 1, snap_test_send("alice", 0, 0, "bob", 101), true)
-    twin_produce(mut a, 2, Bytes{Data: make([]u8, 0)}, false)
+    twin_produce(mut a, 2, merkle.Bytes{Data: make([]u8, 0)}, false)
     twin_produce(mut a, 3, snap_test_send("alice", 0, 1, "bob", 103), true)
-    twin_produce(mut a, 4, Bytes{Data: make([]u8, 0)}, false)
-    twin_produce(mut a, 5, Bytes{Data: make([]u8, 0)}, false)
+    twin_produce(mut a, 4, merkle.Bytes{Data: make([]u8, 0)}, false)
+    twin_produce(mut a, 5, merkle.Bytes{Data: make([]u8, 0)}, false)
     var b Ref[GnoLandNode] = twin_node()
     tip, replayed, rerr := GnolandBftRestoreFromDiskStore(mut b, a.BlockStore, make([]str, 0))
     assert(rerr == "" && tip == 5 && replayed == 2, "restore from disk: " + rerr)
@@ -179,7 +182,7 @@ func twin_run(mut nd Ref[GnoLandNode], shape str) {
 }
 
 // The restart loop of apps/gnoland/main.ao (blocks read from disk, store_in_mem=false).
-func twin_restore_loop(mut nd Ref[GnoLandNode], src Ref[BlockStore]) (i64, i64, str) {
+func twin_restore_loop(mut nd Ref[GnoLandNode], src Ref[blockstore.BlockStore]) (i64, i64, str) {
     var rs Ref[BftRestoreState] = GnolandBftRestoreInit(nd)
     var h i64 = 1
     for h <= blockstore.BsHeight(src) {
@@ -195,7 +198,7 @@ func twin_restore_loop(mut nd Ref[GnoLandNode], src Ref[BlockStore]) (i64, i64, 
     return GnolandBftRestoreFinish(mut nd, rs)
 }
 
-func twin_events_str(evs []Event) str {
+func twin_events_str(evs []abci.Event) str {
     var s str = ""
     var i i64 = 0
     for i < len(evs) {
@@ -211,7 +214,7 @@ func twin_events_str(evs []Event) str {
     return s
 }
 
-func twin_entry_str(e BlockResultsEntry) str {
+func twin_entry_str(e rpc.BlockResultsEntry) str {
     var s str = "h" + i64_to_str(e.Height) + " txs"
     var i i64 = 0
     for i < len(e.DeliverTxs) {
@@ -275,8 +278,8 @@ func test_restore_twin_block_results() {
         tip, _, rerr := twin_restore(mut b, a, in_mem)
         assert(rerr == "" && tip == 5, what + ": restore: " + rerr)
         twin_same_node(b, a, what)
-        twin_produce(mut a, 6, Bytes{Data: make([]u8, 0)}, false)
-        twin_produce(mut b, 6, Bytes{Data: make([]u8, 0)}, false)
+        twin_produce(mut a, 6, merkle.Bytes{Data: make([]u8, 0)}, false)
+        twin_produce(mut b, 6, merkle.Bytes{Data: make([]u8, 0)}, false)
         twin_same_node(b, a, what + ", one block later")
         k++
     }

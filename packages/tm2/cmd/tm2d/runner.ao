@@ -42,13 +42,13 @@ func wait_rpc_reply(reply_ch Chan[str], stopping Mutex[i64], timeout_ms i64) (st
     return "", false
 }
 
-func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSControlEvent], stop_ch Chan[i64]) i64 {
+func spawn_http_rpc_server(lfd i64, rpc_ch Chan[netnode.HTTPRPCJob], ws_ctrl_ch Chan[netnode.WSControlEvent], stop_ch Chan[i64]) i64 {
     return thread_spawn(func() i64 {
         ws_done_ch := make(Chan[i64], 128)
         ws_stopping := make(Mutex[i64], 0)
         var ws_ids []i64 = make([]i64, 0)
         var ws_tids []i64 = make([]i64, 0)
-        var ws_pcs []PeerConn = make([]PeerConn, 0)
+        var ws_pcs []netnode.PeerConn = make([]netnode.PeerConn, 0)
         var ws_chs []Chan[str] = make([]Chan[str], 0)
         var next_ws_id i64 = 1
 
@@ -58,7 +58,7 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                 if !dok { break }
                 var n_ids []i64 = make([]i64, 0)
                 var n_tids []i64 = make([]i64, 0)
-                var n_pcs []PeerConn = make([]PeerConn, 0)
+                var n_pcs []netnode.PeerConn = make([]netnode.PeerConn, 0)
                 var n_chs []Chan[str] = make([]Chan[str], 0)
                 var k i64 = 0
                 for k < len(ws_ids) {
@@ -138,14 +138,14 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                                     _ = chan_try_send(ws_out_ch, rpc.RPCResponseToJSON(rpc.RPCErr("0", rpc.JSONRPC_ERR_PARSE, perr)))
                                 } else if req.Method == "subscribe" {
                                     push(mut active_subs, req.ID)
-                                    _ = chan_try_send(ws_ctrl_ch, WSControlEvent{IsSubscribe: true, SubID: req.ID, Query: req.Path, OutCh: ws_out_ch})
+                                    _ = chan_try_send(ws_ctrl_ch, netnode.WSControlEvent{IsSubscribe: true, SubID: req.ID, Query: req.Path, OutCh: ws_out_ch})
                                     _ = chan_try_send(ws_out_ch, rpc.RPCResponseToJSON(rpc.RPCOK(req.ID, "{}")))
                                 } else if req.Method == "unsubscribe" || req.Method == "unsubscribe_all" {
-                                    _ = chan_try_send(ws_ctrl_ch, WSControlEvent{IsSubscribe: false, SubID: req.ID, Query: req.Path, OutCh: ws_out_ch})
+                                    _ = chan_try_send(ws_ctrl_ch, netnode.WSControlEvent{IsSubscribe: false, SubID: req.ID, Query: req.Path, OutCh: ws_out_ch})
                                     _ = chan_try_send(ws_out_ch, rpc.RPCResponseToJSON(rpc.RPCOK(req.ID, "{}")))
                                 } else {
                                     reply_ch := make(Chan[str], 1)
-                                    if chan_try_send(rpc_ch, HTTPRPCJob{Req: req, ReplyCh: reply_ch}) > 0 {
+                                    if chan_try_send(rpc_ch, netnode.HTTPRPCJob{Req: req, ReplyCh: reply_ch}) > 0 {
                                         resp_s, ok := wait_rpc_reply(reply_ch, ws_stopping, 15000)
                                         if ok {
                                             _ = chan_try_send(ws_out_ch, resp_s)
@@ -160,7 +160,7 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                         }
                         var si i64 = 0
                         for si < len(active_subs) {
-                            _ = chan_try_send(ws_ctrl_ch, WSControlEvent{IsSubscribe: false, SubID: active_subs[si], Query: "", OutCh: ws_out_ch})
+                            _ = chan_try_send(ws_ctrl_ch, netnode.WSControlEvent{IsSubscribe: false, SubID: active_subs[si], Query: "", OutCh: ws_out_ch})
                             si++
                         }
                         netnode.PeerConnMarkClosed(ws_pc)
@@ -182,7 +182,7 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
                     body = rpc.RPCResponseToJSON(rpc.RPCErr("0", rpc.JSONRPC_ERR_PARSE, perr))
                 } else {
                     reply_ch := make(Chan[str], 1)
-                    if chan_try_send(rpc_ch, HTTPRPCJob{Req: req, ReplyCh: reply_ch}) > 0 {
+                    if chan_try_send(rpc_ch, netnode.HTTPRPCJob{Req: req, ReplyCh: reply_ch}) > 0 {
                         resp_s, ok := wait_rpc_reply(reply_ch, ws_stopping, 15000)
                         if ok {
                             body = resp_s
@@ -213,7 +213,7 @@ func spawn_http_rpc_server(lfd i64, rpc_ch Chan[HTTPRPCJob], ws_ctrl_ch Chan[WSC
     })
 }
 
-func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
+func run_live_daemon(mut d Ref[netnode.LiveDaemon], stop_ch Chan[i64]) str {
     _ = sig_trap_shutdown()
 
     p2p_lfd := tcp_listen(d.Cfg.P2pPort)
@@ -226,11 +226,11 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
         return "failed to bind RPC TCP port " + i64_to_str(d.Cfg.RPCPort)
     }
 
-    p2p_in_ch := make(Chan[InboundP2PMsg], 512)
-    conn_ch := make(Chan[PeerConnectedEvent], 64)
+    p2p_in_ch := make(Chan[netnode.InboundP2PMsg], 512)
+    conn_ch := make(Chan[netnode.PeerConnectedEvent], 64)
     disc_ch := make(Chan[str], 64)
-    rpc_in_ch := make(Chan[HTTPRPCJob], 128)
-    ws_ctrl_ch := make(Chan[WSControlEvent], 64)
+    rpc_in_ch := make(Chan[netnode.HTTPRPCJob], 128)
+    ws_ctrl_ch := make(Chan[netnode.WSControlEvent], 64)
     rpc_stop := make(Chan[i64], 1)
     p2p_stop := make(Chan[i64], 1)
     dial_stop := make(Chan[i64], 1)
@@ -265,7 +265,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                         _ = tcp_close(cfd)
                         continue
                     }
-                    var sc Ref[SecretConnection] = sc0
+                    var sc Ref[p2p.SecretConnection] = sc0
                     rem_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc.RemPubkey))
                     if rem_id == loc_id {
                         _ = tcp_close(cfd)
@@ -281,11 +281,11 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                         continue
                     }
                     has_sc := netnode.NodeHasSyncCommitChannel(rem_ni)
-                    sc_val := SecretConnection{
+                    sc_val := p2p.SecretConnection{
                         RecvKey: sc.RecvKey, SendKey: sc.SendKey, Challenge: sc.Challenge,
                         RemPubkey: sc.RemPubkey, RecvNonce: sc.RecvNonce, SendNonce: sc.SendNonce,
                     }
-                    if chan_try_send(conn_ch, PeerConnectedEvent{PeerID: rem_id, AddrKey: "", Fd: cfd, Sc: sc_val, SupportsSyncCommit: has_sc}) <= 0 {
+                    if chan_try_send(conn_ch, netnode.PeerConnectedEvent{PeerID: rem_id, AddrKey: "", Fd: cfd, Sc: sc_val, SupportsSyncCommit: has_sc}) <= 0 {
                         _ = tcp_close(cfd)
                     }
                 }
@@ -359,7 +359,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                             _ = tcp_set_timeout(cfd, 1500)
                             sc0, herr := netnode.TCPMakeSecretConnection(cfd, loc_nk)
                             if herr == "" {
-                                var sc Ref[SecretConnection] = sc0
+                                var sc Ref[p2p.SecretConnection] = sc0
                                 rem_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc.RemPubkey))
                                 if rem_id != loc_id {
                                     rem_ni, nerr := netnode.TCPExchangeNodeInfo(cfd, mut sc, loc_ni)
@@ -368,11 +368,11 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                                         with mut cur := connected_addrs {
                                             push(mut cur, addr)
                                         }
-                                        sc_val := SecretConnection{
+                                        sc_val := p2p.SecretConnection{
                                             RecvKey: sc.RecvKey, SendKey: sc.SendKey, Challenge: sc.Challenge,
                                             RemPubkey: sc.RemPubkey, RecvNonce: sc.RecvNonce, SendNonce: sc.SendNonce,
                                         }
-                                        if chan_try_send(conn_ch, PeerConnectedEvent{PeerID: rem_id, AddrKey: addr, Fd: cfd, Sc: sc_val, SupportsSyncCommit: has_sc}) <= 0 {
+                                        if chan_try_send(conn_ch, netnode.PeerConnectedEvent{PeerID: rem_id, AddrKey: addr, Fd: cfd, Sc: sc_val, SupportsSyncCommit: has_sc}) <= 0 {
                                             _ = tcp_close(cfd)
                                             remove_connected_addr(connected_addrs, addr)
                                         }
@@ -422,11 +422,11 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                     _ = tcp_close(ev.Fd)
                     remove_connected_addr(connected_addrs, ev.AddrKey)
                 } else {
-                    send_ch := make(Chan[OutboundP2PMsg], 256)
+                    send_ch := make(Chan[netnode.OutboundP2PMsg], 256)
                     fd := ev.Fd
                     pid := ev.PeerID
                     pc := netnode.NewPeerConn(fd)
-                    sc_rx_val := SecretConnection{
+                    sc_rx_val := p2p.SecretConnection{
                         RecvKey: ev.Sc.RecvKey,
                         SendKey: make([]u8, 0),
                         Challenge: ev.Sc.Challenge,
@@ -434,7 +434,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                         RecvNonce: ev.Sc.RecvNonce,
                         SendNonce: 0,
                     }
-                    sc_tx_val := SecretConnection{
+                    sc_tx_val := p2p.SecretConnection{
                         RecvKey: make([]u8, 0),
                         SendKey: ev.Sc.SendKey,
                         Challenge: ev.Sc.Challenge,
@@ -444,7 +444,7 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                     }
                     _ = tcp_set_timeout(fd, 6000)
                     tx_tid := thread_spawn(func() i64 {
-                        var sc_tx Ref[SecretConnection] = new(sc_tx_val)
+                        var sc_tx Ref[p2p.SecretConnection] = new(sc_tx_val)
                         for true {
                             if netnode.PeerConnIsClosed(pc) { break }
                             out_m, ok_s := chan_recv(send_ch)
@@ -463,16 +463,16 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                         return 0
                     })
                     rx_tid := thread_spawn(func() i64 {
-                        var sc_rx Ref[SecretConnection] = new(sc_rx_val)
+                        var sc_rx Ref[p2p.SecretConnection] = new(sc_rx_val)
                         var rx_buf []u8 = make([]u8, 0)
                         for true {
                             if sig_shutdown_requested() != 0 || netnode.PeerConnIsClosed(pc) { break }
                             kind, ch_id, pay, rerr := netnode.TCPMconnRecvPacketStreamTimeout(fd, mut sc_rx, mut rx_buf, 6000)
                             if rerr != "" { break }
                             if kind == p2p.PACKET_KIND_PING {
-                                _ = chan_try_send(send_ch, OutboundP2PMsg{ChID: netnode.CH_MCONN_PONG, Payload: make([]u8, 0)})
+                                _ = chan_try_send(send_ch, netnode.OutboundP2PMsg{ChID: netnode.CH_MCONN_PONG, Payload: make([]u8, 0)})
                             } else if kind == p2p.PACKET_KIND_MSG {
-                                _ = chan_try_send(p2p_in_ch, InboundP2PMsg{PeerID: pid, ChID: ch_id, Payload: pay})
+                                _ = chan_try_send(p2p_in_ch, netnode.InboundP2PMsg{PeerID: pid, ChID: ch_id, Payload: pay})
                             }
                         }
                         netnode.PeerConnMarkClosed(pc)
@@ -482,8 +482,8 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                         _ = chan_try_send(disc_ch, pid)
                         return 0
                     })
-                    var ps []ActivePeer = d.Peers
-                    push(mut ps, ActivePeer{
+                    var ps []netnode.ActivePeer = d.Peers
+                    push(mut ps, netnode.ActivePeer{
                         PeerID: ev.PeerID,
                         AddrKey: ev.AddrKey,
                         Fd: ev.Fd,
@@ -497,16 +497,16 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
                     netnode.DaemonSyncNetInfoPeers(mut d)
 
                     local_h := blockstore.BsHeight(d.Dbs.Bs)
-                    sreq := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: local_h, Block: blockchain.EmptyBlock()})
-                    sresp := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_RESPONSE, Height: local_h, Block: blockchain.EmptyBlock()})
-                    _ = chan_try_send(send_ch, OutboundP2PMsg{ChID: p2p.CH_BLOCKCHAIN, Payload: sreq})
-                    _ = chan_try_send(send_ch, OutboundP2PMsg{ChID: p2p.CH_BLOCKCHAIN, Payload: sresp})
+                    sreq := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: local_h, Block: blockchain.EmptyBlock()})
+                    sresp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_RESPONSE, Height: local_h, Block: blockchain.EmptyBlock()})
+                    _ = chan_try_send(send_ch, netnode.OutboundP2PMsg{ChID: p2p.CH_BLOCKCHAIN, Payload: sreq})
+                    _ = chan_try_send(send_ch, netnode.OutboundP2PMsg{ChID: p2p.CH_BLOCKCHAIN, Payload: sresp})
                 }
             }
         } else if which == 3 {
             pid, ok := chan_try_recv(disc_ch)
             if ok {
-                var kept []ActivePeer = make([]ActivePeer, 0)
+                var kept []netnode.ActivePeer = make([]netnode.ActivePeer, 0)
                 var removed_addr str = ""
                 var removed_rx_tid i64 = 0
                 var i i64 = 0
@@ -572,9 +572,9 @@ func run_live_daemon(mut d Ref[LiveDaemon], stop_ch Chan[i64]) str {
         i++
     }
 
-    var dbs Ref[DiskBlockStore] = d.Dbs
+    var dbs Ref[storage.DiskBlockStore] = d.Dbs
     storage.DiskBsClose(mut dbs)
-    var dwal Ref[DiskWAL] = d.Dwal
+    var dwal Ref[storage.DiskWAL] = d.Dwal
     storage.DiskWALClose(mut dwal)
     return ""
 }

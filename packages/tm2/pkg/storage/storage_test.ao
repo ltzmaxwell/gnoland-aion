@@ -8,6 +8,7 @@ import "../bft/wal"
 import "../crypto"
 import "../crypto/merkle"
 import "../p2p"
+import "../bft/privval"
 
 func test_disk_persistence_crash_recovery_and_double_sign_reload() {
     base := "/tmp/tm2_storage_test_dir"
@@ -45,12 +46,12 @@ func test_disk_persistence_crash_recovery_and_double_sign_reload() {
 
     fpv0, ferr := LoadPrivValidatorState(base + "/data/priv_validator_state.json", pv_loaded)
     assert(ferr == "")
-    var fpv Ref[FilePV] = fpv0
+    var fpv Ref[privval.FilePV] = fpv0
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     addr := crypto.Ed25519PubkeyAddress(pk)
-    var bid_a BlockID = types.ZeroBlockID()
+    var bid_a types.BlockID = types.ZeroBlockID()
     bid_a.Hash = str_to_bytes("01234567890123456789012345678901")
-    v1 := Vote{
+    v1 := types.Vote{
         VoteType: types.PREVOTE_TYPE,
         Height: 5,
         Round: 0,
@@ -66,13 +67,13 @@ func test_disk_persistence_crash_recovery_and_double_sign_reload() {
     // Simulate process restart: reload FilePV from priv_validator_state.json!
     fpv_re0, fre := LoadPrivValidatorState(base + "/data/priv_validator_state.json", pv_loaded)
     assert(fre == "")
-    var fpv_re Ref[FilePV] = fpv_re0
+    var fpv_re Ref[privval.FilePV] = fpv_re0
     assert(fpv_re.State.Height == 5 && fpv_re.State.Round == 0)
 
     // Attempting to sign a DIFFERENT block at same (H=5, R=0, Prevote) MUST FAIL after restart!
-    var bid_b BlockID = types.ZeroBlockID()
+    var bid_b types.BlockID = types.ZeroBlockID()
     bid_b.Hash = str_to_bytes("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX")
-    v_evil := Vote{
+    v_evil := types.Vote{
         VoteType: types.PREVOTE_TYPE,
         Height: 5,
         Round: 0,
@@ -108,12 +109,12 @@ func test_disk_persistence_crash_recovery_and_double_sign_reload() {
     nk_re, nke := LoadNodeKey(base + "/config/node_key.json")
     assert(nke == "" && p2p.NodeKeyID(nk_re) == p2p.NodeKeyID(nk))
 
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, types.NewValidator(pk, 10))
     var accs []GenesisAccount = make([]GenesisAccount, 0)
     push(mut accs, GenesisAccount{Address: addr, Coins: "1000000ugnot"})
     gb := GenesisBundle{
-        Doc: GenesisDoc{
+        Doc: types.GenesisDoc{
             GenesisTimeSec: 1700000000,
             ChainID: "gnoland-disk",
             InitialHeight: 1,
@@ -130,8 +131,8 @@ func test_disk_persistence_crash_recovery_and_double_sign_reload() {
 
     st, ste := state.MakeGenesisState(gb_re.Doc)
     assert(ste == "")
-    var txs []Bytes = make([]Bytes, 0)
-    push(mut txs, Bytes{Data: str_to_bytes("persisted-tx-1")})
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
+    push(mut txs, merkle.Bytes{Data: str_to_bytes("persisted-tx-1")})
     blk1 := state.StateMakeBlock(st, 1, txs, types.EmptyCommit(), addr, 1700000001)
     parts1 := types.NewPartSetFromData(types.BlockHash(blk1), types.BLOCK_PART_SIZE_BYTES)
 
@@ -190,12 +191,12 @@ func test_disk_kv_compaction_and_config_toml_and_genesis_json() {
     // Standard genesis.json emission
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("genjson-seed-1234567890123456789"))
     pk := crypto.Ed25519PrivkeyPubkey(pv)
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, types.NewValidator(pk, 10))
     var accs []GenesisAccount = make([]GenesisAccount, 0)
     push(mut accs, GenesisAccount{Address: crypto.Ed25519PubkeyAddress(pk), Coins: "500ugnot"})
     gb := GenesisBundle{
-        Doc: GenesisDoc{
+        Doc: types.GenesisDoc{
             GenesisTimeSec: 1700000000, ChainID: "gnoland-json", InitialHeight: 1,
             ConsensusParams: abci.DefaultConsensusParams(), Validators: vals,
             AppHash: make([]u8, 0), AppStateJSON: "{}",
@@ -274,9 +275,9 @@ func test_disk_bs_o1_index_and_auto_compacting_kv() {
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("idx-bs-seed-12345678901234567890"))
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     addr := crypto.Ed25519PubkeyAddress(pk)
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, types.NewValidator(pk, 10))
-    gdoc := GenesisDoc{
+    gdoc := types.GenesisDoc{
         GenesisTimeSec: 1700000000, ChainID: "idx-chain", InitialHeight: 1,
         ConsensusParams: abci.DefaultConsensusParams(), Validators: vals,
         AppHash: make([]u8, 0), AppStateJSON: "{}",
@@ -289,8 +290,8 @@ func test_disk_bs_o1_index_and_auto_compacting_kv() {
     var dbs Ref[DiskBlockStore] = dbs0
     var h i64 = 1
     for h <= 50 {
-        var txs []Bytes = make([]Bytes, 0)
-        push(mut txs, Bytes{Data: str_to_bytes("tx_at_height_" + i64_to_str(h))})
+        var txs []merkle.Bytes = make([]merkle.Bytes, 0)
+        push(mut txs, merkle.Bytes{Data: str_to_bytes("tx_at_height_" + i64_to_str(h))})
         blk := state.StateMakeBlock(st, h, txs, types.EmptyCommit(), addr, 1700000000 + h)
         assert(DiskBsSaveBlockIndexedOnly(mut dbs, blk, types.EmptyCommit(), h == 50) == "")
         h++
@@ -371,9 +372,9 @@ func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("hard-bs-seed-123456789012345678"))
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     addr := crypto.Ed25519PubkeyAddress(pk)
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, types.NewValidator(pk, 10))
-    st, _ := state.MakeGenesisState(GenesisDoc{
+    st, _ := state.MakeGenesisState(types.GenesisDoc{
         GenesisTimeSec: 1700000000, ChainID: "h-chain", InitialHeight: 1,
         ConsensusParams: abci.DefaultConsensusParams(), Validators: vals,
         AppHash: make([]u8, 0), AppStateJSON: "{}",
@@ -381,13 +382,13 @@ func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     dbs0, bse0 := DiskBsOpenIndexed(bs_path)
     assert(bse0 == "")
     var dbs Ref[DiskBlockStore] = dbs0
-    b1 := state.StateMakeBlock(st, 1, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000001)
+    b1 := state.StateMakeBlock(st, 1, make([]merkle.Bytes, 0), types.EmptyCommit(), addr, 1700000001)
     assert(DiskBsSaveBlockIndexedOnly(mut dbs, b1, types.EmptyCommit(), true) == "")
     // Height gap (height 3 when tip is 1) MUST be rejected BEFORE writing!
-    b3_gap := state.StateMakeBlock(st, 3, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000003)
+    b3_gap := state.StateMakeBlock(st, 3, make([]merkle.Bytes, 0), types.EmptyCommit(), addr, 1700000003)
     assert(DiskBsSaveBlockIndexedOnly(mut dbs, b3_gap, types.EmptyCommit(), true) != "", "height gap rejected")
     assert(dbs.IndexedHeight == 1)
-    b2 := state.StateMakeBlock(st, 2, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000002)
+    b2 := state.StateMakeBlock(st, 2, make([]merkle.Bytes, 0), types.EmptyCommit(), addr, 1700000002)
     assert(DiskBsSaveBlockIndexedOnly(mut dbs, b2, types.EmptyCommit(), true) == "")
     DiskBsClose(mut dbs)
 
@@ -425,13 +426,13 @@ func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     assert(DiskBsSetBaseHeight(mut db, 10) == "")
     assert(db.BaseHeight == 10)
     // Saving height 9 (< BaseHeight) or 11 (!= BaseHeight when empty) must fail
-    b9 := state.StateMakeBlock(st, 9, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000009)
+    b9 := state.StateMakeBlock(st, 9, make([]merkle.Bytes, 0), types.EmptyCommit(), addr, 1700000009)
     assert(DiskBsSaveBlockIndexedOnly(mut db, b9, types.EmptyCommit(), true) != "")
-    b11 := state.StateMakeBlock(st, 11, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000011)
+    b11 := state.StateMakeBlock(st, 11, make([]merkle.Bytes, 0), types.EmptyCommit(), addr, 1700000011)
     assert(DiskBsSaveBlockIndexedOnly(mut db, b11, types.EmptyCommit(), true) != "")
     // Saving contiguous 10, 11, 12 succeeds
-    b10 := state.StateMakeBlock(st, 10, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000010)
-    b12 := state.StateMakeBlock(st, 12, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000012)
+    b10 := state.StateMakeBlock(st, 10, make([]merkle.Bytes, 0), types.EmptyCommit(), addr, 1700000010)
+    b12 := state.StateMakeBlock(st, 12, make([]merkle.Bytes, 0), types.EmptyCommit(), addr, 1700000012)
     assert(DiskBsSaveBlockIndexedOnly(mut db, b10, types.EmptyCommit(), true) == "")
     assert(DiskBsSaveBlockIndexedOnly(mut db, b11, types.EmptyCommit(), true) == "")
     assert(DiskBsSaveBlockIndexedOnly(mut db, b12, types.EmptyCommit(), true) == "")

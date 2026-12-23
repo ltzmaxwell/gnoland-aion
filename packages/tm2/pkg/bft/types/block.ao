@@ -24,13 +24,13 @@ type BlockID struct {
 type Part struct {
     Index i64
     Bytes []u8
-    Proof SimpleProof
+    Proof merkle.SimpleProof
 }
 
 type PartSet struct {
     Total       i64
     Hash        []u8
-    PartsBa     Ref[BitArray]
+    PartsBa     Ref[bitarray.BitArray]
     Parts       []Part
     HasPart     []i64
     Count       i64
@@ -53,7 +53,7 @@ type Header struct {
     ConsensusHash      []u8
     AppHash            []u8
     LastResultsHash    []u8
-    ProposerAddress    Address
+    ProposerAddress    crypto.Address
 }
 
 type Vote struct {
@@ -63,7 +63,7 @@ type Vote struct {
     BlockID          BlockID
     TimestampSec     i64
     TimestampNsec    i64
-    ValidatorAddress Address
+    ValidatorAddress crypto.Address
     ValidatorIndex   i64
     Signature        []u8
 }
@@ -86,12 +86,12 @@ type Commit struct {
 
 type Block struct {
     Header     Header
-    Txs        []Bytes
+    Txs        []merkle.Bytes
     LastCommit Commit
 }
 
 type DuplicateVoteEvidence struct {
-    pub_key PubKeyEd25519
+    pub_key crypto.PubKeyEd25519
     vote_a  Vote
     vote_b  Vote
 }
@@ -99,7 +99,7 @@ type DuplicateVoteEvidence struct {
 type BlockVotes struct {
     block_id BlockID
     sum      i64
-    ba       Ref[BitArray]
+    ba       Ref[bitarray.BitArray]
     votes    []Vote
     has_vote []i64
 }
@@ -110,7 +110,7 @@ type VoteSet struct {
     Round        i64
     VoteType     i64
     ValSet       Ref[ValidatorSet]
-    VotesBa      Ref[BitArray]
+    VotesBa      Ref[bitarray.BitArray]
     Votes        []Vote
     HasVote      []i64
     Sum          i64
@@ -125,7 +125,7 @@ type GenesisDoc struct {
     GenesisTimeSec  i64
     ChainID         str
     InitialHeight   i64
-    ConsensusParams ConsensusParams
+    ConsensusParams abci.ConsensusParams
     Validators      []Validator
     AppHash         []u8
     AppStateJSON    str
@@ -294,7 +294,7 @@ func EmptyPart() Part {
     return Part{
         Index: 0,
         Bytes: make([]u8, 0),
-        Proof: SimpleProof{Total: 0, Index: 0, LeafHash: make([]u8, 0), Aunts: make([]Bytes, 0)},
+        Proof: merkle.SimpleProof{Total: 0, Index: 0, LeafHash: make([]u8, 0), Aunts: make([]merkle.Bytes, 0)},
     }
 }
 
@@ -304,7 +304,7 @@ func NewPartSetFromData(data []u8, part_size i64) Ref[PartSet] {
         ps_sz = BLOCK_PART_SIZE_BYTES
     }
     n := len(data)
-    var chunks []Bytes = make([]Bytes, 0)
+    var chunks []merkle.Bytes = make([]merkle.Bytes, 0)
     if n == 0 {
         push(mut chunks, merkle.BytesOf(make([]u8, 0)))
     } else {
@@ -326,7 +326,7 @@ func NewPartSetFromData(data []u8, part_size i64) Ref[PartSet] {
     }
     root, proofs := merkle.SimpleProofsFromByteSlices(chunks)
     total := len(chunks)
-    var ba Ref[BitArray] = bitarray.NewBitArray(total)
+    var ba Ref[bitarray.BitArray] = bitarray.NewBitArray(total)
     var parts []Part = make([]Part, 0)
     var has_p []i64 = make([]i64, 0)
     var i i64 = 0
@@ -349,7 +349,7 @@ func NewPartSetFromData(data []u8, part_size i64) Ref[PartSet] {
 func NewPartSetFromHeader(psh PartSetHeader) Ref[PartSet] {
     var tot i64 = psh.Total
     if tot < 0 || tot > MAX_BLOCK_PARTS_COUNT { tot = 0 }
-    var ba Ref[BitArray] = bitarray.NewBitArray(tot)
+    var ba Ref[bitarray.BitArray] = bitarray.NewBitArray(tot)
     var parts []Part = make([]Part, 0)
     var has_p []i64 = make([]i64, 0)
     var i i64 = 0
@@ -415,7 +415,7 @@ func PartSetAddPart(mut ps Ref[PartSet], part Part) (bool, str) {
     var hp []i64 = ps.HasPart
     hp[part.Index] = 1
     ps.HasPart = hp
-    var ba Ref[BitArray] = ps.PartsBa
+    var ba Ref[bitarray.BitArray] = ps.PartsBa
     _ = bitarray.SetIndex(mut ba, part.Index, true)
     ps.PartsBa = ba
     ps.Count = ps.Count + 1
@@ -508,7 +508,7 @@ func amino_leaf_block_id(bid BlockID) []u8 {
     return b
 }
 
-func amino_leaf_address(addr Address) []u8 {
+func amino_leaf_address(addr crypto.Address) []u8 {
     if len(addr.Data) == 0 || crypto.AddressIsZero(addr) {
         return make([]u8, 0)
     }
@@ -516,7 +516,7 @@ func amino_leaf_address(addr Address) []u8 {
 }
 
 // 1:1 upstream gnolang/gno/tm2/pkg/bft/types ConsensusParams.Hash().
-func ConsensusParamsHash(cp ConsensusParams) []u8 {
+func ConsensusParamsHash(cp abci.ConsensusParams) []u8 {
     var blk []u8 = make([]u8, 0)
     if cp.Block.MaxTxBytes != 0 {
         _ = amino.EncodeFieldKey(mut blk, 1, amino.TYP3_VARINT)
@@ -562,7 +562,7 @@ func HeaderHash(h Header) []u8 {
     if len(h.ValidatorsHash) == 0 {
         return make([]u8, 0)
     }
-    var fields []Bytes = make([]Bytes, 0)
+    var fields []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut fields, merkle.BytesOf(amino_leaf_str(h.Version)))
     push(mut fields, merkle.BytesOf(amino_leaf_str(h.ChainID)))
     push(mut fields, merkle.BytesOf(amino_leaf_sint64(h.Height)))
@@ -582,11 +582,11 @@ func HeaderHash(h Header) []u8 {
     return merkle.SimpleHashFromByteSlices(fields)
 }
 
-func TxsHash(txs []Bytes) []u8 {
+func TxsHash(txs []merkle.Bytes) []u8 {
     if len(txs) == 0 {
         return make([]u8, 0)
     }
-    var hashes []Bytes = make([]Bytes, 0)
+    var hashes []merkle.Bytes = make([]merkle.Bytes, 0)
     var i i64 = 0
     for i < len(txs) {
         push(mut hashes, merkle.BytesOf(tmhash.Sum(txs[i].Data)))
@@ -675,7 +675,7 @@ func CommitHash(c Commit) []u8 {
     if len(c.Precommits) == 0 {
         return make([]u8, 0)
     }
-    var bzs []Bytes = make([]Bytes, 0)
+    var bzs []merkle.Bytes = make([]merkle.Bytes, 0)
     var i i64 = 0
     for i < len(c.Precommits) {
         if i < len(c.HasVote) && c.HasVote[i] == 1 {
@@ -688,7 +688,7 @@ func CommitHash(c Commit) []u8 {
     return merkle.SimpleHashFromByteSlices(bzs)
 }
 
-func MakeBlock(h Header, txs []Bytes, last_commit Commit) Block {
+func MakeBlock(h Header, txs []merkle.Bytes, last_commit Commit) Block {
     var hdr Header = h
     hdr.NumTxs = len(txs)
     hdr.DataHash = TxsHash(txs)
@@ -940,7 +940,7 @@ func VoteSetAddVote(mut vset Ref[VoteSet], v Vote) (bool, bool, str) {
             var bvh_c []i64 = bv_c.has_vote
             bvh_c[idx] = 1
             bv_c.has_vote = bvh_c
-            var bba_c Ref[BitArray] = bv_c.ba
+            var bba_c Ref[bitarray.BitArray] = bv_c.ba
             _ = bitarray.SetIndex(mut bba_c, idx, true)
             bv_c.ba = bba_c
             if bv_c.sum >= 0 && bv_c.sum <= MAX_TOTAL_VOTING_POWER && val.VotingPower > 0 {
@@ -968,7 +968,7 @@ func VoteSetAddVote(mut vset Ref[VoteSet], v Vote) (bool, bool, str) {
     var vs_hv []i64 = vset.HasVote
     vs_hv[idx] = 1
     vset.HasVote = vs_hv
-    var ba Ref[BitArray] = vset.VotesBa
+    var ba Ref[bitarray.BitArray] = vset.VotesBa
     _ = bitarray.SetIndex(mut ba, idx, true)
     vset.VotesBa = ba
 
@@ -1005,7 +1005,7 @@ func VoteSetAddVote(mut vset Ref[VoteSet], v Vote) (bool, bool, str) {
     var bvh []i64 = bv.has_vote
     bvh[idx] = 1
     bv.has_vote = bvh
-    var bba Ref[BitArray] = bv.ba
+    var bba Ref[bitarray.BitArray] = bv.ba
     _ = bitarray.SetIndex(mut bba, idx, true)
     bv.ba = bba
     if bv.sum >= 0 && bv.sum <= MAX_TOTAL_VOTING_POWER && val.VotingPower > 0 {

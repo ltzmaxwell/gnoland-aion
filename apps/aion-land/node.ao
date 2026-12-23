@@ -15,23 +15,23 @@ import "../../packages/aionvm"
 // - Append-only signed tx log replay recovering bit-identical Merkle AVL `app_hash` & BFT2 blocks
 
 type AionNodeApp struct {
-    vm Ref[Machine]
+    vm Ref[aionvm.Machine]
 }
 
-func (a mut AionNodeApp) DeliverTx(tx Tx, caller str, gas_limit i64) TxResult {
+func (a mut AionNodeApp) DeliverTx(tx tm2.Tx, caller str, gas_limit i64) tm2.TxResult {
     txh := sha256_hex(tx.SigHex + "|" + tx.PkgPath + "|" + tx.FuncName + "|" + tx.Args)
     if tx.FuncName == "__deploy__" {
         gas, err := aionvm.DeployRealm(mut a.vm, tx.PkgPath, tx.Args, caller, gas_limit)
         if len(err) > 0 {
-            return TxResult{OK: 0, GasUsed: gas, Output: "", Err: err, TxHash: txh}
+            return tm2.TxResult{OK: 0, GasUsed: gas, Output: "", Err: err, TxHash: txh}
         }
-        return TxResult{OK: 1, GasUsed: gas, Output: "deployed:" + tx.PkgPath, Err: "", TxHash: txh}
+        return tm2.TxResult{OK: 1, GasUsed: gas, Output: "deployed:" + tx.PkgPath, Err: "", TxHash: txh}
     }
     out, gas, err := aionvm.CallRealm(mut a.vm, tx.PkgPath, tx.FuncName, tx.Args, caller, gas_limit)
     if len(err) > 0 {
-        return TxResult{OK: 0, GasUsed: gas, Output: "", Err: err, TxHash: txh}
+        return tm2.TxResult{OK: 0, GasUsed: gas, Output: "", Err: err, TxHash: txh}
     }
-    return TxResult{OK: 1, GasUsed: gas, Output: out, Err: "", TxHash: txh}
+    return tm2.TxResult{OK: 1, GasUsed: gas, Output: out, Err: "", TxHash: txh}
 }
 
 func (a AionNodeApp) AppHash() str {
@@ -101,7 +101,7 @@ func form_get(body, key str) str {
     return ""
 }
 
-func deploy_genesis_realms(mut chain Ref[Chain], mut app Ref[AionNodeApp], val_seed str) i64 {
+func deploy_genesis_realms(mut chain Ref[tm2.Chain], mut app Ref[AionNodeApp], val_seed str) i64 {
     bank_src := "realm r/demo/bank\nstate supply = 1000\nfunc Mint(to, amt) {\n    let prev = int(sget(to))\n    sset(to, str(prev + amt))\n    supply = supply + amt\n    return prev + amt\n}\nfunc Render(path) {\n    return \"# r/demo/bank\\nsupply=\" + str(supply) + \" alice=\" + sget(\"alice\")\n}\n"
     boards_src := "realm r/demo/boards\nstate posts = 0\nfunc Post(title) {\n    posts = posts + 1\n    sset(str(posts), title)\n    return posts\n}\nfunc Render(path) {\n    return \"# r/demo/boards\\nposts=\" + str(posts)\n}\n"
 
@@ -113,7 +113,7 @@ func deploy_genesis_realms(mut chain Ref[Chain], mut app Ref[AionNodeApp], val_s
     return 0
 }
 
-func replay_tx_line(mut chain Ref[Chain], mut app Ref[AionNodeApp], line str) i64 {
+func replay_tx_line(mut chain Ref[tm2.Chain], mut app Ref[AionNodeApp], line str) i64 {
     // Format: seed|nonce|gas|pkg|fn|escaped_args
     var parts []str = make([]str, 0)
     var cur str = line
@@ -146,7 +146,7 @@ func replay_tx_line(mut chain Ref[Chain], mut app Ref[AionNodeApp], line str) i6
     return 1
 }
 
-func replay_log(mut chain Ref[Chain], mut app Ref[AionNodeApp], log_path str) i64 {
+func replay_log(mut chain Ref[tm2.Chain], mut app Ref[AionNodeApp], log_path str) i64 {
     if len(log_path) == 0 || file_exists(log_path) == 0 {
         return 0
     }
@@ -173,7 +173,7 @@ func json_str(s str) str {
     return "\"" + encoding.JSONEscape(s) + "\""
 }
 
-func handle_request(raw str, mut chain Ref[Chain], mut app Ref[AionNodeApp], log_path str) str {
+func handle_request(raw str, mut chain Ref[tm2.Chain], mut app Ref[AionNodeApp], log_path str) str {
     method := http.ParseMethod(raw)
     target := http.ParseTarget(raw)
     path := http.ParsePath(target)
@@ -284,7 +284,7 @@ func handle_request(raw str, mut chain Ref[Chain], mut app Ref[AionNodeApp], log
 
 func main() i64 {
     val_seed := "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
-    var chain Ref[Chain] = tm2.NewChain("aion-land-1", val_seed)
+    var chain Ref[tm2.Chain] = tm2.NewChain("aion-land-1", val_seed)
     var app Ref[AionNodeApp] = new(AionNodeApp{vm: aionvm.NewMachine()})
     deploy_genesis_realms(mut chain, mut app, val_seed)
 
