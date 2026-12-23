@@ -56,17 +56,17 @@ type GnoEvidenceRecord struct {
 type GnoLandNode struct {
     ChainID         str
     Moniker          str
-    ValPv           PrivKeyEd25519
-    NodeKey         NodeKey
-    PrivVal         Ref[FilePV]
-    Wal              Ref[ConsensusWAL]
-    BlockStore      Ref[BlockStore]
-    Mempool          Ref[CListMempool]
+    ValPv           crypto.PrivKeyEd25519
+    NodeKey         p2p.NodeKey
+    PrivVal         Ref[privval.FilePV]
+    Wal              Ref[wal.ConsensusWAL]
+    BlockStore      Ref[blockstore.BlockStore]
+    Mempool          Ref[mempool.CListMempool]
     App              Ref[GnoLandApp]
-    Cs               Ref[ConsensusState]
-    P2pSwitch       Ref[Switch]
-    BlockPool       Ref[BlockPool]
-    RPCEnv          Ref[Environment]
+    Cs               Ref[consensus.ConsensusState]
+    P2pSwitch       Ref[p2p.Switch]
+    BlockPool       Ref[blockchain.BlockPool]
+    RPCEnv          Ref[rpc.Environment]
     TxResList          []GnoTxResultEntry
     TxResIdx           Map[str, i64]
     TotalTxsDelivered  i64
@@ -81,11 +81,11 @@ type GnoLandNode struct {
 
 // Constructs and initializes a complete GnoLandNode from GenesisDoc + GnoGenesisState.
 func new_gnoland_node(
-    gen_in GenesisDoc,
+    gen_in types.GenesisDoc,
     gs GnoGenesisState,
     opts AppOptions,
-    val_pv PrivKeyEd25519,
-    p2p_nk NodeKey,
+    val_pv crypto.PrivKeyEd25519,
+    p2p_nk p2p.NodeKey,
     port i64
 ) (Ref[GnoLandNode], ReplayReport, str) {
     empty_rep := ReplayReport{TxsTotal: 0, TxsOK: 0, TxsFailed: 0, FirstErr: ""}
@@ -97,7 +97,7 @@ func new_gnoland_node(
     if ierr != "" {
         return nil, rep, "InitChain failed: " + ierr
     }
-    var gen GenesisDoc = gen_in
+    var gen types.GenesisDoc = gen_in
     gen.AppHash = app.AppHash
 
     st, gerr := state.MakeGenesisState(gen)
@@ -148,9 +148,9 @@ func NewInmemoryNode(chain_id str, gs GnoGenesisState, opts AppOptions) (Ref[Gno
     p2p_seed[0] = u8(77)
     p2p_nk := p2p.NodeKeyFromSeed(p2p_seed)
 
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, types.NewValidator(val_pk, 10))
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: chain_id,
         InitialHeight: 1,
@@ -163,21 +163,21 @@ func NewInmemoryNode(chain_id str, gs GnoGenesisState, opts AppOptions) (Ref[Gno
 }
 
 // Submits a raw signed Tx to CheckTx + Mempool, rolling back check_cms if mempool rejects!
-func GnoLandNodeSubmitTx(mut nd Ref[GnoLandNode], tx_bytes []u8) (ResponseCheckTx, str) {
+func GnoLandNodeSubmitTx(mut nd Ref[GnoLandNode], tx_bytes []u8) (abci.ResponseCheckTx, str) {
     if is_nil(nd) {
-        return ResponseCheckTx{Base: abci.ResponseErr(1, "nil node"), GasWanted: 0, GasUsed: 0}, "nil node"
+        return abci.ResponseCheckTx{Base: abci.ResponseErr(1, "nil node"), GasWanted: 0, GasUsed: 0}, "nil node"
     }
     var app Ref[GnoLandApp] = nd.App
-    var ba Ref[BaseApp] = app.Base
-    var prev_chk Ref[CacheMultiStore] = nil
+    var ba Ref[sdk.BaseApp] = app.Base
+    var prev_chk Ref[store.CacheMultiStore] = nil
     if !is_nil(ba.CheckCms) {
         prev_chk = store.CmsClone(ba.CheckCms)
     }
-    chk := GnolandCheckTx(mut app, RequestCheckTx{Tx: tx_bytes, CheckTyp: 0})
+    chk := GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: tx_bytes, CheckTyp: 0})
     if chk.Base.Code != 0 {
         return chk, chk.Base.Log
     }
-    var mp Ref[CListMempool] = nd.Mempool
+    var mp Ref[mempool.CListMempool] = nd.Mempool
     merr := mempool.MpCheckTx(mut mp, tx_bytes, chk.GasWanted)
     if merr != "" {
         ba.CheckCms = prev_chk
@@ -189,15 +189,15 @@ func GnoLandNodeSubmitTx(mut nd Ref[GnoLandNode], tx_bytes []u8) (ResponseCheckT
 // RecheckTx: re-validates remaining mempool txs against freshly committed checkState and evicts stale/invalid txs.
 func gnoland_recheck_mempool(mut nd Ref[GnoLandNode]) {
     if !is_nil(nd) && !is_nil(nd.Mempool) && !is_nil(nd.App) {
-        var mp Ref[CListMempool] = nd.Mempool
+        var mp Ref[mempool.CListMempool] = nd.Mempool
         if len(mp.Txs) > 0 {
             var app Ref[GnoLandApp] = nd.App
-            var kept []MempoolTx = make([]MempoolTx, 0)
+            var kept []mempool.MempoolTx = make([]mempool.MempoolTx, 0)
             var new_bytes i64 = 0
             var i i64 = 0
             for i < len(mp.Txs) {
                 item := mp.Txs[i]
-                chk := GnolandCheckTx(mut app, RequestCheckTx{Tx: item.Tx, CheckTyp: abci.CHECK_TX_RECHECK})
+                chk := GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: item.Tx, CheckTyp: abci.CHECK_TX_RECHECK})
                 if chk.Base.Code == 0 {
                     push(mut kept, item)
                     new_bytes = new_bytes + len(item.Tx)
@@ -271,18 +271,18 @@ func gnoland_push_committed_block(mut nd Ref[GnoLandNode], rec CommittedBlockRec
     }
     gnoland_prune_seen_votes(mut nd, rec.Height)
     if !is_nil(nd.Wal) && rec.Height > MAX_WAL_HEIGHT_WINDOW {
-        var w Ref[ConsensusWAL] = nd.Wal
+        var w Ref[wal.ConsensusWAL] = nd.Wal
         wal.WalPruneBelow(mut w, rec.Height - MAX_WAL_HEIGHT_WINDOW)
     }
 }
 
 // Executes a block's ABCI lifecycle (BeginBlock -> DeliverTx* -> EndBlock -> Commit) on GnoLandApp.
-func gnoland_execute_block_app(mut nd Ref[GnoLandNode], blk Block) ([]ResponseDeliverTx, ResponseEndBlock, []u8, str) {
-    var d_res []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
-    empty_end := ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]ValidatorUpdate, 0)}
+func gnoland_execute_block_app(mut nd Ref[GnoLandNode], blk types.Block) ([]abci.ResponseDeliverTx, abci.ResponseEndBlock, []u8, str) {
+    var d_res []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
+    empty_end := abci.ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]abci.ValidatorUpdate, 0)}
     var app Ref[GnoLandApp] = nd.App
     bh := types.BlockHash(blk)
-    abci_hdr := ABCIHeader{
+    abci_hdr := abci.ABCIHeader{
         ChainID: blk.Header.ChainID,
         Height: blk.Header.Height,
         TimeSec: blk.Header.TimeSec,
@@ -291,13 +291,13 @@ func gnoland_execute_block_app(mut nd Ref[GnoLandNode], blk Block) ([]ResponseDe
         AppHash: blk.Header.AppHash,
         ProposerAddress: blk.Header.ProposerAddress,
     }
-    b_resp := GnolandBeginBlock(mut app, RequestBeginBlock{Hash: bh, Header: abci_hdr})
+    b_resp := GnolandBeginBlock(mut app, abci.RequestBeginBlock{Hash: bh, Header: abci_hdr})
     if b_resp.Base.Code != 0 {
         return d_res, empty_end, make([]u8, 0), b_resp.Base.Log
     }
     var i i64 = 0
     for i < len(blk.Txs) {
-        dr := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: blk.Txs[i].Data})
+        dr := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: blk.Txs[i].Data})
         push(mut d_res, dr)
         txh := tmhash.SumHex(blk.Txs[i].Data)
         entry := GnoTxResultEntry{
@@ -307,7 +307,7 @@ func gnoland_execute_block_app(mut nd Ref[GnoLandNode], blk Block) ([]ResponseDe
         GnolandPushTxRes(mut nd, entry)
         i++
     }
-    e_resp := GnolandEndBlock(mut app, RequestEndBlock{Height: blk.Header.Height})
+    e_resp := GnolandEndBlock(mut app, abci.RequestEndBlock{Height: blk.Header.Height})
     c_resp := GnolandCommit(mut app)
     if c_resp.Base.Code != 0 {
         return d_res, e_resp, make([]u8, 0), c_resp.Base.Log
@@ -316,42 +316,42 @@ func gnoland_execute_block_app(mut nd Ref[GnoLandNode], blk Block) ([]ResponseDe
 }
 
 // Produces and commits one full BFT2 block with all queued mempool txs through GnoLandApp.
-func GnoLandNodeProduceBlock(mut nd Ref[GnoLandNode], ts_sec i64) (Block, []ResponseDeliverTx, str) {
+func GnoLandNodeProduceBlock(mut nd Ref[GnoLandNode], ts_sec i64) (types.Block, []abci.ResponseDeliverTx, str) {
     empty_blk := consensus.EmptyBlockVal()
     if is_nil(nd) {
-        return empty_blk, make([]ResponseDeliverTx, 0), "nil node"
+        return empty_blk, make([]abci.ResponseDeliverTx, 0), "nil node"
     }
-    var cs Ref[ConsensusState] = nd.Cs
-    var mp Ref[CListMempool] = nd.Mempool
+    var cs Ref[consensus.ConsensusState] = nd.Cs
+    var mp Ref[mempool.CListMempool] = nd.Mempool
 
     txs := mempool.MpReapMaxBytesMaxGas(mp, 1048576, 50000000)
 
     // Full Tendermint2 BFT2 single-validator round: NewRound -> Propose -> Prevote -> Precommit -> FinalizeCommit
     err_r := consensus.CsEnterNewRound(mut cs, 0)
     if err_r != "" {
-        return empty_blk, make([]ResponseDeliverTx, 0), err_r
+        return empty_blk, make([]abci.ResponseDeliverTx, 0), err_r
     }
     prop, blk, _, is_p, perr := consensus.CsEnterPropose(mut cs, 0, txs, ts_sec)
     if perr != "" || !is_p {
-        return empty_blk, make([]ResponseDeliverTx, 0), "propose failed: " + perr
+        return empty_blk, make([]abci.ResponseDeliverTx, 0), "propose failed: " + perr
     }
     prop_wire := encode_proposal_wire(prop.Height, prop.Round, prop.PolRound, ts_sec, prop.Signature, blk.Txs)
     nd.LastPropWire = prop_wire
     pv, did_pv, pverr := consensus.CsEnterPrevote(mut cs, 0, ts_sec)
     if pverr != "" || !did_pv {
-        return empty_blk, make([]ResponseDeliverTx, 0), "prevote failed: " + pverr
+        return empty_blk, make([]abci.ResponseDeliverTx, 0), "prevote failed: " + pverr
     }
     _, _, av1 := consensus.CsAddVote(mut cs, pv)
     if av1 != "" {
-        return empty_blk, make([]ResponseDeliverTx, 0), av1
+        return empty_blk, make([]abci.ResponseDeliverTx, 0), av1
     }
     pc, did_pc, pcerr := consensus.CsEnterPrecommit(mut cs, 0, ts_sec)
     if pcerr != "" || !did_pc {
-        return empty_blk, make([]ResponseDeliverTx, 0), "precommit failed: " + pcerr
+        return empty_blk, make([]abci.ResponseDeliverTx, 0), "precommit failed: " + pcerr
     }
     _, _, av2 := consensus.CsAddVote(mut cs, pc)
     if av2 != "" {
-        return empty_blk, make([]ResponseDeliverTx, 0), av2
+        return empty_blk, make([]abci.ResponseDeliverTx, 0), av2
     }
 
     // Execute ABCI block lifecycle on GnoLandApp
@@ -367,7 +367,7 @@ func GnoLandNodeProduceBlock(mut nd Ref[GnoLandNode], ts_sec i64) (Block, []Resp
     mempool.MpUpdate(mut mp, blk.Header.Height, blk.Txs)
     gnoland_recheck_mempool(mut nd)
 
-    var env Ref[Environment] = nd.RPCEnv
+    var env Ref[rpc.Environment] = nd.RPCEnv
     env.State = cs.State
     rpc.EnvIndexBlockResults(mut env, blk.Header.Height, blk.Txs, d_res, e_resp)
     // Same record as GnolandBftHandleCommit: bounded window indexed via CommittedBlocksBase.
@@ -386,15 +386,15 @@ func GnoLandNodeProduceBlock(mut nd Ref[GnoLandNode], ts_sec i64) (Block, []Resp
 }
 
 type BroadcastCommitResult struct {
-    CheckTx   ResponseCheckTx
-    DeliverTx ResponseDeliverTx
+    CheckTx   abci.ResponseCheckTx
+    DeliverTx abci.ResponseDeliverTx
     Height    i64
     Err       str
 }
 
 // BroadcastTxCommit: CheckTx -> Mempool -> ProduceBlock -> return DeliverTx result!
 func GnolandBroadcastTxCommit(mut nd Ref[GnoLandNode], tx_bytes []u8, ts_sec i64) BroadcastCommitResult {
-    empty_d := ResponseDeliverTx{Base: abci.ResponseErr(1, "not delivered"), GasWanted: 0, GasUsed: 0}
+    empty_d := abci.ResponseDeliverTx{Base: abci.ResponseErr(1, "not delivered"), GasWanted: 0, GasUsed: 0}
     chk, err := GnoLandNodeSubmitTx(mut nd, tx_bytes)
     if err != "" {
         return BroadcastCommitResult{CheckTx: chk, DeliverTx: empty_d, Height: 0, Err: err}
@@ -410,13 +410,13 @@ func GnolandBroadcastTxCommit(mut nd Ref[GnoLandNode], tx_bytes []u8, ts_sec i64
 }
 
 // Full GnoLand JSON-RPC 2.0 Dispatcher (wraps TM2 RPC + GnoLandApp ABCI queries + BroadcastTxCommit).
-func GnolandRPCDispatch(mut nd Ref[GnoLandNode], req RPCRequest) RPCResponse {
+func GnolandRPCDispatch(mut nd Ref[GnoLandNode], req rpc.RPCRequest) rpc.RPCResponse {
     if is_nil(nd) {
         return rpc.RPCErr(req.ID, rpc.JSONRPC_ERR_INTERNAL, "nil GnoLandNode")
     }
     if req.Method == "abci_query" {
         var app Ref[GnoLandApp] = nd.App
-        qresp := GnolandQuery(mut app, RequestQuery{
+        qresp := GnolandQuery(mut app, abci.RequestQuery{
             Path: req.Path, Data: req.Data, Height: req.Height, Prove: req.Prove,
         })
         js := "{\"response\":{\"code\":" + i64_to_str(qresp.Base.Code) + ",\"log\":\"" + vm.VMJSONEscape(qresp.Base.Log) + "\",\"height\":" + i64_to_str(qresp.Height) + ",\"value\":\"" + vm.VMJSONEscape(bytes_to_str(qresp.Value)) + "\"}}"
@@ -440,7 +440,7 @@ func GnolandRPCDispatch(mut nd Ref[GnoLandNode], req RPCRequest) RPCResponse {
         js := "{\"check_tx\":{\"code\":" + i64_to_str(bc.CheckTx.Base.Code) + ",\"log\":\"" + vm.VMJSONEscape(bc.CheckTx.Base.Log) + "\"},\"deliver_tx\":{\"code\":" + i64_to_str(bc.DeliverTx.Base.Code) + ",\"log\":\"" + vm.VMJSONEscape(bc.DeliverTx.Base.Log) + "\",\"data\":\"" + vm.VMJSONEscape(bytes_to_str(bc.DeliverTx.Base.Data)) + "\"},\"hash\":\"" + txh + "\",\"height\":" + i64_to_str(bc.Height) + "}"
         return rpc.RPCOK(req.ID, js)
     }
-    var env Ref[Environment] = nd.RPCEnv
+    var env Ref[rpc.Environment] = nd.RPCEnv
     return rpc.RPCDispatch(mut env, req)
 }
 
@@ -453,30 +453,30 @@ func GnoLandNodeHeight(nd Ref[GnoLandNode]) i64 {
 
 // Helper: builds and Ed25519-signs any multi-message GnoLand Tx (Bank + VM).
 func BuildSignedTx(
-    pv PrivKeyEd25519,
+    pv crypto.PrivKeyEd25519,
     chain_id str,
     acc_num i64,
     seq i64,
-    msgs []MsgData,
-    fee Fee,
+    msgs []std.MsgData,
+    fee std.Fee,
     memo str
 ) []u8 {
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     sdoc := sdk.TxSignDocBytes(chain_id, acc_num, seq, fee, msgs, memo)
     sig, _ := crypto.Ed25519PrivkeySign(pv, sdoc)
-    var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{PubKey: pk, Signature: sig})
-    return sdk.EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
+    var sigs []std.Signature = make([]std.Signature, 0)
+    push(mut sigs, std.Signature{PubKey: pk, Signature: sig})
+    return sdk.EncodeTx(std.Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
 }
 
 // Helper: builds a PubKeyMultisigThreshold-signed GnoLand Tx (optionally omitting pub_key after first tx).
 func BuildMultisigSignedTx(
-    mpk PubKeyMultisigThreshold,
+    mpk crypto.PubKeyMultisigThreshold,
     indices []i64,
-    sub_sigs []MultisigSigEntry,
+    sub_sigs []crypto.MultisigSigEntry,
     include_pubkey bool,
-    msgs []MsgData,
-    fee Fee,
+    msgs []std.MsgData,
+    fee std.Fee,
     memo str
 ) ([]u8, str) {
     ms, merr := crypto.MultisigBuildSignature(len(mpk.Pubkeys), indices, sub_sigs)
@@ -487,7 +487,7 @@ func BuildMultisigSignedTx(
     if include_pubkey {
         pk_bz = crypto.MultisigPubkeyAminoBytes(mpk)
     }
-    var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{PubKey: PubKeyEd25519{Data: pk_bz}, Signature: crypto.EncodeMultisignature(ms)})
-    return sdk.EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo}), ""
+    var sigs []std.Signature = make([]std.Signature, 0)
+    push(mut sigs, std.Signature{PubKey: crypto.PubKeyEd25519{Data: pk_bz}, Signature: crypto.EncodeMultisignature(ms)})
+    return sdk.EncodeTx(std.Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo}), ""
 }

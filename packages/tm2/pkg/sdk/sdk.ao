@@ -30,19 +30,19 @@ const TYPE_URL_MSG_SEND   str = "/bank.MsgSend"
 const TYPE_URL_MSG_PARAM  str = "/params.MsgSetParam"
 
 type MsgSend struct {
-    FromAddress Address
-    ToAddress   Address
-    Amount      []Coin
+    FromAddress crypto.Address
+    ToAddress   crypto.Address
+    Amount      []std.Coin
 }
 
 type Context struct {
     ChainID      str
     BlockHeight  i64
     BlockTimeSec i64
-    Cms          Ref[CacheMultiStore]
-    GasMeter     Ref[GasMeter]
+    Cms          Ref[store.CacheMultiStore]
+    GasMeter     Ref[store.GasMeter]
     IsCheckTx    bool
-    Events       []Event
+    Events       []abci.Event
     RulesVersion i64 // read from the params store (PARAM_KEY_RULES_VERSION)
 }
 
@@ -155,7 +155,7 @@ func AnteTxSizeGasSafe(tx_len i64) (i64, bool)
 // 2. Canonical Binary Wire Codecs for Account, MsgSend, Tx & SignDoc
 // =========================================================================
 
-func EncodeAccount(acc BaseAccount) []u8 {
+func EncodeAccount(acc std.BaseAccount) []u8 {
     var buf []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
     amino.EncodeByteSlice(mut buf, acc.Address.Data)
@@ -172,16 +172,16 @@ func EncodeAccount(acc BaseAccount) []u8 {
     return buf
 }
 
-func DecodeAccount(buf []u8) (BaseAccount, str) {
-    empty := BaseAccount{
+func DecodeAccount(buf []u8) (std.BaseAccount, str) {
+    empty := std.BaseAccount{
         Address: crypto.ZeroAddress(),
-        Coins: make([]Coin, 0),
-        PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+        Coins: make([]std.Coin, 0),
+        PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)},
         HasPubKey: false,
         AccountNumber: 0,
         Sequence: 0,
     }
-    var acc BaseAccount = empty
+    var acc std.BaseAccount = empty
     var off i64 = 0
     for off < len(buf) {
         fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
@@ -206,7 +206,7 @@ func DecodeAccount(buf []u8) (BaseAccount, str) {
         } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
             pkb, n, e := amino.DecodeByteSliceAt(buf, off)
             if e != "" { return empty, e }
-            acc.PubKey = PubKeyEd25519{Data: pkb}
+            acc.PubKey = crypto.PubKeyEd25519{Data: pkb}
             if len(pkb) == 32 || len(pkb) == 33 {
                 acc.HasPubKey = true
             } else if len(pkb) > 33 {
@@ -246,7 +246,7 @@ func EncodeMsgSend(m MsgSend) []u8 {
 }
 
 // Decodes either a raw 20-byte address or an upstream TM2 Bech32 address string ("g1...").
-func DecodeAddrFlex(bs []u8) (Address, str) {
+func DecodeAddrFlex(bs []u8) (crypto.Address, str) {
     if len(bs) == 20 {
         return crypto.AddressFromBytes(bs)
     }
@@ -254,7 +254,7 @@ func DecodeAddrFlex(bs []u8) (Address, str) {
 }
 
 func DecodeMsgSend(buf []u8) (MsgSend, str) {
-    empty := MsgSend{FromAddress: crypto.ZeroAddress(), ToAddress: crypto.ZeroAddress(), Amount: make([]Coin, 0)}
+    empty := MsgSend{FromAddress: crypto.ZeroAddress(), ToAddress: crypto.ZeroAddress(), Amount: make([]std.Coin, 0)}
     var m MsgSend = empty
     var off i64 = 0
     for off < len(buf) {
@@ -289,10 +289,10 @@ func DecodeMsgSend(buf []u8) (MsgSend, str) {
     return m, ""
 }
 
-func MakeMsgSendData(m MsgSend) MsgData {
-    var signers []Address = make([]Address, 0)
+func MakeMsgSendData(m MsgSend) std.MsgData {
+    var signers []crypto.Address = make([]crypto.Address, 0)
     push(mut signers, m.FromAddress)
-    return MsgData{
+    return std.MsgData{
         TypeURL: TYPE_URL_MSG_SEND,
         Signers: signers,
         Payload: EncodeMsgSend(m),
@@ -300,7 +300,7 @@ func MakeMsgSendData(m MsgSend) MsgData {
 }
 
 // Canonical deterministic SignDoc payload signed by each Tx signer.
-func TxSignDocBytes(chain_id str, acc_num i64, seq i64, fee Fee, msgs []MsgData, memo str) []u8 {
+func TxSignDocBytes(chain_id str, acc_num i64, seq i64, fee std.Fee, msgs []std.MsgData, memo str) []u8 {
     var buf []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
     amino.EncodeString(mut buf, chain_id)
@@ -326,7 +326,7 @@ func TxSignDocBytes(chain_id str, acc_num i64, seq i64, fee Fee, msgs []MsgData,
     return buf
 }
 
-func EncodeTx(tx Tx) []u8 {
+func EncodeTx(tx std.Tx) []u8 {
     var buf []u8 = make([]u8, 0)
     var i i64 = 0
     for i < len(tx.Msgs) {
@@ -359,17 +359,17 @@ func EncodeTx(tx Tx) []u8 {
     return buf
 }
 
-func DecodeTx(buf []u8) (Tx, str) {
-    empty := Tx{
-        Msgs: make([]MsgData, 0),
-        Fee: Fee{GasWanted: 0, GasFee: Coin{Denom: "", Amount: 0}},
-        Signatures: make([]Signature, 0),
+func DecodeTx(buf []u8) (std.Tx, str) {
+    empty := std.Tx{
+        Msgs: make([]std.MsgData, 0),
+        Fee: std.Fee{GasWanted: 0, GasFee: std.Coin{Denom: "", Amount: 0}},
+        Signatures: make([]std.Signature, 0),
         Memo: "",
     }
-    var msgs []MsgData = make([]MsgData, 0)
+    var msgs []std.MsgData = make([]std.MsgData, 0)
     var gw i64 = 0
-    var gf Coin = Coin{Denom: "", Amount: 0}
-    var sigs []Signature = make([]Signature, 0)
+    var gf std.Coin = std.Coin{Denom: "", Amount: 0}
+    var sigs []std.Signature = make([]std.Signature, 0)
     var memo str = ""
     var off i64 = 0
     for off < len(buf) {
@@ -381,7 +381,7 @@ func DecodeTx(buf []u8) (Tx, str) {
             if e != "" { return empty, e }
             env, ae := amino.UnmarshalAny(abz, 0)
             if ae != "" { return empty, ae }
-            var signers []Address = make([]Address, 0)
+            var signers []crypto.Address = make([]crypto.Address, 0)
             if env.TypeURL == TYPE_URL_MSG_SEND {
                 ms, me := DecodeMsgSend(env.Value)
                 if me != "" { return empty, me }
@@ -399,7 +399,7 @@ func DecodeTx(buf []u8) (Tx, str) {
                 if me != "" { return empty, me }
                 push(mut signers, mr.caller)
             }
-            push(mut msgs, MsgData{TypeURL: env.TypeURL, Signers: signers, Payload: env.Value})
+            push(mut msgs, std.MsgData{TypeURL: env.TypeURL, Signers: signers, Payload: env.Value})
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_VARINT {
             v, n, e := amino.DecodeVarintAt(buf, off)
@@ -439,7 +439,7 @@ func DecodeTx(buf []u8) (Tx, str) {
                     return empty, "unexpected field in Signature"
                 }
             }
-            push(mut sigs, Signature{PubKey: PubKeyEd25519{Data: pk}, Signature: sig})
+            push(mut sigs, std.Signature{PubKey: crypto.PubKeyEd25519{Data: pk}, Signature: sig})
             off = off + n
         } else if fnum == 5 && typ == amino.TYP3_BYTE_LENGTH {
             s, n, e := amino.DecodeStringAt(buf, off)
@@ -450,7 +450,7 @@ func DecodeTx(buf []u8) (Tx, str) {
             return empty, "unexpected field in Tx"
         }
     }
-    return Tx{Msgs: msgs, Fee: Fee{GasWanted: gw, GasFee: gf}, Signatures: sigs, Memo: memo}, ""
+    return std.Tx{Msgs: msgs, Fee: std.Fee{GasWanted: gw, GasFee: gf}, Signatures: sigs, Memo: memo}, ""
 }
 
 // =========================================================================
@@ -458,11 +458,11 @@ func DecodeTx(buf []u8) (Tx, str) {
 // =========================================================================
 
 func ParamsSet(mut ctx Ref[Context], key str, val str) {
-    var pk Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "params")
+    var pk Ref[store.CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "params")
     store.CacheKvSet(mut pk, str_to_bytes(key), str_to_bytes(val))
 }
 
-func CmsParamsGet(cms Ref[CacheMultiStore], key str) (str, bool) {
+func CmsParamsGet(cms Ref[store.CacheMultiStore], key str) (str, bool) {
     pk := store.CmsGetKvStore(cms, "params")
     v, ok := store.CacheKvGet(pk, str_to_bytes(key))
     if !ok {
@@ -478,7 +478,7 @@ func ParamsGet(ctx Ref[Context], key str) (str, bool) {
 const PARAM_KEY_RULES_VERSION str = "upgrade/rules_version"
 
 // The chain's RulesVersion from the params store; absent (genesis) means 1.
-func CmsRulesVersion(cms Ref[CacheMultiStore]) i64 {
+func CmsRulesVersion(cms Ref[store.CacheMultiStore]) i64 {
     s, ok := CmsParamsGet(cms, PARAM_KEY_RULES_VERSION)
     if !ok || len(s) == 0 || len(s) > 18 { return 1 }
     v := str_to_i64(s)
@@ -487,18 +487,18 @@ func CmsRulesVersion(cms Ref[CacheMultiStore]) i64 {
     return v
 }
 
-func AuthAcctKey(addr Address) []u8 {
+func AuthAcctKey(addr crypto.Address) []u8 {
     return str_to_bytes("a/" + crypto.AddressToBech32(addr))
 }
 
-func CmsAuthGetAccount(cms Ref[CacheMultiStore], addr Address) (BaseAccount, bool) {
+func CmsAuthGetAccount(cms Ref[store.CacheMultiStore], addr crypto.Address) (std.BaseAccount, bool) {
     ak := store.CmsGetKvStore(cms, "auth")
     bz, ok := store.CacheKvGet(ak, AuthAcctKey(addr))
     if !ok {
-        return BaseAccount{
+        return std.BaseAccount{
             Address: addr,
-            Coins: make([]Coin, 0),
-            PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+            Coins: make([]std.Coin, 0),
+            PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)},
             HasPubKey: false,
             AccountNumber: 0,
             Sequence: 0,
@@ -506,21 +506,21 @@ func CmsAuthGetAccount(cms Ref[CacheMultiStore], addr Address) (BaseAccount, boo
     }
     acc, err := DecodeAccount(bz)
     if err != "" {
-        return BaseAccount{
-            Address: addr, Coins: make([]Coin, 0),
-            PubKey: PubKeyEd25519{Data: make([]u8, 0)}, HasPubKey: false,
+        return std.BaseAccount{
+            Address: addr, Coins: make([]std.Coin, 0),
+            PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)}, HasPubKey: false,
             AccountNumber: 0, Sequence: 0,
         }, false
     }
     return acc, true
 }
 
-func AuthGetAccount(ctx Ref[Context], addr Address) (BaseAccount, bool) {
+func AuthGetAccount(ctx Ref[Context], addr crypto.Address) (std.BaseAccount, bool) {
     return CmsAuthGetAccount(ctx.Cms, addr)
 }
 
-func CmsAuthAllAccounts(cms Ref[CacheMultiStore]) []BaseAccount {
-    var out []BaseAccount = make([]BaseAccount, 0)
+func CmsAuthAllAccounts(cms Ref[store.CacheMultiStore]) []std.BaseAccount {
+    var out []std.BaseAccount = make([]std.BaseAccount, 0)
     if is_nil(cms) { return out }
     ak := store.CmsGetKvStore(cms, "auth")
     _, vs := store.CacheKvPrefixEntries(ak, "a/")
@@ -535,7 +535,7 @@ func CmsAuthAllAccounts(cms Ref[CacheMultiStore]) []BaseAccount {
     return out
 }
 
-func CmsBankTotalSupply(cms Ref[CacheMultiStore], denom str) i64 {
+func CmsBankTotalSupply(cms Ref[store.CacheMultiStore], denom str) i64 {
     accs := CmsAuthAllAccounts(cms)
     var tot i64 = 0
     var i i64 = 0
@@ -550,13 +550,13 @@ func CmsBankTotalSupply(cms Ref[CacheMultiStore], denom str) i64 {
     return tot
 }
 
-func auth_set_account(mut ctx Ref[Context], acc BaseAccount) {
-    var ak Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "auth")
+func auth_set_account(mut ctx Ref[Context], acc std.BaseAccount) {
+    var ak Ref[store.CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "auth")
     store.CacheKvSet(mut ak, AuthAcctKey(acc.Address), EncodeAccount(acc))
 }
 
 func auth_next_account_number(mut ctx Ref[Context]) i64 {
-    var ak Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "auth")
+    var ak Ref[store.CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "auth")
     var num i64 = 0
     bz, ok := store.CacheKvGet(ak, str_to_bytes("global/next_acc_num"))
     if ok {
@@ -571,22 +571,22 @@ func auth_next_account_number(mut ctx Ref[Context]) i64 {
     return num
 }
 
-func BankGetCoins(ctx Ref[Context], addr Address) []Coin {
+func BankGetCoins(ctx Ref[Context], addr crypto.Address) []std.Coin {
     acc, ok := CmsAuthGetAccount(ctx.Cms, addr)
     if !ok {
-        return make([]Coin, 0)
+        return make([]std.Coin, 0)
     }
     return acc.Coins
 }
 
-func BankAddCoins(mut ctx Ref[Context], addr Address, amt []Coin) str {
+func BankAddCoins(mut ctx Ref[Context], addr crypto.Address, amt []std.Coin) str {
     acc0, ok := CmsAuthGetAccount(ctx.Cms, addr)
-    var acc BaseAccount = acc0
+    var acc std.BaseAccount = acc0
     if !ok {
-        acc = BaseAccount{
+        acc = std.BaseAccount{
             Address: addr,
-            Coins: make([]Coin, 0),
-            PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+            Coins: make([]std.Coin, 0),
+            PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)},
             HasPubKey: false,
             AccountNumber: auth_next_account_number(mut ctx),
             Sequence: 0,
@@ -617,12 +617,12 @@ func BankAddCoins(mut ctx Ref[Context], addr Address, amt []Coin) str {
     return ""
 }
 
-func BankSubtractCoins(mut ctx Ref[Context], addr Address, amt []Coin) str {
+func BankSubtractCoins(mut ctx Ref[Context], addr crypto.Address, amt []std.Coin) str {
     acc0, ok := CmsAuthGetAccount(ctx.Cms, addr)
     if !ok {
         return "account does not exist"
     }
-    var acc BaseAccount = acc0
+    var acc std.BaseAccount = acc0
     next_cs, err := std.CoinsSub(acc.Coins, amt)
     if err != "" {
         return err
@@ -633,7 +633,7 @@ func BankSubtractCoins(mut ctx Ref[Context], addr Address, amt []Coin) str {
 }
 
 // Atomic supply-conserving transfer using verified `bank_transfer_conserves` per denomination.
-func BankSendCoins(mut ctx Ref[Context], from_addr Address, to_addr Address, amt []Coin) str {
+func BankSendCoins(mut ctx Ref[Context], from_addr crypto.Address, to_addr crypto.Address, amt []std.Coin) str {
     verr := std.CoinsValidate(amt)
     if verr != "" {
         return "invalid send coins: " + verr
@@ -650,14 +650,14 @@ func BankSendCoins(mut ctx Ref[Context], from_addr Address, to_addr Address, amt
     if !fok {
         return "sender account does not exist"
     }
-    var from_acc BaseAccount = from_acc0
+    var from_acc std.BaseAccount = from_acc0
     to_acc0, tok := CmsAuthGetAccount(ctx.Cms, to_addr)
-    var to_acc BaseAccount = to_acc0
+    var to_acc std.BaseAccount = to_acc0
     if !tok {
-        to_acc = BaseAccount{
+        to_acc = std.BaseAccount{
             Address: to_addr,
-            Coins: make([]Coin, 0),
-            PubKey: PubKeyEd25519{Data: make([]u8, 0)},
+            Coins: make([]std.Coin, 0),
+            PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)},
             HasPubKey: false,
             AccountNumber: auth_next_account_number(mut ctx),
             Sequence: 0,

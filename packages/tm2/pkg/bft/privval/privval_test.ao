@@ -6,11 +6,11 @@ import "../types"
 func test_privval_hrs_monotonicity_and_double_sign_prevention() {
     var pv Ref[FilePV] = NewFilePVFromSecret(str_to_bytes("validator-key-0"))
     chain_id := "gno-bft-1"
-    bid1 := BlockID{Hash: str_to_bytes("0123456789abcdef0123456789abcdef"), PartsHeader: PartSetHeader{Total: 1, Hash: str_to_bytes("abcdef0123456789abcdef0123456789")}}
-    bid2 := BlockID{Hash: str_to_bytes("ffffffffffffffffffffffffffffffff"), PartsHeader: PartSetHeader{Total: 1, Hash: str_to_bytes("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")}}
+    bid1 := types.BlockID{Hash: str_to_bytes("0123456789abcdef0123456789abcdef"), PartsHeader: types.PartSetHeader{Total: 1, Hash: str_to_bytes("abcdef0123456789abcdef0123456789")}}
+    bid2 := types.BlockID{Hash: str_to_bytes("ffffffffffffffffffffffffffffffff"), PartsHeader: types.PartSetHeader{Total: 1, Hash: str_to_bytes("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")}}
 
     // 1. Propose at (H=1, R=0, S=1) -> OK
-    p1 := Proposal{Height: 1, Round: 0, PolRound: -1, BlockID: bid1, TimestampSec: 100, Signature: make([]u8, 0)}
+    p1 := types.Proposal{Height: 1, Round: 0, PolRound: -1, BlockID: bid1, TimestampSec: 100, Signature: make([]u8, 0)}
     sp1, e1 := PrivvalSignProposal(mut pv, chain_id, p1)
     assert(e1 == "" && len(sp1.Signature) == 64, "sign proposal H=1 R=0")
 
@@ -19,12 +19,12 @@ func test_privval_hrs_monotonicity_and_double_sign_prevention() {
     assert(e1b == "" && crypto.BytesEqCt(sp1.Signature, sp1b.Signature), "idempotent re-sign proposal")
 
     // 3. Conflicting proposal at same (H=1, R=0, S=1) -> REJECTED!
-    p_bad := Proposal{Height: 1, Round: 0, PolRound: -1, BlockID: bid2, TimestampSec: 100, Signature: make([]u8, 0)}
+    p_bad := types.Proposal{Height: 1, Round: 0, PolRound: -1, BlockID: bid2, TimestampSec: 100, Signature: make([]u8, 0)}
     _, e_bad := PrivvalSignProposal(mut pv, chain_id, p_bad)
     assert(e_bad != "", "conflicting proposal at same HRS rejected")
 
     // 4. Prevote at (H=1, R=0, S=2) -> OK
-    v1 := Vote{VoteType: types.PREVOTE_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 101, ValidatorAddress: pv.Address, ValidatorIndex: 0, Signature: make([]u8, 0)}
+    v1 := types.Vote{VoteType: types.PREVOTE_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 101, ValidatorAddress: pv.Address, ValidatorIndex: 0, Signature: make([]u8, 0)}
     sv1, ev1 := PrivvalSignVote(mut pv, chain_id, v1)
     assert(ev1 == "" && len(sv1.Signature) == 64, "sign prevote H=1 R=0")
 
@@ -33,12 +33,12 @@ func test_privval_hrs_monotonicity_and_double_sign_prevention() {
     assert(e_sreg != "", "step regression rejected")
 
     // 6. Precommit at (H=1, R=0, S=3) -> OK
-    v2 := Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 102, ValidatorAddress: pv.Address, ValidatorIndex: 0, Signature: make([]u8, 0)}
+    v2 := types.Vote{VoteType: types.PRECOMMIT_TYPE, Height: 1, Round: 0, BlockID: bid1, TimestampSec: 102, ValidatorAddress: pv.Address, ValidatorIndex: 0, Signature: make([]u8, 0)}
     sv2, ev2 := PrivvalSignVote(mut pv, chain_id, v2)
     assert(ev2 == "" && len(sv2.Signature) == 64, "sign precommit H=1 R=0")
 
     // 7. Advance to H=2, R=0, S=2 -> OK; height regression back to H=1 -> REJECTED!
-    v3 := Vote{VoteType: types.PREVOTE_TYPE, Height: 2, Round: 0, BlockID: bid2, TimestampSec: 110, ValidatorAddress: pv.Address, ValidatorIndex: 0, Signature: make([]u8, 0)}
+    v3 := types.Vote{VoteType: types.PREVOTE_TYPE, Height: 2, Round: 0, BlockID: bid2, TimestampSec: 110, ValidatorAddress: pv.Address, ValidatorIndex: 0, Signature: make([]u8, 0)}
     _, ev3 := PrivvalSignVote(mut pv, chain_id, v3)
     assert(ev3 == "", "advance to H=2 ok")
     _, e_hreg := PrivvalSignVote(mut pv, chain_id, v2)

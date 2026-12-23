@@ -5,6 +5,8 @@ import "../../../tm2/pkg/bft/types"
 import "../../../tm2/pkg/crypto"
 import "../../../tm2/pkg/sdk"
 import "../sdk/vm"
+import "../../../tm2/pkg/bft/abci"
+import "../../../tm2/pkg/std"
 
 func ns_test_node() Ref[GnoLandNode] {
     nd0, _, err := NewTestchainNode("nsnap-test", 0, 1, 26656)
@@ -17,12 +19,12 @@ func ns_test_node() Ref[GnoLandNode] {
             pv_bob := TestchainDevPrivkey("bob")
             bob := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_bob))
             charlie := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(TestchainDevPrivkey("charlie")))
-            var signers []Address = make([]Address, 0)
+            var signers []crypto.Address = make([]crypto.Address, 0)
             push(mut signers, bob)
-            var msgs []MsgData = make([]MsgData, 0)
-            push(mut msgs, MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers,
-                Payload: sdk.EncodeMsgSend(MsgSend{FromAddress: bob, ToAddress: charlie, Amount: vm.UgnotCoins(100)})})
-            tx := BuildSignedTx(pv_bob, "nsnap-test", 1, 0, msgs, Fee{GasWanted: 500000, GasFee: Coin{Denom: "ugnot", Amount: 500}}, "s")
+            var msgs []std.MsgData = make([]std.MsgData, 0)
+            push(mut msgs, std.MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers,
+                Payload: sdk.EncodeMsgSend(sdk.MsgSend{FromAddress: bob, ToAddress: charlie, Amount: vm.UgnotCoins(100)})})
+            tx := BuildSignedTx(pv_bob, "nsnap-test", 1, 0, msgs, std.Fee{GasWanted: 500000, GasFee: std.Coin{Denom: "ugnot", Amount: 500}}, "s")
             c, e := GnoLandNodeSubmitTx(mut nd, tx)
             assert(e == "" && c.Base.Code == 0, "submit send: " + e)
         }
@@ -52,7 +54,7 @@ func test_node_snapshot_restore_matches_source() {
     assert(ferr == "", "finish: " + ferr)
     assert(bytes_to_str(EncodeNonVM(dst.App)) == bytes_to_str(EncodeNonVM(src.App)), "app snapshot bytes")
     assert(types.BlockIDEquals(dst.Cs.State.LastBlockID, src.Cs.State.LastBlockID), "last block id")
-    empty_rh := BytesToHex(state.DeliverResultsHash(make([]ResponseDeliverTx, 0)))
+    empty_rh := BytesToHex(state.DeliverResultsHash(make([]abci.ResponseDeliverTx, 0)))
     assert(BytesToHex(src.Cs.State.LastResultsHash) != empty_rh, "source results hash covers the send")
     assert(BytesToHex(dst.Cs.State.LastResultsHash) == BytesToHex(src.Cs.State.LastResultsHash), "results hash")
     h := src.TxResList[0].HashHex
@@ -99,10 +101,10 @@ func test_snapshot_due_skips_pending_validator_updates() {
     assert(!d1, "not due right after one")
     v := nd.Cs.State.Validators.Validators[0]
     var app Ref[GnoLandApp] = nd.App
-    GnolandQueueValidatorUpdate(mut app, ValidatorUpdate{Address: v.Address, PubKey: v.PubKey, Power: 20})
+    GnolandQueueValidatorUpdate(mut app, abci.ValidatorUpdate{Address: v.Address, PubKey: v.PubKey, Power: 20})
     d2, w2 := GnolandSnapshotDue(nd, 3, 0, 3, 0)
     assert(!d2 && w2 == "validator updates pending", "no snapshot with pending validator updates")
-    app.PendingValUpdates = make([]ValidatorUpdate, 0)
+    app.PendingValUpdates = make([]abci.ValidatorUpdate, 0)
     d3, _ := GnolandSnapshotDue(nd, 4, 0, 3, 0)
     assert(d3, "written at the next height once nothing is pending")
     d4, _ := GnolandSnapshotDue(nd, 4, 0, 0, 0)
@@ -268,12 +270,12 @@ func test_t28_snapshot_sync_line_and_app_validation() {
 
     // 2. Verify snapshot.ao rejects mismatched pkg_idx and invalid PendingValUpdates (small-order, addr mismatch, duplicate)
     var app Ref[GnoLandApp] = src.App
-    var orig_vus []ValidatorUpdate = app.PendingValUpdates
+    var orig_vus []abci.ValidatorUpdate = app.PendingValUpdates
     var bad_pk_d []u8 = make([]u8, 32)
     bad_pk_d[0] = 1 // identity point (small-order)
-    bad_pk := PubKeyEd25519{Data: bad_pk_d}
-    var vus_so []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut vus_so, ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(bad_pk), PubKey: bad_pk, Power: 10})
+    bad_pk := crypto.PubKeyEd25519{Data: bad_pk_d}
+    var vus_so []abci.ValidatorUpdate = make([]abci.ValidatorUpdate, 0)
+    push(mut vus_so, abci.ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(bad_pk), PubKey: bad_pk, Power: 10})
     app.PendingValUpdates = vus_so
     b_so := EncodeNonVM(app)
     app.PendingValUpdates = orig_vus
@@ -286,25 +288,25 @@ func test_t28_snapshot_sync_line_and_app_validation() {
     pk_g := crypto.Ed25519PrivkeyPubkey(pv_g)
     var wa_d []u8 = crypto.Ed25519PubkeyAddress(pk_g).Data
     wa_d[0] = wa_d[0] ^ 255
-    wrong_addr := Address{Data: wa_d}
-    var vus_am []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut vus_am, ValidatorUpdate{Address: wrong_addr, PubKey: pk_g, Power: 10})
+    wrong_addr := crypto.Address{Data: wa_d}
+    var vus_am []abci.ValidatorUpdate = make([]abci.ValidatorUpdate, 0)
+    push(mut vus_am, abci.ValidatorUpdate{Address: wrong_addr, PubKey: pk_g, Power: 10})
     app.PendingValUpdates = vus_am
     b_am := EncodeNonVM(app)
     app.PendingValUpdates = orig_vus
     e_am := DecodeNonVM(b_am, DefaultAppOptions("nsnap-test"), mut dst_app)
     assert(str_find(e_am, "address mismatch") >= 0, "addr mismatch vu refused: " + e_am)
 
-    var vus_dup []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut vus_dup, ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(pk_g), PubKey: pk_g, Power: 10})
-    push(mut vus_dup, ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(pk_g), PubKey: pk_g, Power: 20})
+    var vus_dup []abci.ValidatorUpdate = make([]abci.ValidatorUpdate, 0)
+    push(mut vus_dup, abci.ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(pk_g), PubKey: pk_g, Power: 10})
+    push(mut vus_dup, abci.ValidatorUpdate{Address: crypto.Ed25519PubkeyAddress(pk_g), PubKey: pk_g, Power: 20})
     app.PendingValUpdates = vus_dup
     b_dup := EncodeNonVM(app)
     app.PendingValUpdates = orig_vus
     e_dup := DecodeNonVM(b_dup, DefaultAppOptions("nsnap-test"), mut dst_app)
     assert(str_find(e_dup, "duplicate pending_val_update") >= 0, "dup vu refused: " + e_dup)
 
-    var vmk Ref[VMKeeper] = app.Vmk
+    var vmk Ref[vm.VMKeeper] = app.Vmk
     assert(len(vmk.PkgMetas) > 0, "genesis node must have pkg_metas")
     var orig_pidx Map[str, i64] = vmk.PkgIdx
     var bad_pidx Map[str, i64] = make(Map[str, i64])

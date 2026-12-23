@@ -305,8 +305,8 @@ func str_lt(a str, b str) bool {
     return na < nb
 }
 
-func sort_mem_files(files []MemFile) []MemFile {
-    var out []MemFile = make([]MemFile, 0)
+func sort_mem_files(files []vm.MemFile) []vm.MemFile {
+    var out []vm.MemFile = make([]vm.MemFile, 0)
     var i i64 = 0
     for i < len(files) {
         push(mut out, files[i])
@@ -352,13 +352,13 @@ func broadcast_exit_code(http_code i64, resp str) i64 {
     return 0
 }
 
-func load_pkgdir_mem_files(dir_path str, pkg_path str) ([]MemFile, str, str) {
-    empty := make([]MemFile, 0)
+func load_pkgdir_mem_files(dir_path str, pkg_path str) ([]vm.MemFile, str, str) {
+    empty := make([]vm.MemFile, 0)
     entries := dir_list(dir_path)
     if len(entries) == 0 {
         return empty, "", "empty or unreadable directory: " + dir_path
     }
-    var files []MemFile = make([]MemFile, 0)
+    var files []vm.MemFile = make([]vm.MemFile, 0)
     var pkg_name str = ""
     var has_mod bool = false
     var i i64 = 0
@@ -367,7 +367,7 @@ func load_pkgdir_mem_files(dir_path str, pkg_path str) ([]MemFile, str, str) {
         if nm == "gnomod.toml" {
             body := file_read_text(dir_path + "/" + nm)
             if len(body) > 0 {
-                push(mut files, MemFile{Name: nm, Body: body})
+                push(mut files, vm.MemFile{Name: nm, Body: body})
                 has_mod = true
             }
         } else if vm.HasSuffixStr(nm, ".gno") && !vm.HasSuffixStr(nm, "_test.gno") && !vm.HasSuffixStr(nm, "_filetest.gno") {
@@ -376,7 +376,7 @@ func load_pkgdir_mem_files(dir_path str, pkg_path str) ([]MemFile, str, str) {
                 if pkg_name == "" {
                     pkg_name = extract_pkg_name_from_gno(body)
                 }
-                push(mut files, MemFile{Name: nm, Body: body})
+                push(mut files, vm.MemFile{Name: nm, Body: body})
             }
         }
         i++
@@ -385,7 +385,7 @@ func load_pkgdir_mem_files(dir_path str, pkg_path str) ([]MemFile, str, str) {
         return empty, "", "no .gno files found in directory: " + dir_path
     }
     if !has_mod {
-        push(mut files, MemFile{Name: "gnomod.toml", Body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
+        push(mut files, vm.MemFile{Name: "gnomod.toml", Body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
     }
     if pkg_name == "" { pkg_name = "main" }
     return sort_mem_files(files), pkg_name, ""
@@ -431,9 +431,9 @@ func load_tx_bytes_arg(arg str) []u8 {
     return gnoland.GnolandDecodeBase64(s)
 }
 
-func parse_fee_coin(fee_s str) (Coin, str) {
+func parse_fee_coin(fee_s str) (std.Coin, str) {
     if fee_s == "" {
-        return Coin{Denom: "ugnot", Amount: 1000000}, ""
+        return std.Coin{Denom: "ugnot", Amount: 1000000}, ""
     }
     return std.ParseCoin(fee_s)
 }
@@ -449,7 +449,7 @@ func main() i64 {
         return 0
     }
     if cmd == "addr" && args_len() >= 4 {
-        var kb Ref[KeyBase] = keyscli.NewKeyBase()
+        var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
         rec, err := keyscli.KeyBaseAddFromSecret(mut kb, args_get(2), args_get(3))
         if err != "" {
             print_str("error: " + err + "\n")
@@ -697,10 +697,10 @@ func main() i64 {
         for si < len(tx.Signatures) {
             sg := tx.Signatures[si]
             expected_signer := signers[si]
-            var derived Address = crypto.ZeroAddress()
+            var derived crypto.Address = crypto.ZeroAddress()
             var ok_i bool = false
             if len(sg.PubKey.Data) == 33 {
-                pk_s := PubKeySecp256k1{Data: sg.PubKey.Data}
+                pk_s := crypto.PubKeySecp256k1{Data: sg.PubKey.Data}
                 derived = crypto.Secp256k1PubkeyAddress(pk_s)
                 if crypto.AddressEquals(derived, expected_signer) {
                     ok_i = crypto.Secp256k1PubkeyVerify(pk_s, sd1, sg.Signature) || crypto.Secp256k1PubkeyVerify(pk_s, sd2, sg.Signature) || crypto.Secp256k1PubkeyVerify(pk_s, sb, sg.Signature)
@@ -875,12 +875,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                ms := MsgSend{FromAddress: from_addr, ToAddress: to_addr, Amount: amt_cs}
-                var signers []Address = make([]Address, 0)
+                ms := sdk.MsgSend{FromAddress: from_addr, ToAddress: to_addr, Amount: amt_cs}
+                var signers []crypto.Address = make([]crypto.Address, 0)
                 push(mut signers, from_addr)
-                var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers, Payload: gnoland.EncodeUpstreamMsgSend(ms)})
-                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
+                var msgs []std.MsgData = make([]std.MsgData, 0)
+                push(mut msgs, std.MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers, Payload: gnoland.EncodeUpstreamMsgSend(ms)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, std.Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -929,7 +929,7 @@ func main() i64 {
                 if len(arg_flags) > 0 {
                     cargs = arg_flags
                 }
-                var send_cs []Coin = make([]Coin, 0)
+                var send_cs []std.Coin = make([]std.Coin, 0)
                 if send_flag != "" {
                     sc, sce := std.ParseCoins(send_flag)
                     if sce != "" {
@@ -938,7 +938,7 @@ func main() i64 {
                     }
                     send_cs = sc
                 }
-                var dep_cs []Coin = make([]Coin, 0)
+                var dep_cs []std.Coin = make([]std.Coin, 0)
                 if max_deposit_flag != "" {
                     dc, dce := std.ParseCoins(max_deposit_flag)
                     if dce != "" {
@@ -954,12 +954,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                mc := VMMsgCall{Caller: from_addr, Send: send_cs, MaxDeposit: dep_cs, PkgPath: pkg_path, FuncName: fn_name, Args: cargs}
-                var signers []Address = make([]Address, 0)
+                mc := vm.VMMsgCall{Caller: from_addr, Send: send_cs, MaxDeposit: dep_cs, PkgPath: pkg_path, FuncName: fn_name, Args: cargs}
+                var signers []crypto.Address = make([]crypto.Address, 0)
                 push(mut signers, from_addr)
-                var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_CALL, Signers: signers, Payload: vm.EncodeMsgCall(mc)})
-                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
+                var msgs []std.MsgData = make([]std.MsgData, 0)
+                push(mut msgs, std.MsgData{TypeURL: vm.TYPE_URL_MSG_CALL, Signers: signers, Payload: vm.EncodeMsgCall(mc)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, std.Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -998,7 +998,7 @@ func main() i64 {
                     print_str("usage: gnokey maketx addpkg --key <name> [--pkgdir <dir>] [--broadcast] <chain_id> [<acc> <seq>] <pkg_path> [file.gno]\n")
                     return 1
                 }
-                var sorted_files []MemFile = make([]MemFile, 0)
+                var sorted_files []vm.MemFile = make([]vm.MemFile, 0)
                 var pkg_name str = "main"
                 if pkgdir_flag != "" {
                     sf, pn, derr := load_pkgdir_mem_files(pkgdir_flag, pkg_path)
@@ -1018,19 +1018,19 @@ func main() i64 {
                         print_str("error: cannot read .gno file: " + file_path + "\n")
                         return 1
                     }
-                    var files []MemFile = make([]MemFile, 0)
-                    push(mut files, MemFile{Name: basename_of(file_path), Body: src})
+                    var files []vm.MemFile = make([]vm.MemFile, 0)
+                    push(mut files, vm.MemFile{Name: basename_of(file_path), Body: src})
                     mod_path := dirname_of(file_path) + "/gnomod.toml"
                     if file_exists(mod_path) {
-                        push(mut files, MemFile{Name: "gnomod.toml", Body: file_read_text(mod_path)})
+                        push(mut files, vm.MemFile{Name: "gnomod.toml", Body: file_read_text(mod_path)})
                     } else {
-                        push(mut files, MemFile{Name: "gnomod.toml", Body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
+                        push(mut files, vm.MemFile{Name: "gnomod.toml", Body: "module = \"" + pkg_path + "\"\ngno = \"0.9\"\n"})
                     }
                     sorted_files = sort_mem_files(files)
                     pkg_name = extract_pkg_name_from_gno(src)
                 }
-                mp := MemPackage{Name: pkg_name, Path: pkg_path, Files: sorted_files}
-                var send_cs []Coin = make([]Coin, 0)
+                mp := vm.MemPackage{Name: pkg_name, Path: pkg_path, Files: sorted_files}
+                var send_cs []std.Coin = make([]std.Coin, 0)
                 if send_flag != "" {
                     sc, sce := std.ParseCoins(send_flag)
                     if sce != "" {
@@ -1053,12 +1053,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                ma := VMMsgAddPackage{Creator: from_addr, Pkg: mp, Send: send_cs, MaxDeposit: dep_cs}
-                var signers []Address = make([]Address, 0)
+                ma := vm.VMMsgAddPackage{Creator: from_addr, Pkg: mp, Send: send_cs, MaxDeposit: dep_cs}
+                var signers []crypto.Address = make([]crypto.Address, 0)
                 push(mut signers, from_addr)
-                var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_ADDPKG, Signers: signers, Payload: vm.EncodeMsgAddPackage(ma)})
-                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
+                var msgs []std.MsgData = make([]std.MsgData, 0)
+                push(mut msgs, std.MsgData{TypeURL: vm.TYPE_URL_MSG_ADDPKG, Signers: signers, Payload: vm.EncodeMsgAddPackage(ma)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, std.Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1099,9 +1099,9 @@ func main() i64 {
                     print_str("error: cannot read .gno file: " + file_path + "\n")
                     return 1
                 }
-                var rfiles []MemFile = make([]MemFile, 0)
-                push(mut rfiles, MemFile{Name: "main.gno", Body: src})
-                mp := MemPackage{Name: "main", Path: "", Files: rfiles}
+                var rfiles []vm.MemFile = make([]vm.MemFile, 0)
+                push(mut rfiles, vm.MemFile{Name: "main.gno", Body: src})
+                mp := vm.MemPackage{Name: "main", Path: "", Files: rfiles}
                 var gw i64 = 3000000
                 if gas_wanted_flag > 0 { gw = gas_wanted_flag }
                 fc, fcerr := parse_fee_coin(gas_fee_flag)
@@ -1109,12 +1109,12 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                mr := VMMsgRun{Caller: from_addr, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0), Pkg: mp}
-                var signers []Address = make([]Address, 0)
+                mr := vm.VMMsgRun{Caller: from_addr, Send: make([]std.Coin, 0), MaxDeposit: make([]std.Coin, 0), Pkg: mp}
+                var signers []crypto.Address = make([]crypto.Address, 0)
                 push(mut signers, from_addr)
-                var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_RUN, Signers: signers, Payload: vm.EncodeMsgRun(mr)})
-                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
+                var msgs []std.MsgData = make([]std.MsgData, 0)
+                push(mut msgs, std.MsgData{TypeURL: vm.TYPE_URL_MSG_RUN, Signers: signers, Payload: vm.EncodeMsgRun(mr)})
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, std.Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1160,17 +1160,17 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                var signers []Address = make([]Address, 0)
+                var signers []crypto.Address = make([]crypto.Address, 0)
                 push(mut signers, from_addr)
-                var msgs []MsgData = make([]MsgData, 0)
+                var msgs []std.MsgData = make([]std.MsgData, 0)
                 if sub == "enablepkg" {
-                    me := MsgEnablePackage{Caller: from_addr, PkgPath: pkg_path, PkgHash: extra_arg}
-                    push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_ENABLEPKG, Signers: signers, Payload: vm.EncodeMsgEnablePackage(me)})
+                    me := vm.MsgEnablePackage{Caller: from_addr, PkgPath: pkg_path, PkgHash: extra_arg}
+                    push(mut msgs, std.MsgData{TypeURL: vm.TYPE_URL_MSG_ENABLEPKG, Signers: signers, Payload: vm.EncodeMsgEnablePackage(me)})
                 } else {
-                    mrj := MsgRejectPackage{Caller: from_addr, PkgPath: pkg_path, Reason: extra_arg}
-                    push(mut msgs, MsgData{TypeURL: vm.TYPE_URL_MSG_REJECTPKG, Signers: signers, Payload: vm.EncodeMsgRejectPackage(mrj)})
+                    mrj := vm.MsgRejectPackage{Caller: from_addr, PkgPath: pkg_path, Reason: extra_arg}
+                    push(mut msgs, std.MsgData{TypeURL: vm.TYPE_URL_MSG_REJECTPKG, Signers: signers, Payload: vm.EncodeMsgRejectPackage(mrj)})
                 }
-                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, std.Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1217,9 +1217,9 @@ func main() i64 {
                     print_str("error: " + fcerr + "\n")
                     return 1
                 }
-                var msgs []MsgData = make([]MsgData, 0)
-                push(mut msgs, gnoland.MakeMsgScheduleUpgradeData(MsgScheduleUpgrade{Authority: from_addr, Height: up_h, RulesVersion: up_v}))
-                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, Fee{GasWanted: gw, GasFee: fc}, memo_flag)
+                var msgs []std.MsgData = make([]std.MsgData, 0)
+                push(mut msgs, gnoland.MakeMsgScheduleUpgradeData(gnoland.MsgScheduleUpgrade{Authority: from_addr, Height: up_h, RulesVersion: up_v}))
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, std.Fee{GasWanted: gw, GasFee: fc}, memo_flag)
                 if terr != "" {
                     print_str("error: " + terr + "\n")
                     return 1
@@ -1241,7 +1241,7 @@ func main() i64 {
         // Legacy Dev-Secret Mode (backward-compatible with testchain.sh & scripts)
         // =========================================================================
         if sub == "send" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
@@ -1297,7 +1297,7 @@ func main() i64 {
         }
 
         if sub == "addpkg" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
@@ -1326,9 +1326,9 @@ func main() i64 {
                 acc_num = an
                 seq = sq
             }
-            var files []MemFile = make([]MemFile, 0)
-            push(mut files, MemFile{Name: basename_of(file_path), Body: src})
-            mp := MemPackage{Name: extract_pkg_name_from_gno(src), Path: pkg_path, Files: files}
+            var files []vm.MemFile = make([]vm.MemFile, 0)
+            push(mut files, vm.MemFile{Name: basename_of(file_path), Body: src})
+            mp := vm.MemPackage{Name: extract_pkg_name_from_gno(src), Path: pkg_path, Files: files}
             raw, err := keyscli.KeyscliMaketxAddpkg(kb, "signer", chain_id, acc_num, seq, mp, "", "10000000ugnot", gas, fee, memo_flag)
             if err != "" {
                 print_str("error: " + err + "\n")
@@ -1344,7 +1344,7 @@ func main() i64 {
         }
 
         if sub == "call" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
@@ -1400,7 +1400,7 @@ func main() i64 {
         }
 
         if sub == "run" && len(pos_args) >= 4 {
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
@@ -1424,9 +1424,9 @@ func main() i64 {
                 acc_num = an
                 seq = sq
             }
-            var files []MemFile = make([]MemFile, 0)
-            push(mut files, MemFile{Name: "main.gno", Body: src})
-            mp := MemPackage{Name: "main", Path: "", Files: files}
+            var files []vm.MemFile = make([]vm.MemFile, 0)
+            push(mut files, vm.MemFile{Name: "main.gno", Body: src})
+            mp := vm.MemPackage{Name: "main", Path: "", Files: files}
             raw, err := keyscli.KeyscliMaketxRun(kb, "signer", chain_id, acc_num, seq, mp, 3000000, 1000, memo_flag)
             if err != "" {
                 print_str("error: " + err + "\n")
@@ -1443,7 +1443,7 @@ func main() i64 {
 
         // MsgScheduleUpgrade (D5): only the genesis upgrade_authority may sign it.
         if sub == "schedule-upgrade" && len(pos_args) >= 5 {
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
             if kerr != "" {
                 print_str("error: " + kerr + "\n")
@@ -1470,8 +1470,8 @@ func main() i64 {
                 print_str("usage: gnokey maketx schedule-upgrade [--broadcast] <secret> <chain_id> <height> <rules_version> [<acc> <seq>]\n")
                 return 1
             }
-            var msgs []MsgData = make([]MsgData, 0)
-            push(mut msgs, gnoland.MakeMsgScheduleUpgradeData(MsgScheduleUpgrade{Authority: rec.Address, Height: up_h, RulesVersion: up_v}))
+            var msgs []std.MsgData = make([]std.MsgData, 0)
+            push(mut msgs, gnoland.MakeMsgScheduleUpgradeData(gnoland.MsgScheduleUpgrade{Authority: rec.Address, Height: up_h, RulesVersion: up_v}))
             raw, err := keyscli.KeyscliSignMsgs(kb, "signer", chain_id, acc_num, seq, 200000, 1000, memo_flag, msgs)
             if err != "" {
                 print_str("error: " + err + "\n")
@@ -1491,7 +1491,7 @@ func main() i64 {
     }
 
     if cmd == "cla" && len(pos_args) >= 3 && pos_args[0] == "sign" {
-        var kb Ref[KeyBase] = keyscli.NewKeyBase()
+        var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
         _, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
         if kerr != "" {
             print_str("error: " + kerr + "\n")

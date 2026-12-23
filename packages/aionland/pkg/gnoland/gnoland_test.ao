@@ -7,6 +7,9 @@ import "../../../tm2/pkg/crypto"
 import "../../../tm2/pkg/std"
 import "../sdk/vm"
 import "./ugnot"
+import "../../../tm2/pkg/crypto/merkle"
+import "../../../tm2/pkg/sdk"
+import "../../../tm2/pkg/store"
 
 func test_genesis_balance_sheet_and_allow_paths() {
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("genesis-alice"))
@@ -45,25 +48,25 @@ func test_gnoland_node_full_lifecycle_addpkg_call_send_query_rollback() {
 
     // 1. Query Alice's initial balance via ABCI bank/balances/<addr> (upstream quoted Amino JSON)
     var app Ref[GnoLandApp] = nd.App
-    qb0 := GnolandQuery(mut app, RequestQuery{Path: "bank/balances/" + crypto.AddressToBech32(alice), Data: make([]u8, 0), Height: 0, Prove: false})
+    qb0 := GnolandQuery(mut app, abci.RequestQuery{Path: "bank/balances/" + crypto.AddressToBech32(alice), Data: make([]u8, 0), Height: 0, Prove: false})
     assert(qb0.Base.Code == 0 && bytes_to_str(qb0.Value) == "\"50000000ugnot\"")
-    qa0 := GnolandQuery(mut app, RequestQuery{Path: "auth/accounts/" + crypto.AddressToBech32(alice), Data: make([]u8, 0), Height: 0, Prove: false})
+    qa0 := GnolandQuery(mut app, abci.RequestQuery{Path: "auth/accounts/" + crypto.AddressToBech32(alice), Data: make([]u8, 0), Height: 0, Prove: false})
     assert(qa0.Base.Code == 0 && str_find(bytes_to_str(qa0.Value), "\"BaseAccount\"") > 0)
-    qv0 := GnolandQuery(mut app, RequestQuery{Path: ".app/version", Data: make([]u8, 0), Height: 0, Prove: false})
+    qv0 := GnolandQuery(mut app, abci.RequestQuery{Path: ".app/version", Data: make([]u8, 0), Height: 0, Prove: false})
     assert(qv0.Base.Code == 0 && bytes_to_str(qv0.Value) == "v1.0.0")
 
     // 2. Deploy a Gno realm via Ed25519-signed VMMsgAddPackage + BroadcastTxCommit
     realm_src := "package hello\nvar msg string = \"world\"\nfunc SetMsg(s string) string {\n\tmsg = s\n\treturn msg\n}\nfunc FailTx() string {\n\tmsg = \"corrupted\"\n\tpanic(\"boom\")\n}\nfunc Render(p string) string {\n\treturn \"# Hello \" + msg + \" (\" + p + \")\"\n}\n"
-    var files []MemFile = make([]MemFile, 0)
-    push(mut files, MemFile{Name: "hello.gno", Body: realm_src})
-    var msgs1 []MsgData = make([]MsgData, 0)
-    push(mut msgs1, vm.MakeMsgAddPackageData(VMMsgAddPackage{
+    var files []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut files, vm.MemFile{Name: "hello.gno", Body: realm_src})
+    var msgs1 []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs1, vm.MakeMsgAddPackageData(vm.VMMsgAddPackage{
         Creator: alice,
-        Pkg: MemPackage{Name: "hello", Path: "gno.land/r/demo/hello", Files: files},
-        Send: make([]Coin, 0),
+        Pkg: vm.MemPackage{Name: "hello", Path: "gno.land/r/demo/hello", Files: files},
+        Send: make([]std.Coin, 0),
         MaxDeposit: vm.UgnotCoins(5000000),
     }))
-    fee := Fee{GasWanted: 2000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    fee := std.Fee{GasWanted: 2000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
     tx1 := BuildSignedTx(pv_a, "gnoland-local", 0, 0, msgs1, fee, "deploy hello")
 
     bc1 := GnolandBroadcastTxCommit(mut nd, tx1, 1700000010)
@@ -73,13 +76,13 @@ func test_gnoland_node_full_lifecycle_addpkg_call_send_query_rollback() {
     // 3. Call SetMsg("aion") via RPC broadcast_tx_commit
     var cargs []str = make([]str, 0)
     push(mut cargs, "aion")
-    var msgs2 []MsgData = make([]MsgData, 0)
-    push(mut msgs2, vm.MakeMsgCallData(VMMsgCall{
-        Caller: alice, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+    var msgs2 []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs2, vm.MakeMsgCallData(vm.VMMsgCall{
+        Caller: alice, Send: make([]std.Coin, 0), MaxDeposit: make([]std.Coin, 0),
         PkgPath: "gno.land/r/demo/hello", FuncName: "SetMsg", Args: cargs,
     }))
     tx2 := BuildSignedTx(pv_a, "gnoland-local", 0, 1, msgs2, fee, "call SetMsg")
-    r_bc := GnolandRPCDispatch(mut nd, RPCRequest{
+    r_bc := GnolandRPCDispatch(mut nd, rpc.RPCRequest{
         Jsonrpc: "2.0", ID: "1", Method: "broadcast_tx_commit",
         Height: 0, MinHeight: 0, MaxHeight: 0, Page: 0, PerPage: 0,
         Path: "", Data: make([]u8, 0), TxBytes: tx2, HashHex: "", Prove: false,
@@ -87,7 +90,7 @@ func test_gnoland_node_full_lifecycle_addpkg_call_send_query_rollback() {
     assert(!r_bc.HasError && str_find(r_bc.ResultJSON, "\"data\":\"aion\"") > 0)
 
     // 4. Query Render via JSON-RPC abci_query vm/qrender
-    r_qr := GnolandRPCDispatch(mut nd, RPCRequest{
+    r_qr := GnolandRPCDispatch(mut nd, rpc.RPCRequest{
         Jsonrpc: "2.0", ID: "2", Method: "abci_query",
         Height: 0, MinHeight: 0, MaxHeight: 0, Page: 0, PerPage: 0,
         Path: "vm/qrender", Data: str_to_bytes("gno.land/r/demo/hello:v1"), TxBytes: make([]u8, 0), HashHex: "", Prove: false,
@@ -95,9 +98,9 @@ func test_gnoland_node_full_lifecycle_addpkg_call_send_query_rollback() {
     assert(!r_qr.HasError && str_find(r_qr.ResultJSON, "# Hello aion (v1)") > 0)
 
     // 5. Call FailTx() which mutates `msg = "corrupted"` then panics -> MUST atomically roll back!
-    var msgs3 []MsgData = make([]MsgData, 0)
-    push(mut msgs3, vm.MakeMsgCallData(VMMsgCall{
-        Caller: alice, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+    var msgs3 []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs3, vm.MakeMsgCallData(vm.VMMsgCall{
+        Caller: alice, Send: make([]std.Coin, 0), MaxDeposit: make([]std.Coin, 0),
         PkgPath: "gno.land/r/demo/hello", FuncName: "FailTx", Args: make([]str, 0),
     }))
     tx3 := BuildSignedTx(pv_a, "gnoland-local", 0, 2, msgs3, fee, "call FailTx")
@@ -105,11 +108,11 @@ func test_gnoland_node_full_lifecycle_addpkg_call_send_query_rollback() {
     assert(bc3.Err == "" && bc3.Height == 3 && bc3.DeliverTx.Base.Code != 0)
 
     // Confirm `msg` is STILL "aion", NOT "corrupted"!
-    qr_after := GnolandQuery(mut app, RequestQuery{Path: "vm/qrender", Data: str_to_bytes("gno.land/r/demo/hello:check"), Height: 3, Prove: false})
+    qr_after := GnolandQuery(mut app, abci.RequestQuery{Path: "vm/qrender", Data: str_to_bytes("gno.land/r/demo/hello:check"), Height: 3, Prove: false})
     assert(qr_after.Base.Code == 0 && bytes_to_str(qr_after.Value) == "# Hello aion (check)")
 
     // Confirm JSON-RPC status reports height 3
-    r_st := GnolandRPCDispatch(mut nd, RPCRequest{
+    r_st := GnolandRPCDispatch(mut nd, rpc.RPCRequest{
         Jsonrpc: "2.0", ID: "3", Method: "status",
         Height: 0, MinHeight: 0, MaxHeight: 0, Page: 0, PerPage: 0,
         Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false,
@@ -128,13 +131,13 @@ func test_4node_bft2_wire_consensus_and_crash_fault_tolerance() {
 
     // Verify formally-proven genesis Vault, AI Judge, and Predict realms carry real gnoprove cert_hashes!
     var app0 Ref[GnoLandApp] = n0.App
-    qv := GnolandQuery(mut app0, RequestQuery{Path: "vm/qpkgmeta_json", Data: str_to_bytes("gno.land/r/demo/vault"), Height: 0, Prove: false})
+    qv := GnolandQuery(mut app0, abci.RequestQuery{Path: "vm/qpkgmeta_json", Data: str_to_bytes("gno.land/r/demo/vault"), Height: 0, Prove: false})
     assert(qv.Base.Code == 0 && str_find(bytes_to_str(qv.Value), "\"cert_proven_count\":") > 0)
     assert(str_find(bytes_to_str(qv.Value), "\"cert_hash\":\"\"") < 0)
-    qj := GnolandQuery(mut app0, RequestQuery{Path: "vm/qpkgmeta_json", Data: str_to_bytes("gno.land/r/aion/ai_judge"), Height: 0, Prove: false})
+    qj := GnolandQuery(mut app0, abci.RequestQuery{Path: "vm/qpkgmeta_json", Data: str_to_bytes("gno.land/r/aion/ai_judge"), Height: 0, Prove: false})
     assert(qj.Base.Code == 0 && str_find(bytes_to_str(qj.Value), "\"cert_proven_count\":4") > 0)
     assert(str_find(bytes_to_str(qj.Value), "\"cert_hash\":\"\"") < 0)
-    qp := GnolandQuery(mut app0, RequestQuery{Path: "vm/qpkgmeta_json", Data: str_to_bytes("gno.land/r/aion/predict"), Height: 0, Prove: false})
+    qp := GnolandQuery(mut app0, abci.RequestQuery{Path: "vm/qpkgmeta_json", Data: str_to_bytes("gno.land/r/aion/predict"), Height: 0, Prove: false})
     assert(qp.Base.Code == 0 && str_find(bytes_to_str(qp.Value), "\"cert_proven_count\":4") > 0)
     assert(str_find(bytes_to_str(qp.Value), "\"cert_hash\":\"\"") < 0)
 
@@ -148,13 +151,13 @@ func test_4node_bft2_wire_consensus_and_crash_fault_tolerance() {
     alice := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_a))
     var cargs []str = make([]str, 0)
     push(mut cargs, "7")
-    var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.MakeMsgCallData(VMMsgCall{
-        Caller: alice, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+    var msgs []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs, vm.MakeMsgCallData(vm.VMMsgCall{
+        Caller: alice, Send: make([]std.Coin, 0), MaxDeposit: make([]std.Coin, 0),
         PkgPath: "gno.land/r/demo/counter", FuncName: "Inc", Args: cargs,
     }))
     // Alice had 4 genesis txs skipped sig verification (seq stayed 0!)
-    fee := Fee{GasWanted: 2000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    fee := std.Fee{GasWanted: 2000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
     tx_inc := BuildSignedTx(pv_a, "aion-testchain-1", 0, 0, msgs, fee, "inc7")
     // Find the height-1 proposer dynamically (TM2 sorts validators by address!)
     var nodes []Ref[GnoLandNode] = make([]Ref[GnoLandNode], 0)
@@ -213,7 +216,7 @@ func test_4node_bft2_wire_consensus_and_crash_fault_tolerance() {
     }
 
     var app3 Ref[GnoLandApp] = v3.App
-    q3 := GnolandQuery(mut app3, RequestQuery{Path: "vm/qeval", Data: str_to_bytes("gno.land/r/demo/counter.Get()"), Height: 1, Prove: false})
+    q3 := GnolandQuery(mut app3, abci.RequestQuery{Path: "vm/qeval", Data: str_to_bytes("gno.land/r/demo/counter.Get()"), Height: 1, Prove: false})
     assert(q3.Base.Code == 0 && bytes_to_str(q3.Value) == "7")
 
     // Height 2: simulate 1 non-proposer validator CRASHED/OFFLINE -> remaining 3/4 (> 2/3) still finalize!
@@ -364,22 +367,22 @@ func test_wave1_ante_checkpoint_pipelining_and_vm_rollback() {
 
     // 1. CheckTx persistent checkState: Bob pipelines seq=0 AND seq=1 in the SAME block!
     // (Duplicate seq=0 is rejected immediately in CheckTx.)
-    fee := Fee{GasWanted: 500000, GasFee: Coin{Denom: "ugnot", Amount: 500}}
-    var m0 []MsgData = make([]MsgData, 0)
-    push(mut m0, MsgData{
+    fee := std.Fee{GasWanted: 500000, GasFee: std.Coin{Denom: "ugnot", Amount: 500}}
+    var m0 []std.MsgData = make([]std.MsgData, 0)
+    push(mut m0, std.MsgData{
         TypeURL: sdk.TYPE_URL_MSG_SEND,
-        Signers: make([]Address, 0),
-        Payload: sdk.EncodeMsgSend(MsgSend{FromAddress: bob, ToAddress: charlie, Amount: vm.UgnotCoins(100)}),
+        Signers: make([]crypto.Address, 0),
+        Payload: sdk.EncodeMsgSend(sdk.MsgSend{FromAddress: bob, ToAddress: charlie, Amount: vm.UgnotCoins(100)}),
     })
-    var s0 []Address = make([]Address, 0)
+    var s0 []crypto.Address = make([]crypto.Address, 0)
     push(mut s0, bob)
-    m0[0] = MsgData{TypeURL: m0[0].TypeURL, Signers: s0, Payload: m0[0].Payload}
+    m0[0] = std.MsgData{TypeURL: m0[0].TypeURL, Signers: s0, Payload: m0[0].Payload}
     tx_b0 := BuildSignedTx(pv_bob, "wave1-test", 1, 0, m0, fee, "b0")
     tx_b1 := BuildSignedTx(pv_bob, "wave1-test", 1, 1, m0, fee, "b1")
 
     c0, e0 := GnoLandNodeSubmitTx(mut nd, tx_b0)
     assert(e0 == "" && c0.Base.Code == 0, "CheckTx seq=0 ok")
-    c0_dup := GnolandCheckTx(mut app, RequestCheckTx{Tx: tx_b0, CheckTyp: abci.CHECK_TX_NEW})
+    c0_dup := GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: tx_b0, CheckTyp: abci.CHECK_TX_NEW})
     assert(c0_dup.Base.Code != 0, "CheckTx duplicate seq=0 rejected")
     c1, e1 := GnoLandNodeSubmitTx(mut nd, tx_b1)
     assert(e1 == "" && c1.Base.Code == 0, "CheckTx seq=1 pipelined ok")
@@ -391,35 +394,35 @@ func test_wave1_ante_checkpoint_pipelining_and_vm_rollback() {
     // 2. Failed DeliverTx AnteHandler checkpointing + panicking init() rollback (zero state poisoning!):
     // Deploy a package whose init() panics -> DeliverTx fails (code 5), fee (500ugnot) STILL paid to fee_collector,
     // seq STILL bumps 2 -> 3 (replay rejected with code 4!), AND pkg is NOT left poisoned in GnoMachine or pkg_metas!
-    var pf []MemFile = make([]MemFile, 0)
-    push(mut pf, MemFile{Name: "bad.gno", Body: "package badinit\nfunc init() { panic(\"boom\") }\nfunc Ping() int { return 1 }\n"})
-    mpkg := MemPackage{Name: "badinit", Path: "gno.land/r/bob/badinit", Files: pf}
-    m_add := VMMsgAddPackage{Creator: bob, Pkg: mpkg, Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}
-    var ma []MsgData = make([]MsgData, 0)
+    var pf []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut pf, vm.MemFile{Name: "bad.gno", Body: "package badinit\nfunc init() { panic(\"boom\") }\nfunc Ping() int { return 1 }\n"})
+    mpkg := vm.MemPackage{Name: "badinit", Path: "gno.land/r/bob/badinit", Files: pf}
+    m_add := vm.VMMsgAddPackage{Creator: bob, Pkg: mpkg, Send: make([]std.Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}
+    var ma []std.MsgData = make([]std.MsgData, 0)
     push(mut ma, vm.MakeMsgAddPackageData(m_add))
     tx_bad := BuildSignedTx(pv_bob, "wave1-test", 1, 2, ma, fee, "badinit")
 
     res_bad := GnolandBroadcastTxCommit(mut nd, tx_bad, 1700000021)
     assert(res_bad.Err == "" && res_bad.DeliverTx.Base.Code == 5, "panicking init fails DeliverTx with code 5")
     // Replay of failing tx MUST be rejected at CheckTx (seq is now 3!)
-    chk_replay := GnolandCheckTx(mut app, RequestCheckTx{Tx: tx_bad, CheckTyp: abci.CHECK_TX_NEW})
+    chk_replay := GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: tx_bad, CheckTyp: abci.CHECK_TX_NEW})
     assert(chk_replay.Base.Code == 4, "failed tx cannot be replayed (seq bumped to 3)")
     // Aborted package MUST NOT exist in VMKeeper.pkg_metas!
     assert(!vm.VMHasMeta(app.Vmk, "gno.land/r/bob/badinit"), "aborted package evicted from VMKeeper.pkg_metas")
     // Subsequent healthy package deploy by Bob (seq=3) in Bob's own namespace MUST succeed cleanly (GnoMachine not poisoned!)
-    var gf []MemFile = make([]MemFile, 0)
-    push(mut gf, MemFile{Name: "ok.gno", Body: "package okpkg\nfunc Ping() int { return 42 }\n"})
-    mpkg_ok := MemPackage{Name: "okpkg", Path: "gno.land/r/bob/okpkg", Files: gf}
-    m_add_ok := VMMsgAddPackage{Creator: bob, Pkg: mpkg_ok, Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}
-    var ma_ok []MsgData = make([]MsgData, 0)
+    var gf []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut gf, vm.MemFile{Name: "ok.gno", Body: "package okpkg\nfunc Ping() int { return 42 }\n"})
+    mpkg_ok := vm.MemPackage{Name: "okpkg", Path: "gno.land/r/bob/okpkg", Files: gf}
+    m_add_ok := vm.VMMsgAddPackage{Creator: bob, Pkg: mpkg_ok, Send: make([]std.Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}
+    var ma_ok []std.MsgData = make([]std.MsgData, 0)
     push(mut ma_ok, vm.MakeMsgAddPackageData(m_add_ok))
     tx_ok := BuildSignedTx(pv_bob, "wave1-test", 1, 3, ma_ok, fee, "okpkg")
     res_ok := GnolandBroadcastTxCommit(mut nd, tx_ok, 1700000022)
     assert(res_ok.Err == "" && res_ok.DeliverTx.Base.Code == 0, "subsequent deploy after panicking init succeeds cleanly")
     // Namespace squatting check: Bob MUST be blocked from deploying into Alice's r/demo/* namespace!
-    mpkg_sq := MemPackage{Name: "squat", Path: "gno.land/r/demo/squat", Files: gf}
-    m_add_sq := VMMsgAddPackage{Creator: bob, Pkg: mpkg_sq, Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}
-    var ma_sq []MsgData = make([]MsgData, 0)
+    mpkg_sq := vm.MemPackage{Name: "squat", Path: "gno.land/r/demo/squat", Files: gf}
+    m_add_sq := vm.VMMsgAddPackage{Creator: bob, Pkg: mpkg_sq, Send: make([]std.Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}
+    var ma_sq []std.MsgData = make([]std.MsgData, 0)
     push(mut ma_sq, vm.MakeMsgAddPackageData(m_add_sq))
     tx_sq := BuildSignedTx(pv_bob, "wave1-test", 1, 4, ma_sq, fee, "squat")
     res_sq := GnolandBroadcastTxCommit(mut nd, tx_sq, 1700000023)
@@ -437,30 +440,30 @@ func limit_test_memo(n i64) str {
 }
 
 // One 100ugnot MsgSend to `to` per key, signed by every key at sequence `seq`.
-func limit_test_tx(keys []PrivKeyEd25519, to Address, amt i64, seq i64, fee Fee, memo str) []u8 {
-    var msgs []MsgData = make([]MsgData, 0)
+func limit_test_tx(keys []crypto.PrivKeyEd25519, to crypto.Address, amt i64, seq i64, fee std.Fee, memo str) []u8 {
+    var msgs []std.MsgData = make([]std.MsgData, 0)
     var i i64 = 0
     for i < len(keys) {
         from := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(keys[i]))
-        var cs []Coin = make([]Coin, 0)
-        push(mut cs, Coin{Denom: ugnot.DENOM, Amount: amt})
-        push(mut msgs, sdk.MakeMsgSendData(MsgSend{FromAddress: from, ToAddress: to, Amount: cs}))
+        var cs []std.Coin = make([]std.Coin, 0)
+        push(mut cs, std.Coin{Denom: ugnot.DENOM, Amount: amt})
+        push(mut msgs, sdk.MakeMsgSendData(sdk.MsgSend{FromAddress: from, ToAddress: to, Amount: cs}))
         i++
     }
-    var sigs []Signature = make([]Signature, 0)
+    var sigs []std.Signature = make([]std.Signature, 0)
     i = 0
     for i < len(keys) {
         sdoc := sdk.TxSignDocBytes("limits-1", i, seq, fee, msgs, memo)
         sig, _ := crypto.Ed25519PrivkeySign(keys[i], sdoc)
-        push(mut sigs, Signature{PubKey: crypto.Ed25519PrivkeyPubkey(keys[i]), Signature: sig})
+        push(mut sigs, std.Signature{PubKey: crypto.Ed25519PrivkeyPubkey(keys[i]), Signature: sig})
         i++
     }
-    return sdk.EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
+    return sdk.EncodeTx(std.Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
 }
 
-func limit_test_coins(app Ref[GnoLandApp], addr Address) []Coin {
+func limit_test_coins(app Ref[GnoLandApp], addr crypto.Address) []std.Coin {
     acc, ok := sdk.CmsAuthGetAccount(app.Base.DeliverCms, addr)
-    if !ok { return make([]Coin, 0) }
+    if !ok { return make([]std.Coin, 0) }
     return acc.Coins
 }
 
@@ -475,12 +478,12 @@ func test_produce_block_frames_fast_sync_to_full_node() {
     pv_bob := TestchainDevPrivkey("bob")
     bob := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_bob))
     charlie := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(TestchainDevPrivkey("charlie")))
-    var signers []Address = make([]Address, 0)
+    var signers []crypto.Address = make([]crypto.Address, 0)
     push(mut signers, bob)
-    var ms []MsgData = make([]MsgData, 0)
-    push(mut ms, MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers,
-        Payload: sdk.EncodeMsgSend(MsgSend{FromAddress: bob, ToAddress: charlie, Amount: vm.UgnotCoins(100)})})
-    fee := Fee{GasWanted: 500000, GasFee: Coin{Denom: "ugnot", Amount: 500}}
+    var ms []std.MsgData = make([]std.MsgData, 0)
+    push(mut ms, std.MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers,
+        Payload: sdk.EncodeMsgSend(sdk.MsgSend{FromAddress: bob, ToAddress: charlie, Amount: vm.UgnotCoins(100)})})
+    fee := std.Fee{GasWanted: 500000, GasFee: std.Coin{Denom: "ugnot", Amount: 500}}
     bc := GnolandBroadcastTxCommit(mut v, BuildSignedTx(pv_bob, "psync-test", 1, 0, ms, fee, "s0"), 1700000010)
     assert(bc.Err == "" && bc.DeliverTx.Base.Code == 0 && bc.Height == 1, "send committed at height 1")
     _, _, e2 := GnoLandNodeProduceBlock(mut v, 1700000011)
@@ -528,8 +531,8 @@ func test_wal_check_heights_refuses_shifted_log() {
 
 func test_tx_limits_match_go_in_check_and_deliver() {
     var gs GnoGenesisState = DefaultGenesisState("limits-1")
-    var keys []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
-    var one []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var keys []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
+    var one []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
     var i i64 = 0
     for i < 8 {
         pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("limits-" + i64_to_str(i)))
@@ -543,24 +546,24 @@ func test_tx_limits_match_go_in_check_and_deliver() {
     nd0, _, err := NewInmemoryNode("limits-1", gs, DefaultAppOptions("local-1"))
     assert(err == "")
     var app Ref[GnoLandApp] = nd0.App
-    fee := Fee{GasWanted: 3000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
-    no_fee := Fee{GasWanted: 3000000, GasFee: Coin{Denom: "", Amount: 0}}
+    fee := std.Fee{GasWanted: 3000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    no_fee := std.Fee{GasWanted: 3000000, GasFee: std.Coin{Denom: "", Amount: 0}}
 
     // Refused txs: same answer on both paths, and neither fee nor sequence moves.
-    var bad []Bytes = make([]Bytes, 0)
+    var bad []merkle.Bytes = make([]merkle.Bytes, 0)
     var why []str = make([]str, 0)
-    push(mut bad, Bytes{Data: limit_test_tx(one, to, 100, 0, fee, limit_test_memo(65537))})
+    push(mut bad, merkle.Bytes{Data: limit_test_tx(one, to, 100, 0, fee, limit_test_memo(65537))})
     push(mut why, "memo exceeds")
-    push(mut bad, Bytes{Data: limit_test_tx(keys, to, 100, 0, fee, "")})
+    push(mut bad, merkle.Bytes{Data: limit_test_tx(keys, to, 100, 0, fee, "")})
     push(mut why, "too many signatures")
-    push(mut bad, Bytes{Data: limit_test_tx(one, to, 100, 0, no_fee, "")})
+    push(mut bad, merkle.Bytes{Data: limit_test_tx(one, to, 100, 0, no_fee, "")})
     push(mut why, "invalid fee")
-    push(mut bad, Bytes{Data: limit_test_tx(one, to, 0, 0, fee, "")})
+    push(mut bad, merkle.Bytes{Data: limit_test_tx(one, to, 0, 0, fee, "")})
     push(mut why, "invalid MsgSend")
     i = 0
     for i < len(bad) {
-        chk := GnolandCheckTx(mut app, RequestCheckTx{Tx: bad[i].Data, CheckTyp: abci.CHECK_TX_NEW})
-        del := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: bad[i].Data})
+        chk := GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: bad[i].Data, CheckTyp: abci.CHECK_TX_NEW})
+        del := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: bad[i].Data})
         assert(chk.Base.Code != 0 && str_find(chk.Base.Log, why[i]) >= 0, "CheckTx must say '" + why[i] + "', got: " + chk.Base.Log)
         assert(del.Base.Code == chk.Base.Code && del.Base.Log == chk.Base.Log, "DeliverTx must refuse like CheckTx (" + why[i] + "), got: " + del.Base.Log)
         i++
@@ -568,16 +571,16 @@ func test_tx_limits_match_go_in_check_and_deliver() {
 
     // Accepted txs, at the limit; the sequence is still 0 because the refusals were free.
     memo_tx := limit_test_tx(one, to, 100, 0, fee, limit_test_memo(65536))
-    c1 := GnolandCheckTx(mut app, RequestCheckTx{Tx: memo_tx, CheckTyp: abci.CHECK_TX_NEW})
+    c1 := GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: memo_tx, CheckTyp: abci.CHECK_TX_NEW})
     assert(c1.Base.Code == 0, "CheckTx takes a 65536-byte memo: " + c1.Base.Log)
-    d1 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: memo_tx})
+    d1 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: memo_tx})
     assert(d1.Base.Code == 0, "DeliverTx takes a 65536-byte memo: " + d1.Base.Log)
     assert(std.CoinsAmountOf(limit_test_coins(app, to), ugnot.DENOM) == 100, "the coins moved")
 }
 
 func test_seven_signers_and_session_signature() {
     var gs GnoGenesisState = DefaultGenesisState("limits-1")
-    var seven []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var seven []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
     var i i64 = 0
     for i < 7 {
         pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("limits-" + i64_to_str(i)))
@@ -590,8 +593,8 @@ func test_seven_signers_and_session_signature() {
     nd0, _, err := NewInmemoryNode("limits-1", gs, DefaultAppOptions("local-1"))
     assert(err == "")
     var app Ref[GnoLandApp] = nd0.App
-    fee := Fee{GasWanted: 3000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
-    d7 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: limit_test_tx(seven, to, 100, 0, fee, "")})
+    fee := std.Fee{GasWanted: 3000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    d7 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: limit_test_tx(seven, to, 100, 0, fee, "")})
     assert(d7.Base.Code == 0, "seven signatures are allowed: " + d7.Base.Log)
 
     // Field 3 (session address) names an account Go would look up and refuse.
@@ -620,27 +623,27 @@ func test_gnoland_query_banker_any_account_and_total_coin() {
     var app Ref[GnoLandApp] = nd0.App
     pp := "gno.land/r/demo/qbank"
     body := "package qbank\nimport (\n\t\"chain/banker\"\n\t\"strconv\"\n)\nfunc Bal(a address) int64 { return banker.NewReadonlyBanker().GetCoin(a, \"ugnot\") }\nfunc Tot() int64 { return banker.NewReadonlyBanker().TotalCoin(\"ugnot\") }\nfunc Render(p string) string {\n\tb := banker.NewReadonlyBanker()\n\treturn strconv.FormatInt(b.GetCoin(address(p), \"ugnot\"), 10) + \"/\" + strconv.FormatInt(b.TotalCoin(\"ugnot\"), 10)\n}\n"
-    var files []MemFile = make([]MemFile, 0)
-    push(mut files, MemFile{Name: "qbank.gno", Body: body})
-    mp := MemPackage{Name: "qbank", Path: pp, Files: files}
-    var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.MakeMsgAddPackageData(VMMsgAddPackage{Creator: alice, Pkg: mp, Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}))
-    fee := Fee{GasWanted: 5000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
-    var cms0 Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var files []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut files, vm.MemFile{Name: "qbank.gno", Body: body})
+    mp := vm.MemPackage{Name: "qbank", Path: pp, Files: files}
+    var msgs []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs, vm.MakeMsgAddPackageData(vm.VMMsgAddPackage{Creator: alice, Pkg: mp, Send: make([]std.Coin, 0), MaxDeposit: vm.UgnotCoins(5000000)}))
+    fee := std.Fee{GasWanted: 5000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    var cms0 Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     acc0, ok0 := sdk.CmsAuthGetAccount(cms0, alice)
     assert(ok0)
     tx := BuildSignedTx(pv_a, "qbank-1", acc0.AccountNumber, acc0.Sequence, msgs, fee, "")
-    dres := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx})
+    dres := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx})
     assert(dres.Base.Code == 0, "deploy failed: " + dres.Base.Log)
     _ = GnolandCommit(mut app)
 
-    var cms1 Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var cms1 Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     tot_s := i64_to_str(sdk.CmsBankTotalSupply(cms1, ugnot.DENOM))
     carol_b32 := crypto.AddressToBech32(carol)
-    q1 := GnolandQuery(mut app, RequestQuery{Path: "vm/qeval", Data: str_to_bytes(pp + ".Bal(\"" + carol_b32 + "\")"), Height: 1, Prove: false})
+    q1 := GnolandQuery(mut app, abci.RequestQuery{Path: "vm/qeval", Data: str_to_bytes(pp + ".Bal(\"" + carol_b32 + "\")"), Height: 1, Prove: false})
     assert(q1.Base.Code == 0 && bytes_to_str(q1.Value) == "12345", "qeval carol: " + bytes_to_str(q1.Value) + " " + q1.Base.Log)
-    q2 := GnolandQuery(mut app, RequestQuery{Path: "vm/qeval", Data: str_to_bytes(pp + ".Tot()"), Height: 1, Prove: false})
+    q2 := GnolandQuery(mut app, abci.RequestQuery{Path: "vm/qeval", Data: str_to_bytes(pp + ".Tot()"), Height: 1, Prove: false})
     assert(q2.Base.Code == 0 && bytes_to_str(q2.Value) == tot_s, "qeval tot: " + bytes_to_str(q2.Value) + " vs " + tot_s)
-    q3 := GnolandQuery(mut app, RequestQuery{Path: "vm/qrender", Data: str_to_bytes(pp + ":" + carol_b32), Height: 1, Prove: false})
+    q3 := GnolandQuery(mut app, abci.RequestQuery{Path: "vm/qrender", Data: str_to_bytes(pp + ":" + carol_b32), Height: 1, Prove: false})
     assert(q3.Base.Code == 0 && bytes_to_str(q3.Value) == "12345/" + tot_s, "qrender: " + bytes_to_str(q3.Value))
 }

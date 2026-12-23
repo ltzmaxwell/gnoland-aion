@@ -10,8 +10,8 @@ func test_gnoclient_end_to_end_txs_and_queries() {
     signer := NewSignerFromSecret("alice", "gnoland-cli-test", "alice-cli-secret")
     bob_s := NewSignerFromSecret("bob", "gnoland-cli-test", "bob-cli-secret")
 
-    var gs GnoGenesisState = gnoland.DefaultGenesisState("gnoland-cli-test")
-    push(mut gs.Balances, GenesisBalance{Address: signer.Address, Amount: vm.UgnotCoins(50000000), LockUntilHeight: 0})
+    var gs gnoland.GnoGenesisState = gnoland.DefaultGenesisState("gnoland-cli-test")
+    push(mut gs.Balances, gnoland.GenesisBalance{Address: signer.Address, Amount: vm.UgnotCoins(50000000), LockUntilHeight: 0})
     nd, _, nerr := gnoland.NewInmemoryNode("gnoland-cli-test", gs, gnoland.DefaultAppOptions("cli-node"))
     assert(nerr == "")
 
@@ -26,16 +26,16 @@ func test_gnoclient_end_to_end_txs_and_queries() {
     assert(berr == "" && std.CoinsAmountOf(bob_bals, ugnot.DENOM) == 250000)
 
     // 2. AddPackage (auto-sequence fetches seq=1!)
-    var files []MemFile = make([]MemFile, 0)
-    push(mut files, MemFile{Name: "greet.gno", Body: "package greet\nvar who string = \"gno\"\nfunc Set(w string) string { who = w; return who }\nfunc Render(p string) string { return \"Hi \" + who }\n"})
-    mp := MemPackage{Name: "greet", Path: "gno.land/r/demo/greet", Files: files}
-    bc_add, aerr := ClientAddPackage(mut cli, cfg, mp, make([]Coin, 0), vm.UgnotCoins(5000000))
+    var files []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut files, vm.MemFile{Name: "greet.gno", Body: "package greet\nvar who string = \"gno\"\nfunc Set(w string) string { who = w; return who }\nfunc Render(p string) string { return \"Hi \" + who }\n"})
+    mp := vm.MemPackage{Name: "greet", Path: "gno.land/r/demo/greet", Files: files}
+    bc_add, aerr := ClientAddPackage(mut cli, cfg, mp, make([]std.Coin, 0), vm.UgnotCoins(5000000))
     assert(aerr == "" && bc_add.Height == 2)
 
     // 3. Call Set("aion.land") (auto-sequence fetches seq=2!)
     var args []str = make([]str, 0)
     push(mut args, "aion.land")
-    bc_call, cerr := ClientCall(mut cli, cfg, "gno.land/r/demo/greet", "Set", args, make([]Coin, 0), make([]Coin, 0))
+    bc_call, cerr := ClientCall(mut cli, cfg, "gno.land/r/demo/greet", "Set", args, make([]std.Coin, 0), make([]std.Coin, 0))
     assert(cerr == "" && bc_call.Height == 3 && bytes_to_str(bc_call.DeliverTx.Base.Data) == "aion.land")
 
     // 4. Query Render, QEval, QPaths, Status, LatestHeight

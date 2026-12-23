@@ -443,7 +443,7 @@ func rpc_abci_raw(host str, port i64, qpath str, qdata str) (i64, str) {
     return rpc_get(host, port, "/abci_query_raw?path=" + url_enc(qpath) + "&data=" + url_enc(qdata))
 }
 
-func try_load_static(mut app Ref[GnoWebApp], pub_dir str, rel str) {
+func try_load_static(mut app Ref[gnoweb.GnoWebApp], pub_dir str, rel str) {
     full := pub_dir + "/" + rel
     data := file_read_text(full)
     if len(data) > 0 {
@@ -513,12 +513,12 @@ func render_explorer_page(rhost str, rport i64, chain_id str, domain str, dev_mo
         "<div class=\"card\"><h2>Recent Committed Blocks</h2><pre>" + markdown.HTMLEscape(blocks_js) + "</pre></div>" +
         "<div class=\"card\"><h2>Recent Transactions</h2><pre>" + markdown.HTMLEscape(txs_js) + "</pre></div>"
 
-    pm := PageMeta{Title: "Explorer", Description: "4-Node BFT2 Block Explorer", ChainID: chain_id, Domain: domain, Path: "/explorer", CertHash: "", HasStatic: false}
+    pm := components.PageMeta{Title: "Explorer", Description: "4-Node BFT2 Block Explorer", ChainID: chain_id, Domain: domain, Path: "/explorer", CertHash: "", HasStatic: false}
     return components.RenderLayout(pm, body)
 }
 
 // Renders wallet-first $help Actions page (with prefilled txlink params + optional --dev-mode signer form).
-func render_interactive_help_page(pm PageMeta, pkg_path str, funcs_json str, raw_query str, dev_mode bool) str {
+func render_interactive_help_page(pm components.PageMeta, pkg_path str, funcs_json str, raw_query str, dev_mode bool) str {
     return components.RenderViewActionPrefilled(pm, pkg_path, funcs_json, raw_query, dev_mode)
 }
 
@@ -542,7 +542,7 @@ func render_playground_page(chain_id str, domain str, code str, pkg_path str, re
         "<button type=\"submit\" formaction=\"/playground/verify\" style=\"padding:.5rem 1rem;background:#16a34a;color:#fff;border:none;border-radius:6px\">Verify with gnoprove</button> " +
         "<button type=\"submit\" formaction=\"/playground/deploy\" style=\"padding:.5rem 1rem;background:#2563eb;color:#fff;border:none;border-radius:6px\">Sign &amp; Deploy Live (MsgAddPackage)</button>" +
         "</form></div>"
-    pm := PageMeta{Title: "Playground", Description: "Interactive Gno Playground", ChainID: chain_id, Domain: domain, Path: "/playground", CertHash: "", HasStatic: false}
+    pm := components.PageMeta{Title: "Playground", Description: "Interactive Gno Playground", ChainID: chain_id, Domain: domain, Path: "/playground", CertHash: "", HasStatic: false}
     return components.RenderLayout(pm, body)
 }
 
@@ -639,7 +639,7 @@ func broadcast_call_and_wait(
     rhost str, rport i64, chain_id str,
     signer_name str, pkg_path str, fn_name str, cargs []str
 ) (bool, str) {
-    var kb Ref[KeyBase] = keyscli.NewKeyBase()
+    var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
     rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "s", dev_secret_for(signer_name))
     an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
     if aerr != "" {
@@ -931,7 +931,7 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
         "</div></details>" +
         "</div>"
 
-    pm := PageMeta{Title: "AI Prediction Market & Verifiable Judge", Description: "Zero-ZK 1-Layer Fraud Proofs + gnoprove Escrow", ChainID: chain_id, Domain: domain, Path: "/predict", CertHash: pcert, HasStatic: false}
+    pm := components.PageMeta{Title: "AI Prediction Market & Verifiable Judge", Description: "Zero-ZK 1-Layer Fraud Proofs + gnoprove Escrow", ChainID: chain_id, Domain: domain, Path: "/predict", CertHash: pcert, HasStatic: false}
     busy_bar := "<div id=\"gno-busy-bar\" class=\"gno-busy-bar\" hidden></div>"
     script_tag := "<script src=\"/static/predict.js\" defer></script>"
     return components.RenderLayout(pm, busy_bar + banner + stepper + hero + row12 + step3 + drawers + script_tag)
@@ -939,14 +939,14 @@ func render_predict_page(rhost str, rport i64, chain_id str, domain str, banner 
 
 // Remote-backed HTTP request handler (GET + <gno-form> 303 POST + Interactive POST actions & playground!).
 func handle_remote_request_inner(
-    static_app Ref[GnoWebApp],
+    static_app Ref[gnoweb.GnoWebApp],
     rhost str, rport i64,
     chain_id str, domain str,
     dev_mode bool,
     csp str,
     raw_req str,
     method str, raw_target str, accept str, req_body str
-) GnoWebResponse {
+) gnoweb.GnoWebResponse {
     // --- Interactive POST Actions ---
     if method == "POST" {
         // Read-only <gno-form> POST-to-GET redirect (303 See Other) on any /r/<realm> works in production mode!
@@ -965,7 +965,7 @@ func handle_remote_request_inner(
         }
         if raw_target == "/action/faucet" {
             to_addr := form_get(req_body, "to")
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "faucet", dev_secret_for("faucet"))
             an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
             var msg str = ""
@@ -980,7 +980,7 @@ func handle_remote_request_inner(
                     msg = "Broadcasted 1,000,000 ugnot to " + to_addr + ": " + bresp
                 }
             }
-            pm := PageMeta{Title: "Faucet", Description: "", ChainID: chain_id, Domain: domain, Path: "/explorer", CertHash: "", HasStatic: false}
+            pm := components.PageMeta{Title: "Faucet", Description: "", ChainID: chain_id, Domain: domain, Path: "/explorer", CertHash: "", HasStatic: false}
             html := components.RenderLayout(pm, "<div class=\"card\"><h1>Faucet Result</h1><pre>" + markdown.HTMLEscape(msg) + "</pre><p><a href=\"/explorer\">Back to Explorer</a> &middot; <a href=\"/u/" + markdown.HTMLEscape(to_addr) + "\">View Recipient Account</a></p></div>")
             return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false)
         }
@@ -992,7 +992,7 @@ func handle_remote_request_inner(
             args_csv := form_get(req_body, "args")
             var cargs []str = make([]str, 0)
             if args_csv != "" { cargs = gnoland.SplitChar(args_csv, 44) }
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "s", dev_secret_for(signer_name))
             an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
             var msg str = ""
@@ -1014,7 +1014,7 @@ func handle_remote_request_inner(
                     rel_link = cand
                 }
             }
-            pm := PageMeta{Title: "Action Result", Description: "", ChainID: chain_id, Domain: domain, Path: rel_link, CertHash: "", HasStatic: false}
+            pm := components.PageMeta{Title: "Action Result", Description: "", ChainID: chain_id, Domain: domain, Path: rel_link, CertHash: "", HasStatic: false}
             html := components.RenderLayout(pm, "<div class=\"card\"><h1>Tx Broadcasted: " + markdown.HTMLEscape(fn_name) + "</h1><pre>" + markdown.HTMLEscape(msg) + "</pre><p><a href=\"" + markdown.HTMLEscape(rel_link) + "\">View Realm</a> &middot; <a href=\"/explorer\">Explorer</a></p></div>")
             return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false)
         }
@@ -1035,16 +1035,16 @@ func handle_remote_request_inner(
             code := form_get(req_body, "code")
             pkg_path := form_get(req_body, "pkg_path")
             signer_name := form_get(req_body, "signer")
-            var kb Ref[KeyBase] = keyscli.NewKeyBase()
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
             rec, _ := keyscli.KeyBaseAddFromSecret(mut kb, "s", dev_secret_for(signer_name))
             an, sq, aerr := fetch_remote_acc(rhost, rport, rec.Bech32G1)
             var banner str = ""
             if aerr != "" {
                 banner = "<div class=\"gno-alert gno-alert-warning\">Account error: " + markdown.HTMLEscape(aerr) + "</div>"
             } else {
-                var files []MemFile = make([]MemFile, 0)
-                push(mut files, MemFile{Name: "realm.gno", Body: code})
-                mp := MemPackage{Name: extract_pkg_name_web(code), Path: pkg_path, Files: files}
+                var files []vm.MemFile = make([]vm.MemFile, 0)
+                push(mut files, vm.MemFile{Name: "realm.gno", Body: code})
+                mp := vm.MemPackage{Name: extract_pkg_name_web(code), Path: pkg_path, Files: files}
                 raw_tx, err := keyscli.KeyscliMaketxAddpkg(kb, "s", chain_id, an, sq, mp, "", "10000000ugnot", 5000000, 1000, "playground")
                 if err != "" {
                     banner = "<div class=\"gno-alert gno-alert-warning\">Tx build error: " + markdown.HTMLEscape(err) + "</div>"
@@ -1287,7 +1287,7 @@ func handle_remote_request_inner(
 
     u := weburl.ParseURL(raw_target, domain)
     if !u.IsValid {
-        em := PageMeta{Title: "Bad Request", Description: "", ChainID: chain_id, Domain: domain, Path: raw_target, CertHash: "", HasStatic: false}
+        em := components.PageMeta{Title: "Bad Request", Description: "", ChainID: chain_id, Domain: domain, Path: raw_target, CertHash: "", HasStatic: false}
         return gnoweb.MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 400, "Bad Request", "Malformed URL"), false)
     }
     if u.Kind == weburl.KIND_PLAYGROUND || u.Kind == weburl.KIND_RUN {
@@ -1309,12 +1309,12 @@ func handle_remote_request_inner(
             if str_find(accept, "text/markdown") >= 0 {
                 return gnoweb.MakeWebResponse(200, "text/markdown; charset=utf-8", csp, "", hmd, false)
             }
-            pm := PageMeta{Title: "Home", Description: "gnoland-aion Local gno.land Testnet", ChainID: chain_id, Domain: domain, Path: "/r/gnoland/home", CertHash: "", HasStatic: false}
+            pm := components.PageMeta{Title: "Home", Description: "gnoland-aion Local gno.land Testnet", ChainID: chain_id, Domain: domain, Path: "/r/gnoland/home", CertHash: "", HasStatic: false}
             return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewRealm(pm, hmd), false)
         }
         _, praw := rpc_abci_raw(rhost, rport, "vm/qpaths", "")
         paths := gnoweb.SplitLinesNonempty(praw)
-        pm := PageMeta{Title: "Home", Description: "Aion.land Directory", ChainID: chain_id, Domain: domain, Path: "/", CertHash: "", HasStatic: false}
+        pm := components.PageMeta{Title: "Home", Description: "Aion.land Directory", ChainID: chain_id, Domain: domain, Path: "/", CertHash: "", HasStatic: false}
         return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewDirectory(pm, "Deployed Realms & Packages", paths), false)
     }
     if u.Kind == weburl.KIND_STATUS {
@@ -1325,13 +1325,13 @@ func handle_remote_request_inner(
         if str_find(accept, "application/json") >= 0 {
             return gnoweb.MakeWebResponse(200, "application/json; charset=utf-8", csp, "", st_js, false)
         }
-        pm := PageMeta{Title: "Status", Description: "Live 4-Node Status", ChainID: chain_id, Domain: domain, Path: "/status", CertHash: "", HasStatic: false}
+        pm := components.PageMeta{Title: "Status", Description: "Live 4-Node Status", ChainID: chain_id, Domain: domain, Path: "/status", CertHash: "", HasStatic: false}
         return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewStatus(pm, h, st_js, len(paths)), false)
     }
     if u.Kind == weburl.KIND_MAP {
         _, praw := rpc_abci_raw(rhost, rport, "vm/qpaths", "")
         paths := gnoweb.SplitLinesNonempty(praw)
-        pm := PageMeta{Title: "Chain Map", Description: "Deployed Packages", ChainID: chain_id, Domain: domain, Path: "/map", CertHash: "", HasStatic: false}
+        pm := components.PageMeta{Title: "Chain Map", Description: "Deployed Packages", ChainID: chain_id, Domain: domain, Path: "/map", CertHash: "", HasStatic: false}
         svg := components.RenderDepGraphSvg(domain + " (" + i64_to_str(len(paths)) + " active pkgs)", paths)
         return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderLayout(pm, "<div class=\"card\"><h1>Chain Map (" + i64_to_str(len(paths)) + " active packages)</h1>" + svg + "</div>"), false)
     }
@@ -1347,13 +1347,13 @@ func handle_remote_request_inner(
             }
             i++
         }
-        pm := PageMeta{Title: "Search", Description: "OmniSearch", ChainID: chain_id, Domain: domain, Path: "/search", CertHash: "", HasStatic: false}
+        pm := components.PageMeta{Title: "Search", Description: "OmniSearch", ChainID: chain_id, Domain: domain, Path: "/search", CertHash: "", HasStatic: false}
         return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewDirectory(pm, "Search \"" + q + "\" (" + i64_to_str(len(matched)) + ")", matched), false)
     }
     if u.Kind == weburl.KIND_USER {
         raw_u := str_slice(u.Path, 3, len(u.Path))
         if !gnoweb.IsSafeUsernameIdent(raw_u) {
-            em := PageMeta{Title: "Bad Request", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+            em := components.PageMeta{Title: "Bad Request", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
             return gnoweb.MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 400, "Invalid User Identifier", "Username or address contains invalid characters"), false)
         }
         var addr_s str = raw_u
@@ -1373,26 +1373,26 @@ func handle_remote_request_inner(
         }
         _, acc_js := rpc_abci_raw(rhost, rport, "auth/accounts/" + addr_s, "")
         _, bal_s := rpc_abci_raw(rhost, rport, "bank/balances/" + addr_s, "")
-        pm := PageMeta{Title: raw_u, Description: "Account", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+        pm := components.PageMeta{Title: raw_u, Description: "Account", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
         return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewUser(pm, addr_s, bal_s, acc_js), false)
     }
     if u.Kind == weburl.KIND_REALM || u.Kind == weburl.KIND_PURE {
         mc, meta_js := rpc_abci_raw(rhost, rport, "vm/qpkgmeta_json", u.PkgPath)
         if mc != 200 {
-            em := PageMeta{Title: "Not Found", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+            em := components.PageMeta{Title: "Not Found", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
             return gnoweb.MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 404, "Package Not Found", u.PkgPath), false)
         }
         cert_h := gnoclient.ParseJSONStrField(meta_js, "cert_hash")
-        pm := PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: cert_h, HasStatic: false}
+        pm := components.PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: cert_h, HasStatic: false}
 
         if weburl.URLIsSource(u) || (u.Kind == weburl.KIND_PURE && u.Mode == "") {
             _, fl_raw := rpc_abci_raw(rhost, rport, "vm/qfile", u.PkgPath)
             fnames := gnoweb.SplitLinesNonempty(fl_raw)
-            var views []SourceFileView = make([]SourceFileView, 0)
+            var views []components.SourceFileView = make([]components.SourceFileView, 0)
             var fi i64 = 0
             for fi < len(fnames) {
                 _, fb := rpc_abci_raw(rhost, rport, "vm/qfile", u.PkgPath + "/" + fnames[fi])
-                push(mut views, SourceFileView{Name: fnames[fi], Body: fb})
+                push(mut views, components.SourceFileView{Name: fnames[fi], Body: fb})
                 fi++
             }
             return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewSource(pm, u.PkgPath, views, u.FileParam), false)
@@ -1415,18 +1415,18 @@ func handle_remote_request_inner(
         }
         return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderViewRealm(pm, md_out), false)
     }
-    em404 := PageMeta{Title: "Not Found", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
+    em404 := components.PageMeta{Title: "Not Found", Description: "", ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: "", HasStatic: false}
     return gnoweb.MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em404, 404, "Not Found", u.Path), false)
 }
 
 func handle_remote_request(
-    static_app Ref[GnoWebApp],
+    static_app Ref[gnoweb.GnoWebApp],
     rhost str, rport i64,
     chain_id str, domain str,
     dev_mode bool,
     raw_req str,
     method str, raw_target str, accept str, req_body str
-) GnoWebResponse {
+) gnoweb.GnoWebResponse {
     csp := gnoweb.MakeCspHeaderWithNonce(gen_csp_nonce())
     inm := parse_if_none_match_header(raw_req)
     resp := handle_remote_request_inner(static_app, rhost, rport, chain_id, domain, dev_mode, csp, raw_req, method, raw_target, accept, req_body)
@@ -1477,7 +1477,7 @@ func main() i64 {
         }
     }
 
-    var web Ref[GnoWebApp] = nil
+    var web Ref[gnoweb.GnoWebApp] = nil
     if remote == "" {
         nd, _, nerr := gnoland.NewTestchainNode(chain_id, 0, 1, 26656)
         if nerr != "" {

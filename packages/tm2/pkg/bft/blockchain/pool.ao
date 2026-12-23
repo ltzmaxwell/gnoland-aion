@@ -118,7 +118,7 @@ type PoolRequester struct {
     height      i64
     peer_id     str
     has_block   bool
-    block       Block
+    block       types.Block
 }
 
 type OutboundRequest struct {
@@ -271,7 +271,7 @@ func BpMakeRequests(mut bp Ref[BlockPool]) []OutboundRequest {
 
 // Accepts a received block ONLY if it was explicitly requested from `PeerID` at that exact height!
 // (Prevents unrequested-block DoS & relabelled-height attacks.)
-func BpAddBlock(mut bp Ref[BlockPool], peer_id str, blk Block) str {
+func BpAddBlock(mut bp Ref[BlockPool], peer_id str, blk types.Block) str {
     if is_nil(bp) {
         return "nil BlockPool"
     }
@@ -310,7 +310,7 @@ func BpAddBlock(mut bp Ref[BlockPool], peer_id str, blk Block) str {
 }
 
 // Returns block(pool.height) and its sender PeerID if downloaded.
-func BpPeekFirst(bp Ref[BlockPool]) (Block, str, bool) {
+func BpPeekFirst(bp Ref[BlockPool]) (types.Block, str, bool) {
     if is_nil(bp) {
         return EmptyBlock(), "", false
     }
@@ -326,7 +326,7 @@ func BpPeekFirst(bp Ref[BlockPool]) (Block, str, bool) {
 }
 
 // Returns block(pool.height) AND block(pool.height + 1) so block(H+1).last_commit can verify block(H)!
-func BpPeekTwoBlocks(bp Ref[BlockPool]) (Block, Block, str, bool) {
+func BpPeekTwoBlocks(bp Ref[BlockPool]) (types.Block, types.Block, str, bool) {
     if is_nil(bp) {
         return EmptyBlock(), EmptyBlock(), "", false
     }
@@ -367,7 +367,7 @@ func BpPopRequest(mut bp Ref[BlockPool]) str {
 }
 
 // Serves an incoming BlockchainWireMsg from PeerID using local BlockStore, returning an optional response wire msg.
-func ReactorHandleRequest(bs Ref[BlockStore], msg_bytes []u8) ([]u8, bool, str) {
+func ReactorHandleRequest(bs Ref[blockstore.BlockStore], msg_bytes []u8) ([]u8, bool, str) {
     wm, derr := DecodeBcMsg(msg_bytes)
     if derr != "" {
         return make([]u8, 0), false, derr
@@ -395,17 +395,17 @@ func ReactorHandleRequest(bs Ref[BlockStore], msg_bytes []u8) ([]u8, bool, str) 
 // Verifies a fast-synced block(H) against `commit` (either block(H+1).last_commit or peer's seen_commit)
 // using `state.ValidateBlock` AND `types.VerifyCommit`, then saves it to BlockStore!
 func ReactorVerifyAndSaveBlock(
-    st State,
-    mut bs Ref[BlockStore],
-    blk Block,
-    commit Commit
+    st state.State,
+    mut bs Ref[blockstore.BlockStore],
+    blk types.Block,
+    commit types.Commit
 ) str {
     verr := state.ValidateBlock(st, blk)
     if verr != "" {
         return "validate_block failed: " + verr
     }
     blk_parts := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid := BlockID{
+    bid := types.BlockID{
         Hash: types.BlockHash(blk),
         PartsHeader: types.PartSetHeaderOf(blk_parts),
     }

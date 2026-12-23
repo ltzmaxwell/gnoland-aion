@@ -79,13 +79,13 @@ func VMJSONEscape(s str) str {
     return out
 }
 
-func vm_cap_query_response(vmk Ref[VMKeeper], resp ResponseQuery) ResponseQuery {
+func vm_cap_query_response(vmk Ref[VMKeeper], resp abci.ResponseQuery) abci.ResponseQuery {
     var max_out i64 = vmk.Params.MaxQueryOutputBytes
     if max_out < 1 {
         return resp
     }
     if !vm_query_output_within_cap(len(resp.Value), max_out) {
-        return ResponseQuery{
+        return abci.ResponseQuery{
             Base: abci.ResponseErr(11, "export size exceeded: response exceeds maxQueryOutputBytes"),
             Key: resp.Key,
             Value: make([]u8, 0),
@@ -188,7 +188,7 @@ func vm_state_name(st i64) str {
     return "absent"
 }
 
-func vm_format_gno_type(ty Ref[GnoType]) str {
+func vm_format_gno_type(ty Ref[gnovm.GnoType]) str {
     if is_nil(ty) { return "any" }
     if ty.Kind == 1 { return "*" + vm_format_gno_type(ty.Elem) }
     if ty.Kind == 2 { return "[]" + vm_format_gno_type(ty.Elem) }
@@ -225,7 +225,7 @@ func VMReadonlyEvalExpr(mut vmk Ref[VMKeeper], pkg_path str, expr str) (str, str
     return vm_readonly_eval_expr_with_cms(mut vmk, nil, pkg_path, expr)
 }
 
-func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], pkg_path str, expr str) (str, str) {
+func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[store.CacheMultiStore], pkg_path str, expr str) (str, str) {
     if !VMHasMeta(vmk, pkg_path) {
         return "", "package not found: " + pkg_path
     }
@@ -237,7 +237,7 @@ func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiSto
     if map_has(vmk.Machine.Pkgs, pkg_path) {
         gp := map_get(vmk.Machine.Pkgs, pkg_path)
         if !is_nil(gp) && gp.EnvID >= 0 {
-            var mm Ref[GnoMachine] = vmk.Machine
+            var mm Ref[gnovm.GnoMachine] = vmk.Machine
             cid := gnovm.EnvLookup(mm, gp.EnvID, expr)
             if cid >= 0 && cid < len(mm.Heap) {
                 gnovm.MClearBankCoins(mut mm)
@@ -249,7 +249,7 @@ func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiSto
                 snap_b0 := gnovm.BcTxBegin(mut mm)
                 hv := mm.Heap[cid]
                 out_v := gnovm.FmtValToStr(mut mm, hv)
-                var rs0 Ref[BcRunStats] = EmptyBcStats()
+                var rs0 Ref[gnovm.BcRunStats] = EmptyBcStats()
                 _ = gnovm.BcTxRollback(mut mm, snap_b0, mut rs0)
                 _ = gnovm.StoreRollback(mut mm.Store, snap_a0)
                 gnovm.MClearBankCoins(mut mm)
@@ -284,7 +284,7 @@ func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiSto
        len(wf.Vars) != 0 || len(wf.Types) != 0 || len(wf.Structs) != 0 || len(wf.Ifaces) != 0 || len(wf.Imports) != 1 {
         return "", "qeval rejected: expression must be a single pure expression"
     }
-    var m Ref[GnoMachine] = vmk.Machine
+    var m Ref[gnovm.GnoMachine] = vmk.Machine
     prev_max_alloc := m.MaxAlloc
     if m.MaxAlloc <= 0 {
         m.MaxAlloc = 16777216
@@ -312,7 +312,7 @@ func vm_readonly_eval_expr_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiSto
         }
     }
     gnovm.MEvictPkg(mut m, "_qeval_ephemeral")
-    var rstats Ref[BcRunStats] = EmptyBcStats()
+    var rstats Ref[gnovm.BcRunStats] = EmptyBcStats()
     _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
     _ = gnovm.StoreRollback(mut m.Store, snap_avl)
     gnovm.MClearBankCoins(mut m)
@@ -327,7 +327,7 @@ func VMReadonlyCall(mut vmk Ref[VMKeeper], pkg_path str, fn_name str, args []str
     return vm_readonly_call_with_cms(mut vmk, nil, pkg_path, fn_name, args)
 }
 
-func vm_readonly_call_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], pkg_path str, fn_name str, args []str) (str, str) {
+func vm_readonly_call_with_cms(mut vmk Ref[VMKeeper], cms Ref[store.CacheMultiStore], pkg_path str, fn_name str, args []str) (str, str) {
     if !VMHasMeta(vmk, pkg_path) {
         return "", "package not found: " + pkg_path
     }
@@ -335,14 +335,14 @@ func vm_readonly_call_with_cms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], 
     if meta.Status != PKG_STATUS_ACTIVE {
         return "", "package is not active: " + pkg_path
     }
-    var m Ref[GnoMachine] = vmk.Machine
+    var m Ref[gnovm.GnoMachine] = vmk.Machine
     gnovm.MClearBankCoins(mut m)
     gnovm.SetExecContext(mut m, "", vmk.Params.ChainDomain, 0, 0, "", "")
     vm_seed_all_balances(mut m, cms)
     snap_avl := gnovm.StoreSnapshot(m.Store)
     snap_bc := gnovm.BcTxBegin(mut m)
     out, err := gnovm.CallPkgTxIn(mut m, snap_bc, pkg_path, fn_name, args, vmk.Params.QueryMaxGas)
-    var rstats Ref[BcRunStats] = EmptyBcStats()
+    var rstats Ref[gnovm.BcRunStats] = EmptyBcStats()
     _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
     _ = gnovm.StoreRollback(mut m.Store, snap_avl)
     gnovm.MClearBankCoins(mut m)
@@ -464,17 +464,17 @@ func vm_parse_query_limit(req_path str) i64 {
 }
 
 // Dispatches all 14 ABCI VM query endpoints.
-func VMQuery(mut vmk Ref[VMKeeper], req RequestQuery) ResponseQuery {
+func VMQuery(mut vmk Ref[VMKeeper], req abci.RequestQuery) abci.ResponseQuery {
     return VMQueryWithCms(mut vmk, nil, req)
 }
 
-func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req RequestQuery) ResponseQuery {
+func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[store.CacheMultiStore], req abci.RequestQuery) abci.ResponseQuery {
     if is_nil(vmk) {
-        return ResponseQuery{Base: abci.ResponseErr(1, "nil VMKeeper"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseErr(1, "nil VMKeeper"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
     }
     ep, ok := vm_query_endpoint(req.Path)
     if !ok {
-        return ResponseQuery{Base: abci.ResponseErr(2, "unknown vm query path: " + req.Path), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseErr(2, "unknown vm query path: " + req.Path), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
     }
     data_str := bytes_to_str(req.Data)
 
@@ -485,9 +485,9 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
         push(mut args, rarg)
         out, err := vm_readonly_call_with_cms(mut vmk, cms, pkg_path, "Render", args)
         if err != "" {
-            return ResponseQuery{Base: abci.ResponseErr(3, err), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(3, err), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
     // 2. qeval / qeval_json: "<pkgPath>.<expr>" or "<pkgPath>\n<expr>" (general exprs, pkg vars, chained calls)
@@ -501,28 +501,28 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
             pkg_path, expr = split_last_byte_before(data_str, 46, lp)
         }
         if expr == "" {
-            return ResponseQuery{Base: abci.ResponseErr(4, "empty qeval expression"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(4, "empty qeval expression"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         out, err := vm_readonly_eval_expr_with_cms(mut vmk, cms, pkg_path, expr)
         if err != "" {
-            return ResponseQuery{Base: abci.ResponseErr(5, err), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(5, err), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         var payload str = out
         if ep == QUERY_EVAL_JSON {
             atyp := vm_infer_amino_type(out)
             payload = "{\"results\":[{\"T\":{\"@type\":\"/gno.PrimitiveType\",\"value\":\"" + atyp + "\"},\"V\":\"" + VMJSONEscape(out) + "\"}]}"
         }
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(payload)), Key: req.Data, Value: str_to_bytes(payload), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(payload)), Key: req.Data, Value: str_to_bytes(payload), Height: req.Height, ProofOK: false})
     }
 
     // 3. qfuncs: "<pkgPath>"
     if ep == QUERY_FUNCS {
         if !VMHasMeta(vmk, data_str) {
-            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
         js := vm_build_funcs_json(meta)
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 4. qfile: "<pkgPath>" (lists files) or "<pkgPath>/<filename>" (returns file body)
@@ -536,7 +536,7 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
                 list_str = list_str + meta.Files[i].Name
                 i++
             }
-            return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(list_str)), Key: req.Data, Value: str_to_bytes(list_str), Height: req.Height, ProofOK: false})
+            return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(list_str)), Key: req.Data, Value: str_to_bytes(list_str), Height: req.Height, ProofOK: false})
         }
         // Try splitting last '/' into PkgPath + file_name
         var last_slash i64 = -1
@@ -556,23 +556,23 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
                 for k < len(meta.Files) {
                     if meta.Files[k].Name == fn {
                         body := meta.Files[k].Body
-                        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(body)), Key: req.Data, Value: str_to_bytes(body), Height: req.Height, ProofOK: false})
+                        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(body)), Key: req.Data, Value: str_to_bytes(body), Height: req.Height, ProofOK: false})
                     }
                     k++
                 }
             }
         }
-        return ResponseQuery{Base: abci.ResponseErr(6, "file not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseErr(6, "file not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
     }
 
     // 5. qdoc: "<pkgPath>"
     if ep == QUERY_DOC {
         if !VMHasMeta(vmk, data_str) {
-            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
         doc := "{\"package_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"package_name\":\"" + VMJSONEscape(meta.PkgName) + "\",\"funcs\":" + vm_build_funcs_json(meta) + ",\"types\":" + vm_build_types_json(meta) + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(doc)), Key: req.Data, Value: str_to_bytes(doc), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(doc)), Key: req.Data, Value: str_to_bytes(doc), Height: req.Height, ProofOK: false})
     }
 
     // 6. qpaths: optional prefix filter (supports @username expansion & ?limit=N pagination)
@@ -598,7 +598,7 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
             }
             i++
         }
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
     // 7. qinertpaths: optional prefix filter + ?limit=N pagination (inert packages awaiting approval)
@@ -620,33 +620,33 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
             }
             i++
         }
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
     // 8. qstorage: "<pkgPath>"
     if ep == QUERY_STORAGE {
         if !VMHasMeta(vmk, data_str) {
-            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
         js := "{\"pkg_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"storage_bytes\":" + i64_to_str(meta.StorageBytes) + ",\"deposit_locked\":\"" + i64_to_str(meta.DepositLocked) + vmk.Params.ChainDenom + "\"}"
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 9. qpkgmeta_json: "<pkgPath>" (includes upstream state="live"|"inert"|"absent" + status)
     if ep == QUERY_PKGMETA_JSON {
         if !VMHasMeta(vmk, data_str) {
-            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
         js := "{\"pkg_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"pkg_name\":\"" + VMJSONEscape(meta.PkgName) + "\",\"state\":\"" + vm_state_name(meta.Status) + "\",\"status\":\"" + vm_status_name(meta.Status) + "\",\"creator\":\"" + crypto.AddressToBech32(meta.Creator) + "\",\"submit_height\":" + i64_to_str(meta.SubmitHeight) + ",\"enable_height\":" + i64_to_str(meta.EnableHeight) + ",\"pkg_hash\":\"" + meta.PkgHash + "\",\"cert_hash\":\"" + meta.CertHash + "\",\"cert_proven_count\":" + i64_to_str(meta.CertProvenCount) + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 10. qpkg_json: "<pkgPath>" (Amino-typed live package variables/values snapshot)
     if ep == QUERY_PKG_JSON {
         if !VMHasMeta(vmk, data_str) {
-            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         meta := vm_get_meta(vmk, data_str)
         var vars_js str = "[]"
@@ -654,7 +654,7 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
         if map_has(vmk.Machine.Pkgs, data_str) {
             gp := map_get(vmk.Machine.Pkgs, data_str)
             if !is_nil(gp) {
-                var mm Ref[GnoMachine] = vmk.Machine
+                var mm Ref[gnovm.GnoMachine] = vmk.Machine
                 gnovm.MClearBankCoins(mut mm)
                 gnovm.SetExecContext(mut mm, "", vmk.Params.ChainDomain, 0, 0, "", "")
                 vm_seed_all_balances(mut mm, cms)
@@ -685,7 +685,7 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
                 }
                 vars_js = vars_js + "]"
                 values_js = values_js + "}"
-                var rsp Ref[BcRunStats] = EmptyBcStats()
+                var rsp Ref[gnovm.BcRunStats] = EmptyBcStats()
                 _ = gnovm.BcTxRollback(mut mm, snap_bp, mut rsp)
                 _ = gnovm.StoreRollback(mut mm.Store, snap_ap)
                 gnovm.MClearBankCoins(mut mm)
@@ -694,31 +694,31 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
             }
         }
         js := "{\"@type\":\"/gno.PackageValue\",\"pkg_path\":\"" + VMJSONEscape(meta.PkgPath) + "\",\"pkg_name\":\"" + VMJSONEscape(meta.PkgName) + "\",\"store_root\":\"" + gnovm.StoreRootHash(vmk.Machine.Store) + "\",\"vars\":" + vars_js + ",\"values\":" + values_js + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 11 & 12. qobject_json / qobject_binary: "<objectKey>"
     if ep == QUERY_OBJECT_JSON || ep == QUERY_OBJECT_BINARY {
         v, ok_obj := gnovm.StoreGet(vmk.Machine.Store, data_str)
         if ok_obj == 0 {
-            return ResponseQuery{Base: abci.ResponseErr(7, "object not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(7, "object not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         var payload str = v
         if ep == QUERY_OBJECT_JSON {
             payload = "{\"@type\":\"/gno.Object\",\"key\":\"" + VMJSONEscape(data_str) + "\",\"value\":\"" + VMJSONEscape(v) + "\"}"
         }
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(payload)), Key: req.Data, Value: str_to_bytes(payload), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(payload)), Key: req.Data, Value: str_to_bytes(payload), Height: req.Height, ProofOK: false})
     }
 
     // 13. qtype_json: "<pkgPath>.<TypeName>"
     if ep == QUERY_TYPE_JSON {
         pp, tname := split_last_byte_before(data_str, 46, -1)
         if !map_has(vmk.Machine.Pkgs, pp) {
-            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + pp), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + pp), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         gp := map_get(vmk.Machine.Pkgs, pp)
         if is_nil(gp) || (!map_has(gp.Structs, tname) && !map_has(gp.Types, tname)) {
-            return ResponseQuery{Base: abci.ResponseErr(7, "type not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(7, "type not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         var fields_js str = "[]"
         if map_has(gp.Structs, tname) {
@@ -736,13 +736,13 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
             }
         }
         js := "{\"@type\":\"/gno.DeclaredType\",\"type_id\":\"" + VMJSONEscape(data_str) + "\",\"pkg_path\":\"" + VMJSONEscape(pp) + "\",\"name\":\"" + VMJSONEscape(tname) + "\",\"fields\":" + fields_js + "}"
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: req.Data, Value: str_to_bytes(js), Height: req.Height, ProofOK: false})
     }
 
     // 14. qbc: "<pkgPath>" (read-only compiled bytecode metadata per BcFunc)
     if ep == QUERY_BC {
         if !VMHasMeta(vmk, data_str) {
-            return ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "package not found: " + data_str), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
         }
         prog := vmk.Machine.BcProg
         var out str = "["
@@ -777,8 +777,8 @@ func VMQueryWithCms(mut vmk Ref[VMKeeper], cms Ref[CacheMultiStore], req Request
             }
         }
         out = out + "]"
-        return vm_cap_query_response(vmk, ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
+        return vm_cap_query_response(vmk, abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(out)), Key: req.Data, Value: str_to_bytes(out), Height: req.Height, ProofOK: false})
     }
 
-    return ResponseQuery{Base: abci.ResponseErr(2, "unsupported vm query endpoint: " + ep), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+    return abci.ResponseQuery{Base: abci.ResponseErr(2, "unsupported vm query endpoint: " + ep), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
 }

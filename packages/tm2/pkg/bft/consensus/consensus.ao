@@ -7,6 +7,7 @@ import "../privval"
 import "../state"
 import "../types"
 import "../wal"
+import "../../crypto/merkle"
 
 // 1:1 pure-Aion implementation of gnolang/gno/tm2/pkg/bft/consensus
 // (RoundStepType, HeightVoteSet, ConsensusState: NewHeight -> NewRound -> Propose ->
@@ -34,41 +35,41 @@ const ROUND_STEP_COMMIT         i64 = 8
 
 type RoundVoteSetPair struct {
     Round      i64
-    Prevotes   Ref[VoteSet]
-    Precommits Ref[VoteSet]
+    Prevotes   Ref[types.VoteSet]
+    Precommits Ref[types.VoteSet]
 }
 
 type HeightVoteSet struct {
     ChainID str
     Height  i64
-    ValSet  Ref[ValidatorSet]
+    ValSet  Ref[types.ValidatorSet]
     Rounds  []RoundVoteSetPair
 }
 
 type ConsensusState struct {
-    State            State
+    State            state.State
     Height           i64
     Round            i64
     Step             i64
     HasProposal      bool
-    Proposal         Proposal
+    Proposal         types.Proposal
     HasProposalBlock bool
-    ProposalBlock    Block
-    ProposalParts    Ref[PartSet]
+    ProposalBlock    types.Block
+    ProposalParts    Ref[types.PartSet]
     LockedRound      i64
     HasLockedBlock   bool
-    LockedBlock      Block
-    LockedParts      Ref[PartSet]
+    LockedBlock      types.Block
+    LockedParts      Ref[types.PartSet]
     ValidRound       i64
     HasValidBlock    bool
-    ValidBlock       Block
-    ValidParts       Ref[PartSet]
+    ValidBlock       types.Block
+    ValidParts       Ref[types.PartSet]
     CommitRound      i64
     Votes            Ref[HeightVoteSet]
-    PrivVal          Ref[FilePV]
-    BlockStore       Ref[BlockStore]
-    Cwal             Ref[ConsensusWAL]
-    LastCommit       Commit
+    PrivVal          Ref[privval.FilePV]
+    BlockStore       Ref[blockstore.BlockStore]
+    Cwal             Ref[wal.ConsensusWAL]
+    LastCommit       types.Commit
 }
 
 // =========================================================================
@@ -189,7 +190,7 @@ func bft_valid_round_monotonic(cur_valid_round i64, new_valid_round i64) bool
 // 2. HeightVoteSet (Per-Round Prevote & Precommit Collection)
 // =========================================================================
 
-func NewHeightVoteSet(chain_id str, height i64, vs Ref[ValidatorSet]) Ref[HeightVoteSet] {
+func NewHeightVoteSet(chain_id str, height i64, vs Ref[types.ValidatorSet]) Ref[HeightVoteSet] {
     return new(HeightVoteSet{
         ChainID: chain_id,
         Height: height,
@@ -220,7 +221,7 @@ func hvs_ensure_round(mut hvs Ref[HeightVoteSet], round i64) i64 {
     return len(rs) - 1
 }
 
-func HvsPrevotes(mut hvs Ref[HeightVoteSet], round i64) Ref[VoteSet] {
+func HvsPrevotes(mut hvs Ref[HeightVoteSet], round i64) Ref[types.VoteSet] {
     idx := hvs_ensure_round(mut hvs, round)
     if idx < 0 {
         return nil
@@ -228,7 +229,7 @@ func HvsPrevotes(mut hvs Ref[HeightVoteSet], round i64) Ref[VoteSet] {
     return hvs.Rounds[idx].Prevotes
 }
 
-func HvsPrecommits(mut hvs Ref[HeightVoteSet], round i64) Ref[VoteSet] {
+func HvsPrecommits(mut hvs Ref[HeightVoteSet], round i64) Ref[types.VoteSet] {
     idx := hvs_ensure_round(mut hvs, round)
     if idx < 0 {
         return nil
@@ -268,7 +269,7 @@ func hvs_commit_index(hvs Ref[HeightVoteSet]) i64 {
 
 // Decides the height's commit as (round, block_id, true), or (-1, zero, false). Every round
 // counts: late precommits can complete an earlier round after the node has moved on.
-func HvsCommitMajority(hvs Ref[HeightVoteSet]) (i64, BlockID, bool)
+func HvsCommitMajority(hvs Ref[HeightVoteSet]) (i64, types.BlockID, bool)
     ensures r2 ==> r0 >= 0
     ensures !r2 ==> r0 == -1
 {
@@ -285,7 +286,7 @@ func HvsCommitMajority(hvs Ref[HeightVoteSet]) (i64, BlockID, bool)
     return r, bid, true
 }
 
-func HvsAddVote(mut hvs Ref[HeightVoteSet], v Vote) (bool, bool, str) {
+func HvsAddVote(mut hvs Ref[HeightVoteSet], v types.Vote) (bool, bool, str) {
     if is_nil(hvs) || is_nil(hvs.ValSet) {
         return false, false, "nil HeightVoteSet"
     }
@@ -325,10 +326,10 @@ func HvsAddVote(mut hvs Ref[HeightVoteSet], v Vote) (bool, bool, str) {
         }
     }
     if v.VoteType == types.PREVOTE_TYPE {
-        var pv Ref[VoteSet] = hvs.Rounds[idx].Prevotes
+        var pv Ref[types.VoteSet] = hvs.Rounds[idx].Prevotes
         return types.VoteSetAddVote(mut pv, v)
     }
-    var pc Ref[VoteSet] = hvs.Rounds[idx].Precommits
+    var pc Ref[types.VoteSet] = hvs.Rounds[idx].Precommits
     return types.VoteSetAddVote(mut pc, v)
 }
 
@@ -336,9 +337,9 @@ func HvsAddVote(mut hvs Ref[HeightVoteSet], v Vote) (bool, bool, str) {
 // 3. ConsensusState Engine (NewHeight, NewRound, Propose, Prevote, Precommit, Commit)
 // =========================================================================
 
-func EmptyBlockVal() Block {
-    return Block{
-        Header: Header{
+func EmptyBlockVal() types.Block {
+    return types.Block{
+        Header: types.Header{
             Version: "", ChainID: "", Height: 0, TimeSec: 0, NumTxs: 0, TotalTxs: 0,
             AppVersion: "", LastBlockID: types.ZeroBlockID(),
             LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),
@@ -346,13 +347,13 @@ func EmptyBlockVal() Block {
             ConsensusHash: make([]u8, 0), AppHash: make([]u8, 0),
             LastResultsHash: make([]u8, 0), ProposerAddress: crypto.ZeroAddress(),
         },
-        Txs: make([]Bytes, 0),
+        Txs: make([]merkle.Bytes, 0),
         LastCommit: types.EmptyCommit(),
     }
 }
 
-func EmptyProposalVal() Proposal {
-    return Proposal{
+func EmptyProposalVal() types.Proposal {
+    return types.Proposal{
         Height: 0, Round: 0, PolRound: -1,
         BlockID: types.ZeroBlockID(),
         TimestampSec: 0,
@@ -360,7 +361,7 @@ func EmptyProposalVal() Proposal {
     }
 }
 
-func NewConsensusState(st State, fpv Ref[FilePV], bs Ref[BlockStore], cw Ref[ConsensusWAL]) Ref[ConsensusState] {
+func NewConsensusState(st state.State, fpv Ref[privval.FilePV], bs Ref[blockstore.BlockStore], cw Ref[wal.ConsensusWAL]) Ref[ConsensusState] {
     h := st.LastBlockHeight + 1
     return new(ConsensusState{
         State: st,
@@ -390,18 +391,18 @@ func NewConsensusState(st State, fpv Ref[FilePV], bs Ref[BlockStore], cw Ref[Con
 }
 
 // Returns the deterministic proposer for `Round` without mutating `ValSet`.
-func valset_proposer_for_round(val_set Ref[ValidatorSet], round i64) (Validator, bool) {
+func valset_proposer_for_round(val_set Ref[types.ValidatorSet], round i64) (types.Validator, bool) {
     if is_nil(val_set) || round < 0 {
         return types.ValsetGetByIndex(nil, -1)
     }
-    var vs Ref[ValidatorSet] = types.ValsetCopy(val_set)
+    var vs Ref[types.ValidatorSet] = types.ValsetCopy(val_set)
     if round > 0 {
         types.ValsetIncrementProposerPriority(mut vs, round)
     }
     return types.ValsetGetProposer(vs)
 }
 
-func CsProposerForRound(cs Ref[ConsensusState], round i64) (Validator, bool) {
+func CsProposerForRound(cs Ref[ConsensusState], round i64) (types.Validator, bool) {
     if is_nil(cs) {
         return types.ValsetGetByIndex(nil, -1)
     }
@@ -446,7 +447,7 @@ func CsEnterNewRound(mut cs Ref[ConsensusState], round i64) str {
 }
 
 // Enters Propose step. If this validator is the round proposer, creates and signs Proposal + Block.
-func CsEnterPropose(mut cs Ref[ConsensusState], round i64, txs []Bytes, time_sec i64) (Proposal, Block, Ref[PartSet], bool, str) {
+func CsEnterPropose(mut cs Ref[ConsensusState], round i64, txs []merkle.Bytes, time_sec i64) (types.Proposal, types.Block, Ref[types.PartSet], bool, str) {
     empty_p := EmptyProposalVal()
     empty_b := EmptyBlockVal()
     if is_nil(cs) {
@@ -464,8 +465,8 @@ func CsEnterPropose(mut cs Ref[ConsensusState], round i64, txs []Bytes, time_sec
         return empty_p, empty_b, nil, false, ""
     }
     // Tendermint rule: if we have a ValidBlock from an earlier POL round, re-propose it with pol_round = ValidRound!
-    var blk Block = empty_b
-    var ps Ref[PartSet] = nil
+    var blk types.Block = empty_b
+    var ps Ref[types.PartSet] = nil
     var pol_r i64 = -1
     if cs.HasValidBlock {
         blk = cs.ValidBlock
@@ -476,8 +477,8 @@ func CsEnterPropose(mut cs Ref[ConsensusState], round i64, txs []Bytes, time_sec
         ps = types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
         pol_r = -1
     }
-    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
-    raw_prop := Proposal{
+    bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+    raw_prop := types.Proposal{
         Height: cs.Height,
         Round: round,
         PolRound: pol_r,
@@ -485,7 +486,7 @@ func CsEnterPropose(mut cs Ref[ConsensusState], round i64, txs []Bytes, time_sec
         TimestampSec: time_sec,
         Signature: make([]u8, 0),
     }
-    var fpv Ref[FilePV] = cs.PrivVal
+    var fpv Ref[privval.FilePV] = cs.PrivVal
     signed_prop, serr := privval.PrivvalSignProposal(mut fpv, cs.State.ChainID, raw_prop)
     if serr != "" {
         return empty_p, empty_b, nil, false, serr
@@ -496,14 +497,14 @@ func CsEnterPropose(mut cs Ref[ConsensusState], round i64, txs []Bytes, time_sec
     cs.ProposalBlock = blk
     cs.ProposalParts = ps
     if !is_nil(cs.Cwal) {
-        var cw Ref[ConsensusWAL] = cs.Cwal
+        var cw Ref[wal.ConsensusWAL] = cs.Cwal
         _ = wal.WalWrite(mut cw, wal.WAL_MSG_PROPOSAL, cs.Height, bid.Hash)
     }
     return signed_prop, blk, ps, true, ""
 }
 
 // Receives and verifies a peer's Proposal + Block + PartSet for (cs.height, cs.round).
-func CsReceiveProposal(mut cs Ref[ConsensusState], prop Proposal, blk Block, ps Ref[PartSet]) str {
+func CsReceiveProposal(mut cs Ref[ConsensusState], prop types.Proposal, blk types.Block, ps Ref[types.PartSet]) str {
     if is_nil(cs) {
         return "nil ConsensusState"
     }
@@ -530,7 +531,7 @@ func CsReceiveProposal(mut cs Ref[ConsensusState], prop Proposal, blk Block, ps 
     if !types.PartSetIsComplete(ps) {
         return "incomplete proposal PartSet"
     }
-    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+    bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
     if !types.BlockIDEquals(bid, prop.BlockID) {
         return "proposal BlockID does not match Block/PartSet"
     }
@@ -563,7 +564,7 @@ func CsReceiveProposal(mut cs Ref[ConsensusState], prop Proposal, blk Block, ps 
 }
 
 // Enters Prevote step and signs this validator's Prevote strictly enforcing `BftLockSafetyCanPrevote`!
-func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, bool, str) {
+func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (types.Vote, bool, str) {
     empty_v := types.EmptyVote()
     if is_nil(cs) || is_nil(cs.PrivVal) {
         return empty_v, false, "nil ConsensusState or FilePV"
@@ -573,7 +574,7 @@ func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, 
     }
     cs.Step = ROUND_STEP_PREVOTE
 
-    var target_bid BlockID = types.ZeroBlockID()
+    var target_bid types.BlockID = types.ZeroBlockID()
     lr := cs.LockedRound
     if cs.HasLockedBlock && lr >= 0 {
         // Locked! Check if proposal unlocks via verified POL in a strictly higher round
@@ -598,7 +599,7 @@ func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, 
             // Stay loyal to locked block!
             if lr >= -1 {
                 if BftLockSafetyCanPrevote(lr, -1, 1) {
-                    target_bid = BlockID{
+                    target_bid = types.BlockID{
                         Hash: types.BlockHash(cs.LockedBlock),
                         PartsHeader: types.PartSetHeaderOf(cs.LockedParts),
                     }
@@ -615,7 +616,7 @@ func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, 
     if !in_set {
         return empty_v, false, ""
     }
-    raw_v := Vote{
+    raw_v := types.Vote{
         VoteType: types.PREVOTE_TYPE,
         Height: cs.Height,
         Round: round,
@@ -625,7 +626,7 @@ func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, 
         ValidatorIndex: vidx,
         Signature: make([]u8, 0),
     }
-    var fpv Ref[FilePV] = cs.PrivVal
+    var fpv Ref[privval.FilePV] = cs.PrivVal
     signed_v, serr := privval.PrivvalSignVote(mut fpv, cs.State.ChainID, raw_v)
     if serr != "" {
         return empty_v, false, serr
@@ -633,14 +634,14 @@ func CsEnterPrevote(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, 
     var hvs Ref[HeightVoteSet] = cs.Votes
     _, _, _ = HvsAddVote(mut hvs, signed_v)
     if !is_nil(cs.Cwal) {
-        var cw Ref[ConsensusWAL] = cs.Cwal
+        var cw Ref[wal.ConsensusWAL] = cs.Cwal
         _ = wal.WalWrite(mut cw, wal.WAL_MSG_VOTE, cs.Height, signed_v.BlockID.Hash)
     }
     return signed_v, true, ""
 }
 
 // Adds a peer vote and updates ValidBlock/ValidRound if +2/3 prevote POL is observed.
-func CsAddVote(mut cs Ref[ConsensusState], v Vote) (bool, bool, str) {
+func CsAddVote(mut cs Ref[ConsensusState], v types.Vote) (bool, bool, str) {
     if is_nil(cs) {
         return false, false, "nil ConsensusState"
     }
@@ -653,7 +654,7 @@ func CsAddVote(mut cs Ref[ConsensusState], v Vote) (bool, bool, str) {
         pv := HvsPrevotes(mut hvs, v.Round)
         maj, has_maj := types.VoteSetTwoThirdsMajority(pv)
         if has_maj && !types.BlockIDIsZero(maj) && cs.HasProposalBlock {
-            pbid := BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
+            pbid := types.BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
             if types.BlockIDEquals(maj, pbid) {
                 vr := cs.ValidRound
                 nr := v.Round
@@ -673,7 +674,7 @@ func CsAddVote(mut cs Ref[ConsensusState], v Vote) (bool, bool, str) {
 // - If +2/3 prevotes for nil -> unlock and precommit nil
 // - If +2/3 prevotes for proposal block -> lock on (round, block) and precommit block
 // - Otherwise -> precommit nil without unlocking
-func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote, bool, str) {
+func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (types.Vote, bool, str) {
     empty_v := types.EmptyVote()
     if is_nil(cs) || is_nil(cs.PrivVal) {
         return empty_v, false, "nil ConsensusState or FilePV"
@@ -687,7 +688,7 @@ func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote
     pv := HvsPrevotes(mut hvs, round)
     maj, has_maj := types.VoteSetTwoThirdsMajority(pv)
 
-    var target_bid BlockID = types.ZeroBlockID()
+    var target_bid types.BlockID = types.ZeroBlockID()
     if has_maj {
         if types.BlockIDIsZero(maj) {
             // +2/3 prevotes for nil -> UNLOCK!
@@ -699,7 +700,7 @@ func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote
         } else {
             var matched_locked bool = false
             if cs.HasLockedBlock {
-                lbid := BlockID{Hash: types.BlockHash(cs.LockedBlock), PartsHeader: types.PartSetHeaderOf(cs.LockedParts)}
+                lbid := types.BlockID{Hash: types.BlockHash(cs.LockedBlock), PartsHeader: types.PartSetHeaderOf(cs.LockedParts)}
                 if types.BlockIDEquals(maj, lbid) {
                     cs.LockedRound = round
                     target_bid = maj
@@ -709,7 +710,7 @@ func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote
             if !matched_locked {
                 var matched_prop bool = false
                 if cs.HasProposalBlock {
-                    pbid := BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
+                    pbid := types.BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
                     if types.BlockIDEquals(maj, pbid) {
                         lr := cs.LockedRound
                         if lr >= -1 && round >= 0 && bft_lock_round_monotonic(lr, round) {
@@ -745,7 +746,7 @@ func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote
     if !in_set {
         return empty_v, false, ""
     }
-    raw_v := Vote{
+    raw_v := types.Vote{
         VoteType: types.PRECOMMIT_TYPE,
         Height: cs.Height,
         Round: round,
@@ -755,14 +756,14 @@ func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote
         ValidatorIndex: vidx,
         Signature: make([]u8, 0),
     }
-    var fpv Ref[FilePV] = cs.PrivVal
+    var fpv Ref[privval.FilePV] = cs.PrivVal
     signed_v, serr := privval.PrivvalSignVote(mut fpv, cs.State.ChainID, raw_v)
     if serr != "" {
         return empty_v, false, serr
     }
     _, _, _ = HvsAddVote(mut hvs, signed_v)
     if !is_nil(cs.Cwal) {
-        var cw Ref[ConsensusWAL] = cs.Cwal
+        var cw Ref[wal.ConsensusWAL] = cs.Cwal
         _ = wal.WalWrite(mut cw, wal.WAL_MSG_VOTE, cs.Height, signed_v.BlockID.Hash)
     }
     return signed_v, true, ""
@@ -773,10 +774,10 @@ func CsEnterPrecommit(mut cs Ref[ConsensusState], round i64, time_sec i64) (Vote
 func CsFinalizeCommit(
     mut cs Ref[ConsensusState],
     round i64,
-    deliver_res []ResponseDeliverTx,
-    val_updates []ValidatorUpdate,
+    deliver_res []abci.ResponseDeliverTx,
+    val_updates []abci.ValidatorUpdate,
     new_app_hash []u8
-) (Commit, Block, str) {
+) (types.Commit, types.Block, str) {
     empty_c := types.EmptyCommit()
     empty_b := EmptyBlockVal()
     if is_nil(cs) {
@@ -792,17 +793,17 @@ func CsFinalizeCommit(
     if cerr != "" {
         return empty_c, empty_b, cerr
     }
-    var blk Block = empty_b
-    var ps Ref[PartSet] = nil
+    var blk types.Block = empty_b
+    var ps Ref[types.PartSet] = nil
     if cs.HasProposalBlock {
-        pbid := BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
+        pbid := types.BlockID{Hash: types.BlockHash(cs.ProposalBlock), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
         if types.BlockIDEquals(maj, pbid) {
             blk = cs.ProposalBlock
             ps = cs.ProposalParts
         }
     }
     if is_nil(ps) && cs.HasLockedBlock {
-        lbid := BlockID{Hash: types.BlockHash(cs.LockedBlock), PartsHeader: types.PartSetHeaderOf(cs.LockedParts)}
+        lbid := types.BlockID{Hash: types.BlockHash(cs.LockedBlock), PartsHeader: types.PartSetHeaderOf(cs.LockedParts)}
         if types.BlockIDEquals(maj, lbid) {
             blk = cs.LockedBlock
             ps = cs.LockedParts
@@ -819,14 +820,14 @@ func CsFinalizeCommit(
     cs.CommitRound = round
 
     if !is_nil(cs.BlockStore) {
-        var bs Ref[BlockStore] = cs.BlockStore
+        var bs Ref[blockstore.BlockStore] = cs.BlockStore
         serr := blockstore.BsSaveBlock(mut bs, blk, ps, commit)
         if serr != "" {
             return empty_c, empty_b, serr
         }
     }
     if !is_nil(cs.Cwal) {
-        var cw Ref[ConsensusWAL] = cs.Cwal
+        var cw Ref[wal.ConsensusWAL] = cs.Cwal
         _ = wal.WalWriteEndHeight(mut cw, cs.Height)
     }
 

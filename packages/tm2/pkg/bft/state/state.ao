@@ -20,13 +20,13 @@ type State struct {
     ChainID                          str
     LastBlockHeight                  i64
     LastBlockTotalTxs                i64
-    LastBlockID                      BlockID
+    LastBlockID                      types.BlockID
     LastBlockTimeSec                 i64
-    NextValidators                   Ref[ValidatorSet]
-    Validators                       Ref[ValidatorSet]
-    LastValidators                   Ref[ValidatorSet]
+    NextValidators                   Ref[types.ValidatorSet]
+    Validators                       Ref[types.ValidatorSet]
+    LastValidators                   Ref[types.ValidatorSet]
     LastHeightValidatorsChanged      i64
-    ConsensusParams                  ConsensusParams
+    ConsensusParams                  abci.ConsensusParams
     LastHeightConsensusParamsChanged i64
     LastResultsHash                  []u8
     AppHash                          []u8
@@ -87,7 +87,7 @@ func state_time_monotonic(last_t i64, blk_t i64, height i64) bool
 // 2. Genesis State, Block Validation, Results Hash & State Update
 // =========================================================================
 
-func MakeGenesisState(gen GenesisDoc) (State, str) {
+func MakeGenesisState(gen types.GenesisDoc) (State, str) {
     empty_st := State{
         ChainID: "",
         LastBlockHeight: 0,
@@ -130,7 +130,7 @@ func MakeGenesisState(gen GenesisDoc) (State, str) {
 // One leaf of Go's ABCIResults: field 1 Error, 2 Data, 3 Events. Equal to Go for successes
 // without events; our error types and event pkg_path are not modelled, so others differ.
 // Gas is left out because gas numbers differ from Go on purpose.
-func deliver_result_bytes(base ResponseBase) []u8 {
+func deliver_result_bytes(base abci.ResponseBase) []u8 {
     var buf []u8 = make([]u8, 0)
     if base.Code != 0 {
         var msg []u8 = make([]u8, 0)
@@ -169,11 +169,11 @@ func deliver_result_bytes(base ResponseBase) []u8 {
     return buf
 }
 
-func DeliverResultsHash(results []ResponseDeliverTx) []u8 {
+func DeliverResultsHash(results []abci.ResponseDeliverTx) []u8 {
     if len(results) == 0 {
         return make([]u8, 0)
     }
-    var bzs []Bytes = make([]Bytes, 0)
+    var bzs []merkle.Bytes = make([]merkle.Bytes, 0)
     var i i64 = 0
     for i < len(results) {
         push(mut bzs, merkle.BytesOf(deliver_result_bytes(results[i].Base)))
@@ -182,7 +182,7 @@ func DeliverResultsHash(results []ResponseDeliverTx) []u8 {
     return merkle.SimpleHashFromByteSlices(bzs)
 }
 
-func ValidateBlock(st State, blk Block) str {
+func ValidateBlock(st State, blk types.Block) str {
     h := blk.Header
     if h.ChainID != st.ChainID {
         return "wrong block chain_id"
@@ -282,8 +282,8 @@ func ValidateBlock(st State, blk Block) str {
 }
 
 // MakeBlock constructs a valid candidate Block from current State, txs, commit, and proposer.
-func StateMakeBlock(st State, height i64, txs []Bytes, last_commit Commit, proposer Address, time_sec i64) Block {
-    hdr := Header{
+func StateMakeBlock(st State, height i64, txs []merkle.Bytes, last_commit types.Commit, proposer crypto.Address, time_sec i64) types.Block {
+    hdr := types.Header{
         Version: "0.1",
         ChainID: st.ChainID,
         Height: height,
@@ -307,13 +307,13 @@ func StateMakeBlock(st State, height i64, txs []Bytes, last_commit Commit, propo
 // UpdateState transitions State after executing & committing a validated Block.
 func UpdateState(
     st State,
-    bid BlockID,
-    hdr Header,
-    deliver_res []ResponseDeliverTx,
-    val_updates []ValidatorUpdate,
+    bid types.BlockID,
+    hdr types.Header,
+    deliver_res []abci.ResponseDeliverTx,
+    val_updates []abci.ValidatorUpdate,
     new_app_hash []u8
 ) (State, str) {
-    var next_vals Ref[ValidatorSet] = types.ValsetCopy(st.NextValidators)
+    var next_vals Ref[types.ValidatorSet] = types.ValsetCopy(st.NextValidators)
     var val_changed_h i64 = st.LastHeightValidatorsChanged
     if len(val_updates) > 0 {
         nv, err := types.ValsetUpdateWithChanges(next_vals, val_updates)

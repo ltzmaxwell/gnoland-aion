@@ -24,6 +24,7 @@ import "../../packages/tm2/pkg/netnode"
 import "../../packages/tm2/pkg/p2p"
 import "../../packages/tm2/pkg/storage"
 import "../../packages/tm2/pkg/store"
+import "../../packages/tm2/pkg/sdk"
 
 // 1:1 pure-Aion gno.land/cmd/gnoland — Full Multi-Validator BFT2 Daemon:
 // - Encrypted Binary TCP P2P (X25519 + HKDF-SHA256 + ChaCha20-Poly1305 SecretConnection + MConnection)
@@ -329,7 +330,7 @@ func http_get_peer(peer PeerEndpoint, path str) (i64, str) {
 // Unified P2P Peer RPC over either:
 // - `sts` (default): X25519 + HKDF-SHA256 + 1044B ChaCha20-Poly1305 SecretConnection + Ed25519 mutual auth + MConnection binary frames
 // - `http`: legacy plaintext HTTP/1.1 fallback
-func p2p_peer_call(transport str, loc_nk NodeKey, peer PeerEndpoint, method str, target str, payload str) (i64, str) {
+func p2p_peer_call(transport str, loc_nk p2p.NodeKey, peer PeerEndpoint, method str, target str, payload str) (i64, str) {
     if transport == "http" {
         return http_peer_req(peer, method, target, payload)
     }
@@ -358,7 +359,7 @@ func p2p_peer_call(transport str, loc_nk NodeKey, peer PeerEndpoint, method str,
             return 0, ""
         }
     }
-    var sc Ref[SecretConnection] = sc0
+    var sc Ref[p2p.SecretConnection] = sc0
     werr := netnode.TCPMconnSendMsg(fd, mut sc, u8(32), str_to_bytes(target + "\n" + payload))
     if werr != "" {
         _ = tcp_close(fd)
@@ -379,11 +380,11 @@ func p2p_peer_call(transport str, loc_nk NodeKey, peer PeerEndpoint, method str,
     return code, rbody
 }
 
-func p2p_post_peer(transport str, loc_nk NodeKey, peer PeerEndpoint, target str, body str) (i64, str) {
+func p2p_post_peer(transport str, loc_nk p2p.NodeKey, peer PeerEndpoint, target str, body str) (i64, str) {
     return p2p_peer_call(transport, loc_nk, peer, "POST", target, body)
 }
 
-func p2p_get_peer(transport str, loc_nk NodeKey, peer PeerEndpoint, target str) (i64, str) {
+func p2p_get_peer(transport str, loc_nk p2p.NodeKey, peer PeerEndpoint, target str) (i64, str) {
     return p2p_peer_call(transport, loc_nk, peer, "GET", target, "")
 }
 
@@ -602,7 +603,7 @@ func json_extract_raw_id(js str) str {
     return "null"
 }
 
-func format_response_base_amino_json(rb ResponseBase) str {
+func format_response_base_amino_json(rb abci.ResponseBase) str {
     var err_js str = "null"
     if rb.Code != 0 {
         err_js = "{\"@type\":\"/abci.StringError\",\"value\":\"" + vm.VMJSONEscape(rb.Log) + "\"}"
@@ -634,7 +635,7 @@ func format_response_base_amino_json(rb ResponseBase) str {
     return "{\"Error\":" + err_js + ",\"Data\":" + data_js + ",\"Events\":" + evs_js + ",\"Log\":\"" + vm.VMJSONEscape(rb.Log) + "\",\"Info\":\"\"}"
 }
 
-func format_abci_query_result_amino_json(qr ResponseQuery) str {
+func format_abci_query_result_amino_json(qr abci.ResponseQuery) str {
     rb_js := format_response_base_amino_json(qr.Base)
     var val_js str = "null"
     if len(qr.Value) > 0 {
@@ -1054,7 +1055,7 @@ func read_wal_line_indexed(wal_file str, height i64) (str, bool) {
 }
 
 // Saves the newest block to the log first, then to the block store and state.db.
-func save_tip_block(wal_file str, mut dbs Ref[DiskBlockStore], mut dkv Ref[DiskKV], nd Ref[GnoLandNode]) str {
+func save_tip_block(wal_file str, mut dbs Ref[storage.DiskBlockStore], mut dkv Ref[storage.DiskKV], nd Ref[gnoland.GnoLandNode]) str {
     h := gnoland.GnoLandNodeHeight(nd)
     line, has_line := gnoland.GnolandBftExportSyncBlock(nd, h)
     if has_line && len(line) > 0 {
@@ -1186,7 +1187,7 @@ func format_prometheus_metrics(
     ) + format_prometheus_live_tail(rpc_requests_total, rpc_errors_total, uptime_seconds)
 }
 
-func app_upgrade_scheduled_height(app Ref[GnoLandApp]) i64 {
+func app_upgrade_scheduled_height(app Ref[gnoland.GnoLandApp]) i64 {
     if is_nil(app) || is_nil(app.Base) || is_nil(app.Base.Rms) { return 0 }
     up_h, _ := gnoland.GnolandCmsUpgradeAt(store.RmsCacheMultiStore(app.Base.Rms))
     if up_h < 0 { return 0 }
@@ -1200,7 +1201,7 @@ func http_resp_is_error(resp str) bool {
 }
 
 // Keeps the first error in dbs.save_err; the main loop stops on it.
-func persist_committed_block_all(wal_file str, mut dbs Ref[DiskBlockStore], mut dkv Ref[DiskKV], nd Ref[GnoLandNode], mut mstats Ref[NodeMetricStats]) {
+func persist_committed_block_all(wal_file str, mut dbs Ref[storage.DiskBlockStore], mut dkv Ref[storage.DiskKV], nd Ref[gnoland.GnoLandNode], mut mstats Ref[NodeMetricStats]) {
     if is_nil(nd) || is_nil(dbs) || dbs.SaveErr != "" {
         return
     }
@@ -1214,7 +1215,7 @@ func persist_committed_block_all(wal_file str, mut dbs Ref[DiskBlockStore], mut 
     }
     h := gnoland.GnoLandNodeHeight(nd)
     if h > gnoland.MAX_COMMITTED_BLOCKS_RAM && !is_nil(nd.BlockStore) {
-        var bs_p Ref[BlockStore] = nd.BlockStore
+        var bs_p Ref[blockstore.BlockStore] = nd.BlockStore
         blockstore.BsPruneBelow(mut bs_p, h - gnoland.MAX_COMMITTED_BLOCKS_RAM + 1)
     }
     write_snapshot_if_due(nd, mut mstats)
@@ -1242,7 +1243,7 @@ func snapshot_heights(dir str, tip i64, fix bool) []i64 {
 
 // ("", 0) to keep running; else the line to log and the exit code: 1 when an applied upgrade needs a
 // newer binary, 0 at the operator's halt height.
-func node_stop_reason(nd Ref[GnoLandNode], halt i64) (str, i64) {
+func node_stop_reason(nd Ref[gnoland.GnoLandNode], halt i64) (str, i64) {
     if nd.App.NeedsBinary != "" {
         return "[upgrade] stopping at height " + i64_to_str(gnoland.GnoLandNodeHeight(nd)) + " app_hash " +
             gnoland.BytesToHex(nd.App.AppHash) + ": " + nd.App.NeedsBinary, 1
@@ -1256,7 +1257,7 @@ func node_stop_reason(nd Ref[GnoLandNode], halt i64) (str, i64) {
 
 // A halt on any path (live, replay, sync) leaves a listed H.snap whatever the interval;
 // returns "" or why it could not, and the node then exits non-zero.
-func write_halt_snapshot(nd Ref[GnoLandNode], halt i64, mut mstats Ref[NodeMetricStats]) str {
+func write_halt_snapshot(nd Ref[gnoland.GnoLandNode], halt i64, mut mstats Ref[NodeMetricStats]) str {
     if halt <= 0 || nd.App.NeedsBinary != "" { return "" }
     h := gnoland.GnoLandNodeHeight(nd)
     if h != halt { return "the node is at height " + i64_to_str(h) + ", not at the halt height" }
@@ -1276,14 +1277,14 @@ func write_halt_snapshot(nd Ref[GnoLandNode], halt i64, mut mstats Ref[NodeMetri
     return werr
 }
 
-func node_halt_height(nd Ref[GnoLandNode]) i64 {
+func node_halt_height(nd Ref[gnoland.GnoLandNode]) i64 {
     if nd.App.Opts.HaltHeight > 0 { return nd.App.Opts.HaltHeight }
     return nd.App.UpgradeHaltHeight
 }
 
 // At each multiple of snap_interval (or the first later height with no validator change in flight)
 // and at the halt height; keeps the newest 3 plus any halt-height snapshot. A failed write only warns.
-func write_snapshot_if_due(nd Ref[GnoLandNode], mut mstats Ref[NodeMetricStats]) {
+func write_snapshot_if_due(nd Ref[gnoland.GnoLandNode], mut mstats Ref[NodeMetricStats]) {
     if is_nil(nd) || nd.SnapDir == "" || nd.SnapInterval <= 0 { return }
     // Block U applied rules this binary cannot run: keep only snapshots taken at or before U-1.
     if nd.App.NeedsBinary != "" { return }
@@ -1310,7 +1311,7 @@ func write_snapshot_if_due(nd Ref[GnoLandNode], mut mstats Ref[NodeMetricStats])
 }
 
 // Halt heights in snapshots/halts (never deleted by retention), with h added when h > 0.
-func record_halt(nd Ref[GnoLandNode], h i64) ([]i64, str) {
+func record_halt(nd Ref[gnoland.GnoLandNode], h i64) ([]i64, str) {
     var halts []i64 = make([]i64, 0)
     if file_exists(nd.SnapDir + "/halts") {
         hs0, _ := gnoland.ParseSnapshotHeights(file_read_text(nd.SnapDir + "/halts"), 999999999999999999)
@@ -1364,7 +1365,7 @@ func snapshot_meta_read_or_cache(snap_dir str, sh i64) (str, i64, bool) {
 }
 
 // Writes h.snap, records a halt height, applies retention; "" or what failed.
-func write_snapshot_now(nd Ref[GnoLandNode], h i64, halt i64, old []i64) str {
+func write_snapshot_now(nd Ref[gnoland.GnoLandNode], h i64, halt i64, old []i64) str {
     _ = dir_mkdir_all(nd.SnapDir)
     path := nd.SnapDir + "/" + i64_to_str(h) + ".snap"
     sbz := gnoland.NodeSnapshotEncode(nd)
@@ -1435,7 +1436,7 @@ func write_snapshot_now(nd Ref[GnoLandNode], h i64, halt i64, old []i64) str {
 
 // Newest snapshot at or below the block store tip whose app hash the chain confirms (block H+1's
 // header, or state.db's latest_app_hash at the tip). Returns (height or 0, restore state, fatal error).
-func load_newest_snapshot(mut nd Ref[GnoLandNode], dir str, dbs Ref[DiskBlockStore], dkv Ref[DiskKV], wal_file str) (i64, Ref[BftRestoreState], str) {
+func load_newest_snapshot(mut nd Ref[gnoland.GnoLandNode], dir str, dbs Ref[storage.DiskBlockStore], dkv Ref[storage.DiskKV], wal_file str) (i64, Ref[gnoland.BftRestoreState], str) {
     var bs_base i64 = dbs.BaseHeight
     if bs_base < 1 { bs_base = 1 }
     hs := snapshot_heights(dir, dbs.IndexedHeight, false)
@@ -1495,7 +1496,7 @@ func load_newest_snapshot(mut nd Ref[GnoLandNode], dir str, dbs Ref[DiskBlockSto
         var start_k i64 = h - gnoland.MAX_COMMITTED_BLOCKS_RAM + 1
         if start_k < bs_base { start_k = bs_base }
         var k i64 = start_k
-        var cur Block = blk_h
+        var cur types.Block = blk_h
         if start_k < h {
             bsk, _, esk := storage.DiskBsLoadBlockIndexed(dbs, start_k)
             if esk != "" { return 0, nil, "snapshot " + path + ": block " + i64_to_str(start_k) + ": " + esk }
@@ -1503,7 +1504,7 @@ func load_newest_snapshot(mut nd Ref[GnoLandNode], dir str, dbs Ref[DiskBlockSto
         }
         for k <= h {
             var after []u8 = ns.AppHash
-            var next Block = cur
+            var next types.Block = cur
             if k < h {
                 bn, _, en := storage.DiskBsLoadBlockIndexed(dbs, k + 1)
                 if en != "" { return 0, nil, "snapshot " + path + ": block " + i64_to_str(k + 1) + ": " + en }
@@ -1535,7 +1536,7 @@ func normalize_hex64(s str) (str, bool) {
     return bytes_to_str(out), true
 }
 
-func peer_snapshot_fetch_block(transport str, loc_nk NodeKey, peer PeerEndpoint, height i64) (Block, Commit, str, str) {
+func peer_snapshot_fetch_block(transport str, loc_nk p2p.NodeKey, peer PeerEndpoint, height i64) (types.Block, types.Commit, str, str) {
     eb := blockchain.EmptyBlock()
     ec := types.EmptyCommit()
     code, body := p2p_get_peer(transport, loc_nk, peer, "/p2p/snapshot/block?height=" + i64_to_str(height))
@@ -1561,7 +1562,7 @@ func peer_snapshot_fetch_block(transport str, loc_nk NodeKey, peer PeerEndpoint,
 // D12 VM/app/node bounds, BFT2 commit signatures on H (and AppHash + commit on H+1 if tip > H),
 // then initializes local base_height = H storage atomically with zero genesis replay.
 func peer_snapshot_sync_join(
-    mut nd Ref[GnoLandNode],
+    mut nd Ref[gnoland.GnoLandNode],
     transport str,
     peers []PeerEndpoint,
     my_p2p_port i64,
@@ -1569,8 +1570,8 @@ func peer_snapshot_sync_join(
     trust_sha str,
     snap_dir str,
     wal_file str,
-    mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV]
+    mut dbs Ref[storage.DiskBlockStore],
+    mut dkv Ref[storage.DiskKV]
 ) (i64, str) {
     loc_nk := nd.NodeKey
     my_nid := p2p.NodeKeyID(loc_nk)
@@ -1684,7 +1685,7 @@ func peer_snapshot_sync_join(
             return 0, "next block H+1 app_hash differs from snapshot app_hash"
         }
         ps_n := types.BlockMakePartSet(blk_n, types.BLOCK_PART_SIZE_BYTES)
-        bid_n := BlockID{Hash: types.BlockHash(blk_n), PartsHeader: types.PartSetHeaderOf(ps_n)}
+        bid_n := types.BlockID{Hash: types.BlockHash(blk_n), PartsHeader: types.PartSetHeaderOf(ps_n)}
         verr_n := types.VerifyCommit(ns.Vals, chain_id, bid_n, snap_h + 1, cm_n)
         if verr_n != "" {
             return 0, "next block H+1 commit verification failed: " + verr_n
@@ -1732,7 +1733,7 @@ func peer_snapshot_sync_join(
     return snap_h, ""
 }
 
-func block_save_failed(dbs Ref[DiskBlockStore]) bool {
+func block_save_failed(dbs Ref[storage.DiskBlockStore]) bool {
     return !is_nil(dbs) && dbs.SaveErr != ""
 }
 
@@ -1754,14 +1755,14 @@ func trim_wal_lines(wal_file str, raw str, n i64) ([]str, str) {
 }
 
 // Atomically fsyncs priv_validator_state.json BEFORE any consensus signature leaves this process!
-func persist_pv_state(pv_state_file str, nd Ref[GnoLandNode]) str {
+func persist_pv_state(pv_state_file str, nd Ref[gnoland.GnoLandNode]) str {
     if pv_state_file == "" || is_nil(nd) || is_nil(nd.Cs) || is_nil(nd.Cs.PrivVal) {
         return ""
     }
     return storage.SavePrivValidatorState(pv_state_file, nd.Cs.PrivVal)
 }
 
-func replay_disk_wal(mut nd Ref[GnoLandNode], wal_file str, mut dbs Ref[DiskBlockStore]) i64 {
+func replay_disk_wal(mut nd Ref[gnoland.GnoLandNode], wal_file str, mut dbs Ref[storage.DiskBlockStore]) i64 {
     if wal_file == "" {
         return 0
     }
@@ -1814,13 +1815,13 @@ type FastSyncPeerCand struct {
 // Fast-Sync Catchup: queries all peers over STS (or HTTP), ranks candidates by claimed height,
 // and falls back across peers if a malicious/stalled peer lies or serves invalid blocks!
 func fast_sync_from_peers(
-    mut nd Ref[GnoLandNode],
+    mut nd Ref[gnoland.GnoLandNode],
     p2p_transport str,
     peers []PeerEndpoint,
     my_p2p_port i64,
     wal_file str,
-    mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV],
+    mut dbs Ref[storage.DiskBlockStore],
+    mut dkv Ref[storage.DiskKV],
     mut mstats Ref[NodeMetricStats]
 ) i64 {
     if is_nil(nd) || len(peers) == 0 {
@@ -1889,7 +1890,7 @@ func fast_sync_from_peers(
     return synced
 }
 
-func gossip_tx_to_peers(p2p_transport str, loc_nk NodeKey, peers []PeerEndpoint, my_p2p_port i64, tx_hex str) {
+func gossip_tx_to_peers(p2p_transport str, loc_nk p2p.NodeKey, peers []PeerEndpoint, my_p2p_port i64, tx_hex str) {
     my_nid := p2p.NodeKeyID(loc_nk)
     var i i64 = 0
     for i < len(peers) {
@@ -1900,7 +1901,7 @@ func gossip_tx_to_peers(p2p_transport str, loc_nk NodeKey, peers []PeerEndpoint,
     }
 }
 
-func format_recent_blocks_json(nd Ref[GnoLandNode], limit i64) str {
+func format_recent_blocks_json(nd Ref[gnoland.GnoLandNode], limit i64) str {
     n := len(nd.CommittedBlocks)
     var start i64 = 0
     if n > limit { start = n - limit }
@@ -1923,7 +1924,7 @@ func format_recent_blocks_json(nd Ref[GnoLandNode], limit i64) str {
     return out + "]"
 }
 
-func format_recent_txs_json(nd Ref[GnoLandNode], limit i64) str {
+func format_recent_txs_json(nd Ref[gnoland.GnoLandNode], limit i64) str {
     n := len(nd.TxResList)
     var start i64 = 0
     if n > limit { start = n - limit }
@@ -1946,15 +1947,15 @@ func format_recent_txs_json(nd Ref[GnoLandNode], limit i64) str {
 }
 
 func handle_rpc_http(
-    mut nd Ref[GnoLandNode],
+    mut nd Ref[gnoland.GnoLandNode],
     tx_gossip_ch Chan[str],
     peer_count i64,
     val_count i64,
     cur_round i64,
     wal_file str,
     pv_state_file str,
-    mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV],
+    mut dbs Ref[storage.DiskBlockStore],
+    mut dkv Ref[storage.DiskKV],
     mut mstats Ref[NodeMetricStats],
     pool RpcPool,
     allow_shutdown bool,
@@ -2071,8 +2072,8 @@ func handle_rpc_http(
     if path == "/abci_query_raw" {
         qpath := weburl.URLDecodeBasic(weburl.URLQueryGet(query, "path"))
         qdata := weburl.URLDecodeBasic(weburl.URLQueryGet(query, "data"))
-        var app Ref[GnoLandApp] = nd.App
-        qr := gnoland.GnolandQuery(mut app, RequestQuery{
+        var app Ref[gnoland.GnoLandApp] = nd.App
+        qr := gnoland.GnolandQuery(mut app, abci.RequestQuery{
             Path: qpath, Data: str_to_bytes(qdata), Height: 0, Prove: false,
         })
         if qr.Base.Code != 0 {
@@ -2088,8 +2089,8 @@ func handle_rpc_http(
         qhs := weburl.URLQueryGet(query, "height")
         if qhs != "" { qh = str_to_i64(qhs) }
         qprove := weburl.URLQueryGet(query, "prove") == "true"
-        var app_g Ref[GnoLandApp] = nd.App
-        qr := gnoland.GnolandQuery(mut app_g, RequestQuery{
+        var app_g Ref[gnoland.GnoLandApp] = nd.App
+        qr := gnoland.GnolandQuery(mut app_g, abci.RequestQuery{
             Path: qpath, Data: str_to_bytes(qdata), Height: qh, Prove: qprove,
         })
         res_js := format_abci_query_result_amino_json(qr)
@@ -2182,8 +2183,8 @@ func handle_rpc_http(
             }
             q_h := json_extract_str_or_i64(body, "height", 0)
             q_p := str_find(body, "\"prove\":true") >= 0 || str_find(body, "\"prove\": true") >= 0
-            var app_q Ref[GnoLandApp] = nd.App
-            qr := gnoland.GnolandQuery(mut app_q, RequestQuery{
+            var app_q Ref[gnoland.GnoLandApp] = nd.App
+            qr := gnoland.GnolandQuery(mut app_q, abci.RequestQuery{
                 Path: rpc_path, Data: rpc_data, Height: q_h, Prove: q_p,
             })
             res_js := format_abci_query_result_amino_json(qr)
@@ -2223,14 +2224,14 @@ func handle_rpc_http(
                 return http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rpc_raw_id + ",\"result\":{\"check_tx\":" + chk_js + ",\"deliver_tx\":" + zero_del + ",\"hash\":\"" + hb64 + "\",\"height\":\"0\"}}"), false
             }
             _ = chan_try_send(tx_gossip_ch, gnoland.BytesToHex(rpc_tx))
-            var del_resp ResponseDeliverTx = ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: chk.GasWanted, GasUsed: chk.GasUsed}
+            var del_resp abci.ResponseDeliverTx = abci.ResponseDeliverTx{Base: abci.ResponseOK(make([]u8, 0)), GasWanted: chk.GasWanted, GasUsed: chk.GasUsed}
             if val_count == 1 {
                 var ts i64 = time_ms() / 1000
                 prev_ts := nd.Cs.State.LastBlockTimeSec
                 if ts <= prev_ts { ts = prev_ts + 1 }
                 _, dres, berr := gnoland.GnoLandNodeProduceBlock(mut nd, ts)
                 if berr != "" {
-                    del_resp = ResponseDeliverTx{Base: abci.ResponseErr(1, berr), GasWanted: chk.GasWanted, GasUsed: 0}
+                    del_resp = abci.ResponseDeliverTx{Base: abci.ResponseErr(1, berr), GasWanted: chk.GasWanted, GasUsed: 0}
                 } else {
                     pverr1 := persist_pv_state(pv_state_file, nd)
             if pverr1 != "" {
@@ -2261,7 +2262,7 @@ func handle_rpc_http(
         }
     }
 
-    resp := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{
+    resp := gnoland.GnolandRPCDispatch(mut nd, rpc.RPCRequest{
         Jsonrpc: "2.0", ID: rpc_id, Method: rpc_method,
         Height: rpc_h, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30,
         Path: rpc_path, Data: rpc_data, TxBytes: rpc_tx, HashHex: "", Prove: false,
@@ -2276,7 +2277,7 @@ func handle_rpc_http(
             dblk, _, derr := storage.DiskBsLoadBlockIndexed(dbs, want_h)
             if derr == "" {
                 dps := types.BlockMakePartSet(dblk, types.BLOCK_PART_SIZE_BYTES)
-                dbid := BlockID{Hash: types.BlockHash(dblk), PartsHeader: types.PartSetHeaderOf(dps)}
+                dbid := types.BlockID{Hash: types.BlockHash(dblk), PartsHeader: types.PartSetHeaderOf(dps)}
                 bjs := format_tm2_block_result_json(dblk, dbid)
                 return http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rpc_raw_id + ",\"result\":" + bjs + "}"), false
             }
@@ -2289,11 +2290,11 @@ func handle_rpc_http(
 }
 
 func handle_p2p_route(
-    mut nd Ref[GnoLandNode],
+    mut nd Ref[gnoland.GnoLandNode],
     wal_file str,
     pv_state_file str,
-    mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV],
+    mut dbs Ref[storage.DiskBlockStore],
+    mut dkv Ref[storage.DiskKV],
     mut mstats Ref[NodeMetricStats],
     path str,
     query str,
@@ -2362,8 +2363,8 @@ func handle_p2p_route(
         if h < bs_base_sb || h > gnoland.GnoLandNodeHeight(nd) {
             return 404, "block not found", false, false, false
         }
-        var blk Block = blockchain.EmptyBlock()
-        var cm Commit = types.EmptyCommit()
+        var blk types.Block = blockchain.EmptyBlock()
+        var cm types.Commit = types.EmptyCommit()
         var found bool = false
         if !is_nil(dbs) {
             b1, c1, e1 := storage.DiskBsLoadBlockIndexed(dbs, h)
@@ -2496,11 +2497,11 @@ func http_reason_for(code i64) str {
 }
 
 func handle_p2p_http(
-    mut nd Ref[GnoLandNode],
+    mut nd Ref[gnoland.GnoLandNode],
     wal_file str,
     pv_state_file str,
-    mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV],
+    mut dbs Ref[storage.DiskBlockStore],
+    mut dkv Ref[storage.DiskKV],
     mut mstats Ref[NodeMetricStats],
     raw str
 ) (str, bool, bool, bool) {
@@ -2513,11 +2514,11 @@ func handle_p2p_http(
 // Handles one inbound P2P connection over encrypted X25519 + ChaCha20-Poly1305 SecretConnection + MConnection.
 func handle_p2p_sts(
     pfd i64,
-    mut nd Ref[GnoLandNode],
+    mut nd Ref[gnoland.GnoLandNode],
     wal_file str,
     pv_state_file str,
-    mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV],
+    mut dbs Ref[storage.DiskBlockStore],
+    mut dkv Ref[storage.DiskKV],
     mut mstats Ref[NodeMetricStats]
 ) (bool, bool, bool) {
     deadline := time_ms() + 1500
@@ -2530,7 +2531,7 @@ func handle_p2p_sts(
     if rem_ms <= 0 {
         return false, false, false
     }
-    var sc Ref[SecretConnection] = sc0
+    var sc Ref[p2p.SecretConnection] = sc0
     _, req_bz, rerr := netnode.TCPMconnRecvMsgTimeout(pfd, mut sc, rem_ms)
     if rerr != "" || len(req_bz) == 0 {
         return false, false, false
@@ -2553,7 +2554,7 @@ func handle_p2p_sts(
 // Enforces real >2/3 voting-power quorum math and deterministic BFT MedianTime across signed votes!
 // Returns `(committed, peer_ahead)` so a lagging proposer immediately fast-syncs when peers are at a higher height.
 func run_proposer_bft2_round(
-    mut nd Ref[GnoLandNode],
+    mut nd Ref[gnoland.GnoLandNode],
     round i64,
     p2p_transport str,
     peers []PeerEndpoint,
@@ -2562,8 +2563,8 @@ func run_proposer_bft2_round(
     val_count i64,
     wal_file str,
     pv_state_file str,
-    mut dbs Ref[DiskBlockStore],
-    mut dkv Ref[DiskKV],
+    mut dbs Ref[storage.DiskBlockStore],
+    mut dkv Ref[storage.DiskKV],
     mut mstats Ref[NodeMetricStats],
     ts_sec i64
 ) (bool, bool, i64) {
@@ -3326,7 +3327,7 @@ func format_rfc3339_utc(sec i64, nsec i64) str {
 }
 
 // Formats a Tendermint2 Block + BlockID + Commit into exact upstream Go Amino JSON `/block` result!
-func format_tm2_block_result_json(blk Block, bid BlockID) str {
+func format_tm2_block_result_json(blk types.Block, bid types.BlockID) str {
     bh_b64 := gnoland.GnolandEncodeBase64(bid.Hash)
     ph_b64 := gnoland.GnolandEncodeBase64(bid.PartsHeader.Hash)
     var lb_hash_js str = "null"
@@ -3655,7 +3656,7 @@ func extract_canonical_timestamp(sized_sb []u8, ts_field i64) (i64, i64, bool) {
 // Crash-safe anti-double-sign Ed25519 signer (exact TM2 FilePV HRS monotonicity + timestamp-preserving sig reuse!)
 // Returns (sig, reused_sec, reused_nsec, has_reused_ts, next_state, err).
 func cons_pv_sign_hrs(
-    priv PrivKeyEd25519,
+    priv crypto.PrivKeyEd25519,
     pv_path str,
     st ConsPrivValState,
     h i64,
@@ -3708,9 +3709,9 @@ func cons_pv_sign_hrs(
 }
 
 // Parses upstream Go `priv_validator_key.json`
-func parse_priv_validator_key_json(raw str) (PrivKeyEd25519, PubKeyEd25519, Address, str) {
-    empty_priv := PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
-    empty_pub := PubKeyEd25519{Data: make([]u8, 0)}
+func parse_priv_validator_key_json(raw str) (crypto.PrivKeyEd25519, crypto.PubKeyEd25519, crypto.Address, str) {
+    empty_priv := crypto.PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
+    empty_pub := crypto.PubKeyEd25519{Data: make([]u8, 0)}
     empty_addr := crypto.ZeroAddress()
     priv_obj := json_extract_obj_slice(raw, "priv_key")
     if priv_obj == "" {
@@ -3940,12 +3941,12 @@ func json_extract_array_slice(raw str, key str) str {
 }
 
 // Parses upstream Go `genesis.json` validators array into []Validator
-func parse_genesis_validators_json(raw str) ([]Validator, str) {
+func parse_genesis_validators_json(raw str) ([]types.Validator, str) {
     arr := json_extract_array_slice(raw, "validators")
     if len(arr) == 0 {
-        return make([]Validator, 0), "missing validators array in genesis.json"
+        return make([]types.Validator, 0), "missing validators array in genesis.json"
     }
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     var i i64 = 0
     for i < len(arr) {
         if str_byte(arr, i) == 123 { // '{'
@@ -3969,23 +3970,23 @@ func parse_genesis_validators_json(raw str) ([]Validator, str) {
                             obj := str_slice(arr, start, i + 1)
                             pk_idx := str_find(obj, "\"pub_key\"")
                             if pk_idx < 0 {
-                                return make([]Validator, 0), "missing pub_key in genesis.json validator entry"
+                                return make([]types.Validator, 0), "missing pub_key in genesis.json validator entry"
                             }
                             pk_sub := str_slice(obj, pk_idx, len(obj))
                             pk_typ := json_extract_str(pk_sub, "@type")
                             if len(pk_typ) > 0 && pk_typ != "/tm.PubKeyEd25519" {
-                                return make([]Validator, 0), "unsupported validator pub_key.@type in genesis.json: " + pk_typ
+                                return make([]types.Validator, 0), "unsupported validator pub_key.@type in genesis.json: " + pk_typ
                             }
                             pk_b64 := json_extract_str(pk_sub, "value")
                             pk_bz := decode_base64_bytes(pk_b64)
                             var pwr i64 = str_to_i64(json_extract_str(obj, "power"))
                             if pwr == 0 { pwr = json_extract_i64(obj, "power") }
                             if len(pk_bz) != 32 || pwr <= 0 {
-                                return make([]Validator, 0), "unsupported or malformed validator in genesis.json (pubkey_len=" + i64_to_str(len(pk_bz)) + ", power=" + i64_to_str(pwr) + ")"
+                                return make([]types.Validator, 0), "unsupported or malformed validator in genesis.json (pubkey_len=" + i64_to_str(len(pk_bz)) + ", power=" + i64_to_str(pwr) + ")"
                             }
-                            pk_ed := PubKeyEd25519{Data: pk_bz}
+                            pk_ed := crypto.PubKeyEd25519{Data: pk_bz}
                             if crypto.Ed25519IsSmallOrder(pk_ed.Data) {
-                                return make([]Validator, 0), "small-order Ed25519 validator pubkey rejected in genesis.json"
+                                return make([]types.Validator, 0), "small-order Ed25519 validator pubkey rejected in genesis.json"
                             }
                             decl_addr := json_extract_str(obj, "address")
                             if len(decl_addr) > 0 {
@@ -3993,7 +3994,7 @@ func parse_genesis_validators_json(raw str) ([]Validator, str) {
                                 der_b32 := crypto.AddressToBech32(derived_a)
                                 der_hex := crypto.BytesToHex(derived_a.Data)
                                 if decl_addr != der_b32 && decl_addr != der_hex {
-                                    return make([]Validator, 0), "genesis.json validator address does not match pub_key"
+                                    return make([]types.Validator, 0), "genesis.json validator address does not match pub_key"
                                 }
                             }
                             push(mut vals, types.NewValidator(pk_ed, pwr))
@@ -4007,7 +4008,7 @@ func parse_genesis_validators_json(raw str) ([]Validator, str) {
         i++
     }
     if len(vals) == 0 {
-        return make([]Validator, 0), "no valid validators parsed from genesis.json"
+        return make([]types.Validator, 0), "no valid validators parsed from genesis.json"
     }
     return vals, ""
 }
@@ -4088,7 +4089,7 @@ func json_extract_object_slice(raw str, key str) str {
     return ""
 }
 
-func parse_genesis_consensus_params(raw str) ConsensusParams {
+func parse_genesis_consensus_params(raw str) abci.ConsensusParams {
     var sub str = json_extract_object_slice(raw, "consensus_params")
     if len(sub) == 0 {
         sub = "{}"
@@ -4126,15 +4127,15 @@ func parse_genesis_consensus_params(raw str) ConsensusParams {
     if len(urls) == 0 {
         push(mut urls, "/tm.PubKeyEd25519")
     }
-    return ConsensusParams{
-        Block: BlockParams{
+    return abci.ConsensusParams{
+        Block: abci.BlockParams{
             MaxTxBytes: max_tx,
             MaxDataBytes: max_data,
             MaxBlockBytes: max_blk,
             MaxGas: max_gas,
             TimeIotaMs: iota_ms,
         },
-        Validator: ValidatorParams{PubKeyTypeURLs: urls},
+        Validator: abci.ValidatorParams{PubKeyTypeURLs: urls},
     }
 }
 
@@ -4163,7 +4164,7 @@ func compute_bft_vote_time(blk_sec i64, blk_nsec i64, time_iota_ms i64) (i64, i6
     return min_sec, min_nsec
 }
 
-func cons_format_validators_json(height i64, vs Ref[ValidatorSet]) str {
+func cons_format_validators_json(height i64, vs Ref[types.ValidatorSet]) str {
     var out str = "{\"block_height\":\"" + i64_to_str(height) + "\",\"validators\":["
     if !is_nil(vs) {
         var i i64 = 0
@@ -4181,22 +4182,22 @@ func cons_format_validators_json(height i64, vs Ref[ValidatorSet]) str {
 }
 
 func cons_build_snapshot(
-    mut app Ref[GnoLandApp],
+    mut app Ref[gnoland.GnoLandApp],
     chain_id str,
     moniker str,
     node_id str,
-    my_addr Address,
-    my_pub PubKeyEd25519,
+    my_addr crypto.Address,
+    my_pub crypto.PubKeyEd25519,
     my_power i64,
     last_height i64,
-    last_bid BlockID,
+    last_bid types.BlockID,
     last_app_hash []u8,
     last_time_sec i64,
     last_time_nsec i64,
     total_txs i64,
     peers []ConsPeerSlot,
     listening bool,
-    vs_cur Ref[ValidatorSet],
+    vs_cur Ref[types.ValidatorSet],
     blocks_by_height Map[i64, str],
     txs_by_hash Map[str, str],
     recent_tx_hashes []str,
@@ -4249,14 +4250,14 @@ func cons_build_snapshot(
     for ai < len(tracked_addrs) {
         addr_s := tracked_addrs[ai]
         bp := "bank/balances/" + addr_s
-        qr_b := gnoland.GnolandQuery(mut app, RequestQuery{Path: bp, Data: make([]u8, 0), Height: 0, Prove: false})
+        qr_b := gnoland.GnolandQuery(mut app, abci.RequestQuery{Path: bp, Data: make([]u8, 0), Height: 0, Prove: false})
         map_set(mut q_cache, bp + "\n", format_abci_query_result_amino_json(qr_b))
         if qr_b.Base.Code == 0 {
             map_set(mut raw_cache, bp + "\n", bytes_to_str(qr_b.Value))
         }
 
         ap := "auth/accounts/" + addr_s
-        qr_a := gnoland.GnolandQuery(mut app, RequestQuery{Path: ap, Data: make([]u8, 0), Height: 0, Prove: false})
+        qr_a := gnoland.GnolandQuery(mut app, abci.RequestQuery{Path: ap, Data: make([]u8, 0), Height: 0, Prove: false})
         map_set(mut q_cache, ap + "\n", format_abci_query_result_amino_json(qr_a))
         if qr_a.Base.Code == 0 {
             map_set(mut raw_cache, ap + "\n", bytes_to_str(qr_a.Value))
@@ -4354,7 +4355,7 @@ func cons_track_addr(mut tracked []str, addr str) {
 
 func cons_prune_caches(
     mut blocks_by_height Map[i64, str],
-    mut raw_blocks_by_height Map[i64, Block],
+    mut raw_blocks_by_height Map[i64, types.Block],
     mut txs_by_hash Map[str, str],
     mut recent_tx_hashes []str,
     cur_h i64
@@ -4390,16 +4391,16 @@ func cons_prune_caches(
 
 // Executes a committed Block on Pure-Aion's real GnoLandApp, returning (app_hash, results_hash, validator_updates).
 func cons_apply_block_to_app(
-    mut app Ref[GnoLandApp],
+    mut app Ref[gnoland.GnoLandApp],
     chain_id str,
-    blk Block,
+    blk types.Block,
     mut tracked_addrs []str,
     mut txs_by_hash Map[str, str],
     mut recent_tx_hashes []str
-) ([]u8, []u8, []ValidatorUpdate) {
-    _ = gnoland.GnolandBeginBlock(mut app, RequestBeginBlock{
+) ([]u8, []u8, []abci.ValidatorUpdate) {
+    _ = gnoland.GnolandBeginBlock(mut app, abci.RequestBeginBlock{
         Hash: types.BlockHash(blk),
-        Header: ABCIHeader{
+        Header: abci.ABCIHeader{
             ChainID: chain_id,
             Height: blk.Header.Height,
             TimeSec: blk.Header.TimeSec,
@@ -4409,7 +4410,7 @@ func cons_apply_block_to_app(
             ProposerAddress: blk.Header.ProposerAddress,
         },
     })
-    var d_res []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+    var d_res []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
     var ti i64 = 0
     for ti < len(blk.Txs) {
         tx_bz := blk.Txs[ti].Data
@@ -4447,7 +4448,7 @@ func cons_apply_block_to_app(
                 mi++
             }
         }
-        dres := gnoland.GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_bz})
+        dres := gnoland.GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_bz})
         push(mut d_res, dres)
         tx_hx := tmhash.SumHex(tx_bz)
         var ok_s str = "true"
@@ -4456,14 +4457,14 @@ func cons_apply_block_to_app(
         push(mut recent_tx_hashes, tx_hx)
         ti++
     }
-    eresp := gnoland.GnolandEndBlock(mut app, RequestEndBlock{Height: blk.Header.Height})
+    eresp := gnoland.GnolandEndBlock(mut app, abci.RequestEndBlock{Height: blk.Header.Height})
     cres := gnoland.GnolandCommit(mut app)
     return cres.Data, state.DeliverResultsHash(d_res), eresp.ValidatorUpdates
 }
 
 // Appends a committed block to the block file. On error the caller must stop the node: a missing
 // block would end the replay at the next start.
-func cons_append_block_disk(db_file str, blk Block, commit Commit) str {
+func cons_append_block_disk(db_file str, blk types.Block, commit types.Commit) str {
     if db_file == "" {
         return ""
     }
@@ -4482,8 +4483,8 @@ type ConsPeerConn struct {
     expected_peer_id  str
     is_outbound       bool
     fd                i64
-    sc                Ref[SecretConnection]
-    mstream           Ref[MConnStreamState]
+    sc                Ref[p2p.SecretConnection]
+    mstream           Ref[netnode.MConnStreamState]
     moniker           str
     peer_id           str
     last_dial_ms      i64
@@ -4590,7 +4591,7 @@ func cons_peer_send_msg(mut p Ref[ConsPeerConn], ch u8, pay []u8) bool {
     if is_nil(p) || p.fd < 0 || is_nil(p.sc) {
         return false
     }
-    var sc_ref Ref[SecretConnection] = p.sc
+    var sc_ref Ref[p2p.SecretConnection] = p.sc
     werr := netnode.TCPMconnSendMsg(p.fd, mut sc_ref, ch, pay)
     p.sc = sc_ref
     if werr != "" {
@@ -4604,7 +4605,7 @@ func cons_peer_send_ping(mut p Ref[ConsPeerConn]) bool {
     if is_nil(p) || p.fd < 0 || is_nil(p.sc) {
         return false
     }
-    var sc_ref Ref[SecretConnection] = p.sc
+    var sc_ref Ref[p2p.SecretConnection] = p.sc
     werr := netnode.TCPMconnSendPing(p.fd, mut sc_ref)
     p.sc = sc_ref
     if werr != "" {
@@ -4618,7 +4619,7 @@ func cons_peer_send_pong(mut p Ref[ConsPeerConn]) bool {
     if is_nil(p) || p.fd < 0 || is_nil(p.sc) {
         return false
     }
-    var sc_ref Ref[SecretConnection] = p.sc
+    var sc_ref Ref[p2p.SecretConnection] = p.sc
     werr := netnode.TCPMconnSendPong(p.fd, mut sc_ref)
     p.sc = sc_ref
     if werr != "" {
@@ -4660,7 +4661,7 @@ func cons_connected_summary(peers []ConsPeerSlot) (i64, str, str) {
     return cnt, mon, pid
 }
 
-func cons_gossip_voteset_to_peer(mut p Ref[ConsPeerConn], vs Ref[VoteSet], cur_h i64, cur_r i64, vtype i64) {
+func cons_gossip_voteset_to_peer(mut p Ref[ConsPeerConn], vs Ref[types.VoteSet], cur_h i64, cur_r i64, vtype i64) {
     if is_nil(vs) || is_nil(p) || p.fd < 0 {
         return
     }
@@ -4676,7 +4677,7 @@ func cons_gossip_voteset_to_peer(mut p Ref[ConsPeerConn], vs Ref[VoteSet], cur_h
 
 // Loads independent P2P NodeKey from `node_key.json` if present, else derives a
 // domain-separated transport seed so P2P identity is decoupled from consensus PrivValidator key!
-func load_cons_node_key(data_dir str, pv_seed []u8) NodeKey {
+func load_cons_node_key(data_dir str, pv_seed []u8) p2p.NodeKey {
     var cand_path str = ""
     if data_dir != "" {
         if file_exists(data_dir + "/secrets/node_key.json") {
@@ -4690,7 +4691,7 @@ func load_cons_node_key(data_dir str, pv_seed []u8) NodeKey {
         if rerr == "" {
             priv, _, _, perr := parse_priv_validator_key_json(bytes_to_str(raw_bz))
             if perr == "" && len(priv.Seed) == 32 {
-                return NodeKey{PrivKey: priv}
+                return p2p.NodeKey{PrivKey: priv}
             }
         }
     }
@@ -4698,7 +4699,7 @@ func load_cons_node_key(data_dir str, pv_seed []u8) NodeKey {
 }
 
 // Removes ONLY transactions committed in `blk_txs` from pending mempool queue & dedup map.
-func cons_evict_committed_txs(mut pending []Bytes, mut seen Map[str, bool], blk_txs []Bytes) {
+func cons_evict_committed_txs(mut pending []merkle.Bytes, mut seen Map[str, bool], blk_txs []merkle.Bytes) {
     if len(blk_txs) == 0 || len(pending) == 0 {
         return
     }
@@ -4710,7 +4711,7 @@ func cons_evict_committed_txs(mut pending []Bytes, mut seen Map[str, bool], blk_
         map_del(mut seen, hx)
         ci++
     }
-    var kept []Bytes = make([]Bytes, 0)
+    var kept []merkle.Bytes = make([]merkle.Bytes, 0)
     var pi i64 = 0
     for pi < len(pending) {
         hx := tmhash.SumHex(pending[pi].Data)
@@ -4768,15 +4769,15 @@ func run_consensus_validator(
         print_str("consensus-val error: " + vse + "\n")
         return 1
     }
-    var valset_cur Ref[ValidatorSet] = vs_cur0
+    var valset_cur Ref[types.ValidatorSet] = vs_cur0
     // Exact 1:1 upstream replay.go:360-361: gnoland InitChain returns res.Validators,
     // so NextValidators starts as vals.Copy() (advancing on first block commit in updateState).
-    var valset_next Ref[ValidatorSet] = types.ValsetCopy(valset_cur)
-    var valset_last Ref[ValidatorSet] = types.ValsetCopy(valset_cur)
+    var valset_next Ref[types.ValidatorSet] = types.ValsetCopy(valset_cur)
+    var valset_last Ref[types.ValidatorSet] = types.ValsetCopy(valset_cur)
 
     my_val_idx0, my_val0, found_me0 := types.ValsetGetByAddress(valset_cur, pv_addr)
     var my_val_idx i64 = my_val_idx0
-    var my_val Validator = my_val0
+    var my_val types.Validator = my_val0
     var found_me bool = found_me0
     if !found_me {
         print_str("consensus-val error: local validator " + crypto.AddressToBech32(pv_addr) + " not in genesis validators!\n")
@@ -4784,8 +4785,8 @@ func run_consensus_validator(
     }
 
     // 2. Initialize Pure-Aion GnoLandApp & credit genesis balances
-    var app Ref[GnoLandApp] = gnoland.NewGnoLandApp(gnoland.DefaultAppOptions(moniker))
-    var app_base Ref[BaseApp] = app.Base
+    var app Ref[gnoland.GnoLandApp] = gnoland.NewGnoLandApp(gnoland.DefaultAppOptions(moniker))
+    var app_base Ref[sdk.BaseApp] = app.Base
     app_base.ChainID = chain_id
     bal_sheet, tracked_addrs0 := parse_genesis_balances_json(gen_raw)
     var tracked_addrs []str = tracked_addrs0
@@ -4819,8 +4820,8 @@ func run_consensus_validator(
     }
 
     var last_height i64 = 0
-    var last_bid BlockID = types.ZeroBlockID()
-    var last_commit Commit = types.EmptyCommit()
+    var last_bid types.BlockID = types.ZeroBlockID()
+    var last_commit types.Commit = types.EmptyCommit()
     var last_commit_round i64 = -1
     var last_total_txs i64 = 0
     var last_app_hash []u8 = make([]u8, 0)
@@ -4828,7 +4829,7 @@ func run_consensus_validator(
     var last_time_sec i64 = gen_sec
     var last_time_nsec i64 = gen_nsec
     var blocks_by_height Map[i64, str] = make(Map[i64, str])
-    var raw_blocks_by_height Map[i64, Block] = make(Map[i64, Block])
+    var raw_blocks_by_height Map[i64, types.Block] = make(Map[i64, types.Block])
     var txs_by_hash Map[str, str] = make(Map[str, str])
     var recent_tx_hashes []str = make([]str, 0)
 
@@ -4937,23 +4938,23 @@ func run_consensus_validator(
     var height_start_ms i64 = round_start_ms
 
     var has_proposal bool = false
-    var cur_proposal Proposal = Proposal{Height: 0, Round: 0, PolRound: -1, BlockID: types.ZeroBlockID(), TimestampSec: 0, TimestampNsec: 0, Signature: make([]u8, 0)}
-    var prop_parts Ref[PartSet] = nil
+    var cur_proposal types.Proposal = types.Proposal{Height: 0, Round: 0, PolRound: -1, BlockID: types.ZeroBlockID(), TimestampSec: 0, TimestampNsec: 0, Signature: make([]u8, 0)}
+    var prop_parts Ref[types.PartSet] = nil
     var has_prop_block bool = false
     var prop_block_checked bool = false
-    var prop_block Block = types.MakeBlock(types.EmptyHeader(), make([]Bytes, 0), types.EmptyCommit())
+    var prop_block types.Block = types.MakeBlock(types.EmptyHeader(), make([]merkle.Bytes, 0), types.EmptyCommit())
 
     var locked_round i64 = -1
     var has_locked_block bool = false
-    var locked_block Block = types.MakeBlock(types.EmptyHeader(), make([]Bytes, 0), types.EmptyCommit())
-    var locked_parts Ref[PartSet] = nil
-    var locked_bid BlockID = types.ZeroBlockID()
+    var locked_block types.Block = types.MakeBlock(types.EmptyHeader(), make([]merkle.Bytes, 0), types.EmptyCommit())
+    var locked_parts Ref[types.PartSet] = nil
+    var locked_bid types.BlockID = types.ZeroBlockID()
 
     var valid_round i64 = -1
     var has_valid_block bool = false
-    var valid_block Block = types.MakeBlock(types.EmptyHeader(), make([]Bytes, 0), types.EmptyCommit())
-    var valid_parts Ref[PartSet] = nil
-    var valid_bid BlockID = types.ZeroBlockID()
+    var valid_block types.Block = types.MakeBlock(types.EmptyHeader(), make([]merkle.Bytes, 0), types.EmptyCommit())
+    var valid_parts Ref[types.PartSet] = nil
+    var valid_bid types.BlockID = types.ZeroBlockID()
 
     // Restore crash-safe persisted BFT2 lock & valid-block state if restarting at the same height!
     // Fail closed if persisted lock/valid block bytes are missing, corrupt, or mismatch height (BFT2 safety).
@@ -4973,7 +4974,7 @@ func run_consensus_validator(
             has_locked_block = true
             locked_block = lblk
             locked_parts = lps
-            locked_bid = BlockID{Hash: types.BlockHash(lblk), PartsHeader: types.PartSetHeaderOf(lps)}
+            locked_bid = types.BlockID{Hash: types.BlockHash(lblk), PartsHeader: types.PartSetHeaderOf(lps)}
             print_str("[AION_CONS] RESTORED_LOCK height=" + i64_to_str(cur_height) + " locked_round=" + i64_to_str(locked_round) + " hash=" + crypto.BytesToHex(locked_bid.Hash) + "\n")
             _ = flush_stdout()
         }
@@ -4992,7 +4993,7 @@ func run_consensus_validator(
             has_valid_block = true
             valid_block = vblk
             valid_parts = vps
-            valid_bid = BlockID{Hash: types.BlockHash(vblk), PartsHeader: types.PartSetHeaderOf(vps)}
+            valid_bid = types.BlockID{Hash: types.BlockHash(vblk), PartsHeader: types.PartSetHeaderOf(vps)}
         }
     }
 
@@ -5001,21 +5002,21 @@ func run_consensus_validator(
     var sent_precommit bool = false
     var prevote_wait_ms i64 = 0
     var precommit_wait_ms i64 = 0
-    var buffered_parts []Part = make([]Part, 0)
-    var pending_txs []Bytes = make([]Bytes, 0)
+    var buffered_parts []types.Part = make([]types.Part, 0)
+    var pending_txs []merkle.Bytes = make([]merkle.Bytes, 0)
     var pending_txs_bytes i64 = 0
     var pending_txs_seen Map[str, bool] = make(Map[str, bool])
-    var outbound_txs_queue []Bytes = make([]Bytes, 0)
+    var outbound_txs_queue []merkle.Bytes = make([]merkle.Bytes, 0)
 
-    var hvs Ref[HeightVoteSet] = consensus.NewHeightVoteSet(chain_id, cur_height, valset_cur)
-    var cur_prevotes Ref[VoteSet] = consensus.HvsPrevotes(mut hvs, cur_round)
-    var cur_precommits Ref[VoteSet] = consensus.HvsPrecommits(mut hvs, cur_round)
+    var hvs Ref[consensus.HeightVoteSet] = consensus.NewHeightVoteSet(chain_id, cur_height, valset_cur)
+    var cur_prevotes Ref[types.VoteSet] = consensus.HvsPrevotes(mut hvs, cur_round)
+    var cur_precommits Ref[types.VoteSet] = consensus.HvsPrecommits(mut hvs, cur_round)
 
     var last_nrs_ms i64 = 0
     var catchup_req_h i64 = 0
     var catchup_req_ms i64 = 0
     var catchup_req_peer str = ""
-    var catchup_buf Map[i64, Block] = make(Map[i64, Block])
+    var catchup_buf Map[i64, types.Block] = make(Map[i64, types.Block])
 
     var chs []u8 = make([]u8, 0)
     push(mut chs, p2p.CH_BLOCKCHAIN)
@@ -5025,8 +5026,8 @@ func run_consensus_validator(
     push(mut chs, p2p.CH_CONS_VBITS)
     push(mut chs, p2p.CH_MEMPOOL)
     push(mut chs, p2p.CH_DISCOVERY)
-    local_ni := NodeInfo{
-        NetAddress: NetAddress{ID: node_id, IP: "127.0.0.1", Port: adv_p2p_port},
+    local_ni := p2p.NodeInfo{
+        NetAddress: p2p.NetAddress{ID: node_id, IP: "127.0.0.1", Port: adv_p2p_port},
         Network: chain_id,
         Software: "aion.land",
         Version: "v1.0.0-rc.0",
@@ -5115,12 +5116,12 @@ func run_consensus_validator(
                     if qhs != "" { qh = str_to_i64(qhs) }
                     qpr = weburl.URLQueryGet(squery, "prove") == "true"
                 }
-                qr := gnoland.GnolandQuery(mut app, RequestQuery{Path: qp, Data: qd, Height: qh, Prove: qpr})
+                qr := gnoland.GnolandQuery(mut app, abci.RequestQuery{Path: qp, Data: qd, Height: qh, Prove: qpr})
                 sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rid + ",\"result\":" + format_abci_query_result_amino_json(qr) + "}")
             } else if spath == "/abci_query_raw" {
                 qp := weburl.URLDecodeBasic(weburl.URLQueryGet(squery, "path"))
                 qd := str_to_bytes(weburl.URLDecodeBasic(weburl.URLQueryGet(squery, "data")))
-                qr := gnoland.GnolandQuery(mut app, RequestQuery{Path: qp, Data: qd, Height: 0, Prove: false})
+                qr := gnoland.GnolandQuery(mut app, abci.RequestQuery{Path: qp, Data: qd, Height: 0, Prove: false})
                 if qr.Base.Code != 0 {
                     sresp = http_resp(404, "Not Found", "text/plain; charset=utf-8", qr.Base.Log)
                 } else {
@@ -5141,7 +5142,7 @@ func run_consensus_validator(
                 } else if len(pending_txs) >= MAX_PENDING_TXS || pending_txs_bytes + len(tx_bz) > MAX_PENDING_TX_BYTES {
                     sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rid + ",\"error\":{\"code\":-32603,\"message\":\"mempool full\"}}")
                 } else {
-                    chk := gnoland.GnolandCheckTx(mut app, RequestCheckTx{Tx: tx_bz, CheckTyp: 0})
+                    chk := gnoland.GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: tx_bz, CheckTyp: 0})
                     hb64 := gnoland.GnolandEncodeBase64(tmhash.Sum(tx_bz))
                     if chk.Base.Code != 0 {
                         err_js := "{\"@type\":\"/abci.StringError\",\"value\":\"" + vm.VMJSONEscape(chk.Base.Log) + "\"}"
@@ -5173,13 +5174,13 @@ func run_consensus_validator(
                 _ = tcp_set_timeout(afd, 1000)
                 sc_in0, serr_in := netnode.TCPMakeSecretConnectionTimeout(afd, nk, 1500)
                 if serr_in == "" {
-                    var sc_in Ref[SecretConnection] = sc_in0
+                    var sc_in Ref[p2p.SecretConnection] = sc_in0
                     var rx_in []u8 = make([]u8, 0)
                     rem_in, nerr_in := netnode.TCPExchangeNodeInfoStream(afd, mut sc_in, local_ni, mut rx_in)
                     auth_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc_in.RemPubkey))
                     if nerr_in == "" && rem_in.Network == chain_id && rem_in.NetAddress.ID == auth_id && auth_id != node_id && !cons_has_connected_peer_id(peers, auth_id) {
                         _ = tcp_set_timeout(afd, 25)
-                        var ms_in Ref[MConnStreamState] = netnode.NewMConnStreamState()
+                        var ms_in Ref[netnode.MConnStreamState] = netnode.NewMConnStreamState()
                         ms_in.RxBuf = rx_in
                         var p_new Ref[ConsPeerConn] = new(ConsPeerConn{
                             host: rem_in.NetAddress.IP, port: rem_in.NetAddress.Port,
@@ -5191,7 +5192,7 @@ func run_consensus_validator(
                         print_str("[AION_CONS] PEER_ACCEPTED remote=" + p_new.moniker + " id=" + p_new.peer_id + " at H=" + i64_to_str(cur_height) + " R=" + i64_to_str(cur_round) + "\n")
                         _ = flush_stdout()
                         _ = cons_peer_send_msg(mut p_new, p2p.CH_CONS_STATE, types.EncodeNewRoundStepAny(cur_height, cur_round, cur_step, 0, last_commit_round))
-                        _ = cons_peer_send_msg(mut p_new, p2p.CH_BLOCKCHAIN, blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: 0, Block: blockchain.EmptyBlock()}))
+                        _ = cons_peer_send_msg(mut p_new, p2p.CH_BLOCKCHAIN, blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: 0, Block: blockchain.EmptyBlock()}))
                         if rpc_port > 0 {
                             var de_in i64 = 0
                             if disk_err != "" { de_in = 1 }
@@ -5223,7 +5224,7 @@ func run_consensus_validator(
                     sc0, serr := netnode.TCPMakeSecretConnection(cfd, nk)
                     if serr == "" {
                         var rx0 []u8 = make([]u8, 0)
-                        var sc_tmp Ref[SecretConnection] = sc0
+                        var sc_tmp Ref[p2p.SecretConnection] = sc0
                         rem_ni, nerr := netnode.TCPExchangeNodeInfoStream(cfd, mut sc_tmp, local_ni, mut rx0)
                         auth_addr := crypto.Ed25519PubkeyAddress(sc_tmp.RemPubkey)
                         auth_id := crypto.AddressToBech32(auth_addr)
@@ -5233,7 +5234,7 @@ func run_consensus_validator(
                             id_pin_ok = false
                         }
                         if nerr == "" && id_pin_ok && rem_ni.Network == chain_id && rem_ni.NetAddress.ID == auth_id && auth_id != node_id && !cons_has_connected_peer_id(peers, auth_id) {
-                            var ms_out Ref[MConnStreamState] = netnode.NewMConnStreamState()
+                            var ms_out Ref[netnode.MConnStreamState] = netnode.NewMConnStreamState()
                             ms_out.RxBuf = rx0
                             pd.fd = cfd
                             pd.sc = sc_tmp
@@ -5246,7 +5247,7 @@ func run_consensus_validator(
                             print_str("[AION_CONS] PEER_CONNECTED remote=" + pd.moniker + " id=" + pd.peer_id + " at H=" + i64_to_str(cur_height) + " R=" + i64_to_str(cur_round) + "\n")
                             _ = flush_stdout()
                             _ = cons_peer_send_msg(mut pd, p2p.CH_CONS_STATE, types.EncodeNewRoundStepAny(cur_height, cur_round, cur_step, 0, last_commit_round))
-                            _ = cons_peer_send_msg(mut pd, p2p.CH_BLOCKCHAIN, blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: 0, Block: blockchain.EmptyBlock()}))
+                            _ = cons_peer_send_msg(mut pd, p2p.CH_BLOCKCHAIN, blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: 0, Block: blockchain.EmptyBlock()}))
                             last_nrs_ms = now_conn_ms
                             if rpc_port > 0 {
                                 var de_c i64 = 0
@@ -5284,11 +5285,11 @@ func run_consensus_validator(
                 cons_broadcast_msg(peers, p2p.CH_MEMPOOL, tx_msg, -1)
                 qi++
             }
-            outbound_txs_queue = make([]Bytes, 0)
+            outbound_txs_queue = make([]merkle.Bytes, 0)
         }
 
         // 5c. Determine Proposer for (cur_height, cur_round)
-        var vs_r Ref[ValidatorSet] = types.ValsetCopy(valset_cur)
+        var vs_r Ref[types.ValidatorSet] = types.ValsetCopy(valset_cur)
         if cur_round > 0 {
             types.ValsetIncrementProposerPriority(mut vs_r, cur_round)
         }
@@ -5298,9 +5299,9 @@ func run_consensus_validator(
         // 5d. If we are Proposer for (cur_height, cur_round) and haven't proposed yet ->
         // re-propose valid_block (with pol_round = valid_round) if present, else build fresh block!
         if i_am_proposer && !sent_proposal {
-            var blk_mine Block = types.MakeBlock(types.EmptyHeader(), make([]Bytes, 0), types.EmptyCommit())
-            var ps_mine Ref[PartSet] = nil
-            var bid_mine BlockID = types.ZeroBlockID()
+            var blk_mine types.Block = types.MakeBlock(types.EmptyHeader(), make([]merkle.Bytes, 0), types.EmptyCommit())
+            var ps_mine Ref[types.PartSet] = nil
+            var bid_mine types.BlockID = types.ZeroBlockID()
             var prop_pol_round i64 = -1
             var b_sec i64 = gen_sec
             var b_nsec i64 = gen_nsec
@@ -5315,7 +5316,7 @@ func run_consensus_validator(
                 if cur_height > 1 {
                     b_sec, b_nsec = types.CommitMedianTime(last_commit, valset_last)
                 }
-                var blk_txs []Bytes = make([]Bytes, 0)
+                var blk_txs []merkle.Bytes = make([]merkle.Bytes, 0)
                 var data_cap i64 = cp.Block.MaxDataBytes
                 if data_cap <= 0 { data_cap = 2000000 }
                 if cp.Block.MaxBlockBytes > 0 {
@@ -5334,7 +5335,7 @@ func run_consensus_validator(
                     }
                     t_i++
                 }
-                var hdr Header = Header{
+                var hdr types.Header = types.Header{
                     Version: "v1.0.0-rc.0",
                     ChainID: chain_id,
                     Height: cur_height,
@@ -5353,22 +5354,22 @@ func run_consensus_validator(
                     LastResultsHash: last_results_hash,
                     ProposerAddress: pv_addr,
                 }
-                var lc_use Commit = types.EmptyCommit()
+                var lc_use types.Commit = types.EmptyCommit()
                 if cur_height > 1 { lc_use = last_commit }
                 blk_mine = types.MakeBlock(hdr, blk_txs, lc_use)
                 if cp.Block.MaxBlockBytes > 0 && len(types.EncodeBlockAmino(blk_mine)) > cp.Block.MaxBlockBytes && len(blk_txs) > 0 {
                     // Exact fallback: drop txs to guarantee serialized block <= MaxBlockBytes.
-                    blk_txs = make([]Bytes, 0)
+                    blk_txs = make([]merkle.Bytes, 0)
                     hdr.NumTxs = 0
                     hdr.TotalTxs = last_total_txs
                     blk_mine = types.MakeBlock(hdr, blk_txs, lc_use)
                 }
                 ps_mine = types.BlockMakePartSet(blk_mine, types.BLOCK_PART_SIZE_BYTES)
-                bid_mine = BlockID{Hash: types.BlockHash(blk_mine), PartsHeader: types.PartSetHeaderOf(ps_mine)}
+                bid_mine = types.BlockID{Hash: types.BlockHash(blk_mine), PartsHeader: types.PartSetHeaderOf(ps_mine)}
             }
 
             p_sec, p_nsec := compute_bft_vote_time(b_sec, b_nsec, cp.Block.TimeIotaMs)
-            var my_prop Proposal = Proposal{
+            var my_prop types.Proposal = types.Proposal{
                 Height: cur_height, Round: cur_round, PolRound: prop_pol_round,
                 BlockID: bid_mine, TimestampSec: p_sec, TimestampNsec: p_nsec,
                 Signature: make([]u8, 0),
@@ -5411,7 +5412,7 @@ func run_consensus_validator(
                     _ = flush_stdout()
 
                     // Respect BFT2 lock safety even when proposing!
-                    var pv_bid BlockID = bid_mine
+                    var pv_bid types.BlockID = bid_mine
                     var pv_tsec i64 = b_sec
                     var pv_tnsec i64 = b_nsec
                     if has_locked_block {
@@ -5423,7 +5424,7 @@ func run_consensus_validator(
                         }
                     }
                     v_sec, v_nsec := compute_bft_vote_time(pv_tsec, pv_tnsec, cp.Block.TimeIotaMs)
-                    var my_pv Vote = Vote{
+                    var my_pv types.Vote = types.Vote{
                         VoteType: types.PREVOTE_TYPE, Height: cur_height, Round: cur_round,
                         BlockID: pv_bid, TimestampSec: v_sec, TimestampNsec: v_nsec,
                         ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
@@ -5477,7 +5478,7 @@ func run_consensus_validator(
 
         // 5f. Proposal timeout (prevotes locked_block if locked, else nil; also prevents proposer sign-err wedge)
         if found_me && !sent_prevote && (!i_am_proposer || sent_proposal) && (now_ms - round_start_ms >= 2200) {
-            var to_bid BlockID = types.ZeroBlockID()
+            var to_bid types.BlockID = types.ZeroBlockID()
             var to_sec i64 = last_time_sec
             var to_nsec i64 = last_time_nsec
             if has_locked_block {
@@ -5486,7 +5487,7 @@ func run_consensus_validator(
                 to_nsec = locked_block.Header.TimeNsec
             }
             v_sec, v_nsec := compute_bft_vote_time(to_sec, to_nsec, cp.Block.TimeIotaMs)
-            var to_pv Vote = Vote{
+            var to_pv types.Vote = types.Vote{
                 VoteType: types.PREVOTE_TYPE, Height: cur_height, Round: cur_round,
                 BlockID: to_bid, TimestampSec: v_sec, TimestampNsec: v_nsec,
                 ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
@@ -5527,8 +5528,8 @@ func run_consensus_validator(
             var burst i64 = 0
             for burst < 8 {
                 if pcur.fd < 0 || is_nil(pcur.sc) { break }
-                var sc_r Ref[SecretConnection] = pcur.sc
-                var ms_r Ref[MConnStreamState] = pcur.mstream
+                var sc_r Ref[p2p.SecretConnection] = pcur.sc
+                var ms_r Ref[netnode.MConnStreamState] = pcur.mstream
                 kind, ch, pay, rerr := netnode.TCPMconnRecvPacketStateful(pcur.fd, mut sc_r, mut ms_r)
                 pcur.sc = sc_r
                 pcur.mstream = ms_r
@@ -5547,8 +5548,8 @@ func run_consensus_validator(
                 } else if ch == p2p.CH_DISCOVERY {
                     dkind, _, derr := p2p.DecodeDiscoveryMsg(pay)
                     if derr == "" && dkind == p2p.DISC_MSG_REQUEST {
-                        var disc_peers []NetAddress = make([]NetAddress, 0)
-                        push(mut disc_peers, NetAddress{ID: node_id, IP: "127.0.0.1", Port: adv_p2p_port})
+                        var disc_peers []p2p.NetAddress = make([]p2p.NetAddress, 0)
+                        push(mut disc_peers, p2p.NetAddress{ID: node_id, IP: "127.0.0.1", Port: adv_p2p_port})
                         _ = cons_peer_send_msg(mut pcur, p2p.CH_DISCOVERY, p2p.EncodeDiscoveryResponse(disc_peers))
                     }
                 } else if ch == p2p.CH_MEMPOOL {
@@ -5556,7 +5557,7 @@ func run_consensus_validator(
                     if mok && len(tx_bz) > 0 && (cp.Block.MaxTxBytes <= 0 || len(tx_bz) <= cp.Block.MaxTxBytes) && len(pending_txs) < MAX_PENDING_TXS && pending_txs_bytes + len(tx_bz) <= MAX_PENDING_TX_BYTES {
                         tx_hx := tmhash.SumHex(tx_bz)
                         if !map_has(pending_txs_seen, tx_hx) {
-                            chk_m := gnoland.GnolandCheckTx(mut app, RequestCheckTx{Tx: tx_bz, CheckTyp: 0})
+                            chk_m := gnoland.GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: tx_bz, CheckTyp: 0})
                             if chk_m.Base.Code == 0 {
                                 map_set(mut pending_txs_seen, tx_hx, true)
                                 push(mut pending_txs, merkle.BytesOf(tx_bz))
@@ -5570,24 +5571,24 @@ func run_consensus_validator(
                     wm, derr := blockchain.DecodeBcMsg(pay)
                     if derr == "" {
                         if wm.Kind == blockchain.BC_MSG_STATUS_REQUEST {
-                            sresp := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_RESPONSE, Height: last_height, Block: blockchain.EmptyBlock()})
+                            sresp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_RESPONSE, Height: last_height, Block: blockchain.EmptyBlock()})
                             _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, sresp)
                         } else if wm.Kind == blockchain.BC_MSG_STATUS_RESPONSE {
                             if wm.Height >= cur_height + 1 && catchup_req_h == 0 {
                                 catchup_req_h = cur_height
                                 catchup_req_ms = time_ms()
                                 catchup_req_peer = pcur.peer_id
-                                breq1 := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height, Block: blockchain.EmptyBlock()})
-                                breq2 := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height + 1, Block: blockchain.EmptyBlock()})
+                                breq1 := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height, Block: blockchain.EmptyBlock()})
+                                breq2 := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height + 1, Block: blockchain.EmptyBlock()})
                                 _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, breq1)
                                 _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, breq2)
                             }
                         } else if wm.Kind == blockchain.BC_MSG_BLOCK_REQUEST {
                             if map_has(raw_blocks_by_height, wm.Height) {
-                                bresp := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_RESPONSE, Height: wm.Height, Block: map_get(raw_blocks_by_height, wm.Height)})
+                                bresp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_RESPONSE, Height: wm.Height, Block: map_get(raw_blocks_by_height, wm.Height)})
                                 _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, bresp)
                             } else {
-                                nresp := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_NO_BLOCK, Height: wm.Height, Block: blockchain.EmptyBlock()})
+                                nresp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_NO_BLOCK, Height: wm.Height, Block: blockchain.EmptyBlock()})
                                 _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, nresp)
                             }
                         } else if wm.Kind == blockchain.BC_MSG_NO_BLOCK {
@@ -5601,7 +5602,7 @@ func run_consensus_validator(
                             if catchup_req_h > 0 && pcur.peer_id == catchup_req_peer && (bh_in == cur_height || bh_in == cur_height + 1) {
                                 map_set(mut catchup_buf, bh_in, wm.Block)
                                 if map_has(catchup_buf, cur_height) && !map_has(catchup_buf, cur_height + 1) {
-                                    breq_n := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height + 1, Block: blockchain.EmptyBlock()})
+                                    breq_n := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height + 1, Block: blockchain.EmptyBlock()})
                                     _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, breq_n)
                                 }
                                 // Block H is checked in full, with the +2/3 commit carried by H+1, BEFORE executing!
@@ -5684,7 +5685,7 @@ func run_consensus_validator(
                                         sent_precommit = false
                                         prevote_wait_ms = 0
                                         precommit_wait_ms = 0
-                                        buffered_parts = make([]Part, 0)
+                                        buffered_parts = make([]types.Part, 0)
                                         hvs = consensus.NewHeightVoteSet(chain_id, cur_height, valset_cur)
                                         cur_prevotes = consensus.HvsPrevotes(mut hvs, cur_round)
                                         cur_precommits = consensus.HvsPrecommits(mut hvs, cur_round)
@@ -5757,8 +5758,8 @@ func run_consensus_validator(
                                     catchup_req_h = cur_height
                                     catchup_req_ms = t_nrs
                                     catchup_req_peer = pcur.peer_id
-                                    breq1 := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height, Block: blockchain.EmptyBlock()})
-                                    breq2 := blockchain.EncodeBcMsg(BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height + 1, Block: blockchain.EmptyBlock()})
+                                    breq1 := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height, Block: blockchain.EmptyBlock()})
+                                    breq2 := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: cur_height + 1, Block: blockchain.EmptyBlock()})
                                     _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, breq1)
                                     _ = cons_peer_send_msg(mut pcur, p2p.CH_BLOCKCHAIN, breq2)
                                 }
@@ -5784,7 +5785,7 @@ func run_consensus_validator(
                                         _, _ = types.PartSetAddPart(mut prop_parts, buffered_parts[bpi])
                                         bpi++
                                     }
-                                    buffered_parts = make([]Part, 0)
+                                    buffered_parts = make([]types.Part, 0)
                                     print_str("[AION_CONS] RECV_PROPOSAL height=" + i64_to_str(p_in.Height) + " round=" + i64_to_str(p_in.Round) + " pol=" + i64_to_str(p_in.PolRound) + " hash=" + crypto.BytesToHex(p_in.BlockID.Hash) + " sig=VALID\n")
                                     _ = flush_stdout()
                                     cons_broadcast_msg(peers, p2p.CH_CONS_DATA, pay, pi_rx)
@@ -5878,7 +5879,7 @@ func run_consensus_validator(
             sent_precommit = false
             prevote_wait_ms = 0
             precommit_wait_ms = 0
-            buffered_parts = make([]Part, 0)
+            buffered_parts = make([]types.Part, 0)
             cur_prevotes = consensus.HvsPrevotes(mut hvs, cur_round)
             cur_precommits = consensus.HvsPrecommits(mut hvs, cur_round)
             round_start_ms = time_ms()
@@ -5892,7 +5893,7 @@ func run_consensus_validator(
         if has_proposal && !has_prop_block && !prop_block_checked && !is_nil(prop_parts) && types.PartSetIsComplete(prop_parts) {
             prop_block_checked = true
             blk_dec, bde := types.BlockFromPartSet(prop_parts)
-            var vote_bid BlockID = types.ZeroBlockID()
+            var vote_bid types.BlockID = types.ZeroBlockID()
             var vt_sec i64 = last_time_sec
             var vt_nsec i64 = last_time_nsec
             if bde != "" {
@@ -5935,7 +5936,7 @@ func run_consensus_validator(
             if found_me && !sent_prevote {
                 // Enforce Tendermint BFT2 PoL lock safety before prevoting!
                 if has_locked_block {
-                    var cand_bid BlockID = types.ZeroBlockID()
+                    var cand_bid types.BlockID = types.ZeroBlockID()
                     if has_prop_block { cand_bid = cur_proposal.BlockID }
                     pol_r := consensus.VerifiedPolRound(mut hvs, cur_proposal.PolRound, cand_bid, locked_round, cur_round)
                     tgt, on_lock := consensus.LockPrevoteTarget(locked_round, locked_bid, cand_bid, pol_r, vote_bid)
@@ -5946,7 +5947,7 @@ func run_consensus_validator(
                     }
                 }
                 v_sec, v_nsec := compute_bft_vote_time(vt_sec, vt_nsec, cp.Block.TimeIotaMs)
-                var my_pv Vote = Vote{
+                var my_pv types.Vote = types.Vote{
                     VoteType: types.PREVOTE_TYPE, Height: cur_height, Round: cur_round,
                     BlockID: vote_bid, TimestampSec: v_sec, TimestampNsec: v_nsec,
                     ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
@@ -5981,7 +5982,7 @@ func run_consensus_validator(
             maj_bid, has_maj := types.VoteSetTwoThirdsMajority(cur_prevotes)
             has_any := types.VoteSetHasTwoThirdsAny(cur_prevotes)
             var do_precommit bool = false
-            var pc_bid BlockID = types.ZeroBlockID()
+            var pc_bid types.BlockID = types.ZeroBlockID()
             var pc_base_sec i64 = last_time_sec
             var pc_base_nsec i64 = last_time_nsec
             var lock_changed bool = false
@@ -6065,7 +6066,7 @@ func run_consensus_validator(
             }
             if do_precommit {
                 c_sec, c_nsec := compute_bft_vote_time(pc_base_sec, pc_base_nsec, cp.Block.TimeIotaMs)
-                var my_pc Vote = Vote{
+                var my_pc types.Vote = types.Vote{
                     VoteType: types.PRECOMMIT_TYPE, Height: cur_height, Round: cur_round,
                     BlockID: pc_bid, TimestampSec: c_sec, TimestampNsec: c_nsec,
                     ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
@@ -6100,7 +6101,7 @@ func run_consensus_validator(
         _, pc_has_maj := types.VoteSetTwoThirdsMajority(cur_precommits)
         if pc_has_commit {
             var have_commit_blk bool = false
-            var commit_blk Block = prop_block
+            var commit_blk types.Block = prop_block
             if has_prop_block && types.BlockIDEquals(pc_maj_bid, cur_proposal.BlockID) {
                 have_commit_blk = true
                 commit_blk = prop_block
@@ -6209,7 +6210,7 @@ func run_consensus_validator(
                     sent_precommit = false
                     prevote_wait_ms = 0
                     precommit_wait_ms = 0
-                    buffered_parts = make([]Part, 0)
+                    buffered_parts = make([]types.Part, 0)
                     hvs = consensus.NewHeightVoteSet(chain_id, cur_height, valset_cur)
                     cur_prevotes = consensus.HvsPrevotes(mut hvs, cur_round)
                     cur_precommits = consensus.HvsPrecommits(mut hvs, cur_round)
@@ -6244,7 +6245,7 @@ func run_consensus_validator(
                 sent_precommit = false
                 prevote_wait_ms = 0
                 precommit_wait_ms = 0
-                buffered_parts = make([]Part, 0)
+                buffered_parts = make([]types.Part, 0)
                 // Preserve HeightVoteSet, locked_*, and valid_* across rounds of the same height!
                 cur_prevotes = consensus.HvsPrevotes(mut hvs, cur_round)
                 cur_precommits = consensus.HvsPrecommits(mut hvs, cur_round)
@@ -6276,7 +6277,7 @@ func run_consensus_validator(
     return 0
 }
 
-func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count i64, cur_round i64, dbs Ref[DiskBlockStore], mstats Ref[NodeMetricStats], tracked_addrs []str) RpcReadSnapshot {
+func build_node_rpc_snapshot(mut nd Ref[gnoland.GnoLandNode], val_count i64, peer_count i64, cur_round i64, dbs Ref[storage.DiskBlockStore], mstats Ref[NodeMetricStats], tracked_addrs []str) RpcReadSnapshot {
     h_m := gnoland.GnoLandNodeHeight(nd)
     var r_m i64 = cur_round
     if nd.Cs.Round > r_m { r_m = nd.Cs.Round }
@@ -6299,10 +6300,10 @@ func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count 
     }
     if block_save_failed(dbs) && disk_e_m == 0 { disk_e_m = 1 }
 
-    st_r := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "status", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
-    ni_r := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "net_info", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
-    vl_r := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "validators", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
-    ai_r := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "abci_info", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
+    st_r := gnoland.GnolandRPCDispatch(mut nd, rpc.RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "status", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
+    ni_r := gnoland.GnolandRPCDispatch(mut nd, rpc.RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "net_info", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
+    vl_r := gnoland.GnolandRPCDispatch(mut nd, rpc.RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "validators", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
+    ai_r := gnoland.GnolandRPCDispatch(mut nd, rpc.RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "abci_info", Height: 0, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
     cp_js := "{\"block_height\":\"" + i64_to_str(h_m) + "\",\"consensus_params\":{\"Block\":{\"MaxTxBytes\":\"1000000\",\"MaxDataBytes\":\"2000000\",\"MaxBlockBytes\":\"0\",\"MaxGas\":\"3000000000\",\"TimeIotaMS\":\"100\"},\"Validator\":{\"PubKeyTypeURLs\":[\"/tm.PubKeyEd25519\"]}}}"
 
     prom := format_prometheus_base(
@@ -6315,7 +6316,7 @@ func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count 
     if start_h < 1 { start_h = 1 }
     var hi i64 = start_h
     for hi <= h_m {
-        br := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "block", Height: hi, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
+        br := gnoland.GnolandRPCDispatch(mut nd, rpc.RPCRequest{Jsonrpc: "2.0", ID: "1", Method: "block", Height: hi, MinHeight: 0, MaxHeight: 0, Page: 1, PerPage: 30, Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false})
         if !br.HasError {
             map_set(mut blks, hi, br.ResultJSON)
         }
@@ -6335,9 +6336,9 @@ func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count 
 
     var q_cache Map[str, str] = make(Map[str, str])
     var raw_cache Map[str, str] = make(Map[str, str])
-    var app_q Ref[GnoLandApp] = nd.App
+    var app_q Ref[gnoland.GnoLandApp] = nd.App
     // Warm qpaths + recent tracked account balances/accounts for lock-free parallel reads!
-    qp_r := gnoland.GnolandQuery(mut app_q, RequestQuery{Path: "vm/qpaths", Data: make([]u8, 0), Height: 0, Prove: false})
+    qp_r := gnoland.GnolandQuery(mut app_q, abci.RequestQuery{Path: "vm/qpaths", Data: make([]u8, 0), Height: 0, Prove: false})
     if qp_r.Base.Code == 0 {
         map_set(mut q_cache, "vm/qpaths\n", format_abci_query_result_amino_json(qp_r))
         map_set(mut raw_cache, "vm/qpaths\n", bytes_to_str(qp_r.Value))
@@ -6346,14 +6347,14 @@ func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count 
     for ai < len(tracked_addrs) {
         addr_s := tracked_addrs[ai]
         bp := "bank/balances/" + addr_s
-        qr_b := gnoland.GnolandQuery(mut app_q, RequestQuery{Path: bp, Data: make([]u8, 0), Height: 0, Prove: false})
+        qr_b := gnoland.GnolandQuery(mut app_q, abci.RequestQuery{Path: bp, Data: make([]u8, 0), Height: 0, Prove: false})
         map_set(mut q_cache, bp + "\n", format_abci_query_result_amino_json(qr_b))
         if qr_b.Base.Code == 0 {
             map_set(mut raw_cache, bp + "\n", bytes_to_str(qr_b.Value))
         }
 
         ap := "auth/accounts/" + addr_s
-        qr_a := gnoland.GnolandQuery(mut app_q, RequestQuery{Path: ap, Data: make([]u8, 0), Height: 0, Prove: false})
+        qr_a := gnoland.GnolandQuery(mut app_q, abci.RequestQuery{Path: ap, Data: make([]u8, 0), Height: 0, Prove: false})
         map_set(mut q_cache, ap + "\n", format_abci_query_result_amino_json(qr_a))
         if qr_a.Base.Code == 0 {
             map_set(mut raw_cache, ap + "\n", bytes_to_str(qr_a.Value))
@@ -6428,7 +6429,7 @@ func main() i64 {
             print_str("bench-storage error: " + ke + "\n")
             return 1
         }
-        var dkv Ref[DiskKV] = dkv0
+        var dkv Ref[storage.DiskKV] = dkv0
         storage.DiskKVSetAutoCompact(mut dkv, 12000, 2)
         var ai i64 = 0
         for ai < b_accs {
@@ -6446,11 +6447,11 @@ func main() i64 {
             print_str("bench-storage error: " + be + "\n")
             return 1
         }
-        var dbs Ref[DiskBlockStore] = dbs0
+        var dbs Ref[storage.DiskBlockStore] = dbs0
         pv_b := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("bench-storage-validator-seed-32b"))
         pk_b := crypto.Ed25519PrivkeyPubkey(pv_b)
         addr_b := crypto.Ed25519PubkeyAddress(pk_b)
-        var vlist []Validator = make([]Validator, 0)
+        var vlist []types.Validator = make([]types.Validator, 0)
         push(mut vlist, types.NewValidator(pk_b, 10))
         vs_b, _ := types.NewValidatorSet(vlist)
         vh_b := types.ValsetHash(vs_b)
@@ -6472,9 +6473,9 @@ func main() i64 {
             if (hi % 50) == 0 || hi == b_blks {
                 _ = storage.DiskKVFlush(mut dkv)
             }
-            var btxs []Bytes = make([]Bytes, 0)
+            var btxs []merkle.Bytes = make([]merkle.Bytes, 0)
             push(mut btxs, merkle.BytesOf(str_to_bytes("bench_tx_height_" + i64_to_str(hi))))
-            bhdr := Header{
+            bhdr := types.Header{
                 Version: "v1.0.0-rc.0", ChainID: "bench-scale", Height: hi,
                 TimeSec: 1700000000 + hi, TimeNsec: 0, NumTxs: 1, TotalTxs: hi,
                 AppVersion: "", LastBlockID: types.ZeroBlockID(),
@@ -6502,7 +6503,7 @@ func main() i64 {
             print_str("bench-storage reopen bs error: " + rbe + "\n")
             return 1
         }
-        var dbs_r Ref[DiskBlockStore] = dbs_r0
+        var dbs_r Ref[storage.DiskBlockStore] = dbs_r0
         t_bs_reopen := time_ms() - t_rec0
 
         t_kv_r0 := time_ms()
@@ -6511,7 +6512,7 @@ func main() i64 {
             print_str("bench-storage reopen kv error: " + rke + "\n")
             return 1
         }
-        var dkv_r Ref[DiskKV] = dkv_r0
+        var dkv_r Ref[storage.DiskKV] = dkv_r0
         t_kv_reopen := time_ms() - t_kv_r0
 
         // Verify 100 O(1) random-access height seeks across the 500 blocks
@@ -6677,7 +6678,7 @@ func main() i64 {
             print_str("p2p-bridge error: SecretConnection failed: " + serr + "\n")
             return 1
         }
-        var sc Ref[SecretConnection] = sc0
+        var sc Ref[p2p.SecretConnection] = sc0
         var chs []u8 = make([]u8, 0)
         push(mut chs, p2p.CH_BLOCKCHAIN)
         push(mut chs, p2p.CH_CONS_STATE)
@@ -6686,8 +6687,8 @@ func main() i64 {
         push(mut chs, p2p.CH_CONS_VBITS)
         push(mut chs, p2p.CH_MEMPOOL)
         push(mut chs, p2p.CH_DISCOVERY)
-        local_ni := NodeInfo{
-            NetAddress: NetAddress{
+        local_ni := p2p.NodeInfo{
+            NetAddress: p2p.NetAddress{
                 ID: p2p.NodeKeyID(nk),
                 IP: "127.0.0.1",
                 Port: 36656,
@@ -6711,12 +6712,12 @@ func main() i64 {
 
         // Send MConnection Ping + Blockchain StatusRequest + BlockRequest + Discovery Request
         _ = netnode.TCPMconnSendPing(fd, mut sc)
-        sreq := blockchain.EncodeBcMsg(BlockchainWireMsg{
+        sreq := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
             Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: 0, Block: blockchain.EmptyBlock(),
         })
         _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_BLOCKCHAIN, sreq)
         if fetch_h > 0 {
-            breq := blockchain.EncodeBcMsg(BlockchainWireMsg{
+            breq := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
                 Kind: blockchain.BC_MSG_BLOCK_REQUEST, Height: fetch_h, Block: blockchain.EmptyBlock(),
             })
             _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_BLOCKCHAIN, breq)
@@ -6763,7 +6764,7 @@ func main() i64 {
                 wm, derr := blockchain.DecodeBcMsg(pay)
                 if derr == "" {
                     if wm.Kind == blockchain.BC_MSG_STATUS_REQUEST {
-                        sresp := blockchain.EncodeBcMsg(BlockchainWireMsg{
+                        sresp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
                             Kind: blockchain.BC_MSG_STATUS_RESPONSE, Height: 0, Block: blockchain.EmptyBlock(),
                         })
                         _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_BLOCKCHAIN, sresp)
@@ -6783,7 +6784,7 @@ func main() i64 {
                 if derr == "" {
                     disc_msgs++
                     if dkind == p2p.DISC_MSG_REQUEST {
-                        var nas []NetAddress = make([]NetAddress, 0)
+                        var nas []p2p.NetAddress = make([]p2p.NetAddress, 0)
                         push(mut nas, local_ni.NetAddress)
                         _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_DISCOVERY, p2p.EncodeDiscoveryResponse(nas))
                     } else if dkind == p2p.DISC_MSG_RESPONSE {
@@ -6958,7 +6959,7 @@ func main() i64 {
             if sec_dir != "" {
                 // Never overwrite an active or unreadable signing watermark (even with --force).
                 pvs_here := sec_dir + "/priv_validator_state.json"
-                dummy_pv := PrivKeyEd25519{Seed: make([]u8, 32), Pub: make([]u8, 32)}
+                dummy_pv := crypto.PrivKeyEd25519{Seed: make([]u8, 32), Pub: make([]u8, 32)}
                 if file_exists(pvs_here) {
                     fpv_h, pe_h := storage.LoadPrivValidatorState(pvs_here, dummy_pv)
                     if pe_h != "" || is_nil(fpv_h) || fpv_h.State.Height > 0 || fpv_h.State.Round > 0 || fpv_h.State.Step > 0 {
@@ -6999,8 +7000,8 @@ func main() i64 {
                     }
                 }
             }
-            var pv PrivKeyEd25519 = PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
-            var nk NodeKey = NodeKey{PrivKey: pv}
+            var pv crypto.PrivKeyEd25519 = crypto.PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
+            var nk p2p.NodeKey = p2p.NodeKey{PrivKey: pv}
             if has_seed {
                 pv = crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(seed))
                 nk = p2p.NodeKeyFromSeed(str_to_bytes("node-key:" + seed))
@@ -7022,7 +7023,7 @@ func main() i64 {
                     return 1
                 }
                 pv = pv0
-                nk = NodeKey{PrivKey: nk_priv0}
+                nk = p2p.NodeKey{PrivKey: nk_priv0}
             }
             pk := crypto.Ed25519PrivkeyPubkey(pv)
             addr := crypto.Ed25519PubkeyAddress(pk)
@@ -7123,7 +7124,7 @@ func main() i64 {
                     print_str("error: node_key.json has invalid or small-order pubkey\n")
                     return 1
                 }
-                want_nid := p2p.NodeKeyID(NodeKey{PrivKey: nk_priv})
+                want_nid := p2p.NodeKeyID(p2p.NodeKey{PrivKey: nk_priv})
                 decl_nid := json_extract_str(nk_s, "node_id")
                 if decl_nid != want_nid {
                     print_str("error: node_key.json node_id does not match derived node key\n")
@@ -7243,7 +7244,7 @@ func main() i64 {
                 return 1
             }
             opts := gnoland.DefaultAppOptions("verify")
-            var tmp_app Ref[GnoLandApp] = gnoland.NewGnoLandApp(opts)
+            var tmp_app Ref[gnoland.GnoLandApp] = gnoland.NewGnoLandApp(opts)
             aerr := gnoland.DecodeNonVM(ns.AppBz, opts, mut tmp_app)
             if aerr != "" {
                 print_str("snapshot_invalid: " + aerr + "\n")
@@ -7388,8 +7389,8 @@ func main() i64 {
             }
         }
 
-        var nd Ref[GnoLandNode] = nil
-        var rep ReplayReport = ReplayReport{TxsTotal: 0, TxsOK: 0, TxsFailed: 0, FirstErr: ""}
+        var nd Ref[gnoland.GnoLandNode] = nil
+        var rep gnoland.ReplayReport = gnoland.ReplayReport{TxsTotal: 0, TxsOK: 0, TxsFailed: 0, FirstErr: ""}
         var err str = ""
         if full_node {
             nd_f, rep_f, err_f := gnoland.NewTestchainFullNode(chain_id, val_cnt, p2p_port)
@@ -7437,7 +7438,7 @@ func main() i64 {
                         }
                     }
                     if len(sheet_gen) > 0 {
-                        var app_gj Ref[GnoLandApp] = nd.App
+                        var app_gj Ref[gnoland.GnoLandApp] = nd.App
                         n_gj, gjerr := gnoland.GnolandCreditGenesisBalances(mut app_gj, sheet_gen)
                         if gjerr != "" {
                             print_str("genesis.json balances error: " + gjerr + "\n")
@@ -7452,7 +7453,7 @@ func main() i64 {
         if genesis_bals_file != "" {
             sheet := file_read_text(genesis_bals_file)
             if len(sheet) > 0 {
-                var app_g Ref[GnoLandApp] = nd.App
+                var app_g Ref[gnoland.GnoLandApp] = nd.App
                 n_cred, cerr := gnoland.GnolandCreditGenesisBalances(mut app_g, sheet)
                 if cerr != "" {
                     print_str("genesis balances error: " + cerr + "\n")
@@ -7465,7 +7466,7 @@ func main() i64 {
         if genesis_params_file != "" {
             praw := file_read_text(genesis_params_file)
             if len(praw) > 0 {
-                var app_p Ref[GnoLandApp] = nd.App
+                var app_p Ref[gnoland.GnoLandApp] = nd.App
                 n_par, perr := gnoland.GnolandApplyGenesisParams(mut app_p, praw)
                 if perr != "" {
                     print_str("genesis params error: " + perr + "\n")
@@ -7479,7 +7480,7 @@ func main() i64 {
             traw := file_read_text(genesis_txs_file)
             if len(traw) > 0 {
                 tlines := gnoland.SplitChar(traw, 10)
-                var app_t Ref[GnoLandApp] = nd.App
+                var app_t Ref[gnoland.GnoLandApp] = nd.App
                 var t_ok i64 = 0
                 var ti i64 = 0
                 for ti < len(tlines) {
@@ -7504,11 +7505,11 @@ func main() i64 {
             }
         }
         if genesis_updated {
-            var cs_g Ref[ConsensusState] = nd.Cs
-            var st_g State = cs_g.State
+            var cs_g Ref[consensus.ConsensusState] = nd.Cs
+            var st_g state.State = cs_g.State
             st_g.AppHash = nd.App.AppHash
             cs_g.State = st_g
-            var env_g Ref[Environment] = nd.RPCEnv
+            var env_g Ref[rpc.Environment] = nd.RPCEnv
             env_g.State = st_g
         }
 
@@ -7518,7 +7519,7 @@ func main() i64 {
                 print_str("smoke block failed: " + berr + "\n")
                 return 1
             }
-            st := gnoland.GnolandRPCDispatch(mut nd, RPCRequest{
+            st := gnoland.GnolandRPCDispatch(mut nd, rpc.RPCRequest{
                 Jsonrpc: "2.0", ID: "1", Method: "status",
                 Height: 0, MinHeight: 0, MaxHeight: 0, Page: 0, PerPage: 0,
                 Path: "", Data: make([]u8, 0), TxBytes: make([]u8, 0), HashHex: "", Prove: false,
@@ -7529,14 +7530,14 @@ func main() i64 {
 
         var wal_file str = ""
         var pv_state_file str = ""
-        var dbs Ref[DiskBlockStore] = nil
-        var dkv Ref[DiskKV] = nil
+        var dbs Ref[storage.DiskBlockStore] = nil
+        var dkv Ref[storage.DiskKV] = nil
         if data_dir != "" {
             _ = dir_mkdir_all(data_dir)
             wal_file = data_dir + "/blocks.wal"
             pv_state_file = data_dir + "/priv_validator_state.json"
             // Crash-safe anti-double-sign: reload persisted (H, R, S) LastSignState BEFORE joining consensus!
-            var cs_init Ref[ConsensusState] = nd.Cs
+            var cs_init Ref[consensus.ConsensusState] = nd.Cs
             loaded_fpv, lerr := storage.LoadPrivValidatorState(pv_state_file, cs_init.PrivVal.PrivKey)
             if lerr != "" {
                 print_str("CRITICAL: failed to load priv_validator_state.json: " + lerr + "\n")
@@ -7559,14 +7560,14 @@ func main() i64 {
             dkv = dkv0
             storage.DiskKVSetAutoCompact(mut dkv, 512, 4)
             // The directory is set even with interval 0: a halt snapshot is always written.
-            var nd_s Ref[GnoLandNode] = nd
+            var nd_s Ref[gnoland.GnoLandNode] = nd
             nd_s.SnapDir = data_dir + "/snapshots"
             if snap_interval > 0 { nd_s.SnapInterval = snap_interval }
         }
         // Operator setting (D8): set before any snapshot load, which keeps app.opts.
         if halt_height > 0 {
-            var app_hh Ref[GnoLandApp] = nd.App
-            var o_hh AppOptions = app_hh.Opts
+            var app_hh Ref[gnoland.GnoLandApp] = nd.App
+            var o_hh gnoland.AppOptions = app_hh.Opts
             o_hh.HaltHeight = halt_height
             app_hh.Opts = o_hh
             app_hh.UpgradeHaltHeight = halt_height
@@ -7650,7 +7651,7 @@ func main() i64 {
                     return 1
                 }
             }
-            var rs Ref[BftRestoreState] = gnoland.GnolandBftRestoreInit(nd)
+            var rs Ref[gnoland.BftRestoreState] = gnoland.GnolandBftRestoreInit(nd)
             var rh i64 = 1
             snap_h, snap_rs, snap_err := load_newest_snapshot(mut nd, data_dir + "/snapshots", dbs, dkv, wal_file)
             if snap_err != "" {
@@ -7749,12 +7750,12 @@ func main() i64 {
             return 1
         }
 
-        var boot_fields []LogField = make([]LogField, 0)
-        push(mut boot_fields, LogField{Key: "chain_id", Val: chain_id})
-        push(mut boot_fields, LogField{Key: "height", Val: i64_to_str(gnoland.GnoLandNodeHeight(nd))})
-        push(mut boot_fields, LogField{Key: "rpc", Val: "127.0.0.1:" + i64_to_str(rpc_port)})
-        push(mut boot_fields, LogField{Key: "p2p", Val: "127.0.0.1:" + i64_to_str(p2p_port)})
-        print_str(log.FormatConsole(LogRecord{Level: log.LEVEL_INFO, TsSec: time_ms() / 1000, Module: "gnoland", Msg: "node started", Fields: boot_fields}) + "\n")
+        var boot_fields []log.LogField = make([]log.LogField, 0)
+        push(mut boot_fields, log.LogField{Key: "chain_id", Val: chain_id})
+        push(mut boot_fields, log.LogField{Key: "height", Val: i64_to_str(gnoland.GnoLandNodeHeight(nd))})
+        push(mut boot_fields, log.LogField{Key: "rpc", Val: "127.0.0.1:" + i64_to_str(rpc_port)})
+        push(mut boot_fields, log.LogField{Key: "p2p", Val: "127.0.0.1:" + i64_to_str(p2p_port)})
+        print_str(log.FormatConsole(log.LogRecord{Level: log.LEVEL_INFO, TsSec: time_ms() / 1000, Module: "gnoland", Msg: "node started", Fields: boot_fields}) + "\n")
         var ready_is_val str = "0"
         if gnoland.GnolandBftIsValidator(nd) { ready_is_val = "1" }
         print_str("[val-" + i64_to_str(val_idx) + "] READY chain_id=" + chain_id + " vals=" + i64_to_str(val_cnt) + " height=" + i64_to_str(gnoland.GnoLandNodeHeight(nd)) + " pv_hrs=" + i64_to_str(nd.Cs.PrivVal.State.Height) + "/" + i64_to_str(nd.Cs.PrivVal.State.Round) + "/" + i64_to_str(nd.Cs.PrivVal.State.Step) + " disk_bs_restored=" + i64_to_str(disk_bs_restored) + " tx_blocks_replayed=" + i64_to_str(tx_blocks_replayed) + " wal_replayed=" + i64_to_str(replayed) + " fast_synced=" + i64_to_str(synced) + " p2p_transport=" + p2p_transport + " rpc=127.0.0.1:" + i64_to_str(rpc_port) + " p2p=127.0.0.1:" + i64_to_str(p2p_port) + " genesis_pkgs=" + i64_to_str(rep.TxsOK) + " node_id=" + p2p.NodeKeyID(nd.NodeKey) + " validator=" + ready_is_val + "\n")
@@ -7781,7 +7782,7 @@ func main() i64 {
         g_peers_csv := peers_csv
         g_p2p_port := p2p_port
         tx_gossip_tid := thread_spawn(func() i64 {
-            g_nk := NodeKey{PrivKey: PrivKeyEd25519{Seed: gnoland.HexToBytes(g_nk_seed), Pub: gnoland.HexToBytes(g_nk_pub)}}
+            g_nk := p2p.NodeKey{PrivKey: crypto.PrivKeyEd25519{Seed: gnoland.HexToBytes(g_nk_seed), Pub: gnoland.HexToBytes(g_nk_pub)}}
             g_peers := parse_peer_endpoints(g_peers_csv)
             for sig_shutdown_requested() == 0 {
                 txh, ok := chan_recv(tx_gossip_ch)

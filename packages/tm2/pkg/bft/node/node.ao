@@ -90,29 +90,29 @@ func NodeClusterQuorumSafe(n_vals i64, n_online i64) bool
 type TM2Node struct {
     chain_id    str
     moniker     str
-    node_key    NodeKey
-    priv_val    Ref[FilePV]
-    wal         Ref[ConsensusWAL]
-    block_store Ref[BlockStore]
-    mempool     Ref[CListMempool]
-    app         Ref[BaseApp]
-    cs          Ref[ConsensusState]
-    p2p_switch  Ref[Switch]
-    block_pool  Ref[BlockPool]
-    rpc_env     Ref[Environment]
+    node_key    p2p.NodeKey
+    priv_val    Ref[privval.FilePV]
+    wal         Ref[wal.ConsensusWAL]
+    block_store Ref[blockstore.BlockStore]
+    mempool     Ref[mempool.CListMempool]
+    app         Ref[sdk.BaseApp]
+    cs          Ref[consensus.ConsensusState]
+    p2p_switch  Ref[p2p.Switch]
+    block_pool  Ref[blockchain.BlockPool]
+    rpc_env     Ref[rpc.Environment]
 }
 
 // Constructs and initializes a complete TM2 Node from GenesisDoc + genesis accounts.
 func NewNode(
-    gen_in GenesisDoc,
-    init_addrs []Address,
+    gen_in types.GenesisDoc,
+    init_addrs []crypto.Address,
     init_coins []str,
-    val_pv PrivKeyEd25519,
-    p2p_nk NodeKey,
+    val_pv crypto.PrivKeyEd25519,
+    p2p_nk p2p.NodeKey,
     moniker str,
     port i64
 ) (Ref[TM2Node], str) {
-    var app Ref[BaseApp] = sdk.NewBaseApp(moniker)
+    var app Ref[sdk.BaseApp] = sdk.NewBaseApp(moniker)
     ierr := sdk.BaseAppInitChain(mut app, gen_in.ChainID, init_addrs, init_coins)
     if ierr != "" {
         return nil, "InitChain failed: " + ierr
@@ -120,7 +120,7 @@ func NewNode(
     _ = sdk.BaseAppCommit(mut app)
     init_cid := sdk.BaseAppLastCommitID(app)
 
-    var gen GenesisDoc = gen_in
+    var gen types.GenesisDoc = gen_in
     gen.AppHash = init_cid.Hash
 
     st, gerr := state.MakeGenesisState(gen)
@@ -153,14 +153,14 @@ func NewNode(
 }
 
 // Executes a block's ABCI lifecycle (BeginBlock -> DeliverTx* -> EndBlock -> Commit) on BaseApp.
-func NodeExecuteBlockApp(mut app Ref[BaseApp], blk Block) ([]ResponseDeliverTx, ResponseEndBlock, []u8, str) {
-    var deliver_res []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
-    empty_end := ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]ValidatorUpdate, 0)}
+func NodeExecuteBlockApp(mut app Ref[sdk.BaseApp], blk types.Block) ([]abci.ResponseDeliverTx, abci.ResponseEndBlock, []u8, str) {
+    var deliver_res []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
+    empty_end := abci.ResponseEndBlock{Base: abci.ResponseOK(make([]u8, 0)), ValidatorUpdates: make([]abci.ValidatorUpdate, 0)}
     if !node_block_tx_bounds_ok(len(blk.Txs), NODE_MAX_TXS_PER_BLOCK) {
         return deliver_res, empty_end, make([]u8, 0), "block tx count exceeds max limit"
     }
     bh := types.BlockHash(blk)
-    abci_hdr := ABCIHeader{
+    abci_hdr := abci.ABCIHeader{
         ChainID: blk.Header.ChainID,
         Height: blk.Header.Height,
         TimeSec: blk.Header.TimeSec,
@@ -169,14 +169,14 @@ func NodeExecuteBlockApp(mut app Ref[BaseApp], blk Block) ([]ResponseDeliverTx, 
         AppHash: blk.Header.AppHash,
         ProposerAddress: blk.Header.ProposerAddress,
     }
-    _ = sdk.BaseAppBeginBlock(mut app, RequestBeginBlock{Hash: bh, Header: abci_hdr})
+    _ = sdk.BaseAppBeginBlock(mut app, abci.RequestBeginBlock{Hash: bh, Header: abci_hdr})
     var i i64 = 0
     for i < len(blk.Txs) {
-        dres := sdk.BaseAppDeliverTx(mut app, RequestDeliverTx{Tx: blk.Txs[i].Data})
+        dres := sdk.BaseAppDeliverTx(mut app, abci.RequestDeliverTx{Tx: blk.Txs[i].Data})
         push(mut deliver_res, dres)
         i++
     }
-    end_res := sdk.BaseAppEndBlock(mut app, RequestEndBlock{Height: blk.Header.Height})
+    end_res := sdk.BaseAppEndBlock(mut app, abci.RequestEndBlock{Height: blk.Header.Height})
     com_res := sdk.BaseAppCommit(mut app)
     if com_res.Base.Code != 0 {
         return deliver_res, end_res, make([]u8, 0), "BaseApp Commit failed: " + com_res.Base.Log
@@ -186,24 +186,24 @@ func NodeExecuteBlockApp(mut app Ref[BaseApp], blk Block) ([]ResponseDeliverTx, 
 
 // Finalizes a BFT2-committed block on a validator node:
 // ABCI execution -> ConsensusState FinalizeCommit (BlockStore + WAL + State H+1) -> Mempool update -> RPC indexing.
-func NodeFinalizeConsensusBlock(mut nd Ref[TM2Node], blk Block, round i64) str {
+func NodeFinalizeConsensusBlock(mut nd Ref[TM2Node], blk types.Block, round i64) str {
     if is_nil(nd) {
         return "nil Node"
     }
-    var app Ref[BaseApp] = nd.app
+    var app Ref[sdk.BaseApp] = nd.app
     dres, eres, app_hash, eerr := NodeExecuteBlockApp(mut app, blk)
     if eerr != "" {
         return eerr
     }
-    var cs Ref[ConsensusState] = nd.cs
+    var cs Ref[consensus.ConsensusState] = nd.cs
     _, _, ferr := consensus.CsFinalizeCommit(mut cs, round, dres, eres.ValidatorUpdates, app_hash)
     if ferr != "" {
         return ferr
     }
-    var mp Ref[CListMempool] = nd.mempool
+    var mp Ref[mempool.CListMempool] = nd.mempool
     mempool.MpUpdate(mut mp, blk.Header.Height, blk.Txs)
 
-    var env Ref[Environment] = nd.rpc_env
+    var env Ref[rpc.Environment] = nd.rpc_env
     env.State = cs.State
     rpc.EnvIndexBlockResults(mut env, blk.Header.Height, blk.Txs, dres, eres)
 
@@ -215,49 +215,49 @@ func NodeFinalizeConsensusBlock(mut nd Ref[TM2Node], blk Block, round i64) str {
 
 // Applies a fast-synced block (received via P2P BlockchainReactor) on a catching-up full node:
 // Verifies BFT2 Commit quorum -> saves to BlockStore -> executes ABCI -> advances State & RPC index.
-func NodeApplyFastSyncBlock(mut nd Ref[TM2Node], blk Block, commit Commit) str {
+func NodeApplyFastSyncBlock(mut nd Ref[TM2Node], blk types.Block, commit types.Commit) str {
     if is_nil(nd) {
         return "nil Node"
     }
-    var bs Ref[BlockStore] = nd.block_store
+    var bs Ref[blockstore.BlockStore] = nd.block_store
     cur_st := nd.cs.State
     verr := blockchain.ReactorVerifyAndSaveBlock(cur_st, mut bs, blk, commit)
     if verr != "" {
         return verr
     }
-    var app Ref[BaseApp] = nd.app
+    var app Ref[sdk.BaseApp] = nd.app
     dres, eres, app_hash, eerr := NodeExecuteBlockApp(mut app, blk)
     if eerr != "" {
         return eerr
     }
     parts := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
+    bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
     nst, uerr := state.UpdateState(cur_st, bid, blk.Header, dres, eres.ValidatorUpdates, app_hash)
     if uerr != "" {
         return uerr
     }
-    var cs Ref[ConsensusState] = nd.cs
+    var cs Ref[consensus.ConsensusState] = nd.cs
     cs.State = nst
     cs.Height = blk.Header.Height + 1
 
-    var env Ref[Environment] = nd.rpc_env
+    var env Ref[rpc.Environment] = nd.rpc_env
     env.State = nst
     rpc.EnvIndexBlockResults(mut env, blk.Header.Height, blk.Txs, dres, eres)
     return ""
 }
 
-func NodeReapMempoolTxs(nd Ref[TM2Node]) []Bytes {
+func NodeReapMempoolTxs(nd Ref[TM2Node]) []merkle.Bytes {
     if is_nil(nd) {
-        return make([]Bytes, 0)
+        return make([]merkle.Bytes, 0)
     }
     return mempool.MpReapMaxBytesMaxGas(nd.mempool, 1048576, 10000000)
 }
 
-func NodeRPC(mut nd Ref[TM2Node], req RPCRequest) RPCResponse {
+func NodeRPC(mut nd Ref[TM2Node], req rpc.RPCRequest) rpc.RPCResponse {
     if is_nil(nd) {
         return rpc.RPCErr(req.ID, rpc.JSONRPC_ERR_INTERNAL, "nil Node")
     }
-    var env Ref[Environment] = nd.rpc_env
+    var env Ref[rpc.Environment] = nd.rpc_env
     return rpc.RPCDispatch(mut env, req)
 }
 
