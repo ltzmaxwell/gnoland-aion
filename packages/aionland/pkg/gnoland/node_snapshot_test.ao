@@ -414,3 +414,41 @@ func test_pol_valid_block_reproposal_liveness() {
     assert(ns1e == "", "ns1 decode")
     assert(GnolandVerifySnapshotSyncLine(sl1, blk1, ns1, "pol-live") == "", "PoL snapshot sync_line verify")
 }
+
+func test_node_snapshot_encode_fields_and_dev_key_guard() {
+    // 1. Publicly derivable dev key must be caught by GenesisHasPublicDevValidator.
+    dev_pk := crypto.Ed25519PrivkeyPubkey(testchain_val_privkey("prod-chain", 2))
+    var dev_vals []Validator = make([]Validator, 0)
+    push(mut dev_vals, types.NewValidator(dev_pk, 10))
+    assert(GenesisHasPublicDevValidator("prod-chain", dev_vals) != "", "must reject public dev key")
+
+    // 2. Real random/distinct key must be accepted.
+    real_pk := crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("real-prod-validator-key-xyz-9999")))
+    var real_vals []Validator = make([]Validator, 0)
+    push(mut real_vals, types.NewValidator(real_pk, 15))
+    assert(GenesisHasPublicDevValidator("prod-chain", real_vals) == "", "must accept real key")
+
+    // 3. Round-trip NodeSnapshotEncodeFields on a standalone GnoLandApp (balances + counter realm + proposer priority).
+    nd0, _, err0 := NewTestchainNode("fields-snap", 0, 1, 26656)
+    assert(err0 == "")
+    var nd Ref[GnoLandNode] = nd0
+    _, _, perr := GnoLandNodeProduceBlock(mut nd, 1700000001)
+    assert(perr == "")
+    st := nd.Cs.State
+    raw_fields := NodeSnapshotEncodeFields(
+        st.LastBlockHeight, st.LastBlockID, st.LastBlockTimeSec,
+        st.LastBlockTotalTxs, st.LastHeightValidatorsChanged,
+        st.LastResultsHash, st.AppHash,
+        st.LastValidators, st.Validators, st.NextValidators,
+        nd.App, nd.TxResList, nd.RPCEnv.BlockResults, nd.RPCEnv.TxIndex
+    )
+    ns, derr, fatal := NodeSnapshotDecode(raw_fields)
+    assert(!fatal && derr == "", "fields snapshot decode failed: " + derr)
+    assert(ns.Height == st.LastBlockHeight)
+    assert(BytesToHex(ns.AppHash) == BytesToHex(st.AppHash))
+    assert(ns.Vals.Validators[0].ProposerPriority == st.Validators.Validators[0].ProposerPriority)
+    var restored_app Ref[GnoLandApp] = NewGnoLandApp(DefaultAppOptions("restored"))
+    ropts := restored_app.Opts
+    assert(DecodeNonVM(ns.AppBz, ropts, mut restored_app) == "", "DecodeNonVM failed")
+    assert(BytesToHex(restored_app.AppHash) == BytesToHex(nd.App.AppHash))
+}

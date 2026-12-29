@@ -32,6 +32,10 @@ type NodeSnapshot struct {
     MigratedFrom    i64 // format read from disk when older than this one, else 0
 }
 
+func EmptyNodeSnapshot() NodeSnapshot {
+    return empty_node_snapshot()
+}
+
 func empty_node_snapshot() NodeSnapshot {
     return NodeSnapshot{Height: 0, LastBid: types.ZeroBlockID(), TimeSec: 0, TotalTxs: 0, ValsChanged: 0,
         ResultsHash: make([]u8, 0), AppHash: make([]u8, 0), LastVals: nil, Vals: nil, NextVals: nil, AppBz: make([]u8, 0),
@@ -125,41 +129,91 @@ func snap_validate_valset(vs Ref[ValidatorSet]) str {
 }
 
 // True while a validator change is in flight; no snapshot is written then (D9).
-func GnolandSnapshotBlocked(nd Ref[GnoLandNode]) bool {
-    if is_nil(nd) || is_nil(nd.App) || is_nil(nd.Cs) { return true }
-    if len(nd.App.PendingValUpdates) > 0 { return true }
-    st := nd.Cs.State
-    return BytesToHex(types.ValsetHash(st.NextValidators)) != BytesToHex(types.ValsetHash(st.Validators))
+func NodeSnapshotBlockedState(app Ref[GnoLandApp], vals Ref[ValidatorSet], next_vals Ref[ValidatorSet]) bool {
+    if is_nil(app) || is_nil(vals) || is_nil(next_vals) { return true }
+    if len(app.PendingValUpdates) > 0 { return true }
+    return BytesToHex(types.ValsetHash(next_vals)) != BytesToHex(types.ValsetHash(vals))
 }
 
-func NodeSnapshotEncode(nd Ref[GnoLandNode]) []u8 {
+func GnolandSnapshotBlocked(nd Ref[GnoLandNode]) bool {
+    if is_nil(nd) || is_nil(nd.App) || is_nil(nd.Cs) { return true }
     st := nd.Cs.State
+    return NodeSnapshotBlockedState(nd.App, st.Validators, st.NextValidators)
+}
+
+func NodeSnapshotEncodeFields(
+    height i64,
+    last_bid BlockID,
+    time_sec i64,
+    total_txs i64,
+    vals_changed i64,
+    results_hash []u8,
+    app_hash []u8,
+    last_vals Ref[ValidatorSet],
+    vals Ref[ValidatorSet],
+    next_vals Ref[ValidatorSet],
+    app Ref[GnoLandApp],
+    tx_res []GnoTxResultEntry,
+    blk_results []BlockResultsEntry,
+    tx_index []TxResultEntry
+) []u8 {
     var b []u8 = make([]u8, 0)
-    SnapWI64(mut b, st.LastBlockHeight)
-    SnapWBytes(mut b, st.LastBlockID.Hash)
-    SnapWI64(mut b, st.LastBlockID.PartsHeader.Total)
-    SnapWBytes(mut b, st.LastBlockID.PartsHeader.Hash)
-    SnapWI64(mut b, st.LastBlockTimeSec)
-    SnapWI64(mut b, st.LastBlockTotalTxs)
-    SnapWI64(mut b, st.LastHeightValidatorsChanged)
-    SnapWBytes(mut b, st.LastResultsHash)
-    SnapWBytes(mut b, st.AppHash)
-    SnapWValset(mut b, st.LastValidators)
-    SnapWValset(mut b, st.Validators)
-    SnapWValset(mut b, st.NextValidators)
-    SnapWBytes(mut b, EncodeNonVM(nd.App))
-    SnapWIndexes(mut b, nd)
+    SnapWI64(mut b, height)
+    SnapWBytes(mut b, last_bid.Hash)
+    SnapWI64(mut b, last_bid.PartsHeader.Total)
+    SnapWBytes(mut b, last_bid.PartsHeader.Hash)
+    SnapWI64(mut b, time_sec)
+    SnapWI64(mut b, total_txs)
+    SnapWI64(mut b, vals_changed)
+    SnapWBytes(mut b, results_hash)
+    SnapWBytes(mut b, app_hash)
+    SnapWValset(mut b, last_vals)
+    SnapWValset(mut b, vals)
+    SnapWValset(mut b, next_vals)
+    SnapWBytes(mut b, EncodeNonVM(app))
+    SnapWIndexesRaw(mut b, tx_res, blk_results, tx_index)
     SnapWI64(mut b, MIN_RULES)
     SnapWI64(mut b, MAX_RULES)
     var out []u8 = make([]u8, 0)
     SnapWRaw(mut out, NODE_SNAP_MAGIC + " " + i64_to_str(NODE_SNAP_FORMAT_VERSION) + " " +
-        i64_to_str(st.LastBlockHeight) + " " + sha256_hex(bytes_to_str(b)) + "\n")
+        i64_to_str(height) + " " + sha256_hex(bytes_to_str(b)) + "\n")
     var i i64 = 0
     for i < len(b) {
         push(mut out, b[i])
         i++
     }
     return out
+}
+
+func NodeSnapshotEncode(nd Ref[GnoLandNode]) []u8 {
+    st := nd.Cs.State
+    return NodeSnapshotEncodeFields(
+        st.LastBlockHeight, st.LastBlockID, st.LastBlockTimeSec,
+        st.LastBlockTotalTxs, st.LastHeightValidatorsChanged,
+        st.LastResultsHash, st.AppHash,
+        st.LastValidators, st.Validators, st.NextValidators,
+        nd.App, nd.TxResList, nd.RPCEnv.BlockResults, nd.RPCEnv.TxIndex
+    )
+}
+
+// Rejects any genesis validator whose Ed25519 pubkey matches a publicly derivable dev key
+// (`TestchainValPrivkey(chain_id, 0..63)`), preventing dev keys from reaching production nodes.
+func GenesisHasPublicDevValidator(chain_id str, vals []Validator) str {
+    var vi i64 = 0
+    for vi < len(vals) {
+        vpk := vals[vi].PubKey.Data
+        var di i64 = 0
+        for di < TESTCHAIN_MAX_VALS {
+            dpk := crypto.Ed25519PrivkeyPubkey(testchain_val_privkey(chain_id, di))
+            if crypto.BytesEqCt(vpk, dpk.Data) {
+                return "genesis validator " + crypto.AddressToBech32(vals[vi].Address) +
+                    " uses publicly derivable dev key (testchain_val_privkey idx=" + i64_to_str(di) + ")"
+            }
+            di++
+        }
+        vi++
+    }
+    return ""
 }
 
 // Returns (snapshot, err, fatal); fatal means a format version this binary cannot read.
@@ -366,11 +420,11 @@ func snap_r_deliver(mut r Ref[SnapRd]) ResponseDeliverTx {
 }
 
 // The RPC tx and block-result indexes: execution results that stored blocks cannot rebuild.
-func SnapWIndexes(mut b []u8, nd Ref[GnoLandNode]) {
-    SnapWI64(mut b, len(nd.TxResList))
+func SnapWIndexesRaw(mut b []u8, tx_res []GnoTxResultEntry, blk_results []BlockResultsEntry, tx_index []TxResultEntry) {
+    SnapWI64(mut b, len(tx_res))
     var i i64 = 0
-    for i < len(nd.TxResList) {
-        e := nd.TxResList[i]
+    for i < len(tx_res) {
+        e := tx_res[i]
         snap_w_str(mut b, e.HashHex)
         SnapWI64(mut b, e.Height)
         SnapWI64(mut b, e.Index)
@@ -379,11 +433,10 @@ func SnapWIndexes(mut b []u8, nd Ref[GnoLandNode]) {
         snap_w_str(mut b, e.Data)
         i++
     }
-    env := nd.RPCEnv
-    SnapWI64(mut b, len(env.BlockResults))
+    SnapWI64(mut b, len(blk_results))
     i = 0
-    for i < len(env.BlockResults) {
-        br := env.BlockResults[i]
+    for i < len(blk_results) {
+        br := blk_results[i]
         SnapWI64(mut b, br.Height)
         SnapWI64(mut b, len(br.DeliverTxs))
         var j i64 = 0
@@ -403,10 +456,10 @@ func SnapWIndexes(mut b []u8, nd Ref[GnoLandNode]) {
         }
         i++
     }
-    SnapWI64(mut b, len(env.TxIndex))
+    SnapWI64(mut b, len(tx_index))
     i = 0
-    for i < len(env.TxIndex) {
-        te := env.TxIndex[i]
+    for i < len(tx_index) {
+        te := tx_index[i]
         snap_w_str(mut b, te.TxHashHex)
         SnapWI64(mut b, te.Height)
         SnapWI64(mut b, te.Index)
@@ -414,6 +467,10 @@ func SnapWIndexes(mut b []u8, nd Ref[GnoLandNode]) {
         snap_w_deliver(mut b, te.Result)
         i++
     }
+}
+
+func SnapWIndexes(mut b []u8, nd Ref[GnoLandNode]) {
+    SnapWIndexesRaw(mut b, nd.TxResList, nd.RPCEnv.BlockResults, nd.RPCEnv.TxIndex)
 }
 
 func snap_r_indexes(mut r Ref[SnapRd], mut ns NodeSnapshot) {
@@ -501,12 +558,18 @@ func ParseSnapshotHeights(text str, tip i64) ([]i64, i64) {
 
 // Whether to write a snapshot at height h, given the newest written one: at each multiple of
 // interval (or the first later height with no validator change in flight) and at the halt height.
-func GnolandSnapshotDue(nd Ref[GnoLandNode], h i64, newest i64, interval i64, halt i64) (bool, str) {
+func NodeSnapshotDueState(app Ref[GnoLandApp], vals Ref[ValidatorSet], next_vals Ref[ValidatorSet], h i64, newest i64, interval i64, halt i64) (bool, str) {
     if interval <= 0 || h < 1 { return false, "" }
     last_mult := h - h % interval
     if h != halt && !(last_mult >= interval && newest < last_mult) { return false, "" }
-    if GnolandSnapshotBlocked(nd) { return false, "validator updates pending" }
+    if NodeSnapshotBlockedState(app, vals, next_vals) { return false, "validator updates pending" }
     return true, ""
+}
+
+func GnolandSnapshotDue(nd Ref[GnoLandNode], h i64, newest i64, interval i64, halt i64) (bool, str) {
+    if is_nil(nd) || is_nil(nd.App) || is_nil(nd.Cs) { return false, "" }
+    st := nd.Cs.State
+    return NodeSnapshotDueState(nd.App, st.Validators, st.NextValidators, h, newest, interval, halt)
 }
 
 // "" when the header names this format version and the body sha256 matches.
