@@ -2,6 +2,7 @@ package blockstore
 
 import "../../crypto"
 import "../types"
+import "../../crypto/merkle"
 
 func test_blockstore_continuity_and_loads() {
     var bs Ref[BlockStore] = NewBlockStore()
@@ -10,11 +11,11 @@ func test_blockstore_continuity_and_loads() {
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("bs-val"))
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     v := types.NewValidator(pk, 10)
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, v)
     vs, _ := types.NewValidatorSet(vals)
 
-    hdr1 := Header{
+    hdr1 := types.Header{
         Version: "0.1", ChainID: "bs-chain", Height: 1, TimeSec: 100,
         NumTxs: 0, TotalTxs: 0, AppVersion: "1",
         LastBlockID: types.ZeroBlockID(), LastCommitHash: make([]u8, 0),
@@ -23,24 +24,24 @@ func test_blockstore_continuity_and_loads() {
         AppHash: make([]u8, 0), LastResultsHash: make([]u8, 0),
         ProposerAddress: v.Address,
     }
-    b1 := types.MakeBlock(hdr1, make([]Bytes, 0), types.EmptyCommit())
+    b1 := types.MakeBlock(hdr1, make([]merkle.Bytes, 0), types.EmptyCommit())
     ps1 := types.NewPartSetFromData(types.BlockHash(b1), 65536)
     assert(BsSaveBlock(mut bs, b1, ps1, types.EmptyCommit()) == "", "save height 1")
     assert(BsBase(bs) == 1 && BsHeight(bs) == 1, "base=1 height=1")
 
     // Skipping height 2 (trying height 3) MUST be rejected!
-    var hdr3 Header = hdr1
+    var hdr3 types.Header = hdr1
     hdr3.Height = 3
-    b3 := types.MakeBlock(hdr3, make([]Bytes, 0), types.EmptyCommit())
+    b3 := types.MakeBlock(hdr3, make([]merkle.Bytes, 0), types.EmptyCommit())
     assert(BsSaveBlock(mut bs, b3, ps1, types.EmptyCommit()) != "", "gap height 3 rejected")
 
     // Overwriting height 1 MUST be rejected!
     assert(BsSaveBlock(mut bs, b1, ps1, types.EmptyCommit()) != "", "duplicate height 1 rejected")
 
     // Saving height 2 succeeds and loads cleanly
-    var hdr2 Header = hdr1
+    var hdr2 types.Header = hdr1
     hdr2.Height = 2
-    b2 := types.MakeBlock(hdr2, make([]Bytes, 0), types.EmptyCommit())
+    b2 := types.MakeBlock(hdr2, make([]merkle.Bytes, 0), types.EmptyCommit())
     ps2 := types.NewPartSetFromData(types.BlockHash(b2), 65536)
     assert(BsSaveBlock(mut bs, b2, ps2, types.EmptyCommit()) == "", "save height 2")
 
@@ -57,13 +58,13 @@ func test_blockstore_prune_below_bounds_and_tip_retention() {
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("bs-prune-val"))
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     v := types.NewValidator(pk, 10)
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     push(mut vals, v)
     vs, _ := types.NewValidatorSet(vals)
 
     var h i64 = 1
     for h <= 300 {
-        hdr := Header{
+        hdr := types.Header{
             Version: "0.1", ChainID: "bs-prune", Height: h, TimeSec: 100 + h,
             NumTxs: 0, TotalTxs: 0, AppVersion: "1",
             LastBlockID: types.ZeroBlockID(), LastCommitHash: make([]u8, 0),
@@ -72,7 +73,7 @@ func test_blockstore_prune_below_bounds_and_tip_retention() {
             AppHash: make([]u8, 0), LastResultsHash: make([]u8, 0),
             ProposerAddress: v.Address,
         }
-        blk := types.MakeBlock(hdr, make([]Bytes, 0), types.EmptyCommit())
+        blk := types.MakeBlock(hdr, make([]merkle.Bytes, 0), types.EmptyCommit())
         ps := types.NewPartSetFromData(types.BlockHash(blk), 65536)
         assert(BsSaveBlock(mut bs, blk, ps, types.EmptyCommit()) == "")
         h++
@@ -89,7 +90,7 @@ func test_blockstore_prune_below_bounds_and_tip_retention() {
     // Pruning past height must clamp to tip and preserve continuity for height 301.
     BsPruneBelow(mut bs, 999)
     assert(BsBase(bs) == 300 && BsHeight(bs) == 300 && len(bs.items) == 1, "clamped to tip")
-    hdr301 := Header{
+    hdr301 := types.Header{
         Version: "0.1", ChainID: "bs-prune", Height: 301, TimeSec: 401,
         NumTxs: 0, TotalTxs: 0, AppVersion: "1",
         LastBlockID: types.ZeroBlockID(), LastCommitHash: make([]u8, 0),
@@ -98,7 +99,7 @@ func test_blockstore_prune_below_bounds_and_tip_retention() {
         AppHash: make([]u8, 0), LastResultsHash: make([]u8, 0),
         ProposerAddress: v.Address,
     }
-    b301 := types.MakeBlock(hdr301, make([]Bytes, 0), types.EmptyCommit())
+    b301 := types.MakeBlock(hdr301, make([]merkle.Bytes, 0), types.EmptyCommit())
     ps301 := types.NewPartSetFromData(types.BlockHash(b301), 65536)
     assert(BsSaveBlock(mut bs, b301, ps301, types.EmptyCommit()) == "")
     assert(BsBase(bs) == 300 && BsHeight(bs) == 301 && len(bs.items) == 2)

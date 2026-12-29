@@ -69,6 +69,37 @@ verify_pkg() {
     fi
 }
 
+verify_shell_pkg() {
+    local pkg_dir="$1"
+    local cert_out="$2"
+    shift 2
+    local dep_flags=("$@")
+
+    echo "--- Verifying $pkg_dir (native shell) ---"
+    local check_out
+    if [ "${#dep_flags[@]}" -gt 0 ]; then
+        check_out="$("$AIONC" check --report "${PUB_FLAGS[@]}" "${SIGN_FLAGS[@]}" "${dep_flags[@]}" --emit-cert "$cert_out" "$pkg_dir")"
+    else
+        check_out="$("$AIONC" check --report "${SIGN_FLAGS[@]}" --emit-cert "$cert_out" "$pkg_dir")"
+    fi
+    echo "  check: $check_out"
+    if [[ "$check_out" != *"status=proven"* ]] || [[ "$check_out" != *"unknown=0"* ]]; then
+        echo "FAIL: $pkg_dir did not achieve status=proven unknown=0!" >&2
+        exit 1
+    fi
+    local test_out
+    if [ "${#dep_flags[@]}" -gt 0 ]; then
+        test_out="$("$AIONC" test "${PUB_FLAGS[@]}" "${dep_flags[@]}" "$pkg_dir")"
+    else
+        test_out="$("$AIONC" test "$pkg_dir")"
+    fi
+    echo "  test:  $test_out"
+    if [[ "$test_out" != *"0 leaks"* ]]; then
+        echo "FAIL: $pkg_dir reported memory leaks!" >&2
+        exit 1
+    fi
+}
+
 echo "========================================================================="
 echo " Aion.land (1:1 gno.land) Pure-Aion Full Verification Gate (Phases 1-5)"
 echo "========================================================================="
@@ -123,14 +154,14 @@ TM2_FULL_DEPS=(
 verify_pkg packages/aionland/pkg/gnoland/ugnot "$CERTS/al_ugnot.cert.json"    yes
 verify_pkg packages/aionland/pkg/log           "$CERTS/al_log.cert.json"      yes
 verify_pkg packages/aionland/pkg/upgrades      "$CERTS/al_upgrades.cert.json" yes
-verify_pkg packages/aionland/pkg/sdk/vm        "$CERTS/al_sdk_vm.cert.json"   yes \
+verify_shell_pkg packages/aionland/pkg/sdk/vm  "$CERTS/al_sdk_vm.cert.json" \
     "${TM2_SDK_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json"
 
 # -------------------------------------------------------------------------
 # Phase 2: Full GnoLand App, Genesis & Node (1 package)
 # -------------------------------------------------------------------------
-verify_pkg packages/aionland/pkg/gnoland "$CERTS/al_gnoland.cert.json" yes \
+verify_shell_pkg packages/aionland/pkg/gnoland "$CERTS/al_gnoland.cert.json" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \
@@ -140,8 +171,7 @@ verify_pkg packages/aionland/pkg/gnoland "$CERTS/al_gnoland.cert.json" yes \
 # -------------------------------------------------------------------------
 # Phase 3: GnoClient & KeysCLI (2 packages)
 # -------------------------------------------------------------------------
-verify_pkg packages/aionland/pkg/gnoclient "$CERTS/al_gnoclient.cert.json" yes \
-    --gno-fns "ClientGasWantedValid,client_fee_amount_valid,ClientSeqNextSafe,ClientRPCPortValid" \
+verify_shell_pkg packages/aionland/pkg/gnoclient "$CERTS/al_gnoclient.cert.json" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \
@@ -149,7 +179,7 @@ verify_pkg packages/aionland/pkg/gnoclient "$CERTS/al_gnoclient.cert.json" yes \
     --dep-cert "$CERTS/al_sdk_vm.cert.json" \
     --dep-cert "$CERTS/al_gnoland.cert.json"
 
-verify_pkg packages/aionland/pkg/keyscli "$CERTS/al_keyscli.cert.json" yes \
+verify_shell_pkg packages/aionland/pkg/keyscli "$CERTS/al_keyscli.cert.json" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \
@@ -166,7 +196,7 @@ verify_pkg packages/aionland/pkg/gnoweb/markdown   "$CERTS/al_gnoweb_markdown.ce
 verify_pkg packages/aionland/pkg/gnoweb/components "$CERTS/al_gnoweb_components.cert.json" yes \
     --dep-cert "$CERTS/al_gnoweb_markdown.cert.json"
 
-verify_pkg packages/aionland/pkg/gnoweb/indexer "$CERTS/al_gnoweb_indexer.cert.json" yes \
+verify_shell_pkg packages/aionland/pkg/gnoweb/indexer "$CERTS/al_gnoweb_indexer.cert.json" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \
@@ -174,7 +204,7 @@ verify_pkg packages/aionland/pkg/gnoweb/indexer "$CERTS/al_gnoweb_indexer.cert.j
     --dep-cert "$CERTS/al_sdk_vm.cert.json" \
     --dep-cert "$CERTS/al_gnoland.cert.json"
 
-verify_pkg packages/aionland/pkg/gnoweb "$CERTS/al_gnoweb.cert.json" yes \
+verify_shell_pkg packages/aionland/pkg/gnoweb "$CERTS/al_gnoweb.cert.json" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \
@@ -190,7 +220,7 @@ verify_pkg packages/aionland/pkg/gnoweb "$CERTS/al_gnoweb.cert.json" yes \
 # -------------------------------------------------------------------------
 # Phase 5: End-to-End Integration Suite (1 package)
 # -------------------------------------------------------------------------
-verify_pkg packages/aionland/pkg/integration "$CERTS/al_integration.cert.json" yes \
+verify_shell_pkg packages/aionland/pkg/integration "$CERTS/al_integration.cert.json" \
     "${TM2_FULL_DEPS[@]}" \
     --dep-cert "$CERTS/al_ugnot.cert.json" \
     --dep-cert "$CERTS/al_log.cert.json" \

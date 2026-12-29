@@ -16,7 +16,7 @@ type ObjMeta struct {
 }
 
 type GnoStore struct {
-    Root        Ref[AvlNode]
+    Root        Ref[avl.AvlNode]
     PkgSeq      Map[str, i64]
     PkgMeta     Map[str, Ref[ObjMeta]]
     GlobalStamp i64
@@ -62,7 +62,7 @@ func store_pkg_seq_bump(mut seqs Map[str, i64], pkgpath str) i64
     ensures result <= BC_MAX_I64
 {
     var seq i64 = 1
-    if map_has(seqs, pkgpath) == 1 {
+    if map_has(seqs, pkgpath) {
         prev := map_get(seqs, pkgpath)
         if prev < 0 {
             seq = 1
@@ -96,7 +96,7 @@ func store_alloc_meta(mut st Ref[GnoStore], pkgpath str, owner_id str) Ref[ObjMe
         IsDirty: 1,
         CrossingStamp: stamp,
     })
-    if map_has(st.PkgMeta, pkgpath) == 0 {
+    if !map_has(st.PkgMeta, pkgpath) {
         map_set(mut st.PkgMeta, pkgpath, meta)
     }
     return meta
@@ -119,18 +119,18 @@ func StoreRootHash(st Ref[GnoStore]) str {
 }
 
 func StorePkgMeta(st Ref[GnoStore], pkgpath str) (str, str, i64) {
-    if is_nil(st) || map_has(st.PkgMeta, pkgpath) == 0 {
+    if is_nil(st) || !map_has(st.PkgMeta, pkgpath) {
         return "", "", 0
     }
     meta := map_get(st.PkgMeta, pkgpath)
     return meta.ObjectID, meta.OwnerID, meta.CrossingStamp
 }
 
-func StoreSnapshot(st Ref[GnoStore]) Ref[AvlNode] {
+func StoreSnapshot(st Ref[GnoStore]) Ref[avl.AvlNode] {
     return st.Root
 }
 
-func StoreRollback(mut st Ref[GnoStore], saved Ref[AvlNode]) i64 {
+func StoreRollback(mut st Ref[GnoStore], saved Ref[avl.AvlNode]) i64 {
     st.Root = saved
     return 0
 }

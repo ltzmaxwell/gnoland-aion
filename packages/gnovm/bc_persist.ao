@@ -1,5 +1,7 @@
 package gnovm
 
+import "std/avl"
+
 // GnoBC Live `std/avl` Orthogonal Persistence, Storage Byte-Delta Accounting & Atomic Rollback (M61).
 //
 // Every transaction executed by `GnoBC` runs inside an atomic `BcTxBegin` / `BcTxCommit` /
@@ -204,7 +206,7 @@ func bc_encode_child(m Ref[GnoMachine], cid i64, by_ref i64, mut ids Map[i64, i6
     if by_ref == 0 && (is_nil(cv) || cv.Kind <= 3 || cv.Kind == 11) {
         return bc_encode_node(m, cv, mut ids, mut queue)
     }
-    if map_has(ids, cid) == 0 {
+    if !map_has(ids, cid) {
         map_set(mut ids, cid, len(queue))
         push(mut queue, cid)
     }
@@ -275,10 +277,10 @@ func bc_encode_node(m Ref[GnoMachine], v Ref[GnoVal], mut ids Map[i64, i64], mut
         var i i64 = 0
         for i < len(v.MapKeys) {
             k := v.MapKeys[i]
-            if map_has(v.MapEntries, k) == 1 {
+            if map_has(v.MapEntries, k) {
                 if first == 0 { s = s + "," }
                 first = 0
-                if map_has(v.MapKeyCells, k) == 1 {
+                if map_has(v.MapKeyCells, k) {
                     s = s + bc_encode_child(m, map_get(v.MapKeyCells, k), 0, mut ids, mut queue)
                 } else {
                     s = s + k
@@ -373,7 +375,7 @@ type BcTxFrame struct {
 // Immutable handle returned by `BcTxBegin` and passed back to `BcTxCommit` / `BcTxRollback` / `BcTxFinish`.
 type BcTxSnapshot struct {
     tx_id          i64
-    avl_root       Ref[AvlNode]
+    avl_root       Ref[avl.AvlNode]
     bank_coins     Map[str, i64]
     bank_totals    Map[str, i64]
     pkgs           Map[str, Ref[GnoPkg]]
@@ -410,14 +412,14 @@ func bc_idx_ensure_init(mut m Ref[GnoMachine]) {
 }
 
 func bc_idx_unindex_realm(mut m Ref[GnoMachine], ppath str) {
-    if m.TxIdxInited == 0 || map_has(m.TxIdxRealms, ppath) == 0 { return }
+    if m.TxIdxInited == 0 || !map_has(m.TxIdxRealms, ppath) { return }
     ridx := map_get(m.TxIdxRealms, ppath)
     var i i64 = 0
     for i < len(ridx.cells) {
         cid := ridx.cells[i]
-        if map_has(m.TxCellRealms, cid) == 1 {
+        if map_has(m.TxCellRealms, cid) {
             var cs Ref[BcRealmSet] = map_get(m.TxCellRealms, cid)
-            if map_has(cs.realms, ppath) == 1 {
+            if map_has(cs.realms, ppath) {
                 map_del(mut cs.realms, ppath)
                 if len(cs.realms) == 0 {
                     map_del(mut m.TxCellRealms, cid)
@@ -431,7 +433,7 @@ func bc_idx_unindex_realm(mut m Ref[GnoMachine], ppath str) {
         rid := ridx.refs[j]
         if rid >= 0 && rid < len(m.TxRefRealms) {
             var rs Ref[BcRealmSet] = m.TxRefRealms[rid]
-            if map_has(rs.realms, ppath) == 1 {
+            if map_has(rs.realms, ppath) {
                 map_del(mut rs.realms, ppath)
             }
         }
@@ -442,7 +444,7 @@ func bc_idx_unindex_realm(mut m Ref[GnoMachine], ppath str) {
 
 func bc_idx_mark_local_envs(m Ref[GnoMachine], env_id i64, mut seen_envs Map[i64, i64], mut out []i64) {
     var eid i64 = env_id
-    for eid >= 0 && eid < len(m.Envs) && map_has(seen_envs, eid) == 0 {
+    for eid >= 0 && eid < len(m.Envs) && !map_has(seen_envs, eid) {
         e := m.Envs[eid]
         if e.ParentID < 0 { break }
         map_set(mut seen_envs, eid, 1)
@@ -458,7 +460,7 @@ func bc_idx_mark_local_envs(m Ref[GnoMachine], env_id i64, mut seen_envs Map[i64
 
 func bc_idx_index_realm(mut m Ref[GnoMachine], ppath str, seed_store i64) {
     bc_idx_ensure_init(mut m)
-    if map_has(m.Pkgs, ppath) == 0 || IsRealmPath(ppath) == 0 { return }
+    if !map_has(m.Pkgs, ppath) || IsRealmPath(ppath) == 0 { return }
     pkg := map_get(m.Pkgs, ppath)
     var seen_cells Map[i64, i64] = make(Map[i64, i64])
     var seen_refs Map[i64, i64] = make(Map[i64, i64])
@@ -477,7 +479,7 @@ func bc_idx_index_realm(mut m Ref[GnoMachine], ppath str, seed_store i64) {
                     _ = store_put(mut m.Store, skey, BcEncodeVal(m, HeapGet(m, cid)))
                 }
             }
-            if map_has(seen_cells, cid) == 0 {
+            if !map_has(seen_cells, cid) {
                 map_set(mut seen_cells, cid, 1)
                 push(mut rcells, cid)
             }
@@ -488,7 +490,7 @@ func bc_idx_index_realm(mut m Ref[GnoMachine], ppath str, seed_store i64) {
     for ci < len(rcells) {
         cid := rcells[ci]
         var cs Ref[BcRealmSet] = nil
-        if map_has(m.TxCellRealms, cid) == 1 {
+        if map_has(m.TxCellRealms, cid) {
             cs = map_get(m.TxCellRealms, cid)
         } else {
             cs = new(BcRealmSet{realms: make(Map[str, i64])})
@@ -505,7 +507,7 @@ func bc_idx_index_realm(mut m Ref[GnoMachine], ppath str, seed_store i64) {
                     _ = idmap_put(mut m.TxRefIDs, cv, rid)
                     push(mut m.TxRefRealms, new(BcRealmSet{realms: make(Map[str, i64])}))
                 }
-                if map_has(seen_refs, rid) == 0 {
+                if !map_has(seen_refs, rid) {
                     map_set(mut seen_refs, rid, 1)
                     var rs Ref[BcRealmSet] = m.TxRefRealms[rid]
                     map_set(mut rs.realms, ppath, 1)
@@ -521,7 +523,7 @@ func bc_idx_index_realm(mut m Ref[GnoMachine], ppath str, seed_store i64) {
             var ki i64 = 0
             for ki < len(kids) {
                 kc := kids[ki]
-                if kc >= 0 && kc < len(m.Heap) && map_has(seen_cells, kc) == 0 {
+                if kc >= 0 && kc < len(m.Heap) && !map_has(seen_cells, kc) {
                     map_set(mut seen_cells, kc, 1)
                     push(mut rcells, kc)
                 }
@@ -545,7 +547,7 @@ func bc_idx_sync_new_realms(mut m Ref[GnoMachine]) {
     var i i64 = 0
     for i < len(pks) {
         pp := pks[i]
-        if IsRealmPath(pp) == 1 && map_has(m.TxIdxRealms, pp) == 0 {
+        if IsRealmPath(pp) == 1 && !map_has(m.TxIdxRealms, pp) {
             bc_idx_index_realm(mut m, pp, 1)
         }
         i++
@@ -557,11 +559,11 @@ func bc_tx_touch_cell(mut m Ref[GnoMachine], cid i64) {
     if len(m.TxStack) == 0 || m.TxInRollback == 1 { return }
     if cid < 0 || cid >= len(m.Heap) { return }
     var top Ref[BcTxFrame] = m.TxStack[len(m.TxStack) - 1]
-    if cid < top.heap_len && map_has(top.cell_undo_seen, cid) == 0 {
+    if cid < top.heap_len && !map_has(top.cell_undo_seen, cid) {
         map_set(mut top.cell_undo_seen, cid, 1)
         push(mut top.cell_undos, BcCellUndo{cid: cid, val: m.Heap[cid]})
     }
-    if m.TxIdxInited == 1 && map_has(m.TxCellRealms, cid) == 1 {
+    if m.TxIdxInited == 1 && map_has(m.TxCellRealms, cid) {
         cs := map_get(m.TxCellRealms, cid)
         rks := map_keys(cs.realms)
         var i i64 = 0
@@ -633,7 +635,7 @@ func bc_tx_merge_into(mut dst Ref[BcTxFrame], src Ref[BcTxFrame]) {
     var i i64 = 0
     for i < len(src.cell_undos) {
         u := src.cell_undos[i]
-        if u.cid < dst.heap_len && map_has(dst.cell_undo_seen, u.cid) == 0 {
+        if u.cid < dst.heap_len && !map_has(dst.cell_undo_seen, u.cid) {
             map_set(mut dst.cell_undo_seen, u.cid, 1)
             push(mut dst.cell_undos, u)
         }
@@ -744,7 +746,7 @@ func BcTxBegin(mut m Ref[GnoMachine]) Ref[BcTxSnapshot] {
 
 func gc_mark_env(m Ref[GnoMachine], env_id i64, mut seen_envs Map[i64, i64], mut work []i64) {
     var eid i64 = env_id
-    for eid >= 0 && eid < len(m.Envs) && map_has(seen_envs, eid) == 0 {
+    for eid >= 0 && eid < len(m.Envs) && !map_has(seen_envs, eid) {
         map_set(mut seen_envs, eid, 1)
         e := m.Envs[eid]
         ks := map_keys(e.Vars)
@@ -936,7 +938,7 @@ func BcTxRollback(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref[B
         i = 0
         for i < len(sks) {
             pp := sks[i]
-            if map_has(m.Pkgs, pp) == 1 && IsRealmPath(pp) == 1 {
+            if map_has(m.Pkgs, pp) && IsRealmPath(pp) == 1 {
                 bc_idx_reindex_realm(mut m, pp)
             } else {
                 bc_idx_unindex_realm(mut m, pp)
@@ -972,14 +974,14 @@ func bc_tx_guards(m Ref[GnoMachine], ppath str) str {
     if len(m.TxStack) > 0 {
         top := m.TxStack[len(m.TxStack) - 1]
         var seen Map[str, i64] = make(Map[str, i64])
-        if len(ppath) > 0 && map_has(m.Pkgs, ppath) == 1 {
+        if len(ppath) > 0 && map_has(m.Pkgs, ppath) {
             map_set(mut seen, ppath, 1)
             push(mut pks, ppath)
         }
         tks := map_keys(top.touched_realms)
         var ti i64 = 0
         for ti < len(tks) {
-            if map_has(seen, tks[ti]) == 0 && map_has(m.Pkgs, tks[ti]) == 1 {
+            if !map_has(seen, tks[ti]) && map_has(m.Pkgs, tks[ti]) {
                 map_set(mut seen, tks[ti], 1)
                 push(mut pks, tks[ti])
             }
@@ -988,7 +990,7 @@ func bc_tx_guards(m Ref[GnoMachine], ppath str) str {
         nks := map_keys(top.new_pkgs)
         ti = 0
         for ti < len(nks) {
-            if map_has(seen, nks[ti]) == 0 && map_has(m.Pkgs, nks[ti]) == 1 {
+            if !map_has(seen, nks[ti]) && map_has(m.Pkgs, nks[ti]) {
                 map_set(mut seen, nks[ti], 1)
                 push(mut pks, nks[ti])
             }
@@ -1052,13 +1054,13 @@ func BcTxCommit(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], new_pkg str, mut 
     var ti i64 = 0
     for ti < len(tks) {
         pp := tks[ti]
-        if IsRealmPath(pp) == 1 && map_has(m.Pkgs, pp) == 1 {
+        if IsRealmPath(pp) == 1 && map_has(m.Pkgs, pp) {
             map_set(mut cand_set, pp, 1)
         }
         ti++
     }
     var has_new_pkg i64 = 0
-    if len(new_pkg) > 0 && map_has(snap.pkgs, new_pkg) == 0 && map_has(m.Pkgs, new_pkg) == 1 {
+    if len(new_pkg) > 0 && !map_has(snap.pkgs, new_pkg) && map_has(m.Pkgs, new_pkg) {
         has_new_pkg = 1
         map_set(mut cand_set, new_pkg, 1)
     }
@@ -1168,10 +1170,10 @@ func bc_exec_tx(
     stats.CompiledFns = len(prog.Funcs)
     pkg := m_get_pkg(m, ppath)
     if is_nil(pkg) { return ValNil(), "missing package", "" }
-    if map_has(pkg.Funcs, fn_name) == 0 { return ValNil(), "missing function: " + fn_name, "" }
+    if !map_has(pkg.Funcs, fn_name) { return ValNil(), "missing function: " + fn_name, "" }
     fn_decl := map_get(pkg.Funcs, fn_name)
     key := ppath + "::" + fn_name
-    if map_has(prog.FuncByKey, key) == 0 { return ValNil(), "missing compiled function: " + key, "" }
+    if !map_has(prog.FuncByKey, key) { return ValNil(), "missing compiled function: " + key, "" }
     fn_id := map_get(prog.FuncByKey, key)
 
     // Reset per-tx transient machine flags & take atomic pre-tx snapshot

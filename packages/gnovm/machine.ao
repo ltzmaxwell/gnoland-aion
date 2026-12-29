@@ -92,7 +92,7 @@ func m_parse_origin_send(s str) Map[str, i64] {
             den := str_slice(tok, di, len(tok))
             if amt > 0 {
                 var prev i64 = 0
-                if map_has(out, den) == 1 { prev = map_get(out, den) }
+                if map_has(out, den) { prev = map_get(out, den) }
                 map_set(mut out, den, prev + amt)
             }
         }
@@ -168,7 +168,7 @@ func MSeedBankTotal(mut m Ref[GnoMachine], denom str, amount i64) {
 }
 
 func MEvictPkg(mut m Ref[GnoMachine], pkgpath str) {
-    if !is_nil(m) && map_has(m.Pkgs, pkgpath) == 1 {
+    if !is_nil(m) && map_has(m.Pkgs, pkgpath) {
         var clean Map[str, Ref[GnoPkg]] = make(Map[str, Ref[GnoPkg]])
         ks := map_keys(m.Pkgs)
         var i i64 = 0
@@ -238,7 +238,7 @@ func m_stopped(m Ref[GnoMachine]) i64 {
 }
 
 func m_get_pkg(m Ref[GnoMachine], pkgpath str) Ref[GnoPkg] {
-    if map_has(m.Pkgs, pkgpath) == 1 {
+    if map_has(m.Pkgs, pkgpath) {
         return map_get(m.Pkgs, pkgpath)
     }
     return nil
@@ -259,7 +259,7 @@ func resolve_array_len_env(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoTyp
             }
         }
         if !is_nil(pkg) {
-            if map_has(pkg.ConstVals, ty.Name) == 1 {
+            if map_has(pkg.ConstVals, ty.Name) {
                 cv := map_get(pkg.ConstVals, ty.Name)
                 if cv.kind == 1 && bi_fits_i64(cv.bi) == 1 { return bi_to_i64(cv.bi) }
                 if cv.kind == 2 {
@@ -310,7 +310,7 @@ func resolve_array_len(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) i64 
         return ty.ArrLen
     }
     if ty.ArrLen == -2 && !is_nil(pkg) && len(ty.Name) > 0 {
-        if map_has(pkg.ConstVals, ty.Name) == 1 {
+        if map_has(pkg.ConstVals, ty.Name) {
             cv := map_get(pkg.ConstVals, ty.Name)
             if cv.kind == 1 && bi_fits_i64(cv.bi) == 1 { return bi_to_i64(cv.bi) }
             if cv.kind == 2 {
@@ -353,7 +353,7 @@ func canonical_type_str(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) str
             return "chain." + cct
         }
         if len(ty.Pkg) > 0 {
-            if map_has(m.Pkgs, ty.Pkg) == 1 {
+            if map_has(m.Pkgs, ty.Pkg) {
                 xpkg_c := map_get(m.Pkgs, ty.Pkg)
                 if !is_nil(xpkg_c) && len(xpkg_c.PkgName) > 0 {
                     return xpkg_c.PkgName + "." + ty.Name
@@ -410,13 +410,13 @@ func alloc_owner_pkg(m Ref[GnoMachine]) str {
 func chain_coin_type(pkg Ref[GnoPkg], ty Ref[GnoType]) str {
     var cur Ref[GnoType] = ty
     var depth i64 = 0
-    for depth < 16 && !is_nil(cur) && cur.Kind == 0 && len(cur.Pkg) == 0 && !is_nil(pkg) && map_has(pkg.Aliases, cur.Name) == 1 {
+    for depth < 16 && !is_nil(cur) && cur.Kind == 0 && len(cur.Pkg) == 0 && !is_nil(pkg) && map_has(pkg.Aliases, cur.Name) {
         cur = map_get(pkg.Aliases, cur.Name)
         depth++
     }
     if is_nil(cur) || cur.Kind != 0 || (cur.Name != "Coin" && cur.Name != "Coins") || len(cur.Pkg) == 0 { return "" }
     var path str = cur.Pkg
-    if !is_nil(pkg) && map_has(pkg.Imports, cur.Pkg) == 1 { path = map_get(pkg.Imports, cur.Pkg) }
+    if !is_nil(pkg) && map_has(pkg.Imports, cur.Pkg) { path = map_get(pkg.Imports, cur.Pkg) }
     if path == "chain" { return cur.Name }
     return ""
 }
@@ -515,16 +515,16 @@ func zero_val_for_type(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) 
                 return tv
             }
             var tpkg Ref[GnoPkg] = pkg
-            if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) == 1 {
+            if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) {
                 ipath := map_get(pkg.Imports, ty.Pkg)
-                if map_has(m.Pkgs, ipath) == 1 {
+                if map_has(m.Pkgs, ipath) {
                     tpkg = map_get(m.Pkgs, ipath)
                 }
             }
-            if !is_nil(tpkg) && map_has(tpkg.Structs, ty.Name) == 0 && map_has(tpkg.Types, ty.Name) == 1 {
+            if !is_nil(tpkg) && !map_has(tpkg.Structs, ty.Name) && map_has(tpkg.Types, ty.Name) {
                 ut := map_get(tpkg.Types, ty.Name)
                 var zv Ref[GnoVal] = zero_val_for_type(mut m, tpkg, ut)
-                if map_has(tpkg.Aliases, ty.Name) == 1 {
+                if map_has(tpkg.Aliases, ty.Name) {
                     return zv
                 }
                 if zv.Kind != 6 {
@@ -533,8 +533,8 @@ func zero_val_for_type(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) 
                 zv.DefPkg = tpkg.Pkgpath
                 return zv
             }
-            if !is_nil(tpkg) && map_has(tpkg.Structs, ty.Name) == 1 {
-                if len(ty.Pkg) > 0 && str_find(tpkg.Pkgpath, "/r/") >= 0 && str_find(m.CurPkg, "/r/") >= 0 && tpkg.Pkgpath != m.CurPkg && map_has(tpkg.Aliases, ty.Name) == 0 {
+            if !is_nil(tpkg) && map_has(tpkg.Structs, ty.Name) {
+                if len(ty.Pkg) > 0 && str_find(tpkg.Pkgpath, "/r/") >= 0 && str_find(m.CurPkg, "/r/") >= 0 && tpkg.Pkgpath != m.CurPkg && !map_has(tpkg.Aliases, ty.Name) {
                     m_panic(mut m, val_str("cannot allocate " + tpkg.Pkgpath + "." + ty.Name + " in realm " + m.CurPkg))
                     return ValNil()
                 }
@@ -566,7 +566,7 @@ func zero_val_for_type(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) 
                 }
                 return sv
             }
-            if !is_nil(tpkg) && map_has(tpkg.Types, ty.Name) == 1 {
+            if !is_nil(tpkg) && map_has(tpkg.Types, ty.Name) {
                 under := map_get(tpkg.Types, ty.Name)
                 var zv Ref[GnoVal] = zero_val_for_type(mut m, tpkg, under)
                 if !is_nil(under) && under.Kind != 1 {
@@ -577,7 +577,7 @@ func zero_val_for_type(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) 
                 zv.AllocGen = m.FrameAllocGen
                 return zv
             }
-            if !is_nil(tpkg) && map_has(tpkg.Ifaces, ty.Name) == 1 {
+            if !is_nil(tpkg) && map_has(tpkg.Ifaces, ty.Name) {
                 var iv Ref[GnoVal] = MakeVal(0, ty.Name)
                 iv.DefPkg = tpkg.Pkgpath
                 iv.IfaceSlot = 1
@@ -588,7 +588,7 @@ func zero_val_for_type(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) 
     case 1:
         var pv Ref[GnoVal] = val_ptr(-1, canonical_type_str(m, pkg, ty))
         if !is_nil(ty.Elem) {
-            if len(ty.Elem.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Elem.Pkg) == 1 {
+            if len(ty.Elem.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Elem.Pkg) {
                 pv.DefPkg = map_get(pkg.Imports, ty.Elem.Pkg)
             } else if !is_nil(pkg) {
                 pv.DefPkg = pkg.Pkgpath
@@ -703,7 +703,7 @@ func zero_val_for_type(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) 
             for si0 < len(ty.Fields) {
                 if si0 > 0 { sname = sname + "; " }
                 var fty Ref[GnoType] = ty.Fields[si0].Ty
-                if !is_nil(fty) && fty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, fty.Name) == 1 {
+                if !is_nil(fty) && fty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, fty.Name) {
                     ut := map_get(pkg.Types, fty.Name)
                     if !is_nil(ut) && ut.Kind == 7 {
                         fty = ut
@@ -1318,10 +1318,10 @@ func eval_type_conv(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], arg
         tgt_p := canonical_type_str(m, pkg, ty)
         if !is_nil(ty.Elem) && ty.Elem.Kind == 0 && arg.TargetCell >= 0 {
             var epkg_p Ref[GnoPkg] = pkg
-            if len(ty.Elem.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Elem.Pkg) == 1 {
+            if len(ty.Elem.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Elem.Pkg) {
                 epkg_p = m_get_pkg(m, map_get(pkg.Imports, ty.Elem.Pkg))
             }
-            if !is_nil(epkg_p) && str_find(epkg_p.Pkgpath, "/r/") >= 0 && epkg_p.Pkgpath != m.CurPkg && map_has(epkg_p.Aliases, ty.Elem.Name) == 0 && map_has(epkg_p.Ifaces, ty.Elem.Name) == 0 {
+            if !is_nil(epkg_p) && str_find(epkg_p.Pkgpath, "/r/") >= 0 && epkg_p.Pkgpath != m.CurPkg && !map_has(epkg_p.Aliases, ty.Elem.Name) && !map_has(epkg_p.Ifaces, ty.Elem.Name) {
                 var tv_src Ref[GnoVal] = HeapGet(m, arg.TargetCell)
                 if tv_src.DefPkg != epkg_p.Pkgpath || tv_src.TypeName != ty.Elem.Name {
                     m_panic(mut m, val_str("illegal conversion to external realm type"))
@@ -1485,22 +1485,22 @@ func eval_type_conv(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], arg
             return val_bool(arg.Ival)
         default:
             var c_tpkg Ref[GnoPkg] = pkg
-            if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) == 1 {
+            if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) {
                 c_tpkg = m_get_pkg(m, map_get(pkg.Imports, ty.Pkg))
             }
             // Named interface conversion `I(x)` preserves dynamic concrete type (or typed nil interface)
-            if !is_nil(c_tpkg) && map_has(c_tpkg.Ifaces, ty.Name) == 1 {
+            if !is_nil(c_tpkg) && map_has(c_tpkg.Ifaces, ty.Name) {
                 if arg.Kind == 0 {
                     return MakeVal(0, "iface:" + ty.Name)
                 }
                 return arg
             }
-            if !is_nil(c_tpkg) && str_find(c_tpkg.Pkgpath, "/r/") >= 0 && c_tpkg.Pkgpath != m.CurPkg && map_has(c_tpkg.Aliases, ty.Name) == 0 {
-                if map_has(c_tpkg.Structs, ty.Name) == 1 {
+            if !is_nil(c_tpkg) && str_find(c_tpkg.Pkgpath, "/r/") >= 0 && c_tpkg.Pkgpath != m.CurPkg && !map_has(c_tpkg.Aliases, ty.Name) {
+                if map_has(c_tpkg.Structs, ty.Name) {
                     m_panic(mut m, val_str("illegal conversion to external realm type"))
                     return ValNil()
                 }
-                if map_has(c_tpkg.Types, ty.Name) == 1 {
+                if map_has(c_tpkg.Types, ty.Name) {
                     ct_ut := map_get(c_tpkg.Types, ty.Name)
                     if !is_nil(ct_ut) && ct_ut.Kind != 5 && ct_ut.Kind != 7 && !(ct_ut.Kind == 0 && (ct_ut.Name == "any" || ct_ut.Name == "error")) {
                         m_panic(mut m, val_str("illegal conversion to external realm type"))
@@ -1509,7 +1509,7 @@ func eval_type_conv(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], arg
                 }
             }
             // Resolve defined type underlying conversion (e.g., Bytes("abc"), Bytes(slice), F(g))
-            if !is_nil(c_tpkg) && map_has(c_tpkg.Types, ty.Name) == 1 {
+            if !is_nil(c_tpkg) && map_has(c_tpkg.Types, ty.Name) {
                 ut := map_get(c_tpkg.Types, ty.Name)
                 if !is_nil(ut) {
                     if ut.Kind == 1 && arg.Kind == 0 {
@@ -1558,9 +1558,9 @@ func eval_type_conv(mut m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], arg
                         }
                         return arg
                     }
-                    if ut.Kind == 2 || ut.Kind == 4 || (ut.Kind == 0 && (ut.Name == "string" || is_builtin_type_name(ut.Name) == 1 || map_has(pkg.Types, ut.Name) == 1)) {
+                    if ut.Kind == 2 || ut.Kind == 4 || (ut.Kind == 0 && (ut.Name == "string" || is_builtin_type_name(ut.Name) == 1 || map_has(pkg.Types, ut.Name))) {
                         var res Ref[GnoVal] = eval_type_conv(mut m, pkg, ut, arg)
-                        if map_has(pkg.Aliases, ty.Name) == 0 {
+                        if !map_has(pkg.Aliases, ty.Name) {
                             res = val_retype_header(res, ty.Name, pkg.Pkgpath)
                         }
                         return res
@@ -1601,7 +1601,7 @@ func array_len_from_type_name(m Ref[GnoMachine], pkg Ref[GnoPkg], tname str) i64
             return str_to_i64(str_slice(tn, 1, j))
         }
     }
-    if !is_nil(pkg) && map_has(pkg.Types, tn) == 1 {
+    if !is_nil(pkg) && map_has(pkg.Types, tn) {
         ut := map_get(pkg.Types, tn)
         if !is_nil(ut) && ut.Kind == 3 {
             return resolve_array_len(m, pkg, ut)
@@ -1618,7 +1618,7 @@ func expr_has_call(pkg Ref[GnoPkg], e Ref[GnoExpr]) i64 {
         // Check if this is a type conversion `T(x)` rather than a function call!
         var is_conv i64 = 0
         if !is_nil(e.X) && len(e.Args) == 1 {
-            if e.X.Kind == 1 && (is_builtin_type_name(e.X.Name) == 1 || (!is_nil(pkg) && map_has(pkg.Types, e.X.Name) == 1)) {
+            if e.X.Kind == 1 && (is_builtin_type_name(e.X.Name) == 1 || (!is_nil(pkg) && map_has(pkg.Types, e.X.Name))) {
                 is_conv = 1
             } else if e.X.Kind == 16 || e.X.Kind == 7 {
                 is_conv = 1
@@ -1679,7 +1679,7 @@ func static_array_len(m Ref[GnoMachine], pkg Ref[GnoPkg], env_id i64, e Ref[GnoE
     }
     // Type conversion `T(*p)` where `T` is a named array type `[N]U`
     if e.Kind == 9 && len(e.Args) == 1 && !is_nil(e.X) {
-        if e.X.Kind == 1 && !is_nil(pkg) && map_has(pkg.Types, e.X.Name) == 1 {
+        if e.X.Kind == 1 && !is_nil(pkg) && map_has(pkg.Types, e.X.Name) {
             ut := map_get(pkg.Types, e.X.Name)
             if !is_nil(ut) && ut.Kind == 3 {
                 return resolve_array_len(m, pkg, ut)
@@ -1701,7 +1701,7 @@ func assign_into_cell(mut m Ref[GnoMachine], dst_cid i64, src_val Ref[GnoVal]) i
         var i i64 = 0
         for i < len(dst.FieldNames) {
             fnm := dst.FieldNames[i]
-            if map_has(dst.FieldCells, fnm) == 1 && map_has(src_val.FieldCells, fnm) == 1 {
+            if map_has(dst.FieldCells, fnm) && map_has(src_val.FieldCells, fnm) {
                 df := map_get(dst.FieldCells, fnm)
                 sf := map_get(src_val.FieldCells, fnm)
                 if df != sf {
@@ -1750,9 +1750,9 @@ func eval_lvalue_with_container(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i6
     case 10:
         if !is_nil(e.X) && e.X.Kind == 1 {
             pkg := m_get_pkg(m, m.CurPkg)
-            if !is_nil(pkg) && map_has(pkg.Imports, e.X.Name) == 1 && EnvLookup(m, env_id, e.X.Name) < 0 {
+            if !is_nil(pkg) && map_has(pkg.Imports, e.X.Name) && EnvLookup(m, env_id, e.X.Name) < 0 {
                 ipath := map_get(pkg.Imports, e.X.Name)
-                if map_has(m.Pkgs, ipath) == 1 {
+                if map_has(m.Pkgs, ipath) {
                     ipkg := map_get(m.Pkgs, ipath)
                     vcid := EnvLookup(m, ipkg.EnvID, e.Name)
                     if vcid >= 0 {
@@ -1777,7 +1777,7 @@ func eval_lvalue_with_container(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i6
             ccell = bv.TargetCell
             bv = HeapGet(m, bv.TargetCell)
         }
-        if bv.Kind == 6 && map_has(bv.FieldCells, e.Name) == 1 {
+        if bv.Kind == 6 && map_has(bv.FieldCells, e.Name) {
             return map_get(bv.FieldCells, e.Name), ccell
         }
         return -1, -1
@@ -1832,11 +1832,11 @@ func eval_lvalue_with_container(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i6
                 return -1, -1
             }
             k := val_map_key(m, iv, 0)
-            if map_has(bv.MapEntries, k) == 1 {
+            if map_has(bv.MapEntries, k) {
                 return map_get(bv.MapEntries, k), ccell
             }
             var mpkg Ref[GnoPkg] = m_get_pkg(m, m.CurPkg)
-            if len(bv.OwnerPkg) > 0 && map_has(m.Pkgs, bv.OwnerPkg) == 1 {
+            if len(bv.OwnerPkg) > 0 && map_has(m.Pkgs, bv.OwnerPkg) {
                 mpkg = map_get(m.Pkgs, bv.OwnerPkg)
             }
             zv := zero_val_for_name(mut m, mpkg, bv.ElemType)
@@ -1879,9 +1879,9 @@ func eval_slice_append(mut m Ref[GnoMachine], s Ref[GnoVal], add_vals []Ref[GnoV
         if len(s.ElemType) > 0 && s.ElemType != "any" && s.ElemType != "error" && s.ElemType != "interface {}" && s.ElemType != "interface{}" && str_byte(s.ElemType, 0) != '[' && str_byte(s.ElemType, 0) != '*' {
             var sp_path str = s.DefPkg
             if len(sp_path) == 0 { sp_path = m.CurPkg }
-            if len(sp_path) > 0 && map_has(m.Pkgs, sp_path) == 1 {
+            if len(sp_path) > 0 && map_has(m.Pkgs, sp_path) {
                 spkg = map_get(m.Pkgs, sp_path)
-                if map_has(spkg.Ifaces, s.ElemType) == 0 && (map_has(spkg.Types, s.ElemType) == 1 || map_has(spkg.Structs, s.ElemType) == 1) {
+                if !map_has(spkg.Ifaces, s.ElemType) && (map_has(spkg.Types, s.ElemType) || map_has(spkg.Structs, s.ElemType)) {
                     stamp_elem = 1
                 }
             }
@@ -1933,9 +1933,9 @@ func eval_slice_append(mut m Ref[GnoMachine], s Ref[GnoVal], add_vals []Ref[GnoV
     if len(s.ElemType) > 0 && s.ElemType != "any" && s.ElemType != "error" && s.ElemType != "interface {}" && s.ElemType != "interface{}" && str_byte(s.ElemType, 0) != '[' && str_byte(s.ElemType, 0) != '*' {
         var sp_path2 str = s.DefPkg
         if len(sp_path2) == 0 { sp_path2 = m.CurPkg }
-        if len(sp_path2) > 0 && map_has(m.Pkgs, sp_path2) == 1 {
+        if len(sp_path2) > 0 && map_has(m.Pkgs, sp_path2) {
             spkg2 = map_get(m.Pkgs, sp_path2)
-            if map_has(spkg2.Ifaces, s.ElemType) == 0 && (map_has(spkg2.Types, s.ElemType) == 1 || map_has(spkg2.Structs, s.ElemType) == 1) {
+            if !map_has(spkg2.Ifaces, s.ElemType) && (map_has(spkg2.Types, s.ElemType) || map_has(spkg2.Structs, s.ElemType)) {
                 stamp_e2 = 1
             }
         }
@@ -2146,7 +2146,7 @@ func eval_call_fnval_ex(
             dk := val_map_key(m, args[1], 0)
             bc_tx_touch_ref(mut m, dm)
             map_del(mut dm.MapEntries, dk)
-            if map_has(dm.MapKeyCells, dk) == 1 { map_del(mut dm.MapKeyCells, dk) }
+            if map_has(dm.MapKeyCells, dk) { map_del(mut dm.MapKeyCells, dk) }
             return ValNil()
         }
         if bfn == "copy" && len(args) >= 2 && args[0].Kind == 5 && args[0].ArrCell >= 0 {
@@ -2210,15 +2210,15 @@ func eval_call_fnval_ex(
             tkey = str_slice(tkey, 1, len(tkey))
         }
         var mpkg Ref[GnoPkg] = m_get_pkg(m, m.CurPkg)
-        if len(recv.DefPkg) > 0 && map_has(m.Pkgs, recv.DefPkg) == 1 {
+        if len(recv.DefPkg) > 0 && map_has(m.Pkgs, recv.DefPkg) {
             mpkg = map_get(m.Pkgs, recv.DefPkg)
         } else if recv.Kind == 7 && recv.TargetCell >= 0 {
             tdp := HeapGet(m, recv.TargetCell).DefPkg
-            if len(tdp) > 0 && map_has(m.Pkgs, tdp) == 1 {
+            if len(tdp) > 0 && map_has(m.Pkgs, tdp) {
                 mpkg = map_get(m.Pkgs, tdp)
             }
         }
-        if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + imn) == 1 {
+        if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + imn) {
             md := map_get(mpkg.Methods, tkey + "." + imn)
             var mfv Ref[GnoVal] = MakeVal(9, "func")
             mfv.PkgName = mpkg.Pkgpath
@@ -2377,7 +2377,7 @@ func eval_call_fnval_ex(
                         return ValInt(0, "int64")
                     }
                     bk := addr_s + ":" + denom_s
-                    if map_has(m.BankCoins, bk) == 1 {
+                    if map_has(m.BankCoins, bk) {
                         return ValInt(map_get(m.BankCoins, bk), "int64")
                     }
                     return ValInt(0, "int64")
@@ -2390,7 +2390,7 @@ func eval_call_fnval_ex(
                         m_panic(mut m, val_str("invalid denom: " + denom_s))
                         return ValNil()
                     }
-                    if map_has(m.BankTotals, denom_s) == 1 {
+                    if map_has(m.BankTotals, denom_s) {
                         return ValInt(map_get(m.BankTotals, denom_s), "int64")
                     }
                     return ValInt(0, "int64")
@@ -2427,13 +2427,13 @@ func eval_call_fnval_ex(
                     }
                     bk := addr_s + ":" + denom_s
                     var cur_b i64 = 0
-                    if map_has(m.BankCoins, bk) == 1 { cur_b = map_get(m.BankCoins, bk) }
+                    if map_has(m.BankCoins, bk) { cur_b = map_get(m.BankCoins, bk) }
                     if cur_b > 9223372036854775807 - amt {
                         m_panic(mut m, val_str("banker balance overflow"))
                         return ValNil()
                     }
                     var cur_t i64 = 0
-                    if map_has(m.BankTotals, denom_s) == 1 { cur_t = map_get(m.BankTotals, denom_s) }
+                    if map_has(m.BankTotals, denom_s) { cur_t = map_get(m.BankTotals, denom_s) }
                     if cur_t > 9223372036854775807 - amt {
                         m_panic(mut m, val_str("banker total supply overflow"))
                         return ValNil()
@@ -2474,13 +2474,13 @@ func eval_call_fnval_ex(
                     }
                     bk := addr_s + ":" + denom_s
                     var cur_b i64 = 0
-                    if map_has(m.BankCoins, bk) == 1 { cur_b = map_get(m.BankCoins, bk) }
+                    if map_has(m.BankCoins, bk) { cur_b = map_get(m.BankCoins, bk) }
                     if cur_b < amt {
                         m_panic(mut m, val_str("insufficient balance to remove coin"))
                         return ValNil()
                     }
                     var cur_t i64 = 0
-                    if map_has(m.BankTotals, denom_s) == 1 { cur_t = map_get(m.BankTotals, denom_s) }
+                    if map_has(m.BankTotals, denom_s) { cur_t = map_get(m.BankTotals, denom_s) }
                     if cur_t < amt {
                         m_panic(mut m, val_str("banker total supply underflow"))
                         return ValNil()
@@ -2629,7 +2629,7 @@ func eval_call_fnval_ex(
                 var ci i64 = 0
                 for ci < cv.Length {
                     el := HeapGet(m, arr.Elems[cv.Offset + ci])
-                    if el.Kind == 6 && map_has(el.FieldCells, "Denom") == 1 && map_has(el.FieldCells, "Amount") == 1 {
+                    if el.Kind == 6 && map_has(el.FieldCells, "Denom") && map_has(el.FieldCells, "Amount") {
                         if HeapGet(m, map_get(el.FieldCells, "Denom")).Sval == want_d {
                             return ValInt(HeapGet(m, map_get(el.FieldCells, "Amount")).Ival, "int64")
                         }
@@ -2644,7 +2644,7 @@ func eval_call_fnval_ex(
                 var ci i64 = 0
                 for ci < cv.Length {
                     el := HeapGet(m, arr.Elems[cv.Offset + ci])
-                    if el.Kind == 6 && map_has(el.FieldCells, "Denom") == 1 && map_has(el.FieldCells, "Amount") == 1 {
+                    if el.Kind == 6 && map_has(el.FieldCells, "Denom") && map_has(el.FieldCells, "Amount") {
                         if ci > 0 { out = out + "," }
                         out = out + i64_to_str(HeapGet(m, map_get(el.FieldCells, "Amount")).Ival) + HeapGet(m, map_get(el.FieldCells, "Denom")).Sval
                     }
@@ -2684,7 +2684,7 @@ func eval_call_fnval_ex(
             if sbv.Kind == 7 && sbv.TargetCell >= 0 {
                 sbv = HeapGet(m, sbv.TargetCell)
             }
-            if sbv.Kind == 6 && (sbv.TypeName == "strings.Builder" || sbv.TypeName == "bytes.Buffer") && map_has(sbv.FieldCells, "_buf") == 1 {
+            if sbv.Kind == 6 && (sbv.TypeName == "strings.Builder" || sbv.TypeName == "bytes.Buffer") && map_has(sbv.FieldCells, "_buf") {
                 bcid := map_get(sbv.FieldCells, "_buf")
                 if smn == "Reset" {
                     heap_set(mut m, bcid, val_str(""))
@@ -2767,7 +2767,7 @@ func eval_call_fnval_ex(
                     return val_str(neg_s + i64_to_str(u) + "ns")
                 }
             }
-            if sbv.Kind == 6 && sbv.TypeName == "time.Time" && map_has(sbv.FieldCells, "_y") == 1 {
+            if sbv.Kind == 6 && sbv.TypeName == "time.Time" && map_has(sbv.FieldCells, "_y") {
                 if smn == "Year" { return HeapGet(m, map_get(sbv.FieldCells, "_y")) }
                 if smn == "Month" { return HeapGet(m, map_get(sbv.FieldCells, "_mo")) }
                 if smn == "Day" { return HeapGet(m, map_get(sbv.FieldCells, "_d")) }
@@ -2825,13 +2825,13 @@ func eval_call_fnval_ex(
                     return ValNil()
                 }
             }
-            if sbv.Kind == 6 && sbv.TypeName == "bytes.Reader" && map_has(sbv.FieldCells, "_data") == 1 {
+            if sbv.Kind == 6 && sbv.TypeName == "bytes.Reader" && map_has(sbv.FieldCells, "_data") {
                 if (smn == "ReadAt" || smn == "Read") && len(args) >= 1 && args[0].Kind == 5 {
                     dst := args[0]
                     var off i64 = 0
                     if smn == "ReadAt" && len(args) >= 2 {
                         off = args[1].Ival
-                    } else if map_has(sbv.FieldCells, "_pos") == 1 {
+                    } else if map_has(sbv.FieldCells, "_pos") {
                         off = HeapGet(m, map_get(sbv.FieldCells, "_pos")).Ival
                     }
                     var ro_block i64 = 0
@@ -2878,7 +2878,7 @@ func eval_call_fnval_ex(
                             k++
                         }
                         copied = n
-                        if smn == "Read" && map_has(sbv.FieldCells, "_pos") == 1 {
+                        if smn == "Read" && map_has(sbv.FieldCells, "_pos") {
                             heap_set(mut m, map_get(sbv.FieldCells, "_pos"), ValInt(off + copied, "int64"))
                         }
                     }
@@ -2888,7 +2888,7 @@ func eval_call_fnval_ex(
                     return mv
                 }
             }
-            if sbv.Kind == 6 && sbv.TypeName == "bufio.Scanner" && map_has(sbv.FieldCells, "_src") == 1 {
+            if sbv.Kind == 6 && sbv.TypeName == "bufio.Scanner" && map_has(sbv.FieldCells, "_src") {
                 src_s := HeapGet(m, map_get(sbv.FieldCells, "_src")).Sval
                 pos_cid := map_get(sbv.FieldCells, "_pos")
                 tok_cid := map_get(sbv.FieldCells, "_tok")
@@ -3140,12 +3140,12 @@ func eval_call_fnval_ex(
                         var tn_p str = tcn
                         var dp_p str = ""
                         var is_xi_p i64 = 0
-                        if pr.Ty.Kind == 0 && len(pr.Ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, pr.Ty.Pkg) == 1 {
+                        if pr.Ty.Kind == 0 && len(pr.Ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, pr.Ty.Pkg) {
                             dp_p = map_get(pkg.Imports, pr.Ty.Pkg)
                             tn_p = pr.Ty.Name
-                            if map_has(m.Pkgs, dp_p) == 1 {
+                            if map_has(m.Pkgs, dp_p) {
                                 xpk_p := map_get(m.Pkgs, dp_p)
-                                if !is_nil(xpk_p) && map_has(xpk_p.Ifaces, pr.Ty.Name) == 1 {
+                                if !is_nil(xpk_p) && map_has(xpk_p.Ifaces, pr.Ty.Name) {
                                     is_xi_p = 1
                                 }
                             }
@@ -3243,12 +3243,12 @@ func eval_call_fnval_ex(
                     var tn_r str = rtcn
                     var dp_r str = ""
                     var is_xi_r i64 = 0
-                    if rty0.Kind == 0 && len(rty0.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, rty0.Pkg) == 1 {
+                    if rty0.Kind == 0 && len(rty0.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, rty0.Pkg) {
                         dp_r = map_get(pkg.Imports, rty0.Pkg)
                         tn_r = rty0.Name
-                        if map_has(m.Pkgs, dp_r) == 1 {
+                        if map_has(m.Pkgs, dp_r) {
                             xpk_r := map_get(m.Pkgs, dp_r)
-                            if !is_nil(xpk_r) && map_has(xpk_r.Ifaces, rty0.Name) == 1 { is_xi_r = 1 }
+                            if !is_nil(xpk_r) && map_has(xpk_r.Ifaces, rty0.Name) { is_xi_r = 1 }
                         }
                     } else if !is_nil(pkg) && gno_is_builtin_type_name(rtcn) == 0 {
                         dp_r = pkg.Pkgpath
@@ -3277,12 +3277,12 @@ func eval_call_fnval_ex(
                         var tn_k str = rtcn
                         var dp_k str = ""
                         var is_xi_k i64 = 0
-                        if rtyk.Kind == 0 && len(rtyk.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, rtyk.Pkg) == 1 {
+                        if rtyk.Kind == 0 && len(rtyk.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, rtyk.Pkg) {
                             dp_k = map_get(pkg.Imports, rtyk.Pkg)
                             tn_k = rtyk.Name
-                            if map_has(m.Pkgs, dp_k) == 1 {
+                            if map_has(m.Pkgs, dp_k) {
                                 xpk_k := map_get(m.Pkgs, dp_k)
-                                if !is_nil(xpk_k) && map_has(xpk_k.Ifaces, rtyk.Name) == 1 { is_xi_k = 1 }
+                                if !is_nil(xpk_k) && map_has(xpk_k.Ifaces, rtyk.Name) { is_xi_k = 1 }
                             }
                         } else if !is_nil(pkg) && gno_is_builtin_type_name(rtcn) == 0 {
                             dp_k = pkg.Pkgpath
@@ -3883,12 +3883,12 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
                 var wv Ref[GnoVal] = args[0]
                 if wv.Kind == 7 && wv.TargetCell >= 0 {
                     tv := HeapGet(m, wv.TargetCell)
-                    if tv.Kind == 6 && map_has(tv.FieldCells, "_buf") == 1 {
+                    if tv.Kind == 6 && map_has(tv.FieldCells, "_buf") {
                         bc := map_get(tv.FieldCells, "_buf")
                         heap_set(mut m, bc, val_str(HeapGet(m, bc).Sval + out_s))
                         wrote_buf = 1
                     }
-                } else if wv.Kind == 6 && map_has(wv.FieldCells, "_buf") == 1 {
+                } else if wv.Kind == 6 && map_has(wv.FieldCells, "_buf") {
                     bc := map_get(wv.FieldCells, "_buf")
                     heap_set(mut m, bc, val_str(HeapGet(m, bc).Sval + out_s))
                     wrote_buf = 1
@@ -4781,11 +4781,11 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             var wv Ref[GnoVal] = args[0]
             if wv.Kind == 7 && wv.TargetCell >= 0 {
                 tv := HeapGet(m, wv.TargetCell)
-                if tv.Kind == 6 && map_has(tv.FieldCells, "_buf") == 1 {
+                if tv.Kind == 6 && map_has(tv.FieldCells, "_buf") {
                     bc := map_get(tv.FieldCells, "_buf")
                     heap_set(mut m, bc, val_str(HeapGet(m, bc).Sval + out_s))
                 }
-            } else if wv.Kind == 6 && map_has(wv.FieldCells, "_buf") == 1 {
+            } else if wv.Kind == 6 && map_has(wv.FieldCells, "_buf") {
                 bc := map_get(wv.FieldCells, "_buf")
                 heap_set(mut m, bc, val_str(HeapGet(m, bc).Sval + out_s))
             }
@@ -4971,7 +4971,7 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             if rv.Kind == 7 && rv.TargetCell >= 0 {
                 rv = HeapGet(m, rv.TargetCell)
             }
-            if rv.Kind == 6 && map_has(rv.FieldCells, "_buf") == 1 {
+            if rv.Kind == 6 && map_has(rv.FieldCells, "_buf") {
                 src_s = HeapGet(m, map_get(rv.FieldCells, "_buf")).Sval
             }
             var sc Ref[GnoVal] = MakeVal(6, "bufio.Scanner")
@@ -5070,8 +5070,8 @@ func eval_pkg_stdlib_call(mut m Ref[GnoMachine], pkg_alias str, fn_name str, arg
             var mpkg Ref[GnoPkg] = m_get_pkg(m, m.CurPkg)
             var dp str = recv.DefPkg
             if len(dp) == 0 && recv.Kind == 7 && recv.TargetCell >= 0 { dp = HeapGet(m, recv.TargetCell).DefPkg }
-            if len(dp) > 0 && map_has(m.Pkgs, dp) == 1 { mpkg = map_get(m.Pkgs, dp) }
-            if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + ".Len") == 1 && map_has(mpkg.Methods, tkey + ".Less") == 1 && map_has(mpkg.Methods, tkey + ".Swap") == 1 {
+            if len(dp) > 0 && map_has(m.Pkgs, dp) { mpkg = map_get(m.Pkgs, dp) }
+            if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + ".Len") && map_has(mpkg.Methods, tkey + ".Less") && map_has(mpkg.Methods, tkey + ".Swap") {
                 rc := heap_alloc(mut m, recv)
                 var flen Ref[GnoVal] = MakeVal(9, "func")
                 flen.PkgName = mpkg.Pkgpath
@@ -5145,16 +5145,16 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
             eff_ty = ty
             disp_name = "chain.Coin"
             cl_def_pkg = "chain"
-        } else if len(ty.Pkg) > 0 && map_has(pkg.Imports, ty.Pkg) == 1 {
+        } else if len(ty.Pkg) > 0 && map_has(pkg.Imports, ty.Pkg) {
             cl_def_pkg = map_get(pkg.Imports, ty.Pkg)
-            if map_has(m.Pkgs, cl_def_pkg) == 1 {
+            if map_has(m.Pkgs, cl_def_pkg) {
                 xpk_cl := map_get(m.Pkgs, cl_def_pkg)
-                if !is_nil(xpk_cl) && map_has(xpk_cl.Types, ty.Name) == 1 {
+                if !is_nil(xpk_cl) && map_has(xpk_cl.Types, ty.Name) {
                     eff_ty = map_get(xpk_cl.Types, ty.Name)
                     disp_name = ty.Name
                 }
             }
-        } else if map_has(pkg.Types, ty.Name) == 1 {
+        } else if map_has(pkg.Types, ty.Name) {
             cl_def_pkg = pkg.Pkgpath
             eff_ty = map_get(pkg.Types, ty.Name)
             disp_name = ty.Name
@@ -5240,7 +5240,7 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
         var i i64 = 0
         for i < n {
             var ev Ref[GnoVal] = nil
-            if map_has(idx_map, i) == 1 {
+            if map_has(idx_map, i) {
                 var aex Ref[GnoExpr] = e.Args[map_get(idx_map, i)]
                 if aex.Kind == 13 && is_nil(aex.Ty) && !is_nil(eff_ty.Elem) {
                     if eff_ty.Elem.Kind == 1 && !is_nil(eff_ty.Elem.Elem) {
@@ -5332,7 +5332,7 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
         var i i64 = 0
         for i < n {
             var ev Ref[GnoVal] = nil
-            if map_has(idx_map, i) == 1 {
+            if map_has(idx_map, i) {
                 var aex Ref[GnoExpr] = e.Args[map_get(idx_map, i)]
                 if aex.Kind == 13 && is_nil(aex.Ty) && !is_nil(eff_ty.Elem) {
                     if eff_ty.Elem.Kind == 1 && !is_nil(eff_ty.Elem.Elem) {
@@ -5387,7 +5387,7 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
             if kv.Kind == 11 && f64_is_nan(kv.Fval) {
                 k = "__nan_key_" + i64_to_str(len(mv.MapKeys))
             }
-            if map_has(seen_keys, k) == 1 && mv.KeyType == "string" {
+            if map_has(seen_keys, k) && mv.KeyType == "string" {
                 m_panic(mut m, val_str("duplicate key (\"" + k + "\" string) in map literal"))
                 return ValNil()
             }
@@ -5414,13 +5414,13 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
         is_struct_lit = 1
         st_ty = eff_ty
     } else if eff_ty.Kind == 0 && !is_nil(pkg) {
-        if len(eff_ty.Pkg) > 0 && map_has(pkg.Imports, eff_ty.Pkg) == 1 {
+        if len(eff_ty.Pkg) > 0 && map_has(pkg.Imports, eff_ty.Pkg) {
             ipath := map_get(pkg.Imports, eff_ty.Pkg)
-            if map_has(m.Pkgs, ipath) == 1 && (map_has(map_get(m.Pkgs, ipath).Structs, eff_ty.Name) == 1 || map_has(map_get(m.Pkgs, ipath).Types, eff_ty.Name) == 1) {
+            if map_has(m.Pkgs, ipath) && (map_has(map_get(m.Pkgs, ipath).Structs, eff_ty.Name) || map_has(map_get(m.Pkgs, ipath).Types, eff_ty.Name)) {
                 is_struct_lit = 1
                 st_ty = eff_ty
             }
-        } else if map_has(pkg.Structs, eff_ty.Name) == 1 {
+        } else if map_has(pkg.Structs, eff_ty.Name) {
             is_struct_lit = 1
             st_ty = eff_ty
         }
@@ -5435,7 +5435,7 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
                 k = e.Keys[i]
             }
             if len(k) > 0 {
-                if map_has(sv.FieldCells, k) == 1 {
+                if map_has(sv.FieldCells, k) {
                     fcid := map_get(sv.FieldCells, k)
                     oldf := HeapGet(m, fcid)
                     if av.Kind == 0 && oldf.Kind == 7 {
@@ -5458,7 +5458,7 @@ func eval_comp_lit(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal
                 }
             } else if i < len(sv.FieldNames) {
                 fnm := sv.FieldNames[i]
-                if map_has(sv.FieldCells, fnm) == 1 {
+                if map_has(sv.FieldCells, fnm) {
                     fcid := map_get(sv.FieldCells, fnm)
                     oldf := HeapGet(m, fcid)
                     if av.Kind == 0 && oldf.Kind == 7 {
@@ -5491,17 +5491,17 @@ func lookup_iface_decl(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType]) Ref[
     if is_nil(ty) || ty.Kind != 0 {
         return nil
     }
-    if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) == 1 {
+    if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) {
         ipath := map_get(pkg.Imports, ty.Pkg)
-        if map_has(m.Pkgs, ipath) == 1 {
+        if map_has(m.Pkgs, ipath) {
             ipkg := map_get(m.Pkgs, ipath)
-            if map_has(ipkg.Ifaces, ty.Name) == 1 {
+            if map_has(ipkg.Ifaces, ty.Name) {
                 return map_get(ipkg.Ifaces, ty.Name)
             }
         }
         return nil
     }
-    if !is_nil(pkg) && map_has(pkg.Ifaces, ty.Name) == 1 {
+    if !is_nil(pkg) && map_has(pkg.Ifaces, ty.Name) {
         return map_get(pkg.Ifaces, ty.Name)
     }
     return nil
@@ -5603,14 +5603,14 @@ func val_implements_iface_ex(m Ref[GnoMachine], pkg Ref[GnoPkg], xv Ref[GnoVal],
     if len(obj_def_pkg) == 0 && xv.Kind == 7 && xv.TargetCell >= 0 {
         obj_def_pkg = HeapGet(m, xv.TargetCell).DefPkg
     }
-    if len(obj_def_pkg) > 0 && map_has(m.Pkgs, obj_def_pkg) == 1 {
+    if len(obj_def_pkg) > 0 && map_has(m.Pkgs, obj_def_pkg) {
         mpkg = map_get(m.Pkgs, obj_def_pkg)
     }
     var i i64 = 0
     for i < len(ifd.methods) {
         imeth := ifd.methods[i]
         mn := imeth.Name
-        if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + mn) == 1 {
+        if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + mn) {
             md := map_get(mpkg.Methods, tkey + "." + mn)
             if xv.Kind != 7 && !is_nil(md.RecvTy) && md.RecvTy.Kind == 1 {
                 return 0
@@ -5632,7 +5632,7 @@ func val_implements_iface_ex(m Ref[GnoMachine], pkg Ref[GnoPkg], xv Ref[GnoVal],
         // Check promoted methods on embedded struct/pointer fields
         var found i64 = 0
         var nonmut_embed i64 = 0
-        if !is_nil(mpkg) && map_has(mpkg.Structs, tkey) == 1 {
+        if !is_nil(mpkg) && map_has(mpkg.Structs, tkey) {
             sd := map_get(mpkg.Structs, tkey)
             var fi i64 = 0
             for fi < len(sd.Fields) {
@@ -5642,7 +5642,7 @@ func val_implements_iface_ex(m Ref[GnoMachine], pkg Ref[GnoPkg], xv Ref[GnoVal],
                     if fld.Ty.Kind == 1 && !is_nil(fld.Ty.Elem) {
                         etname = fld.Ty.Elem.Name
                     }
-                    if map_has(mpkg.Methods, etname + "." + mn) == 1 {
+                    if map_has(mpkg.Methods, etname + "." + mn) {
                         md := map_get(mpkg.Methods, etname + "." + mn)
                         if xv.Kind != 7 && fld.Ty.Kind != 1 && !is_nil(md.RecvTy) && md.RecvTy.Kind == 1 {
                             fi++
@@ -5742,10 +5742,10 @@ func coin_val_fields(m Ref[GnoMachine], v Ref[GnoVal]) (str, i64, i64) {
     }
     var denom str = ""
     var amt i64 = 0
-    if map_has(cv.FieldCells, "Denom") == 1 {
+    if map_has(cv.FieldCells, "Denom") {
         denom = HeapGet(m, map_get(cv.FieldCells, "Denom")).Sval
     }
-    if map_has(cv.FieldCells, "Amount") == 1 {
+    if map_has(cv.FieldCells, "Amount") {
         amt = HeapGet(m, map_get(cv.FieldCells, "Amount")).Ival
     }
     return denom, amt, 1
@@ -5884,8 +5884,8 @@ func banker_move_coins(mut m Ref[GnoMachine], from_s str, to_s str, coins Ref[Gn
         }
         var d_s str = "ugnot"
         var a_v i64 = 0
-        if map_has(elem.FieldCells, "Denom") == 1 { d_s = HeapGet(m, map_get(elem.FieldCells, "Denom")).Sval }
-        if map_has(elem.FieldCells, "Amount") == 1 { a_v = HeapGet(m, map_get(elem.FieldCells, "Amount")).Ival }
+        if map_has(elem.FieldCells, "Denom") { d_s = HeapGet(m, map_get(elem.FieldCells, "Denom")).Sval }
+        if map_has(elem.FieldCells, "Amount") { a_v = HeapGet(m, map_get(elem.FieldCells, "Amount")).Ival }
         if a_v < 0 {
             banker_undo_move(mut m, uk, uv, rk, rv, ops0)
             return "negative send amount"
@@ -5893,7 +5893,7 @@ func banker_move_coins(mut m Ref[GnoMachine], from_s str, to_s str, coins Ref[Gn
         if a_v == 0 { continue }
         if capped == 1 {
             var orem i64 = 0
-            if map_has(m.OriginSendRem, d_s) == 1 { orem = map_get(m.OriginSendRem, d_s) }
+            if map_has(m.OriginSendRem, d_s) { orem = map_get(m.OriginSendRem, d_s) }
             if orem < a_v {
                 banker_undo_move(mut m, uk, uv, rk, rv, ops0)
                 return "cannot send \"" + i64_to_str(a_v) + d_s + "\", limit \"" + m.OriginSendStr + "\" exceeded: \"" + i64_to_str(orem) + d_s + "\" left"
@@ -5904,7 +5904,7 @@ func banker_move_coins(mut m Ref[GnoMachine], from_s str, to_s str, coins Ref[Gn
         }
         fk := from_s + ":" + d_s
         var fb i64 = 0
-        if map_has(m.BankCoins, fk) == 1 { fb = map_get(m.BankCoins, fk) }
+        if map_has(m.BankCoins, fk) { fb = map_get(m.BankCoins, fk) }
         if fb < 0 || fb < a_v {
             banker_undo_move(mut m, uk, uv, rk, rv, ops0)
             return "insufficient coins in banker.SendCoins"
@@ -5915,7 +5915,7 @@ func banker_move_coins(mut m Ref[GnoMachine], from_s str, to_s str, coins Ref[Gn
         if from_s == to_s {
             same_acct = 1
         } else {
-            if map_has(m.BankCoins, tk) == 1 { tb = map_get(m.BankCoins, tk) }
+            if map_has(m.BankCoins, tk) { tb = map_get(m.BankCoins, tk) }
             if tb < 0 {
                 banker_undo_move(mut m, uk, uv, rk, rv, ops0)
                 return "recipient balance overflow in banker.SendCoins"
@@ -5963,7 +5963,7 @@ func find_unpersistable(m Ref[GnoMachine], roots []i64, own_run str) str {
     for wi < len(work) {
         cid := work[wi]
         wi++
-        if cid < 0 || map_has(seen, cid) == 1 { continue }
+        if cid < 0 || map_has(seen, cid) { continue }
         map_set(mut seen, cid, 1)
         v := HeapGet(m, cid)
         if v.Kind == 12 {
@@ -6158,11 +6158,11 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
             fv.MakerPkg = m.CurPkg
             return fv
         }
-        if !is_nil(pkg) && map_has(pkg.Imports, e.X.Name) == 1 {
+        if !is_nil(pkg) && map_has(pkg.Imports, e.X.Name) {
             ipath := map_get(pkg.Imports, e.X.Name)
-            if map_has(m.Pkgs, ipath) == 1 {
+            if map_has(m.Pkgs, ipath) {
                 ipkg := map_get(m.Pkgs, ipath)
-                if map_has(ipkg.Funcs, e.Name) == 1 {
+                if map_has(ipkg.Funcs, e.Name) {
                     var fv Ref[GnoVal] = MakeVal(9, "func")
                     fv.PkgName = ipkg.Pkgpath
                     fv.FnDecl = map_get(ipkg.Funcs, e.Name)
@@ -6182,7 +6182,7 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
         // Local type method expression `T.M` (including type aliases `type U = T`)
         if !is_nil(pkg) && EnvLookup(m, env_id, e.X.Name) < 0 {
             var r_mtn str = gno_resolve_alias_tn(pkg, e.X.Name)
-            if map_has(pkg.Methods, r_mtn + "." + e.Name) == 1 {
+            if map_has(pkg.Methods, r_mtn + "." + e.Name) {
                 var fv Ref[GnoVal] = MakeVal(9, "func")
                 fv.PkgName = pkg.Pkgpath
                 fv.FnDecl = map_get(pkg.Methods, r_mtn + "." + e.Name)
@@ -6208,11 +6208,11 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
         }
     }
     // 2. Imported type method expression: `pkg.T.M`
-    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && !is_nil(pkg) && map_has(pkg.Imports, e.X.X.Name) == 1 {
+    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && !is_nil(pkg) && map_has(pkg.Imports, e.X.X.Name) {
         ipath := map_get(pkg.Imports, e.X.X.Name)
-        if map_has(m.Pkgs, ipath) == 1 {
+        if map_has(m.Pkgs, ipath) {
             ipkg := map_get(m.Pkgs, ipath)
-            if map_has(ipkg.Methods, e.X.Name + "." + e.Name) == 1 {
+            if map_has(ipkg.Methods, e.X.Name + "." + e.Name) {
                 var fv Ref[GnoVal] = MakeVal(9, "func")
                 fv.PkgName = ipkg.Pkgpath
                 fv.FnDecl = map_get(ipkg.Methods, e.X.Name + "." + e.Name)
@@ -6228,11 +6228,11 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
     }
     // 3. Pointer type method expression: `(*pkg.T).M` or `(*T).M`
     if !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) {
-        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(pkg) && map_has(pkg.Imports, e.X.X.X.Name) == 1 {
+        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(pkg) && map_has(pkg.Imports, e.X.X.X.Name) {
             ipath := map_get(pkg.Imports, e.X.X.X.Name)
-            if map_has(m.Pkgs, ipath) == 1 {
+            if map_has(m.Pkgs, ipath) {
                 ipkg := map_get(m.Pkgs, ipath)
-                if map_has(ipkg.Methods, e.X.X.Name + "." + e.Name) == 1 {
+                if map_has(ipkg.Methods, e.X.X.Name + "." + e.Name) {
                     var fv Ref[GnoVal] = MakeVal(9, "func")
                     fv.PkgName = ipkg.Pkgpath
                     fv.FnDecl = map_get(ipkg.Methods, e.X.X.Name + "." + e.Name)
@@ -6248,7 +6248,7 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
         }
         if e.X.X.Kind == 1 && !is_nil(pkg) && EnvLookup(m, env_id, e.X.X.Name) < 0 {
             var r_pmtn str = gno_resolve_alias_tn(pkg, e.X.X.Name)
-            if map_has(pkg.Methods, r_pmtn + "." + e.Name) == 1 {
+            if map_has(pkg.Methods, r_pmtn + "." + e.Name) {
                 var fv Ref[GnoVal] = MakeVal(9, "func")
                 fv.PkgName = pkg.Pkgpath
                 fv.FnDecl = map_get(pkg.Methods, r_pmtn + "." + e.Name)
@@ -6391,10 +6391,10 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
     if len(obj_def_pkg) == 0 && bv.Kind == 7 && bv.TargetCell >= 0 {
         obj_def_pkg = HeapGet(m, bv.TargetCell).DefPkg
     }
-    if len(obj_def_pkg) > 0 && map_has(m.Pkgs, obj_def_pkg) == 1 {
+    if len(obj_def_pkg) > 0 && map_has(m.Pkgs, obj_def_pkg) {
         mpkg = map_get(m.Pkgs, obj_def_pkg)
     }
-    if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + e.Name) == 1 {
+    if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + e.Name) {
         md := map_get(mpkg.Methods, tkey + "." + e.Name)
         // Pointer-receiver method cannot be called on an unaddressable non-pointer value (`m["k"].Inc()`, `T{}.Inc()`, `getT().Inc()`)
         if for_direct_call == 1 && !is_nil(md.RecvTy) && md.RecvTy.Kind == 1 && bv.Kind != 7 && bc_was_lvalue == 0 {
@@ -6439,7 +6439,7 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
         }
         sv = HeapGet(m, sv.TargetCell)
     }
-    if sv.Kind == 6 && map_has(sv.FieldCells, e.Name) == 1 {
+    if sv.Kind == 6 && map_has(sv.FieldCells, e.Name) {
         return HeapGet(m, map_get(sv.FieldCells, e.Name))
     }
     if sv.Kind == 6 {
@@ -6455,7 +6455,7 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
         var fi0 i64 = 0
         for fi0 < len(sv.FieldNames) {
             fnm0 := sv.FieldNames[fi0]
-            if map_has(sv.FieldCells, fnm0) == 1 {
+            if map_has(sv.FieldCells, fnm0) {
                 push(mut q_cells, map_get(sv.FieldCells, fnm0))
             }
             fi0++
@@ -6474,10 +6474,10 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
             if len(edef) == 0 && fv0.Kind == 7 && fv0.TargetCell >= 0 {
                 edef = HeapGet(m, fv0.TargetCell).DefPkg
             }
-            if len(edef) > 0 && map_has(m.Pkgs, edef) == 1 {
+            if len(edef) > 0 && map_has(m.Pkgs, edef) {
                 epkg = map_get(m.Pkgs, edef)
             }
-            if !is_nil(epkg) && map_has(epkg.Methods, etkey + "." + e.Name) == 1 {
+            if !is_nil(epkg) && map_has(epkg.Methods, etkey + "." + e.Name) {
                 md := map_get(epkg.Methods, etkey + "." + e.Name)
                 if for_direct_call == 0 && !is_nil(md.RecvTy) && md.RecvTy.Kind != 1 {
                     var rstruct Ref[GnoVal] = fv0
@@ -6515,14 +6515,14 @@ func eval_selector_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64, for_d
                 sfv2.MakerPkg = m.CurPkg
                 return sfv2
             }
-            if esv.Kind == 6 && map_has(esv.FieldCells, e.Name) == 1 {
+            if esv.Kind == 6 && map_has(esv.FieldCells, e.Name) {
                 return HeapGet(m, map_get(esv.FieldCells, e.Name))
             }
             if esv.Kind == 6 {
                 var efi i64 = 0
                 for efi < len(esv.FieldNames) {
                     efnm := esv.FieldNames[efi]
-                    if map_has(esv.FieldCells, efnm) == 1 {
+                    if map_has(esv.FieldCells, efnm) {
                         push(mut q_cells, map_get(esv.FieldCells, efnm))
                     }
                     efi++
@@ -6638,7 +6638,7 @@ func eval_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal] {
         if cid >= 0 {
             return HeapGet(m, cid)
         }
-        if !is_nil(pkg) && map_has(pkg.Funcs, e.Name) == 1 {
+        if !is_nil(pkg) && map_has(pkg.Funcs, e.Name) {
             var fv Ref[GnoVal] = MakeVal(9, "func")
             fv.PkgName = pkg.Pkgpath
             fv.FnDecl = map_get(pkg.Funcs, e.Name)
@@ -7149,11 +7149,11 @@ func eval_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal] {
                 return ValNil()
             }
             k := val_map_key(m, iv, 0)
-            if map_has(bv.MapEntries, k) == 1 {
+            if map_has(bv.MapEntries, k) {
                 return HeapGet(m, map_get(bv.MapEntries, k))
             }
             var mpkg Ref[GnoPkg] = pkg
-            if len(bv.OwnerPkg) > 0 && map_has(m.Pkgs, bv.OwnerPkg) == 1 {
+            if len(bv.OwnerPkg) > 0 && map_has(m.Pkgs, bv.OwnerPkg) {
                 mpkg = map_get(m.Pkgs, bv.OwnerPkg)
             }
             return zero_val_for_name(mut m, mpkg, bv.ElemType)
@@ -7363,7 +7363,7 @@ func eval_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVal] {
 func gno_resolve_alias_tn(pkg Ref[GnoPkg], tn str) str {
     var cur str = tn
     var steps i64 = 0
-    for steps < 8 && !is_nil(pkg) && map_has(pkg.Aliases, cur) == 1 {
+    for steps < 8 && !is_nil(pkg) && map_has(pkg.Aliases, cur) {
         at := map_get(pkg.Aliases, cur)
         if is_nil(at) || at.Kind != 0 {
             break
@@ -7388,12 +7388,12 @@ func gno_is_iface_tn(pkg Ref[GnoPkg], tn str) i64 {
     if is_nil(pkg) {
         return 0
     }
-    if map_has(pkg.Ifaces, tn) == 1 {
+    if map_has(pkg.Ifaces, tn) {
         return 1
     }
-    if map_has(pkg.Types, tn) == 1 {
+    if map_has(pkg.Types, tn) {
         ut := map_get(pkg.Types, tn)
-        if !is_nil(ut) && (ut.Kind == 7 || (ut.Kind == 0 && (ut.Name == "any" || ut.Name == "error" || map_has(pkg.Ifaces, ut.Name) == 1))) {
+        if !is_nil(ut) && (ut.Kind == 7 || (ut.Kind == 0 && (ut.Name == "any" || ut.Name == "error" || map_has(pkg.Ifaces, ut.Name)))) {
             return 1
         }
     }
@@ -7407,12 +7407,12 @@ func gno_stamp_typed_elem(m Ref[GnoMachine], pkg Ref[GnoPkg], elem_ty Ref[GnoTyp
             if ev.Kind == 7 {
                 ev.ElemType = "iface"
             }
-        } else if !is_nil(elem_ty) && elem_ty.Kind == 0 && len(elem_ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, elem_ty.Pkg) == 1 {
+        } else if !is_nil(elem_ty) && elem_ty.Kind == 0 && len(elem_ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, elem_ty.Pkg) {
             dp := map_get(pkg.Imports, elem_ty.Pkg)
             var is_xi i64 = 0
-            if map_has(m.Pkgs, dp) == 1 {
+            if map_has(m.Pkgs, dp) {
                 xpk := map_get(m.Pkgs, dp)
-                if !is_nil(xpk) && map_has(xpk.Ifaces, elem_ty.Name) == 1 {
+                if !is_nil(xpk) && map_has(xpk.Ifaces, elem_ty.Name) {
                     is_xi = 1
                 }
             }
@@ -7441,7 +7441,7 @@ func gno_canon_defined_type(pkg Ref[GnoPkg], v Ref[GnoVal], tn str) (str, str) {
     if dot >= 0 {
         pfx := str_slice(tn, 0, dot)
         base = str_slice(tn, dot + 1, len(tn))
-        if !is_nil(pkg) && map_has(pkg.Imports, pfx) == 1 {
+        if !is_nil(pkg) && map_has(pkg.Imports, pfx) {
             dp = map_get(pkg.Imports, pfx)
         } else if !is_nil(pkg) && pkg.PkgName == pfx {
             dp = pkg.Pkgpath
@@ -7707,11 +7707,11 @@ func gno_val_raw_inner(m Ref[GnoMachine], v Ref[GnoVal], depth i64, quote_str i6
         var first i64 = 1
         for i < len(v.MapKeys) {
             k := v.MapKeys[i]
-            if map_has(v.MapEntries, k) == 1 {
+            if map_has(v.MapEntries, k) {
                 if first == 0 { s = s + "," }
                 first = 0
                 var kv_s str = ""
-                if map_has(v.MapKeyCells, k) == 1 {
+                if map_has(v.MapKeyCells, k) {
                     kv_s = gno_val_wrapped(m, HeapGet(m, map_get(v.MapKeyCells, k)), depth + 1)
                 } else {
                     var kt str = v.KeyType
@@ -7775,14 +7775,14 @@ func gno_try_call_str_method(mut m Ref[GnoMachine], v Ref[GnoVal], mname str) (s
     if len(dp) == 0 && v.Kind == 7 && v.TargetCell >= 0 {
         dp = HeapGet(m, v.TargetCell).DefPkg
     }
-    if len(dp) > 0 && map_has(m.Pkgs, dp) == 1 {
+    if len(dp) > 0 && map_has(m.Pkgs, dp) {
         mpkg = map_get(m.Pkgs, dp)
     }
     if is_nil(mpkg) {
         return "", 0
     }
     key := tkey + "." + mname
-    if map_has(mpkg.Methods, key) == 0 {
+    if !map_has(mpkg.Methods, key) {
         return "", 0
     }
     md := map_get(mpkg.Methods, key)
@@ -7893,7 +7893,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
     // Pointer type conversion `(*Rec2)(rec)` or `(*Hash)(nil)` parsed as call(unary("*", ident("Rec2")), [rec])
     if !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) && e.X.X.Kind == 1 && len(e.Args) == 1 {
         tname := e.X.X.Name
-        if !is_nil(pkg) && (map_has(pkg.Types, tname) == 1 || map_has(pkg.Structs, tname) == 1) {
+        if !is_nil(pkg) && (map_has(pkg.Types, tname) || map_has(pkg.Structs, tname)) {
             av := eval_expr(mut m, e.Args[0], env_id)
             if av.Kind == 0 {
                 return val_ptr(-1, "*" + tname)
@@ -7928,7 +7928,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                 if sbv.Kind == 7 && sbv.TargetCell >= 0 {
                     sbv = HeapGet(m, sbv.TargetCell)
                 }
-                if sbv.Kind == 6 && (sbv.TypeName == "strings.Builder" || sbv.TypeName == "bytes.Buffer") && map_has(sbv.FieldCells, "_buf") == 1 {
+                if sbv.Kind == 6 && (sbv.TypeName == "strings.Builder" || sbv.TypeName == "bytes.Buffer") && map_has(sbv.FieldCells, "_buf") {
                     bcid := map_get(sbv.FieldCells, "_buf")
                     if e.X.Name == "Reset" {
                         heap_set(mut m, bcid, val_str(""))
@@ -7983,7 +7983,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                         return eval_type_conv(mut m, pkg, new(GnoType{Kind: 2, Elem: new_type_named("", "uint8")}), HeapGet(m, bcid))
                     }
                 }
-                if sbv.Kind == 6 && sbv.TypeName == "bufio.Scanner" && map_has(sbv.FieldCells, "_src") == 1 {
+                if sbv.Kind == 6 && sbv.TypeName == "bufio.Scanner" && map_has(sbv.FieldCells, "_src") {
                     src_s := HeapGet(m, map_get(sbv.FieldCells, "_src")).Sval
                     pos_cid := map_get(sbv.FieldCells, "_pos")
                     tok_cid := map_get(sbv.FieldCells, "_tok")
@@ -8076,11 +8076,11 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
     }
 
     // Imported named type conversion: `pkg.Type(x)` (e.g. `lendlib.CbFn(w)`, `lib.Fn(lit)`)
-    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && len(e.Args) == 1 && !is_nil(pkg) && map_has(pkg.Imports, e.X.X.Name) == 1 && EnvLookup(m, env_id, e.X.X.Name) < 0 {
+    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && len(e.Args) == 1 && !is_nil(pkg) && map_has(pkg.Imports, e.X.X.Name) && EnvLookup(m, env_id, e.X.X.Name) < 0 {
         ipath := map_get(pkg.Imports, e.X.X.Name)
-        if map_has(m.Pkgs, ipath) == 1 {
+        if map_has(m.Pkgs, ipath) {
             ipkg := map_get(m.Pkgs, ipath)
-            if map_has(ipkg.Types, e.X.Name) == 1 {
+            if map_has(ipkg.Types, e.X.Name) {
                 av := eval_expr(mut m, e.Args[0], env_id)
                 if m.Oog == 1 || m.Panicking == 1 {
                     return ValNil()
@@ -8111,16 +8111,16 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                         KeyTy: new(GnoType{Kind: 0, Name: "string"}),
                         Elem: new(GnoType{Kind: 2, Elem: new(GnoType{Kind: 0, Name: "string"})}),
                     })
-                } else if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) == 1 {
+                } else if len(ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ty.Pkg) {
                     mdef_pkg = map_get(pkg.Imports, ty.Pkg)
                     mt_disp = ty.Name
-                    if map_has(m.Pkgs, mdef_pkg) == 1 {
+                    if map_has(m.Pkgs, mdef_pkg) {
                         xpk_m := map_get(m.Pkgs, mdef_pkg)
-                        if !is_nil(xpk_m) && map_has(xpk_m.Types, ty.Name) == 1 {
+                        if !is_nil(xpk_m) && map_has(xpk_m.Types, ty.Name) {
                             eff_ty = map_get(xpk_m.Types, ty.Name)
                         }
                     }
-                } else if !is_nil(pkg) && map_has(pkg.Types, ty.Name) == 1 {
+                } else if !is_nil(pkg) && map_has(pkg.Types, ty.Name) {
                     mdef_pkg = pkg.Pkgpath
                     eff_ty = map_get(pkg.Types, ty.Name)
                 }
@@ -8246,7 +8246,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
         }
 
         // Evaluate arguments for remaining builtins / type conversions
-        if nm == "println" || nm == "print" || nm == "len" || nm == "cap" || nm == "append" || nm == "copy" || nm == "delete" || nm == "panic" || is_builtin_type_name(nm) == 1 || (!is_nil(pkg) && (map_has(pkg.Types, nm) == 1 || map_has(pkg.Ifaces, nm) == 1) && EnvLookup(m, env_id, nm) < 0) {
+        if nm == "println" || nm == "print" || nm == "len" || nm == "cap" || nm == "append" || nm == "copy" || nm == "delete" || nm == "panic" || is_builtin_type_name(nm) == 1 || (!is_nil(pkg) && (map_has(pkg.Types, nm) || map_has(pkg.Ifaces, nm)) && EnvLookup(m, env_id, nm) < 0) {
             var args []Ref[GnoVal] = make([]Ref[GnoVal], 0)
             var i i64 = 0
             for i < len(e.Args) {
@@ -8325,7 +8325,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                         var cnt i64 = 0
                         var k i64 = 0
                         for k < len(a0.MapKeys) {
-                            if map_has(a0.MapEntries, a0.MapKeys[k]) == 1 {
+                            if map_has(a0.MapEntries, a0.MapKeys[k]) {
                                 cnt++
                             }
                             k++
@@ -8473,7 +8473,7 @@ func eval_call_expr(mut m Ref[GnoMachine], e Ref[GnoExpr], env_id i64) Ref[GnoVa
                     k := val_format(m, args[1])
                     bc_tx_touch_ref(mut m, mv)
                     map_del(mut mv.MapEntries, k)
-                    if map_has(mv.MapKeyCells, k) == 1 { map_del(mut mv.MapKeyCells, k) }
+                    if map_has(mv.MapKeyCells, k) { map_del(mut mv.MapKeyCells, k) }
                 }
                 return ValNil()
             case "panic":
@@ -8579,7 +8579,7 @@ func eval_rhs_values(mut m Ref[GnoMachine], rhs []Ref[GnoExpr], want_n i64, env_
                 return out
             }
             k := val_format(m, iv)
-            if map_has(bv.MapEntries, k) == 1 {
+            if map_has(bv.MapEntries, k) {
                 push(mut out, val_copy(mut m, HeapGet(m, map_get(bv.MapEntries, k))))
                 push(mut out, val_bool(1))
                 return out
@@ -8726,7 +8726,7 @@ func exec_stmt(mut m Ref[GnoMachine], st Ref[GnoStmt], env_id i64, mut defers []
                             var has_emb i64 = 0
                             var ck_v Ref[GnoVal] = vv
                             if ck_v.Kind == 7 && ck_v.TargetCell >= 0 { ck_v = HeapGet(m, ck_v.TargetCell) }
-                            if ck_v.Kind == 6 && !is_nil(pkg) && map_has(pkg.Structs, ck_v.TypeName) == 1 {
+                            if ck_v.Kind == 6 && !is_nil(pkg) && map_has(pkg.Structs, ck_v.TypeName) {
                                 sd_chk := map_get(pkg.Structs, ck_v.TypeName)
                                 var efi i64 = 0
                                 for efi < len(sd_chk.Fields) {
@@ -9449,7 +9449,7 @@ func exec_stmt(mut m Ref[GnoMachine], st Ref[GnoStmt], env_id i64, mut defers []
             rks := rx.MapKeys
             for idx < len(rks) {
                 k := rks[idx]
-                if map_has(rx.MapEntries, k) == 0 {
+                if !map_has(rx.MapEntries, k) {
                     idx++
                     continue
                 }
@@ -9892,12 +9892,12 @@ func expr_refs_pending_var_v(e Ref[GnoExpr], pkg Ref[GnoPkg], pending Map[str, i
         return 0
     }
     if e.Kind == 1 {
-        if map_has(pending, e.Name) == 1 && map_get(pending, e.Name) == 1 {
+        if map_has(pending, e.Name) && map_get(pending, e.Name) == 1 {
             return 1
         }
-        if !is_nil(pkg) && map_has(pkg.Funcs, e.Name) == 1 {
+        if !is_nil(pkg) && map_has(pkg.Funcs, e.Name) {
             fk := "fn:" + e.Name
-            if map_has(visited, fk) == 0 {
+            if !map_has(visited, fk) {
                 map_set(mut visited, fk, 1)
                 fn_d := map_get(pkg.Funcs, e.Name)
                 if stmt_list_refs_pending_var(fn_d.Body, pkg, pending_without_fn_params(pending, fn_d), mut visited, depth + 1) == 1 {
@@ -9914,7 +9914,7 @@ func expr_refs_pending_var_v(e Ref[GnoExpr], pkg Ref[GnoPkg], pending Map[str, i
     }
     if e.Kind == 10 && !is_nil(pkg) && !is_nil(e.X) {
         var is_imp i64 = 0
-        if e.X.Kind == 1 && map_has(pkg.Imports, e.X.Name) == 1 { is_imp = 1 }
+        if e.X.Kind == 1 && map_has(pkg.Imports, e.X.Name) { is_imp = 1 }
         if is_imp == 0 {
             suf := "." + e.Name
             mkeys := map_keys(pkg.Methods)
@@ -9923,7 +9923,7 @@ func expr_refs_pending_var_v(e Ref[GnoExpr], pkg Ref[GnoPkg], pending Map[str, i
                 mk := mkeys[mi]
                 if len(mk) > len(suf) && str_slice(mk, len(mk) - len(suf), len(mk)) == suf {
                     vk := "m:" + mk
-                    if map_has(visited, vk) == 0 {
+                    if !map_has(visited, vk) {
                         map_set(mut visited, vk, 1)
                         md_d := map_get(pkg.Methods, mk)
                         if stmt_list_refs_pending_var(md_d.Body, pkg, pending_without_fn_params(pending, md_d), mut visited, depth + 1) == 1 {
@@ -9988,7 +9988,7 @@ func DeployPackageAt(mut m Ref[GnoMachine], pkgpath_override str, src str) str {
 // runs PR #6495 static passes on every file, evaluates all constants/vars, and runs all init() funcs in order.
 func gno_resolve_type_pkgs(mut ty Ref[GnoType], imps Map[str, str], depth i64) {
     if is_nil(ty) || depth > 32 { return }
-    if len(ty.Pkg) > 0 && map_has(imps, ty.Pkg) == 1 {
+    if len(ty.Pkg) > 0 && map_has(imps, ty.Pkg) {
         ty.Pkg = map_get(imps, ty.Pkg)
     }
     gno_resolve_type_pkgs(mut ty.Elem, imps, depth + 1)
@@ -10244,7 +10244,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
             var al str = imp.Alias
             if len(al) == 0 {
                 al = import_default_alias(imp.Path)
-                if map_has(m.Pkgs, imp.Path) == 1 {
+                if map_has(m.Pkgs, imp.Path) {
                     ep_imp := map_get(m.Pkgs, imp.Path)
                     if !is_nil(ep_imp) && len(ep_imp.PkgName) > 0 && ep_imp.PkgName != al {
                         return "package name for \"" + imp.Path + "\" (\"" + ep_imp.PkgName + "\") doesn't match its expected identifier \"" + al + "\"; the import declaration must specify an identifier"
@@ -10265,7 +10265,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
         for si < len(cf.Structs) {
             sd := cf.Structs[si]
             if len(files) > 1 && sd.Name != "_" {
-                if map_has(seen_prev_decls, sd.Name) == 1 {
+                if map_has(seen_prev_decls, sd.Name) {
                     return "running package \"" + ppath + "\": redeclarations for identifiers: \"" + sd.Name + "\""
                 }
                 map_set(mut cur_file_decls, sd.Name, 1)
@@ -10277,7 +10277,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
         for ifi < len(cf.Ifaces) {
             ifd := cf.Ifaces[ifi]
             if len(files) > 1 && ifd.name != "_" {
-                if map_has(seen_prev_decls, ifd.name) == 1 {
+                if map_has(seen_prev_decls, ifd.name) {
                     return "running package \"" + ppath + "\": redeclarations for identifiers: \"" + ifd.name + "\""
                 }
                 map_set(mut cur_file_decls, ifd.name, 1)
@@ -10289,7 +10289,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
         for ti < len(cf.Types) {
             td := cf.Types[ti]
             if len(files) > 1 && td.name != "_" {
-                if map_has(seen_prev_decls, td.name) == 1 {
+                if map_has(seen_prev_decls, td.name) {
                     return "running package \"" + ppath + "\": redeclarations for identifiers: \"" + td.name + "\""
                 }
                 map_set(mut cur_file_decls, td.name, 1)
@@ -10303,7 +10303,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
         var vn0 i64 = 0
         for vn0 < len(cf.Vars) {
             if len(files) > 1 && cf.Vars[vn0].name != "_" && len(cf.Vars[vn0].name) > 0 {
-                if map_has(seen_prev_decls, cf.Vars[vn0].name) == 1 {
+                if map_has(seen_prev_decls, cf.Vars[vn0].name) {
                     return "running package \"" + ppath + "\": redeclarations for identifiers: \"" + cf.Vars[vn0].name + "\""
                 }
                 map_set(mut cur_file_decls, cf.Vars[vn0].name, 1)
@@ -10326,7 +10326,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
                 }
                 if len(files) > 1 && fn.Name != "_" {
                     mkey_d := rname + "." + fn.Name
-                    if map_has(seen_prev_methods, mkey_d) == 1 {
+                    if map_has(seen_prev_methods, mkey_d) {
                         return "running package \"" + ppath + "\": redeclarations for identifiers: \"" + rname + "." + fn.Name + "\""
                     }
                     map_set(mut cur_file_methods, mkey_d, 1)
@@ -10338,7 +10338,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
                 push(mut init_files, fk)
             } else {
                 if len(files) > 1 && fn.Name != "_" {
-                    if map_has(seen_prev_decls, fn.Name) == 1 {
+                    if map_has(seen_prev_decls, fn.Name) {
                         return "running package \"" + ppath + "\": redeclarations for identifiers: \"" + fn.Name + "\""
                     }
                     map_set(mut cur_file_decls, fn.Name, 1)
@@ -10423,14 +10423,14 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
                     var utn str = ""
                     var cdef_pkg str = ppath
                     if !is_nil(eff_cty) && eff_cty.Kind == 0 {
-                        if len(eff_cty.Pkg) > 0 && map_has(pkg.Imports, eff_cty.Pkg) == 1 {
+                        if len(eff_cty.Pkg) > 0 && map_has(pkg.Imports, eff_cty.Pkg) {
                             cdef_pkg = map_get(pkg.Imports, eff_cty.Pkg)
                             tcn = eff_cty.Name
                             utn = eff_cty.Name
-                            if map_has(m.Pkgs, cdef_pkg) == 1 {
+                            if map_has(m.Pkgs, cdef_pkg) {
                                 xpk_c := map_get(m.Pkgs, cdef_pkg)
                                 var uh_x i64 = 0
-                                for uh_x < 8 && !is_nil(xpk_c) && map_has(xpk_c.Types, utn) == 1 {
+                                for uh_x < 8 && !is_nil(xpk_c) && map_has(xpk_c.Types, utn) {
                                     nt_x := map_get(xpk_c.Types, utn)
                                     if !is_nil(nt_x) && nt_x.Kind == 0 && len(nt_x.Name) > 0 && nt_x.Name != utn {
                                         utn = nt_x.Name
@@ -10444,7 +10444,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
                             tcn = canonical_type_str(m, pkg, eff_cty)
                             utn = tcn
                             var uh i64 = 0
-                            for uh < 8 && map_has(pkg.Types, utn) == 1 {
+                            for uh < 8 && map_has(pkg.Types, utn) {
                                 nt := map_get(pkg.Types, utn)
                                 if !is_nil(nt) && nt.Kind == 0 && len(nt.Name) > 0 && nt.Name != utn {
                                     utn = nt.Name
@@ -10506,7 +10506,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
                                 cv.DefPkg = cdef_pkg
                             }
                         }
-                        if cpass >= 1 && vd.name != "_" && map_has(pkg.ConstVals, vd.name) == 0 {
+                        if cpass >= 1 && vd.name != "_" && !map_has(pkg.ConstVals, vd.name) {
                             if cv.Kind == 1 {
                                 var sbi Ref[GnoBigInt] = bi_from_i64(cv.Ival)
                                 if cv.TypeName == "uint64" || cv.TypeName == "uint" || cv.TypeName == "uintptr" {
@@ -10714,12 +10714,12 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
                             var ndp_v str = ""
                             var tn_v str = tcn
                             var is_xi i64 = 0
-                            if len(vd.ty.Pkg) > 0 && map_has(pkg.Imports, vd.ty.Pkg) == 1 {
+                            if len(vd.ty.Pkg) > 0 && map_has(pkg.Imports, vd.ty.Pkg) {
                                 ndp_v = map_get(pkg.Imports, vd.ty.Pkg)
                                 tn_v = vd.ty.Name
-                                if map_has(m.Pkgs, ndp_v) == 1 {
+                                if map_has(m.Pkgs, ndp_v) {
                                     xpk_v := map_get(m.Pkgs, ndp_v)
-                                    if !is_nil(xpk_v) && map_has(xpk_v.Ifaces, vd.ty.Name) == 1 {
+                                    if !is_nil(xpk_v) && map_has(xpk_v.Ifaces, vd.ty.Name) {
                                         is_xi = 1
                                     }
                                 }
@@ -10808,7 +10808,7 @@ func DeployPackageFiles(mut m Ref[GnoMachine], pkgpath_override str, srcs []str)
         m.Panicking = 0
         m.PanicMsg = ""
         m.Oog = 0
-        if had_prev_pkg == 0 {
+        if !had_prev_pkg {
             var clean_pkgs Map[str, Ref[GnoPkg]] = make(Map[str, Ref[GnoPkg]])
             cks := map_keys(m.Pkgs)
             var cki i64 = 0
@@ -10843,11 +10843,11 @@ func CallPkgTx(mut m Ref[GnoMachine], pkgpath str, fn_name str, str_args []str, 
 // Same, inside the envelope `outer` the caller already began (nil for none); once the call has started,
 // any error has rolled it back. Returns (result, error).
 func CallPkgTxIn(mut m Ref[GnoMachine], outer Ref[BcTxSnapshot], pkgpath str, fn_name str, str_args []str, gas_limit i64) (str, str) {
-    if map_has(m.Pkgs, pkgpath) == 0 {
+    if !map_has(m.Pkgs, pkgpath) {
         return "", "package not found: " + pkgpath
     }
     pkg := map_get(m.Pkgs, pkgpath)
-    if map_has(pkg.Funcs, fn_name) == 0 {
+    if !map_has(pkg.Funcs, fn_name) {
         return "", "function not found: " + fn_name
     }
     fn := map_get(pkg.Funcs, fn_name)
@@ -10959,7 +10959,7 @@ func find_unreal_p_owner(m Ref[GnoMachine], roots []i64) str {
         for li < len(level) {
             cid := level[li]
             li++
-            if cid < 0 || map_has(seen, cid) == 1 { continue }
+            if cid < 0 || map_has(seen, cid) { continue }
             map_set(mut seen, cid, 1)
             v := HeapGet(m, cid)
             if v.IsGlobal == 0 && is_p_path(v.OwnerPkg) == 1 {
@@ -11165,7 +11165,7 @@ func RunFile(mut m Ref[GnoMachine], src str) str {
     if is_nil(pkg) {
         return "missing package"
     }
-    if map_has(pkg.Funcs, "main") == 0 {
+    if !map_has(pkg.Funcs, "main") {
         return "missing main function"
     }
     main_fn := map_get(pkg.Funcs, "main")

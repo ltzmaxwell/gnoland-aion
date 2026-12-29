@@ -9,23 +9,23 @@ import "../types"
 
 // Validates a peer-proposed or catchup Block against ALL Tendermint2 BFT2 consensus rules!
 func ValidateBlock(
-    blk Block,
+    blk types.Block,
     expected_hash []u8,
-    expected_parts_hdr PartSetHeader,
+    expected_parts_hdr types.PartSetHeader,
     chain_id str,
     cur_height i64,
     genesis_sec i64,
     genesis_nsec i64,
     last_time_sec i64,
     last_time_nsec i64,
-    last_bid BlockID,
+    last_bid types.BlockID,
     last_total_txs i64,
     last_app_hash []u8,
     last_results_hash []u8,
-    valset_last Ref[ValidatorSet],
-    valset_cur Ref[ValidatorSet],
-    valset_next Ref[ValidatorSet],
-    cp ConsensusParams,
+    valset_last Ref[types.ValidatorSet],
+    valset_cur Ref[types.ValidatorSet],
+    valset_next Ref[types.ValidatorSet],
+    cp abci.ConsensusParams,
     allow_foreign_app_hash bool
 ) str {
     bh := types.BlockHash(blk)
@@ -135,9 +135,9 @@ func ValidateBlock(
 }
 
 // Checks that `commit` holds +2/3 valid precommits of `vs` for `blk`, and returns the block's id.
-func VerifyBlockCommit(vs Ref[ValidatorSet], chain_id str, blk Block, commit Commit) (BlockID, str) {
+func VerifyBlockCommit(vs Ref[types.ValidatorSet], chain_id str, blk types.Block, commit types.Commit) (types.BlockID, str) {
     ps := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+    bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
     if len(commit.Precommits) == 0 {
         return bid, "missing commit signatures"
     }
@@ -146,24 +146,24 @@ func VerifyBlockCommit(vs Ref[ValidatorSet], chain_id str, blk Block, commit Com
 
 // Checks a block fetched from a peer that is ahead: its content and the commit that decided it.
 func ValidateSyncedBlock(
-    blk Block,
-    commit Commit,
+    blk types.Block,
+    commit types.Commit,
     chain_id str,
     cur_height i64,
     genesis_sec i64,
     genesis_nsec i64,
     last_time_sec i64,
     last_time_nsec i64,
-    last_bid BlockID,
+    last_bid types.BlockID,
     last_total_txs i64,
     last_app_hash []u8,
     last_results_hash []u8,
-    valset_last Ref[ValidatorSet],
-    valset_cur Ref[ValidatorSet],
-    valset_next Ref[ValidatorSet],
-    cp ConsensusParams,
+    valset_last Ref[types.ValidatorSet],
+    valset_cur Ref[types.ValidatorSet],
+    valset_next Ref[types.ValidatorSet],
+    cp abci.ConsensusParams,
     allow_foreign_app_hash bool
-) (BlockID, str) {
+) (types.BlockID, str) {
     bid, cerr := VerifyBlockCommit(valset_cur, chain_id, blk, commit)
     if cerr != "" {
         return bid, "invalid commit: " + cerr
@@ -176,7 +176,7 @@ func ValidateSyncedBlock(
 }
 
 // Checks a proposal's shape and that the round's proposer signed it.
-func ValidateProposal(chain_id str, p Proposal, proposer_key PubKeyEd25519) str {
+func ValidateProposal(chain_id str, p types.Proposal, proposer_key crypto.PubKeyEd25519) str {
     if p.PolRound < -1 || p.PolRound >= p.Round {
         return "invalid pol_round"
     }
@@ -195,7 +195,7 @@ func ValidateProposal(chain_id str, p Proposal, proposer_key PubKeyEd25519) str 
 
 // Returns `pol_round` if it is after `LockedRound`, before `cur_round`, and this node itself saw
 // +2/3 prevotes for `bid` in it; otherwise -1. A proposer's claim alone proves nothing.
-func VerifiedPolRound(mut hvs Ref[HeightVoteSet], pol_round i64, bid BlockID, locked_round i64, cur_round i64) i64 {
+func VerifiedPolRound(mut hvs Ref[HeightVoteSet], pol_round i64, bid types.BlockID, locked_round i64, cur_round i64) i64 {
     if pol_round <= locked_round || pol_round >= cur_round || types.BlockIDIsZero(bid) {
         return -1
     }
@@ -208,7 +208,7 @@ func VerifiedPolRound(mut hvs Ref[HeightVoteSet], pol_round i64, bid BlockID, lo
 
 // The lock rule for a locked validator: returns (locked_bid, true) when it must prevote its locked
 // block, or (want_bid, false) when `prop_bid` is that block or has +2/3 prevotes from a later round.
-func LockPrevoteTarget(locked_round i64, locked_bid BlockID, prop_bid BlockID, pol_round i64, want_bid BlockID) (BlockID, bool)
+func LockPrevoteTarget(locked_round i64, locked_bid types.BlockID, prop_bid types.BlockID, pol_round i64, want_bid types.BlockID) (types.BlockID, bool)
     requires locked_round >= 0
     requires pol_round >= -1
 {

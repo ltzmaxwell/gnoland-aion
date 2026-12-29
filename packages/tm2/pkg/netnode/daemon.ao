@@ -44,7 +44,7 @@ type PeerConnectedEvent struct {
     PeerID             str
     AddrKey            str
     Fd                 i64
-    Sc                 SecretConnection
+    Sc                 p2p.SecretConnection
     SupportsSyncCommit bool
 }
 
@@ -95,18 +95,18 @@ type DaemonConfig struct {
 type LiveDaemon struct {
     Cfg            DaemonConfig
     ChainID        str
-    NodeKey        NodeKey
+    NodeKey        p2p.NodeKey
     PvStatePath    str
-    Fpv            Ref[FilePV]
+    Fpv            Ref[privval.FilePV]
     IsValidator    bool
     ValIndex       i64
-    Dwal           Ref[DiskWAL]
-    Dbs            Ref[DiskBlockStore]
-    Mp             Ref[CListMempool]
-    App            Ref[BaseApp]
-    Cs             Ref[ConsensusState]
-    Bp             Ref[BlockPool]
-    RPCEnv         Ref[Environment]
+    Dwal           Ref[storage.DiskWAL]
+    Dbs            Ref[storage.DiskBlockStore]
+    Mp             Ref[mempool.CListMempool]
+    App            Ref[sdk.BaseApp]
+    Cs             Ref[consensus.ConsensusState]
+    Bp             Ref[blockchain.BlockPool]
+    RPCEnv         Ref[rpc.Environment]
     Peers          []ActivePeer
     Waiters        []CommitWaiter
     WsSubs         []WSSubscriber
@@ -121,18 +121,18 @@ type LiveDaemon struct {
     InCommitWait    bool
     // Upstream Amino Any gossip caches for current height/round
     PropWire        []u8
-    PartWires       []Bytes
-    VoteWires       []Bytes
+    PartWires       []merkle.Bytes
+    VoteWires       []merkle.Bytes
     // Incoming 64 KiB BlockPartSet reassembly state (handles out-of-order Proposal + Parts)
-    PendingProp    Proposal
+    PendingProp    types.Proposal
     HasPendingProp bool
-    PendingParts   Ref[PartSet]
-    OrphanParts    []Part
+    PendingParts   Ref[types.PartSet]
+    OrphanParts    []types.Part
     OrphanH        i64
     OrphanR        i64
 }
 
-func NodeHasSyncCommitChannel(ni NodeInfo) bool {
+func NodeHasSyncCommitChannel(ni p2p.NodeInfo) bool {
     var i i64 = 0
     for i < len(ni.Channels) {
         if ni.Channels[i] == CH_SYNC_COMMIT {
@@ -143,7 +143,7 @@ func NodeHasSyncCommitChannel(ni NodeInfo) bool {
     return false
 }
 
-func DaemonLocalNodeInfo(d Ref[LiveDaemon]) NodeInfo {
+func DaemonLocalNodeInfo(d Ref[LiveDaemon]) p2p.NodeInfo {
     var chs []u8 = make([]u8, 0)
     push(mut chs, p2p.CH_BLOCKCHAIN)
     push(mut chs, p2p.CH_CONS_STATE)
@@ -153,8 +153,8 @@ func DaemonLocalNodeInfo(d Ref[LiveDaemon]) NodeInfo {
     push(mut chs, p2p.CH_MEMPOOL)
     push(mut chs, p2p.CH_DISCOVERY)
     push(mut chs, CH_SYNC_COMMIT)
-    return NodeInfo{
-        NetAddress: NetAddress{
+    return p2p.NodeInfo{
+        NetAddress: p2p.NetAddress{
             ID: p2p.NodeKeyID(d.NodeKey),
             IP: "127.0.0.1",
             Port: d.Cfg.P2pPort,
@@ -168,8 +168,8 @@ func DaemonLocalNodeInfo(d Ref[LiveDaemon]) NodeInfo {
     }
 }
 
-func empty_proposal() Proposal {
-    return Proposal{
+func empty_proposal() types.Proposal {
+    return types.Proposal{
         Height: 0, Round: 0, PolRound: -1,
         BlockID: types.ZeroBlockID(), TimestampSec: 0, Signature: make([]u8, 0),
     }
@@ -190,7 +190,7 @@ func DefaultDaemonConfig(home str, moniker str, p2p_port i64, rpc_port i64, peer
     }
 }
 
-func encode_block_and_commit(blk Block, cm Commit) []u8 {
+func encode_block_and_commit(blk types.Block, cm types.Commit) []u8 {
     var buf []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
     amino.EncodeByteSlice(mut buf, blockchain.EncodeBlock(blk))
@@ -199,11 +199,11 @@ func encode_block_and_commit(blk Block, cm Commit) []u8 {
     return buf
 }
 
-func decode_block_and_commit(buf []u8) (Block, Commit, str) {
+func decode_block_and_commit(buf []u8) (types.Block, types.Commit, str) {
     eb := blockchain.EmptyBlock()
     ec := types.EmptyCommit()
-    var blk Block = eb
-    var cm Commit = ec
+    var blk types.Block = eb
+    var cm types.Commit = ec
     var off i64 = 0
     for off < len(buf) {
         fn, tp, hl, err := amino.DecodeFieldKeyAt(buf, off)
@@ -264,8 +264,8 @@ func BootLiveDaemon(cfg DaemonConfig) (Ref[LiveDaemon], str) {
     }
 
     // Init BaseApp from genesis accounts
-    var app Ref[BaseApp] = sdk.NewBaseApp(cfg.Moniker)
-    var addrs []Address = make([]Address, 0)
+    var app Ref[sdk.BaseApp] = sdk.NewBaseApp(cfg.Moniker)
+    var addrs []crypto.Address = make([]crypto.Address, 0)
     var coins []str = make([]str, 0)
     var i i64 = 0
     for i < len(gb.Accounts) {
@@ -278,21 +278,21 @@ func BootLiveDaemon(cfg DaemonConfig) (Ref[LiveDaemon], str) {
         return nil, "InitChain failed: " + ierr
     }
     _ = sdk.BaseAppCommit(mut app)
-    var gen GenesisDoc = gb.Doc
+    var gen types.GenesisDoc = gb.Doc
     gen.AppHash = sdk.BaseAppLastCommitID(app).Hash
 
     st0, ste := state.MakeGenesisState(gen)
     if ste != "" {
         return nil, "make_genesis_state failed: " + ste
     }
-    var st State = st0
-    var mp Ref[CListMempool] = mempool.NewCListMempool(mempool.DefaultConfig(), gen.InitialHeight)
-    var sw Ref[Switch] = p2p.NewSwitch(nk, gen.ChainID, cfg.Moniker, "127.0.0.1", cfg.P2pPort, p2p.DefaultTm2Channels())
-    var env Ref[Environment] = rpc.NewEnvironment(gen, st, dbs.Bs, mp, app, sw)
+    var st state.State = st0
+    var mp Ref[mempool.CListMempool] = mempool.NewCListMempool(mempool.DefaultConfig(), gen.InitialHeight)
+    var sw Ref[p2p.Switch] = p2p.NewSwitch(nk, gen.ChainID, cfg.Moniker, "127.0.0.1", cfg.P2pPort, p2p.DefaultTm2Channels())
+    var env Ref[rpc.Environment] = rpc.NewEnvironment(gen, st, dbs.Bs, mp, app, sw)
 
     // Replay all persisted blocks 1..disk_h through BaseApp + State + RPC tx_index!
     disk_h := blockstore.BsHeight(dbs.Bs)
-    var last_cm Commit = types.EmptyCommit()
+    var last_cm types.Commit = types.EmptyCommit()
     var h i64 = 1
     for h <= disk_h {
         blk, bok := blockstore.BsLoadBlock(dbs.Bs, h)
@@ -308,7 +308,7 @@ func BootLiveDaemon(cfg DaemonConfig) (Ref[LiveDaemon], str) {
             return nil, "replay block " + i64_to_str(h) + " failed: " + eerr
         }
         parts := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-        bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
+        bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
         nst, uerr := state.UpdateState(st, bid, blk.Header, dres, eres.ValidatorUpdates, app_hash)
         if uerr != "" {
             return nil, "replay update_state " + i64_to_str(h) + " failed: " + uerr
@@ -319,12 +319,12 @@ func BootLiveDaemon(cfg DaemonConfig) (Ref[LiveDaemon], str) {
     }
     env.State = st
 
-    var cs Ref[ConsensusState] = consensus.NewConsensusState(st, fpv, dbs.Bs, dwal.Cwal)
+    var cs Ref[consensus.ConsensusState] = consensus.NewConsensusState(st, fpv, dbs.Bs, dwal.Cwal)
     if disk_h > 0 {
         cs.LastCommit = last_cm
     }
     vidx, _, is_val := types.ValsetGetByAddress(st.Validators, fpv.Address)
-    var bp Ref[BlockPool] = blockchain.NewBlockPool(disk_h + 1)
+    var bp Ref[blockchain.BlockPool] = blockchain.NewBlockPool(disk_h + 1)
 
     now := time_ms()
     return new(LiveDaemon{
@@ -354,12 +354,12 @@ func BootLiveDaemon(cfg DaemonConfig) (Ref[LiveDaemon], str) {
         CommitWaitMs: 0,
         InCommitWait: false,
         PropWire: make([]u8, 0),
-        PartWires: make([]Bytes, 0),
-        VoteWires: make([]Bytes, 0),
+        PartWires: make([]merkle.Bytes, 0),
+        VoteWires: make([]merkle.Bytes, 0),
         PendingProp: empty_proposal(),
         HasPendingProp: false,
         PendingParts: nil,
-        OrphanParts: make([]Part, 0),
+        OrphanParts: make([]types.Part, 0),
         OrphanH: 0,
         OrphanR: 0,
     }), ""
@@ -406,11 +406,11 @@ func daemon_broadcast(peers []ActivePeer, ch_id u8, payload []u8) {
 
 // Updates RPCEnv's live Switch peer list count so `/net_info` reflects real TCP connections!
 func DaemonSyncNetInfoPeers(mut d Ref[LiveDaemon]) {
-    var sw Ref[Switch] = d.RPCEnv.P2pSwitch
-    var ps []Peer = make([]Peer, 0)
+    var sw Ref[p2p.Switch] = d.RPCEnv.P2pSwitch
+    var ps []p2p.Peer = make([]p2p.Peer, 0)
     var i i64 = 0
     for i < len(d.Peers) {
-        push(mut ps, Peer{
+        push(mut ps, p2p.Peer{
             ID: d.Peers[i].PeerID,
             Info: sw.NodeInfo,
             Mconn: nil,
@@ -430,7 +430,7 @@ func daemon_reset_round_flags(mut d Ref[LiveDaemon], now i64) {
     d.LastRebcast = now
 }
 
-func daemon_notify_commit_waiters(mut d Ref[LiveDaemon], height i64, txs []Bytes, dres []ResponseDeliverTx) {
+func daemon_notify_commit_waiters(mut d Ref[LiveDaemon], height i64, txs []merkle.Bytes, dres []abci.ResponseDeliverTx) {
     var kept []CommitWaiter = make([]CommitWaiter, 0)
     var i i64 = 0
     for i < len(d.Waiters) {
@@ -472,7 +472,7 @@ func DaemonHandleWsCtrl(mut d Ref[LiveDaemon], ev WSControlEvent) {
     }
 }
 
-func daemon_publish_ws_events(mut d Ref[LiveDaemon], blk Block, app_hash []u8, dres []ResponseDeliverTx) {
+func daemon_publish_ws_events(mut d Ref[LiveDaemon], blk types.Block, app_hash []u8, dres []abci.ResponseDeliverTx) {
     if len(d.WsSubs) > 0 {
         bh_hex := crypto.BytesToHex(types.BlockHash(blk))
         ah_hex := crypto.BytesToHex(app_hash)
@@ -502,11 +502,11 @@ func daemon_publish_ws_events(mut d Ref[LiveDaemon], blk Block, app_hash []u8, d
 
 func daemon_clear_proposal_assembly(mut d Ref[LiveDaemon]) {
     d.PropWire = make([]u8, 0)
-    d.PartWires = make([]Bytes, 0)
+    d.PartWires = make([]merkle.Bytes, 0)
     d.PendingProp = empty_proposal()
     d.HasPendingProp = false
     d.PendingParts = nil
-    d.OrphanParts = make([]Part, 0)
+    d.OrphanParts = make([]types.Part, 0)
     d.OrphanH = 0
     d.OrphanR = 0
 }
@@ -525,11 +525,11 @@ func daemon_try_assemble_proposal(mut d Ref[LiveDaemon]) bool {
     if !crypto.BytesEqCt(types.BlockHash(blk), d.PendingProp.BlockID.Hash) {
         return false
     }
-    var cs Ref[ConsensusState] = d.Cs
+    var cs Ref[consensus.ConsensusState] = d.Cs
     rerr := consensus.CsReceiveProposal(mut cs, d.PendingProp, blk, d.PendingParts)
     if rerr == "" {
         d.PropWire = types.EncodeProposalMsgAny(d.PendingProp)
-        var pws []Bytes = make([]Bytes, 0)
+        var pws []merkle.Bytes = make([]merkle.Bytes, 0)
         var i i64 = 0
         for i < d.PendingParts.Total {
             push(mut pws, merkle.BytesOf(types.EncodeBlockPartMsgAny(d.PendingProp.Height, d.PendingProp.Round, d.PendingParts.Parts[i])))
@@ -542,27 +542,27 @@ func daemon_try_assemble_proposal(mut d Ref[LiveDaemon]) bool {
 }
 
 // Commits a finalized consensus block to DiskBlockStore + DiskWAL + BaseApp + State + Mempool + RPC!
-func daemon_commit_consensus_block(mut d Ref[LiveDaemon], blk Block, round i64, now i64) str {
-    var app Ref[BaseApp] = d.App
+func daemon_commit_consensus_block(mut d Ref[LiveDaemon], blk types.Block, round i64, now i64) str {
+    var app Ref[sdk.BaseApp] = d.App
     dres, eres, app_hash, eerr := node.NodeExecuteBlockApp(mut app, blk)
     if eerr != "" {
         return eerr
     }
-    var cs Ref[ConsensusState] = d.Cs
+    var cs Ref[consensus.ConsensusState] = d.Cs
     // Extract commit before cs_finalize_commit advances height
-    var hvs Ref[HeightVoteSet] = cs.Votes
+    var hvs Ref[consensus.HeightVoteSet] = cs.Votes
     pcs := consensus.HvsPrecommits(mut hvs, round)
     cm, cmerr := types.VoteSetMakeCommit(pcs)
     if cmerr != "" {
         return cmerr
     }
     // Persist block + commit + .idx to DiskBlockStore with fsync BEFORE finalizing memory state!
-    var dbs Ref[DiskBlockStore] = d.Dbs
+    var dbs Ref[storage.DiskBlockStore] = d.Dbs
     berr := storage.DiskBsSaveBlockIndexedOnly(mut dbs, blk, cm, true)
     if berr != "" { return berr }
 
     // Persist EndHeight marker to DiskWAL!
-    var dwal Ref[DiskWAL] = d.Dwal
+    var dwal Ref[storage.DiskWAL] = d.Dwal
     _ = storage.DiskWALWriteEndHeight(mut dwal, blk.Header.Height)
 
     // Now advance ConsensusState (saves into dbs.bs + updates State + resets to H+1)
@@ -570,15 +570,15 @@ func daemon_commit_consensus_block(mut d Ref[LiveDaemon], blk Block, round i64, 
     if cerr != "" {
         return cerr
     }
-    var mp Ref[CListMempool] = d.Mp
+    var mp Ref[mempool.CListMempool] = d.Mp
     mempool.MpUpdate(mut mp, blk.Header.Height, blk.Txs)
 
-    var env Ref[Environment] = d.RPCEnv
+    var env Ref[rpc.Environment] = d.RPCEnv
     env.State = cs.State
     rpc.EnvIndexBlockResults(mut env, blk.Header.Height, blk.Txs, dres, eres)
 
     // Keep BlockPool height synced above committed height
-    var bp Ref[BlockPool] = d.Bp
+    var bp Ref[blockchain.BlockPool] = d.Bp
     if bp.Height <= blk.Header.Height {
         bp.Height = blk.Header.Height + 1
     }
@@ -588,13 +588,13 @@ func daemon_commit_consensus_block(mut d Ref[LiveDaemon], blk Block, round i64, 
 
     // Clear per-height gossip caches & enter commit wait
     daemon_clear_proposal_assembly(mut d)
-    d.VoteWires = make([]Bytes, 0)
+    d.VoteWires = make([]merkle.Bytes, 0)
     daemon_reset_round_flags(mut d, now)
     d.InCommitWait = true
     d.CommitWaitMs = now
 
     // Broadcast new height status (CH_BLOCKCHAIN) + NewRoundStep (CH_CONS_STATE) to all peers!
-    st_msg := blockchain.EncodeBcMsg(BlockchainWireMsg{
+    st_msg := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
         Kind: blockchain.BC_MSG_STATUS_RESPONSE,
         Height: blk.Header.Height,
         Block: blockchain.EmptyBlock(),
@@ -606,7 +606,7 @@ func daemon_commit_consensus_block(mut d Ref[LiveDaemon], blk Block, round i64, 
 }
 
 // Applies a fast-synced block (received over TCP CH_SYNC_COMMIT) with full BFT2 Commit verification!
-func daemon_apply_synced_block(mut d Ref[LiveDaemon], blk Block, cm Commit, now i64) str {
+func daemon_apply_synced_block(mut d Ref[LiveDaemon], blk types.Block, cm types.Commit, now i64) str {
     cur_h := blockstore.BsHeight(d.Dbs.Bs)
     if blk.Header.Height != cur_h + 1 {
         return "not next height"
@@ -616,20 +616,20 @@ func daemon_apply_synced_block(mut d Ref[LiveDaemon], blk Block, cm Commit, now 
         return "sync validate_block failed: " + verr
     }
     parts := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
+    bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts)}
     cerr := types.VerifyCommit(d.Cs.State.Validators, d.ChainID, bid, blk.Header.Height, cm)
     if cerr != "" {
         return "sync verify_commit failed: " + cerr
     }
-    var dbs Ref[DiskBlockStore] = d.Dbs
+    var dbs Ref[storage.DiskBlockStore] = d.Dbs
     serr := storage.DiskBsSaveBlock(mut dbs, blk, parts, cm)
     if serr != "" {
         return serr
     }
-    var dwal Ref[DiskWAL] = d.Dwal
+    var dwal Ref[storage.DiskWAL] = d.Dwal
     _ = storage.DiskWALWriteEndHeight(mut dwal, blk.Header.Height)
 
-    var app Ref[BaseApp] = d.App
+    var app Ref[sdk.BaseApp] = d.App
     dres, eres, app_hash, eerr := node.NodeExecuteBlockApp(mut app, blk)
     if eerr != "" {
         return eerr
@@ -638,7 +638,7 @@ func daemon_apply_synced_block(mut d Ref[LiveDaemon], blk Block, cm Commit, now 
     if uerr != "" {
         return uerr
     }
-    var cs Ref[ConsensusState] = d.Cs
+    var cs Ref[consensus.ConsensusState] = d.Cs
     cs.State = nst
     cs.Height = blk.Header.Height + 1
     cs.Round = 0
@@ -652,20 +652,20 @@ func daemon_apply_synced_block(mut d Ref[LiveDaemon], blk Block, cm Commit, now 
     cs.LastCommit = cm
     cs.Votes = consensus.NewHeightVoteSet(nst.ChainID, blk.Header.Height + 1, nst.Validators)
 
-    var mp Ref[CListMempool] = d.Mp
+    var mp Ref[mempool.CListMempool] = d.Mp
     mempool.MpUpdate(mut mp, blk.Header.Height, blk.Txs)
 
-    var env Ref[Environment] = d.RPCEnv
+    var env Ref[rpc.Environment] = d.RPCEnv
     env.State = nst
     rpc.EnvIndexBlockResults(mut env, blk.Header.Height, blk.Txs, dres, eres)
 
-    var bp Ref[BlockPool] = d.Bp
+    var bp Ref[blockchain.BlockPool] = d.Bp
     bp.Height = blk.Header.Height + 1
 
     daemon_notify_commit_waiters(mut d, blk.Header.Height, blk.Txs, dres)
     daemon_publish_ws_events(mut d, blk, app_hash, dres)
     daemon_clear_proposal_assembly(mut d)
-    d.VoteWires = make([]Bytes, 0)
+    d.VoteWires = make([]merkle.Bytes, 0)
     daemon_reset_round_flags(mut d, now)
     d.InCommitWait = false
     return ""
@@ -679,7 +679,7 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
             return 0
         }
         if wm.Kind == blockchain.BC_MSG_STATUS_REQUEST {
-            resp := blockchain.EncodeBcMsg(BlockchainWireMsg{
+            resp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
                 Kind: blockchain.BC_MSG_STATUS_RESPONSE,
                 Height: blockstore.BsHeight(d.Dbs.Bs),
                 Block: blockchain.EmptyBlock(),
@@ -698,14 +698,14 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
                 ps[idx] = p
                 d.Peers = ps
             }
-            var bp Ref[BlockPool] = d.Bp
+            var bp Ref[blockchain.BlockPool] = d.Bp
             blockchain.BpSetPeerHeight(mut bp, m.PeerID, wm.Height)
             return 0
         }
         if wm.Kind == blockchain.BC_MSG_BLOCK_REQUEST {
             blk, bok := blockstore.BsLoadBlock(d.Dbs.Bs, wm.Height)
             if !bok {
-                nb := blockchain.EncodeBcMsg(BlockchainWireMsg{
+                nb := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
                     Kind: blockchain.BC_MSG_NO_BLOCK,
                     Height: wm.Height,
                     Block: blockchain.EmptyBlock(),
@@ -714,7 +714,7 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
                 return 0
             }
             // Always send exact upstream Amino Any /tm.BlockResponse on CH_BLOCKCHAIN (0x40)!
-            bresp := blockchain.EncodeBcMsg(BlockchainWireMsg{
+            bresp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
                 Kind: blockchain.BC_MSG_BLOCK_RESPONSE,
                 Height: wm.Height,
                 Block: blk,
@@ -743,10 +743,10 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
 
     if m.ChID == p2p.CH_MEMPOOL {
         raw_tx, _ := p2p.DecodeMempoolTxMsg(m.Payload)
-        var app Ref[BaseApp] = d.App
-        cres := sdk.BaseAppCheckTx(mut app, RequestCheckTx{Tx: raw_tx, CheckTyp: 0})
+        var app Ref[sdk.BaseApp] = d.App
+        cres := sdk.BaseAppCheckTx(mut app, abci.RequestCheckTx{Tx: raw_tx, CheckTyp: 0})
         if cres.Base.Code == 0 {
-            var mp Ref[CListMempool] = d.Mp
+            var mp Ref[mempool.CListMempool] = d.Mp
             _ = mempool.MpCheckTx(mut mp, raw_tx, cres.GasWanted)
         }
         return 0
@@ -755,8 +755,8 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
     if m.ChID == p2p.CH_DISCOVERY {
         dkind, _, derr := p2p.DecodeDiscoveryMsg(m.Payload)
         if derr == "" && dkind == p2p.DISC_MSG_REQUEST {
-            var nas []NetAddress = make([]NetAddress, 0)
-            push(mut nas, NetAddress{
+            var nas []p2p.NetAddress = make([]p2p.NetAddress, 0)
+            push(mut nas, p2p.NetAddress{
                 ID: p2p.NodeKeyID(d.NodeKey),
                 IP: "127.0.0.1",
                 Port: d.Cfg.P2pPort,
@@ -776,11 +776,11 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
             if perr != "" || prop.Height != d.Cs.Height {
                 return 0
             }
-            var cs Ref[ConsensusState] = d.Cs
+            var cs Ref[consensus.ConsensusState] = d.Cs
             if prop.Round > cs.Round {
                 _ = consensus.CsEnterNewRound(mut cs, prop.Round)
                 daemon_clear_proposal_assembly(mut d)
-                d.VoteWires = make([]Bytes, 0)
+                d.VoteWires = make([]merkle.Bytes, 0)
                 daemon_reset_round_flags(mut d, now)
             }
             if prop.Round == cs.Round && !cs.HasProposalBlock && !d.HasPendingProp {
@@ -790,13 +790,13 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
                 // Drain any orphan BlockPartMessages that arrived before ProposalMessage
                 if d.OrphanH == prop.Height && d.OrphanR == prop.Round {
                     var oi i64 = 0
-                    var pps Ref[PartSet] = d.PendingParts
+                    var pps Ref[types.PartSet] = d.PendingParts
                     for oi < len(d.OrphanParts) {
                         _, _ = types.PartSetAddPart(mut pps, d.OrphanParts[oi])
                         oi++
                     }
                     d.PendingParts = pps
-                    d.OrphanParts = make([]Part, 0)
+                    d.OrphanParts = make([]types.Part, 0)
                 }
                 _ = daemon_try_assemble_proposal(mut d)
             }
@@ -807,27 +807,27 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
             if berr != "" || bph != d.Cs.Height {
                 return 0
             }
-            var cs Ref[ConsensusState] = d.Cs
+            var cs Ref[consensus.ConsensusState] = d.Cs
             if bpr > cs.Round {
                 _ = consensus.CsEnterNewRound(mut cs, bpr)
                 daemon_clear_proposal_assembly(mut d)
-                d.VoteWires = make([]Bytes, 0)
+                d.VoteWires = make([]merkle.Bytes, 0)
                 daemon_reset_round_flags(mut d, now)
             }
             if bpr == cs.Round && !cs.HasProposalBlock {
                 if d.HasPendingProp && !is_nil(d.PendingParts) {
-                    var pps Ref[PartSet] = d.PendingParts
+                    var pps Ref[types.PartSet] = d.PendingParts
                     _, _ = types.PartSetAddPart(mut pps, part)
                     d.PendingParts = pps
                     _ = daemon_try_assemble_proposal(mut d)
                 } else {
                     if d.OrphanH != bph || d.OrphanR != bpr {
-                        d.OrphanParts = make([]Part, 0)
+                        d.OrphanParts = make([]types.Part, 0)
                         d.OrphanH = bph
                         d.OrphanR = bpr
                     }
                     if len(d.OrphanParts) < 256 {
-                        var ops []Part = d.OrphanParts
+                        var ops []types.Part = d.OrphanParts
                         push(mut ops, part)
                         d.OrphanParts = ops
                     }
@@ -846,12 +846,12 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
         if v.Height != d.Cs.Height {
             return 0
         }
-        var cs Ref[ConsensusState] = d.Cs
+        var cs Ref[consensus.ConsensusState] = d.Cs
         _, _, _ = consensus.CsAddVote(mut cs, v)
         // Tendermint2 +1/3 RoundSkip rule: if >1/3 voting power has voted in a higher round, skip straight to it!
         if v.Round > cs.Round {
             tot := cs.State.Validators.TotalVotingPower
-            var hvs Ref[HeightVoteSet] = cs.Votes
+            var hvs Ref[consensus.HeightVoteSet] = cs.Votes
             var rsum i64 = 0
             if v.VoteType == types.PREVOTE_TYPE {
                 rsum = consensus.HvsPrevotes(mut hvs, v.Round).Sum
@@ -861,7 +861,7 @@ func DaemonHandleP2pMsg(mut d Ref[LiveDaemon], m InboundP2PMsg, now i64) i64 {
             if tot > 0 && rsum > tot / 3 {
                 _ = consensus.CsEnterNewRound(mut cs, v.Round)
                 daemon_clear_proposal_assembly(mut d)
-                d.VoteWires = make([]Bytes, 0)
+                d.VoteWires = make([]merkle.Bytes, 0)
                 daemon_reset_round_flags(mut d, now)
             }
         }
@@ -877,7 +877,7 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
     // Periodic status heartbeat every 2000ms (keeps TCP SecretConnections alive & propagates tip height)
     if now - d.LastSyncReq >= 2000 && len(d.Peers) > 0 {
         d.LastSyncReq = now
-        hb := blockchain.EncodeBcMsg(BlockchainWireMsg{
+        hb := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
             Kind: blockchain.BC_MSG_STATUS_RESPONSE,
             Height: local_h,
             Block: blockchain.EmptyBlock(),
@@ -896,12 +896,12 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
         }
         i++
     }
-    var env Ref[Environment] = d.RPCEnv
+    var env Ref[rpc.Environment] = d.RPCEnv
     if max_ph > local_h {
         env.CatchingUp = true
         if now - d.LastRebcast >= 100 {
             d.LastRebcast = now
-            req_b := blockchain.EncodeBcMsg(BlockchainWireMsg{
+            req_b := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
                 Kind: blockchain.BC_MSG_BLOCK_REQUEST,
                 Height: local_h + 1,
                 Block: blockchain.EmptyBlock(),
@@ -916,7 +916,7 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
     if !d.IsValidator {
         if now - d.LastRebcast >= 500 && len(d.Peers) > 0 {
             d.LastRebcast = now
-            sreq := blockchain.EncodeBcMsg(BlockchainWireMsg{
+            sreq := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
                 Kind: blockchain.BC_MSG_STATUS_REQUEST,
                 Height: local_h,
                 Block: blockchain.EmptyBlock(),
@@ -941,7 +941,7 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
     }
 
     // Ensure we have entered a round at current height
-    var cs Ref[ConsensusState] = d.Cs
+    var cs Ref[consensus.ConsensusState] = d.Cs
     if cs.Step == consensus.ROUND_STEP_NEW_HEIGHT {
         _ = consensus.CsEnterNewRound(mut cs, 0)
         daemon_reset_round_flags(mut d, now)
@@ -965,7 +965,7 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
                 return -1
             }
             pw := types.EncodeProposalMsgAny(prop)
-            var pws []Bytes = make([]Bytes, 0)
+            var pws []merkle.Bytes = make([]merkle.Bytes, 0)
             var pi i64 = 0
             for pi < parts.Total {
                 push(mut pws, merkle.BytesOf(types.EncodeBlockPartMsgAny(prop.Height, prop.Round, parts.Parts[pi])))
@@ -997,8 +997,8 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
                 }
                 _, _, _ = consensus.CsAddVote(mut cs, v)
                 vw := types.EncodeVoteMsgAny(v)
-                var vws []Bytes = d.VoteWires
-                push(mut vws, Bytes{Data: vw})
+                var vws []merkle.Bytes = d.VoteWires
+                push(mut vws, merkle.Bytes{Data: vw})
                 d.VoteWires = vws
                 d.SentPrevote = true
                 daemon_broadcast(d.Peers, p2p.CH_CONS_VOTE, vw)
@@ -1007,7 +1007,7 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
     }
 
     // Step C: Precommit (if +2/3 prevotes for block OR +2/3 prevotes for nil OR timeout_prevote elapsed)
-    var hvs Ref[HeightVoteSet] = cs.Votes
+    var hvs Ref[consensus.HeightVoteSet] = cs.Votes
     pvs := consensus.HvsPrevotes(mut hvs, round)
     _, has_pv_maj23 := types.VoteSetTwoThirdsMajority(pvs)
     has_pv_any := types.VoteSetHasTwoThirdsAny(pvs)
@@ -1023,8 +1023,8 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
                 }
                 _, _, _ = consensus.CsAddVote(mut cs, v)
                 vw := types.EncodeVoteMsgAny(v)
-                var vws []Bytes = d.VoteWires
-                push(mut vws, Bytes{Data: vw})
+                var vws []merkle.Bytes = d.VoteWires
+                push(mut vws, merkle.Bytes{Data: vw})
                 d.VoteWires = vws
                 d.SentPrecommit = true
                 daemon_broadcast(d.Peers, p2p.CH_CONS_VOTE, vw)
@@ -1044,7 +1044,7 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
         if (has_pc_maj23 && types.BlockIDIsZero(pc_bid)) || (now - d.StepStartMs >= d.Cfg.TimeoutProposeMs + d.Cfg.TimeoutPrevoteMs + d.Cfg.TimeoutPrecommitMs) {
             _ = consensus.CsEnterNewRound(mut cs, round + 1)
             daemon_clear_proposal_assembly(mut d)
-            d.VoteWires = make([]Bytes, 0)
+            d.VoteWires = make([]merkle.Bytes, 0)
             daemon_reset_round_flags(mut d, now)
             nrs := types.EncodeNewRoundStepAny(cs.Height, cs.Round, cs.Step, 0, 0)
             daemon_broadcast(d.Peers, p2p.CH_CONS_STATE, nrs)
@@ -1075,8 +1075,8 @@ func DaemonStepConsensusAndSync(mut d Ref[LiveDaemon], now i64) i64 {
 // Handles an incoming live HTTP JSON-RPC 2.0 job on the daemon main loop.
 func DaemonHandleRPCJob(mut d Ref[LiveDaemon], job HTTPRPCJob, now i64) i64 {
     if job.Req.Method == "broadcast_tx_commit" {
-        var env Ref[Environment] = d.RPCEnv
-        var sync_req RPCRequest = job.Req
+        var env Ref[rpc.Environment] = d.RPCEnv
+        var sync_req rpc.RPCRequest = job.Req
         sync_req.Method = "broadcast_tx_sync"
         sresp := rpc.RPCDispatch(mut env, sync_req)
         if sresp.HasError || sresp.Code != 0 {
@@ -1095,7 +1095,7 @@ func DaemonHandleRPCJob(mut d Ref[LiveDaemon], job HTTPRPCJob, now i64) i64 {
         d.Waiters = ws
         return 0
     }
-    var env Ref[Environment] = d.RPCEnv
+    var env Ref[rpc.Environment] = d.RPCEnv
     resp := rpc.RPCDispatch(mut env, job.Req)
     if job.Req.Method == "broadcast_tx_sync" && !resp.HasError && resp.Code == 0 {
         daemon_broadcast(d.Peers, p2p.CH_MEMPOOL, p2p.EncodeMempoolTxMsg(job.Req.TxBytes))

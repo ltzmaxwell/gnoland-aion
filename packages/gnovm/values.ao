@@ -323,7 +323,7 @@ func val_child_cells(m Ref[GnoMachine], v Ref[GnoVal], mut out []i64) {
         var mi i64 = 0
         for mi < len(mks) {
             push(mut out, map_get(v.MapEntries, mks[mi]))
-            if map_has(v.MapKeyCells, mks[mi]) == 1 { push(mut out, map_get(v.MapKeyCells, mks[mi])) }
+            if map_has(v.MapKeyCells, mks[mi]) { push(mut out, map_get(v.MapKeyCells, mks[mi])) }
             mi++
         }
     }
@@ -516,7 +516,7 @@ func env_define(mut m Ref[GnoMachine], eid i64, name str, cid i64) i64 {
 func env_delete_local(mut m Ref[GnoMachine], eid i64, name str) i64 {
     if eid >= 0 && eid < len(m.Envs) {
         var e Ref[GnoEnv] = m.Envs[eid]
-        if map_has(e.Vars, name) == 1 {
+        if map_has(e.Vars, name) {
             map_del(mut e.Vars, name)
         }
     }
@@ -568,7 +568,7 @@ func env_snapshot(mut m Ref[GnoMachine], eid i64) i64 {
 func EnvLookupLocal(m Ref[GnoMachine], eid i64, name str) i64 {
     if eid >= 0 && eid < len(m.Envs) {
         e := m.Envs[eid]
-        if map_has(e.Vars, name) == 1 {
+        if map_has(e.Vars, name) {
             return map_get(e.Vars, name)
         }
     }
@@ -580,7 +580,7 @@ func EnvLookup(m Ref[GnoMachine], eid i64, name str) i64 {
     var guard i64 = 0
     for cur >= 0 && cur < len(m.Envs) && guard < 128 {
         e := m.Envs[cur]
-        if map_has(e.Vars, name) == 1 {
+        if map_has(e.Vars, name) {
             return map_get(e.Vars, name)
         }
         cur = e.ParentID
@@ -644,7 +644,7 @@ func val_alloc_bytes(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
         var i i64 = 0
         for i < len(v.FieldNames) {
             fnm := v.FieldNames[i]
-            if map_has(v.FieldCells, fnm) == 1 {
+            if map_has(v.FieldCells, fnm) {
                 tot = tot + val_alloc_bytes(m, HeapGet(m, map_get(v.FieldCells, fnm)), depth + 1)
                 if tot > 1000000000 { return 1000000000 }
             }
@@ -765,10 +765,10 @@ func val_copy(mut m Ref[GnoMachine], v Ref[GnoVal]) Ref[GnoVal] {
             fv.OwnerPkg = cp.OwnerPkg
             fv.AllocGen = cp.AllocGen
             map_set(mut cp.FieldCells, fnm, heap_alloc(mut m, fv))
-            if map_has(v.FieldTags, fnm) == 1 {
+            if map_has(v.FieldTags, fnm) {
                 map_set(mut cp.FieldTags, fnm, map_get(v.FieldTags, fnm))
             }
-            if map_has(v.FieldEmbedded, fnm) == 1 {
+            if map_has(v.FieldEmbedded, fnm) {
                 map_set(mut cp.FieldEmbedded, fnm, map_get(v.FieldEmbedded, fnm))
             }
             i++
@@ -1095,7 +1095,7 @@ func val_format_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64], de
         }
         return s + "]"
     case 6:
-        if v.TypeName == "time.Time" && map_has(v.FieldCells, "_y") == 1 {
+        if v.TypeName == "time.Time" && map_has(v.FieldCells, "_y") {
             yy := HeapGet(m, map_get(v.FieldCells, "_y")).Ival
             mo := HeapGet(m, map_get(v.FieldCells, "_mo")).Ival
             dd := HeapGet(m, map_get(v.FieldCells, "_d")).Ival
@@ -1134,7 +1134,7 @@ func val_format_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64], de
         if v.TargetCell < 0 {
             return "<nil>"
         }
-        if map_has(seen, v.TargetCell) == 1 && map_get(seen, v.TargetCell) == 1 {
+        if map_has(seen, v.TargetCell) && map_get(seen, v.TargetCell) == 1 {
             return "&0x" + i64_to_str(v.TargetCell)
         }
         map_set(mut seen, v.TargetCell, 1)
@@ -1148,10 +1148,10 @@ func val_format_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64], de
         var i i64 = 0
         for i < len(v.MapKeys) {
             k := v.MapKeys[i]
-            if map_has(v.MapEntries, k) == 1 {
+            if map_has(v.MapEntries, k) {
                 var ks_disp str = k
                 var is_nk i64 = 0
-                if map_has(v.MapKeyCells, k) == 1 {
+                if map_has(v.MapKeyCells, k) {
                     kv := HeapGet(m, map_get(v.MapKeyCells, k))
                     ks_disp = val_format_rec(m, kv, mut seen, depth + 1)
                     if is_nil(kv) || kv.Kind == 0 {
@@ -1231,7 +1231,7 @@ func val_is_hashable(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
         var i i64 = 0
         for i < len(v.FieldNames) {
             fnm := v.FieldNames[i]
-            if map_has(v.FieldCells, fnm) == 1 {
+            if map_has(v.FieldCells, fnm) {
                 if val_is_hashable(m, HeapGet(m, map_get(v.FieldCells, fnm)), depth + 1) == 0 {
                     return 0
                 }
@@ -1272,7 +1272,7 @@ func val_type_comparable(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
         var i i64 = 0
         for i < len(v.FieldNames) {
             fnm := v.FieldNames[i]
-            if map_has(v.FieldCells, fnm) == 1 {
+            if map_has(v.FieldCells, fnm) {
                 fv := HeapGet(m, map_get(v.FieldCells, fnm))
                 if fv.IfaceSlot == 0 && val_type_comparable(m, fv, depth + 1) == 0 {
                     return 0
@@ -1300,7 +1300,7 @@ func val_has_nan(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
         var i i64 = 0
         for i < len(v.FieldNames) {
             fnm := v.FieldNames[i]
-            if map_has(v.FieldCells, fnm) == 1 {
+            if map_has(v.FieldCells, fnm) {
                 if val_has_nan(m, HeapGet(m, map_get(v.FieldCells, fnm)), depth + 1) == 1 { return 1 }
             }
             i++
@@ -1319,7 +1319,7 @@ func val_format_plus_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64
     if depth >= 32 { return "<...>" }
     if v.Kind == 7 {
         if v.TargetCell < 0 { return "<nil>" }
-        if map_has(seen, v.TargetCell) == 1 && map_get(seen, v.TargetCell) == 1 {
+        if map_has(seen, v.TargetCell) && map_get(seen, v.TargetCell) == 1 {
             return "&0x" + i64_to_str(v.TargetCell)
         }
         map_set(mut seen, v.TargetCell, 1)
@@ -1346,12 +1346,14 @@ func val_format_plus_rec(m Ref[GnoMachine], v Ref[GnoVal], mut seen Map[i64, i64
 // MapKeys (range skips absent keys); drop those first so a re-set key appears once.
 func map_order_add(mut m Ref[GnoMachine], mut mv Ref[GnoVal], k str) {
     bc_tx_touch_ref(mut m, mv)
-    if len(mv.MapKeys) > len(mv.MapEntries) - map_has(mv.MapEntries, k) {
+    var has_k i64 = 0
+    if map_has(mv.MapEntries, k) { has_k = 1 }
+    if len(mv.MapKeys) > len(mv.MapEntries) - has_k {
         m_charge(mut m, len(mv.MapKeys))
         var ks []str = make([]str, 0)
         var i i64 = 0
         for i < len(mv.MapKeys) {
-            if map_has(mv.MapEntries, mv.MapKeys[i]) == 1 && mv.MapKeys[i] != k { push(mut ks, mv.MapKeys[i]) }
+            if map_has(mv.MapEntries, mv.MapKeys[i]) && mv.MapKeys[i] != k { push(mut ks, mv.MapKeys[i]) }
             i++
         }
         mv.MapKeys = ks

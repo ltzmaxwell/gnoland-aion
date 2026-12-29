@@ -4,16 +4,17 @@ import "../../../../tm2/pkg/bft/abci"
 import "../../../../tm2/pkg/crypto"
 import "../../../../tm2/pkg/sdk"
 import "../../../../tm2/pkg/store"
+import "../../../../tm2/pkg/std"
 
 // Keeper-path tests: every program goes through MsgAddPackage / MsgCall / MsgRun, not the filetest runner.
 type TestChain struct {
-    rms   Ref[RootMultiStore]
+    rms   Ref[store.RootMultiStore]
     vmk   Ref[VMKeeper]
-    alice Address
+    alice crypto.Address
 }
 
 func tc_new(seed str) Ref[TestChain] {
-    var rms Ref[RootMultiStore] = store.NewRootMultiStore()
+    var rms Ref[store.RootMultiStore] = store.NewRootMultiStore()
     _ = store.RmsMountStore(mut rms, "main")
     _ = store.RmsMountStore(mut rms, "auth")
     _ = store.RmsMountStore(mut rms, "bank")
@@ -21,15 +22,15 @@ func tc_new(seed str) Ref[TestChain] {
     _ = store.RmsMountStore(mut rms, "vm")
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(seed))
     alice := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv))
-    var ctx Ref[Context] = make_test_ctx(mut rms, 1, 5000000)
+    var ctx Ref[sdk.Context] = make_test_ctx(mut rms, 1, 5000000)
     assert(sdk.BankAddCoins(mut ctx, alice, UgnotCoins(100000000)) == "")
     store.CmsWrite(mut ctx.Cms)
     return new(TestChain{rms: rms, vmk: NewVMKeeper(DefaultVMParams()), alice: alice})
 }
 
 // Processes one message as its own tx: its store writes are kept only on success.
-func tc_msg(mut tc Ref[TestChain], md MsgData, gas i64) (str, str) {
-    var ctx Ref[Context] = make_test_ctx(mut tc.rms, 2, gas)
+func tc_msg(mut tc Ref[TestChain], md std.MsgData, gas i64) (str, str) {
+    var ctx Ref[sdk.Context] = make_test_ctx(mut tc.rms, 2, gas)
     out, err := VMProcessMsg(mut tc.vmk, mut ctx, md)
     if err == "" { store.CmsWrite(mut ctx.Cms) }
     return out, err
@@ -43,29 +44,29 @@ func tc_pkg(name str, path str, body str) MemPackage {
 
 func tc_deploy(mut tc Ref[TestChain], name str, path str, body str) str {
     _, err := tc_msg(mut tc, MakeMsgAddPackageData(VMMsgAddPackage{
-        Creator: tc.alice, Pkg: tc_pkg(name, path, body), Send: make([]Coin, 0), MaxDeposit: UgnotCoins(5000000),
+        Creator: tc.alice, Pkg: tc_pkg(name, path, body), Send: make([]std.Coin, 0), MaxDeposit: UgnotCoins(5000000),
     }), 5000000)
     return err
 }
 
-func tc_call_args(mut tc Ref[TestChain], path str, fn_name str, args []str, send []Coin, gas i64) (str, str) {
+func tc_call_args(mut tc Ref[TestChain], path str, fn_name str, args []str, send []std.Coin, gas i64) (str, str) {
     return tc_msg(mut tc, MakeMsgCallData(VMMsgCall{
-        Caller: tc.alice, Send: send, MaxDeposit: make([]Coin, 0), PkgPath: path, FuncName: fn_name, Args: args,
+        Caller: tc.alice, Send: send, MaxDeposit: make([]std.Coin, 0), PkgPath: path, FuncName: fn_name, Args: args,
     }), gas)
 }
 
 func tc_call(mut tc Ref[TestChain], path str, fn_name str) (str, str) {
-    return tc_call_args(mut tc, path, fn_name, make([]str, 0), make([]Coin, 0), 5000000)
+    return tc_call_args(mut tc, path, fn_name, make([]str, 0), make([]std.Coin, 0), 5000000)
 }
 
 func tc_run(mut tc Ref[TestChain], body str) (str, str) {
     return tc_msg(mut tc, MakeMsgRunData(VMMsgRun{
-        Caller: tc.alice, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0), Pkg: tc_pkg("main", "", body),
+        Caller: tc.alice, Send: make([]std.Coin, 0), MaxDeposit: make([]std.Coin, 0), Pkg: tc_pkg("main", "", body),
     }), 5000000)
 }
 
 func tc_qeval(mut tc Ref[TestChain], path str, expr str) str {
-    q := VMQuery(mut tc.vmk, RequestQuery{Path: "vm/qeval", Data: str_to_bytes(path + "." + expr), Height: 2, Prove: false})
+    q := VMQuery(mut tc.vmk, abci.RequestQuery{Path: "vm/qeval", Data: str_to_bytes(path + "." + expr), Height: 2, Prove: false})
     if q.Base.Code != 0 { return "query failed" }
     return bytes_to_str(q.Value)
 }
@@ -120,7 +121,7 @@ func test_init_globals_and_closures_persist_across_txs() {
     assert(tc_qeval(mut tc, pp, "Total()") == "43")
     var five []str = make([]str, 0)
     push(mut five, "5")
-    out1, e1 := tc_call_args(mut tc, pp, "Add", five, make([]Coin, 0), 5000000)
+    out1, e1 := tc_call_args(mut tc, pp, "Add", five, make([]std.Coin, 0), 5000000)
     assert(e1 == "" && out1 == "48", e1)
     s1, e2 := tc_call(mut tc, pp, "Step")
     assert(e2 == "" && s1 == "148", e2)
@@ -136,21 +137,21 @@ func test_init_globals_and_closures_persist_across_txs() {
     // A panic and an out-of-gas restore every node of a list much longer than any recursion limit
     var n400 []str = make([]str, 0)
     push(mut n400, "400")
-    _, ep := tc_call_args(mut tc, pp, "Push", n400, make([]Coin, 0), 5000000)
+    _, ep := tc_call_args(mut tc, pp, "Push", n400, make([]std.Coin, 0), 5000000)
     assert(ep == "", ep)
     assert(tc_qeval(mut tc, pp, "Sum()") == "79800")
     var yes []str = make([]str, 0)
     push(mut yes, "true")
-    _, eb := tc_call_args(mut tc, pp, "Bump", yes, make([]Coin, 0), 5000000)
+    _, eb := tc_call_args(mut tc, pp, "Bump", yes, make([]std.Coin, 0), 5000000)
     assert(str_find(eb, "boom") >= 0, eb)
     assert(tc_qeval(mut tc, pp, "Sum()") == "79800")
-    _, eg := tc_call_args(mut tc, pp, "Spin", make([]str, 0), make([]Coin, 0), 400000)
+    _, eg := tc_call_args(mut tc, pp, "Spin", make([]str, 0), make([]std.Coin, 0), 400000)
     assert(str_find(eg, "out of gas") >= 0, eg)
     assert(tc_qeval(mut tc, pp, "Sum()") == "79800")
     assert(tc_qeval(mut tc, pp, "Total()") == "48")
     var no []str = make([]str, 0)
     push(mut no, "false")
-    ob, eb2 := tc_call_args(mut tc, pp, "Bump", no, make([]Coin, 0), 5000000)
+    ob, eb2 := tc_call_args(mut tc, pp, "Bump", no, make([]std.Coin, 0), 5000000)
     assert(eb2 == "" && ob == "80200", eb2)
     assert(tc_qeval(mut tc, pp, "Sum()") == "80200")
 }
@@ -162,10 +163,10 @@ func test_address_methods_in_calls() {
         "func Check(cur realm, a address) string {\n\tif a.IsValid() && owner.IsValid() { return a.String() }\n\treturn \"invalid\"\n}\n") == "")
     var args []str = make([]str, 0)
     push(mut args, crypto.AddressToBech32(tc.alice))
-    out, err := tc_call_args(mut tc, "gno.land/r/demo/addr", "Check", args, make([]Coin, 0), 5000000)
+    out, err := tc_call_args(mut tc, "gno.land/r/demo/addr", "Check", args, make([]std.Coin, 0), 5000000)
     assert(err == "" && out == args[0], out + err)
     args[0] = "g1nope"
-    out2, err2 := tc_call_args(mut tc, "gno.land/r/demo/addr", "Check", args, make([]Coin, 0), 5000000)
+    out2, err2 := tc_call_args(mut tc, "gno.land/r/demo/addr", "Check", args, make([]std.Coin, 0), 5000000)
     assert(err2 == "" && out2 == "invalid", out2 + err2)
 }
 

@@ -1,6 +1,8 @@
 package blockstore
 
 import "../types"
+import "../../crypto"
+import "../../crypto/merkle"
 
 // 1:1 pure-Aion implementation of gnolang/gno/tm2/pkg/bft/store (BlockStore).
 //
@@ -11,15 +13,15 @@ import "../types"
 const BS_MAX_HEIGHT i64 = 9223372036854775806
 
 type BlockMeta struct {
-    BlockID BlockID
-    Header  Header
+    BlockID types.BlockID
+    Header  types.Header
 }
 
 type StoredBlock struct {
     meta        BlockMeta
-    block       Block
-    parts       Ref[PartSet]
-    seen_commit Commit
+    block       types.Block
+    parts       Ref[types.PartSet]
+    seen_commit types.Commit
 }
 
 type BlockStore struct {
@@ -139,7 +141,7 @@ func BsBase(bs Ref[BlockStore]) i64 {
     return bs.base
 }
 
-func BsSaveBlock(mut bs Ref[BlockStore], blk Block, parts Ref[PartSet], seen_commit Commit) str {
+func BsSaveBlock(mut bs Ref[BlockStore], blk types.Block, parts Ref[types.PartSet], seen_commit types.Commit) str {
     if is_nil(bs) {
         return "nil BlockStore"
     }
@@ -154,7 +156,7 @@ func BsSaveBlock(mut bs Ref[BlockStore], blk Block, parts Ref[PartSet], seen_com
     if !types.PartSetIsComplete(parts) {
         return "cannot save block with incomplete PartSet"
     }
-    bid := BlockID{
+    bid := types.BlockID{
         Hash: types.BlockHash(blk),
         PartsHeader: types.PartSetHeaderOf(parts),
     }
@@ -174,17 +176,17 @@ func BsSaveBlock(mut bs Ref[BlockStore], blk Block, parts Ref[PartSet], seen_com
     return ""
 }
 
-func BsLoadBlock(bs Ref[BlockStore], h i64) (Block, bool) {
-    empty_b := Block{
-        Header: Header{
+func BsLoadBlock(bs Ref[BlockStore], h i64) (types.Block, bool) {
+    empty_b := types.Block{
+        Header: types.Header{
             Version: "", ChainID: "", Height: 0, TimeSec: 0, NumTxs: 0, TotalTxs: 0,
             AppVersion: "", LastBlockID: types.ZeroBlockID(),
             LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),
             ValidatorsHash: make([]u8, 0), NextValidatorsHash: make([]u8, 0),
             ConsensusHash: make([]u8, 0), AppHash: make([]u8, 0),
-            LastResultsHash: make([]u8, 0), ProposerAddress: Address{Data: make([]u8, 0)},
+            LastResultsHash: make([]u8, 0), ProposerAddress: crypto.Address{Data: make([]u8, 0)},
         },
-        Txs: make([]Bytes, 0),
+        Txs: make([]merkle.Bytes, 0),
         LastCommit: types.EmptyCommit(),
     }
     if is_nil(bs) {
@@ -206,13 +208,13 @@ func BsLoadBlock(bs Ref[BlockStore], h i64) (Block, bool) {
 func BsLoadBlockMeta(bs Ref[BlockStore], h i64) (BlockMeta, bool) {
     empty_m := BlockMeta{
         BlockID: types.ZeroBlockID(),
-        Header: Header{
+        Header: types.Header{
             Version: "", ChainID: "", Height: 0, TimeSec: 0, NumTxs: 0, TotalTxs: 0,
             AppVersion: "", LastBlockID: types.ZeroBlockID(),
             LastCommitHash: make([]u8, 0), DataHash: make([]u8, 0),
             ValidatorsHash: make([]u8, 0), NextValidatorsHash: make([]u8, 0),
             ConsensusHash: make([]u8, 0), AppHash: make([]u8, 0),
-            LastResultsHash: make([]u8, 0), ProposerAddress: Address{Data: make([]u8, 0)},
+            LastResultsHash: make([]u8, 0), ProposerAddress: crypto.Address{Data: make([]u8, 0)},
         },
     }
     if is_nil(bs) {
@@ -231,7 +233,7 @@ func BsLoadBlockMeta(bs Ref[BlockStore], h i64) (BlockMeta, bool) {
     return bs.items[idx].meta, true
 }
 
-func BsLoadSeenCommit(bs Ref[BlockStore], h i64) (Commit, bool) {
+func BsLoadSeenCommit(bs Ref[BlockStore], h i64) (types.Commit, bool) {
     if is_nil(bs) {
         return types.EmptyCommit(), false
     }
@@ -250,7 +252,7 @@ func BsLoadSeenCommit(bs Ref[BlockStore], h i64) (Commit, bool) {
 
 // LoadBlockCommit returns the canonical Commit for height h (stored in block h+1's LastCommit,
 // or SeenCommit if h is the latest tip).
-func BsLoadBlockCommit(bs Ref[BlockStore], h i64) (Commit, bool) {
+func BsLoadBlockCommit(bs Ref[BlockStore], h i64) (types.Commit, bool) {
     if is_nil(bs) {
         return types.EmptyCommit(), false
     }
@@ -263,7 +265,7 @@ func BsLoadBlockCommit(bs Ref[BlockStore], h i64) (Commit, bool) {
     return BsLoadSeenCommit(bs, h)
 }
 
-func BsLoadBlockPart(bs Ref[BlockStore], h i64, part_idx i64) (Part, bool) {
+func BsLoadBlockPart(bs Ref[BlockStore], h i64, part_idx i64) (types.Part, bool) {
     if is_nil(bs) {
         return types.EmptyPart(), false
     }

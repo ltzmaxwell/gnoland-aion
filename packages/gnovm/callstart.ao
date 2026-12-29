@@ -129,7 +129,7 @@ func pkg_imports_transitive(m Ref[GnoMachine], from_pkg str, target_pkg str, dep
     if from_pkg == target_pkg {
         return 1
     }
-    if depth > 8 || map_has(m.Pkgs, from_pkg) == 0 {
+    if depth > 8 || !map_has(m.Pkgs, from_pkg) {
         return 0
     }
     p := map_get(m.Pkgs, from_pkg)
@@ -747,10 +747,10 @@ func check_no_realm_in_val(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
         var mi i64 = 0
         for mi < len(v.MapKeys) {
             mk := v.MapKeys[mi]
-            if map_has(v.MapEntries, mk) == 1 {
+            if map_has(v.MapEntries, mk) {
                 if check_no_realm_in_val(m, HeapGet(m, map_get(v.MapEntries, mk)), depth + 1) == 1 { return 1 }
             }
-            if map_has(v.MapKeyCells, mk) == 1 {
+            if map_has(v.MapKeyCells, mk) {
                 if check_no_realm_in_val(m, HeapGet(m, map_get(v.MapKeyCells, mk)), depth + 1) == 1 { return 1 }
             }
             mi++
@@ -760,7 +760,7 @@ func check_no_realm_in_val(m Ref[GnoMachine], v Ref[GnoVal], depth i64) i64 {
         var i i64 = 0
         for i < len(v.FieldNames) {
             fnm := v.FieldNames[i]
-            if map_has(v.FieldCells, fnm) == 1 {
+            if map_has(v.FieldCells, fnm) {
                 if check_no_realm_in_val(m, HeapGet(m, map_get(v.FieldCells, fnm)), depth + 1) == 1 {
                     return 1
                 }
@@ -818,7 +818,7 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
         v.IsGlobal = 1
     }
     if v.Kind == 7 && v.TargetCell >= 0 {
-        if map_has(visited, v.TargetCell) == 0 {
+        if !map_has(visited, v.TargetCell) {
             map_set(mut visited, v.TargetCell, 1)
             m.TmpAttachVal = HeapGet(m, v.TargetCell)
             if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
@@ -829,7 +829,7 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
         var ai i64 = 0
         for ai < len(v.Elems) {
             ec := v.Elems[ai]
-            if ec >= 0 && map_has(visited, ec) == 0 {
+            if ec >= 0 && !map_has(visited, ec) {
                 map_set(mut visited, ec, 1)
                 m.TmpAttachVal = HeapGet(m, ec)
                 if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
@@ -845,7 +845,7 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
             idx := v.Offset + i
             if idx >= 0 && idx < len(arr.Elems) {
                 sc := arr.Elems[idx]
-                if sc >= 0 && map_has(visited, sc) == 0 {
+                if sc >= 0 && !map_has(visited, sc) {
                     map_set(mut visited, sc, 1)
                     m.TmpAttachVal = HeapGet(m, sc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
@@ -859,9 +859,9 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
         var mi i64 = 0
         for mi < len(v.MapKeys) {
             mk := v.MapKeys[mi]
-            if map_has(v.MapEntries, mk) == 1 {
+            if map_has(v.MapEntries, mk) {
                 mc := map_get(v.MapEntries, mk)
-                if mc >= 0 && map_has(visited, mc) == 0 {
+                if mc >= 0 && !map_has(visited, mc) {
                     map_set(mut visited, mc, 1)
                     m.TmpAttachVal = HeapGet(m, mc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
@@ -869,9 +869,9 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
                     }
                 }
             }
-            if map_has(v.MapKeyCells, mk) == 1 {
+            if map_has(v.MapKeyCells, mk) {
                 kc := map_get(v.MapKeyCells, mk)
-                if kc >= 0 && map_has(visited, kc) == 0 {
+                if kc >= 0 && !map_has(visited, kc) {
                     map_set(mut visited, kc, 1)
                     m.TmpAttachVal = HeapGet(m, kc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
@@ -885,9 +885,9 @@ func attach_to_global_storage_impl(mut m Ref[GnoMachine], mut visited Map[i64, i
         var i i64 = 0
         for i < len(v.FieldNames) {
             fnm := v.FieldNames[i]
-            if map_has(v.FieldCells, fnm) == 1 {
+            if map_has(v.FieldCells, fnm) {
                 fc := map_get(v.FieldCells, fnm)
-                if fc >= 0 && map_has(visited, fc) == 0 {
+                if fc >= 0 && !map_has(visited, fc) {
                     map_set(mut visited, fc, 1)
                     m.TmpAttachVal = HeapGet(m, fc)
                     if attach_to_global_storage_impl(mut m, mut visited, depth + 1) == 1 {
@@ -951,7 +951,7 @@ func check_v3_mut_assert(mut m Ref[GnoMachine], ty Ref[GnoType], xv Ref[GnoVal])
         var tdisp str = type_to_str(ty)
         if !is_nil(ty.Elem) && ty.Kind == 1 && len(ty.Elem.Pkg) > 0 {
             pkg := m_get_pkg(m, m.CurPkg)
-            if !is_nil(pkg) && map_has(pkg.Imports, ty.Elem.Pkg) == 1 {
+            if !is_nil(pkg) && map_has(pkg.Imports, ty.Elem.Pkg) {
                 tdisp = "mut *" + map_get(pkg.Imports, ty.Elem.Pkg) + "." + ty.Elem.Name
             }
         } else if !is_nil(ty.Elem) && ty.Kind == 1 && len(ty.Elem.Pkg) == 0 && len(m.CurPkg) > 0 && is_builtin_type_name(ty.Elem.Name) == 0 {

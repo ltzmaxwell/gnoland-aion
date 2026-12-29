@@ -7,6 +7,7 @@ import "../crypto"
 import "../iavl"
 import "../std"
 import "../store"
+import "../crypto/merkle"
 
 // 1:1 pure-Aion implementation of gnolang/gno/tm2/pkg/sdk BaseApp + AnteHandler + Router + GnoVM Keeper.
 // Supports full ABCI lifecycle: InitChain, BeginBlock, CheckTx, DeliverTx (atomic cache-branch
@@ -15,30 +16,30 @@ import "../store"
 type BaseApp struct {
     Name           str
     ChainID        str
-    Rms            Ref[RootMultiStore]
-    VM             Ref[GnoMachine]
-    DeliverCms     Ref[CacheMultiStore]
-    CheckCms       Ref[CacheMultiStore]
+    Rms            Ref[store.RootMultiStore]
+    VM             Ref[gnovm.GnoMachine]
+    DeliverCms     Ref[store.CacheMultiStore]
+    CheckCms       Ref[store.CacheMultiStore]
     DeliverHeight  i64
     DeliverTime    i64
-    MinGasPrice    GasPrice
+    MinGasPrice    std.GasPrice
     HasMinGp       bool
 }
 
 const FEE_COLLECTOR_TAG str = "fee_collector"
 
-func FeeCollectorAddress() Address {
+func FeeCollectorAddress() crypto.Address {
     return crypto.AddressFromPreimage(str_to_bytes(FEE_COLLECTOR_TAG))
 }
 
 func NewBaseApp(name str) Ref[BaseApp] {
-    var rms Ref[RootMultiStore] = store.NewRootMultiStore()
+    var rms Ref[store.RootMultiStore] = store.NewRootMultiStore()
     _ = store.RmsMountStore(mut rms, "main")
     _ = store.RmsMountStore(mut rms, "auth")
     _ = store.RmsMountStore(mut rms, "bank")
     _ = store.RmsMountStore(mut rms, "params")
     _ = store.RmsMountStore(mut rms, "vm")
-    var vm_m Ref[GnoMachine] = gnovm.NewMachine(2000000)
+    var vm_m Ref[gnovm.GnoMachine] = gnovm.NewMachine(2000000)
     gnovm.MSetOnchainMode(mut vm_m, 33554432)
     return new(BaseApp{
         Name: name,
@@ -49,32 +50,32 @@ func NewBaseApp(name str) Ref[BaseApp] {
         CheckCms: nil,
         DeliverHeight: 0,
         DeliverTime: 0,
-        MinGasPrice: GasPrice{Gas: 1, Price: Coin{Denom: "ugnot", Amount: 0}},
+        MinGasPrice: std.GasPrice{Gas: 1, Price: std.Coin{Denom: "ugnot", Amount: 0}},
         HasMinGp: false,
     })
 }
 
-func BaseAppSetMinGasPrice(mut app Ref[BaseApp], gp GasPrice) {
+func BaseAppSetMinGasPrice(mut app Ref[BaseApp], gp std.GasPrice) {
     if !is_nil(app) {
         app.MinGasPrice = gp
         app.HasMinGp = true
     }
 }
 
-func BaseAppLastCommitID(app Ref[BaseApp]) CommitID {
+func BaseAppLastCommitID(app Ref[BaseApp]) store.CommitID {
     if is_nil(app) {
-        return CommitID{Version: 0, Hash: make([]u8, 0)}
+        return store.CommitID{Version: 0, Hash: make([]u8, 0)}
     }
     return store.RmsLastCommitID(app.Rms)
 }
 
 // InitChain initializes ChainID and genesis accounts/balances.
-func BaseAppInitChain(mut app Ref[BaseApp], chain_id str, init_addrs []Address, init_coins_strs []str) str {
+func BaseAppInitChain(mut app Ref[BaseApp], chain_id str, init_addrs []crypto.Address, init_coins_strs []str) str {
     if is_nil(app) {
         return "nil BaseApp"
     }
     app.ChainID = chain_id
-    var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Rms)
+    var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Rms)
     var ctx Ref[Context] = new(Context{
         ChainID: chain_id,
         BlockHeight: 0,
@@ -83,7 +84,7 @@ func BaseAppInitChain(mut app Ref[BaseApp], chain_id str, init_addrs []Address, 
         GasMeter: store.NewInfiniteGasMeter(),
         IsCheckTx: false,
         RulesVersion: CmsRulesVersion(cms),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
     ParamsSet(mut ctx, "auth/max_memo_chars", i64_to_str(MAX_MEMO_CHARS))
     ParamsSet(mut ctx, "bank/send_enabled", "true")
@@ -103,26 +104,26 @@ func BaseAppInitChain(mut app Ref[BaseApp], chain_id str, init_addrs []Address, 
     return ""
 }
 
-func BaseAppBeginBlock(mut app Ref[BaseApp], req RequestBeginBlock) ResponseBeginBlock {
+func BaseAppBeginBlock(mut app Ref[BaseApp], req abci.RequestBeginBlock) abci.ResponseBeginBlock {
     if is_nil(app) {
-        return ResponseBeginBlock{Base: abci.ResponseErr(1, "nil BaseApp")}
+        return abci.ResponseBeginBlock{Base: abci.ResponseErr(1, "nil BaseApp")}
     }
     app.DeliverHeight = req.Header.Height
     app.DeliverTime = req.Header.TimeSec
     app.DeliverCms = store.RmsCacheMultiStore(app.Rms)
-    return ResponseBeginBlock{Base: abci.ResponseOK(make([]u8, 0))}
+    return abci.ResponseBeginBlock{Base: abci.ResponseOK(make([]u8, 0))}
 }
 
 // AnteHandler: ValidateBasic -> Memo/Size gas -> MinGasPrice -> Fee -> Polymorphic (secp256k1 / Ed25519) sig verify -> Seq++
 // Supports upstream canonical sorted Amino JSON SignDoc (Ledger & Legacy) AND binary Aion SignDoc.
 func RunAnteHandlerMultiEx(
     mut ctx Ref[Context],
-    tx Tx,
+    tx std.Tx,
     tx_len i64,
     has_min_gp bool,
-    min_gp GasPrice,
-    alt_sdocs_1 []Bytes,
-    alt_sdocs_2 []Bytes
+    min_gp std.GasPrice,
+    alt_sdocs_1 []merkle.Bytes,
+    alt_sdocs_2 []merkle.Bytes
 ) str {
     if !ante_sig_count_valid(len(tx.Signatures), TX_SIG_LIMIT) {
         return "too many signatures"
@@ -138,7 +139,7 @@ func RunAnteHandlerMultiEx(
     if !sz_ok {
         return "tx size exceeds max limit"
     }
-    var gm Ref[GasMeter] = ctx.GasMeter
+    var gm Ref[store.GasMeter] = ctx.GasMeter
     gerr := store.GasConsume(mut gm, sz_gas, "txSize")
     if gerr != "" {
         return gerr
@@ -146,7 +147,7 @@ func RunAnteHandlerMultiEx(
 
     // MinGasPrice check on CheckTx
     if ctx.IsCheckTx && has_min_gp && min_gp.Price.Amount > 0 {
-        tx_gp := GasPrice{Gas: tx.Fee.GasWanted, Price: tx.Fee.GasFee}
+        tx_gp := std.GasPrice{Gas: tx.Fee.GasWanted, Price: tx.Fee.GasFee}
         gte, gperr := std.GasPriceIsGte(tx_gp, min_gp)
         if gperr != "" || !gte {
             return "insufficient gas price"
@@ -159,7 +160,7 @@ func RunAnteHandlerMultiEx(
     }
     // Transfer fee from first signer (fee payer) to canonical fee_collector (conserves supply!)
     if tx.Fee.GasFee.Amount > 0 {
-        var fee_cs []Coin = make([]Coin, 0)
+        var fee_cs []std.Coin = make([]std.Coin, 0)
         push(mut fee_cs, tx.Fee.GasFee)
         ferr := BankSendCoins(mut ctx, signers[0], FeeCollectorAddress(), fee_cs)
         if ferr != "" {
@@ -177,7 +178,7 @@ func RunAnteHandlerMultiEx(
         if !ok {
             return "signer account not found"
         }
-        var acc BaseAccount = acc0
+        var acc std.BaseAccount = acc0
         var eff_pk []u8 = sig.PubKey.Data
         if len(eff_pk) == 0 {
             if !acc.HasPubKey {
@@ -191,8 +192,8 @@ func RunAnteHandlerMultiEx(
         if !is_secp && !is_ed && !is_ms {
             return "unsupported signature pubkey length"
         }
-        var pk_addr Address = crypto.ZeroAddress()
-        var mpk PubKeyMultisigThreshold = PubKeyMultisigThreshold{K: 0, Pubkeys: make([]MultisigSubKey, 0)}
+        var pk_addr crypto.Address = crypto.ZeroAddress()
+        var mpk crypto.PubKeyMultisigThreshold = crypto.PubKeyMultisigThreshold{K: 0, Pubkeys: make([]crypto.MultisigSubKey, 0)}
         if is_ms {
             mpk0, merr := crypto.DecodeMultisigPubkeyAmino(eff_pk)
             if merr != "" {
@@ -210,9 +211,9 @@ func RunAnteHandlerMultiEx(
                 return "too many signatures"
             }
             if is_secp {
-                pk_addr = crypto.Secp256k1PubkeyAddress(PubKeySecp256k1{Data: eff_pk})
+                pk_addr = crypto.Secp256k1PubkeyAddress(crypto.PubKeySecp256k1{Data: eff_pk})
             } else {
-                pk_addr = crypto.Ed25519PubkeyAddress(PubKeyEd25519{Data: eff_pk})
+                pk_addr = crypto.Ed25519PubkeyAddress(crypto.PubKeyEd25519{Data: eff_pk})
             }
         }
         if !crypto.AddressEquals(pk_addr, saddr) {
@@ -281,7 +282,7 @@ func RunAnteHandlerMultiEx(
                 return gerr2
             }
             var verified bool = false
-            sp := PubKeySecp256k1{Data: eff_pk}
+            sp := crypto.PubKeySecp256k1{Data: eff_pk}
             if len(sdoc_alt_1) > 0 && crypto.Secp256k1PubkeyVerify(sp, sdoc_alt_1, sig.Signature) {
                 verified = true
             }
@@ -300,7 +301,7 @@ func RunAnteHandlerMultiEx(
                 return gerr2
             }
             var verified bool = false
-            ep := PubKeyEd25519{Data: eff_pk}
+            ep := crypto.PubKeyEd25519{Data: eff_pk}
             if len(sdoc_alt_1) > 0 && crypto.Ed25519PubkeyVerify(ep, sdoc_alt_1, sig.Signature) {
                 verified = true
             }
@@ -314,7 +315,7 @@ func RunAnteHandlerMultiEx(
                 return "invalid Ed25519 tx signature"
             }
         }
-        acc.PubKey = PubKeyEd25519{Data: eff_pk}
+        acc.PubKey = crypto.PubKeyEd25519{Data: eff_pk}
         acc.HasPubKey = true
         seq_err := std.AccountIncrementSequence(mut acc)
         if seq_err != "" {
@@ -328,26 +329,26 @@ func RunAnteHandlerMultiEx(
 
 func run_ante_handler_ex(
     mut ctx Ref[Context],
-    tx Tx,
+    tx std.Tx,
     tx_len i64,
     has_min_gp bool,
-    min_gp GasPrice,
+    min_gp std.GasPrice,
     alt_sdoc_1 []u8,
     alt_sdoc_2 []u8
 ) str {
-    var a1 []Bytes = make([]Bytes, 0)
-    var a2 []Bytes = make([]Bytes, 0)
-    if len(alt_sdoc_1) > 0 { push(mut a1, Bytes{Data: alt_sdoc_1}) }
-    if len(alt_sdoc_2) > 0 { push(mut a2, Bytes{Data: alt_sdoc_2}) }
+    var a1 []merkle.Bytes = make([]merkle.Bytes, 0)
+    var a2 []merkle.Bytes = make([]merkle.Bytes, 0)
+    if len(alt_sdoc_1) > 0 { push(mut a1, merkle.Bytes{Data: alt_sdoc_1}) }
+    if len(alt_sdoc_2) > 0 { push(mut a2, merkle.Bytes{Data: alt_sdoc_2}) }
     return RunAnteHandlerMultiEx(mut ctx, tx, tx_len, has_min_gp, min_gp, a1, a2)
 }
 
-func run_ante_handler(mut ctx Ref[Context], tx Tx, tx_len i64, has_min_gp bool, min_gp GasPrice) str {
+func run_ante_handler(mut ctx Ref[Context], tx std.Tx, tx_len i64, has_min_gp bool, min_gp std.GasPrice) str {
     return run_ante_handler_ex(mut ctx, tx, tx_len, has_min_gp, min_gp, make([]u8, 0), make([]u8, 0))
 }
 
 // Router dispatches each Msg in the Tx (Bank MsgSend + GnoVM MsgAddPackage / MsgCall / MsgRun).
-func run_msgs(mut ctx Ref[Context], mut vm Ref[GnoMachine], msgs []MsgData, gas_limit i64) (str, str) {
+func run_msgs(mut ctx Ref[Context], mut vm Ref[gnovm.GnoMachine], msgs []std.MsgData, gas_limit i64) (str, str) {
     var last_out str = "ok"
     var i i64 = 0
     for i < len(msgs) {
@@ -361,7 +362,7 @@ func run_msgs(mut ctx Ref[Context], mut vm Ref[GnoMachine], msgs []MsgData, gas_
             if derr != "" {
                 return "", derr
             }
-            var gm Ref[GasMeter] = ctx.GasMeter
+            var gm Ref[store.GasMeter] = ctx.GasMeter
             gerr := store.GasConsume(mut gm, 2000, "bankSend")
             if gerr != "" {
                 return "", gerr
@@ -373,7 +374,7 @@ func run_msgs(mut ctx Ref[Context], mut vm Ref[GnoMachine], msgs []MsgData, gas_
         } else if m.TypeURL == TYPE_URL_MSG_ADD_PKG {
             ma, derr := decode_msg_add_pkg(m.Payload)
             if derr != "" { return "", derr }
-            var gm Ref[GasMeter] = ctx.GasMeter
+            var gm Ref[store.GasMeter] = ctx.GasMeter
             gerr := store.GasConsume(mut gm, 5000, "vmAddPackage")
             if gerr != "" { return "", gerr }
             rem_g := store.GasRemaining(gm)
@@ -389,7 +390,7 @@ func run_msgs(mut ctx Ref[Context], mut vm Ref[GnoMachine], msgs []MsgData, gas_
         } else if m.TypeURL == TYPE_URL_MSG_CALL {
             mc, derr := decode_msg_call(m.Payload)
             if derr != "" { return "", derr }
-            var gm Ref[GasMeter] = ctx.GasMeter
+            var gm Ref[store.GasMeter] = ctx.GasMeter
             gerr := store.GasConsume(mut gm, 3000, "vmCall")
             if gerr != "" { return "", gerr }
             rem_g := store.GasRemaining(gm)
@@ -405,7 +406,7 @@ func run_msgs(mut ctx Ref[Context], mut vm Ref[GnoMachine], msgs []MsgData, gas_
         } else if m.TypeURL == TYPE_URL_MSG_RUN {
             mr, derr := decode_msg_run(m.Payload)
             if derr != "" { return "", derr }
-            var gm Ref[GasMeter] = ctx.GasMeter
+            var gm Ref[store.GasMeter] = ctx.GasMeter
             gerr := store.GasConsume(mut gm, 3000, "vmRun")
             if gerr != "" { return "", gerr }
             rem_g := store.GasRemaining(gm)
@@ -428,7 +429,7 @@ func run_msgs(mut ctx Ref[Context], mut vm Ref[GnoMachine], msgs []MsgData, gas_
 
 // Executes a raw Tx in CheckTx (persistent checkState for nonce pipelining) or DeliverTx
 // (AnteHandler checkpointed so failed msgs still pay fees & bump sequence, matching TM2 baseapp.go).
-func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (ResponseBase, i64, i64) {
+func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (abci.ResponseBase, i64, i64) {
     if is_nil(app) {
         return abci.ResponseErr(1, "nil BaseApp"), 0, 0
     }
@@ -440,13 +441,13 @@ func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (Respons
     if !std.GasWantedValid(gw) {
         return abci.ResponseErr(3, "invalid gas_wanted"), 0, 0
     }
-    var gm Ref[GasMeter] = store.NewGasMeter(gw)
+    var gm Ref[store.GasMeter] = store.NewGasMeter(gw)
 
     if is_check {
         if is_nil(app.CheckCms) {
             app.CheckCms = store.RmsCacheMultiStore(app.Rms)
         }
-        var chk_branch Ref[CacheMultiStore] = store.CmsClone(app.CheckCms)
+        var chk_branch Ref[store.CacheMultiStore] = store.CmsClone(app.CheckCms)
         var chk_ctx Ref[Context] = new(Context{
             ChainID: app.ChainID,
             BlockHeight: app.DeliverHeight,
@@ -455,7 +456,7 @@ func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (Respons
             GasMeter: gm,
             IsCheckTx: true,
             RulesVersion: CmsRulesVersion(chk_branch),
-            Events: make([]Event, 0),
+            Events: make([]abci.Event, 0),
         })
         ante_err := run_ante_handler(mut chk_ctx, tx, len(tx_bytes), app.HasMinGp, app.MinGasPrice)
         if ante_err != "" {
@@ -470,7 +471,7 @@ func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (Respons
     if is_nil(app.DeliverCms) {
         app.DeliverCms = store.RmsCacheMultiStore(app.Rms)
     }
-    var ante_branch Ref[CacheMultiStore] = store.CmsBranch(app.DeliverCms)
+    var ante_branch Ref[store.CacheMultiStore] = store.CmsBranch(app.DeliverCms)
     var ante_ctx Ref[Context] = new(Context{
         ChainID: app.ChainID,
         BlockHeight: app.DeliverHeight,
@@ -479,7 +480,7 @@ func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (Respons
         GasMeter: gm,
         IsCheckTx: false,
         RulesVersion: CmsRulesVersion(ante_branch),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
     ante_err := run_ante_handler(mut ante_ctx, tx, len(tx_bytes), app.HasMinGp, app.MinGasPrice)
     if ante_err != "" {
@@ -489,7 +490,7 @@ func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (Respons
     store.CmsWrite(mut ante_branch)
 
     // DeliverTx Phase 2: Message execution on an isolated msg_branch over DeliverCms!
-    var msg_branch Ref[CacheMultiStore] = store.CmsBranch(app.DeliverCms)
+    var msg_branch Ref[store.CacheMultiStore] = store.CmsBranch(app.DeliverCms)
     var msg_ctx Ref[Context] = new(Context{
         ChainID: app.ChainID,
         BlockHeight: app.DeliverHeight,
@@ -498,16 +499,16 @@ func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (Respons
         GasMeter: gm,
         IsCheckTx: false,
         RulesVersion: CmsRulesVersion(msg_branch),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
-    var vm Ref[GnoMachine] = app.VM
+    var vm Ref[gnovm.GnoMachine] = app.VM
     gnovm.MSetRulesVersion(mut vm, msg_ctx.RulesVersion)
     vm_snap := gnovm.BcTxBegin(mut vm)
     prev_pkgs := map_keys(vm.Pkgs)
     out_str, msg_err := run_msgs(mut msg_ctx, mut vm, tx.Msgs, gw)
     if msg_err != "" {
         // Atomic rollback of BOTH msg_branch AND GnoVM heap/packages (AnteHandler fee + sequence stay committed!).
-        var rb_stats Ref[BcRunStats] = new(BcRunStats{
+        var rb_stats Ref[gnovm.BcRunStats] = new(gnovm.BcRunStats{
             Instructions: 0, CPUGas: 0, AllocBytes: 0, MaxAlloc: 0,
             MaxSp: 0, MaxDepth: 0, CompiledOps: 0, CompiledFns: 0,
             StorageBytesDelta: 0, StorageGas: 0, StateRoot: "",
@@ -539,55 +540,55 @@ func baseapp_run_tx(mut app Ref[BaseApp], tx_bytes []u8, is_check bool) (Respons
     return abci.ResponseOK(str_to_bytes(out_str)), gw, store.GasConsumedToLimit(gm)
 }
 
-func BaseAppCheckTx(mut app Ref[BaseApp], req RequestCheckTx) ResponseCheckTx {
+func BaseAppCheckTx(mut app Ref[BaseApp], req abci.RequestCheckTx) abci.ResponseCheckTx {
     base, gw, gu := baseapp_run_tx(mut app, req.Tx, true)
-    return ResponseCheckTx{Base: base, GasWanted: gw, GasUsed: gu}
+    return abci.ResponseCheckTx{Base: base, GasWanted: gw, GasUsed: gu}
 }
 
-func BaseAppDeliverTx(mut app Ref[BaseApp], req RequestDeliverTx) ResponseDeliverTx {
+func BaseAppDeliverTx(mut app Ref[BaseApp], req abci.RequestDeliverTx) abci.ResponseDeliverTx {
     base, gw, gu := baseapp_run_tx(mut app, req.Tx, false)
-    return ResponseDeliverTx{Base: base, GasWanted: gw, GasUsed: gu}
+    return abci.ResponseDeliverTx{Base: base, GasWanted: gw, GasUsed: gu}
 }
 
-func BaseAppEndBlock(mut app Ref[BaseApp], req RequestEndBlock) ResponseEndBlock {
-    return ResponseEndBlock{
+func BaseAppEndBlock(mut app Ref[BaseApp], req abci.RequestEndBlock) abci.ResponseEndBlock {
+    return abci.ResponseEndBlock{
         Base: abci.ResponseOK(make([]u8, 0)),
-        ValidatorUpdates: make([]ValidatorUpdate, 0),
+        ValidatorUpdates: make([]abci.ValidatorUpdate, 0),
     }
 }
 
-func BaseAppCommit(mut app Ref[BaseApp]) ResponseCommit {
+func BaseAppCommit(mut app Ref[BaseApp]) abci.ResponseCommit {
     if is_nil(app) {
-        return ResponseCommit{Base: abci.ResponseErr(1, "nil BaseApp"), Data: make([]u8, 0)}
+        return abci.ResponseCommit{Base: abci.ResponseErr(1, "nil BaseApp"), Data: make([]u8, 0)}
     }
     if !is_nil(app.DeliverCms) {
-        var dcms Ref[CacheMultiStore] = app.DeliverCms
+        var dcms Ref[store.CacheMultiStore] = app.DeliverCms
         store.CmsWrite(mut dcms)
     }
-    var rms Ref[RootMultiStore] = app.Rms
+    var rms Ref[store.RootMultiStore] = app.Rms
     cid, _, err := store.RmsCommit(mut rms)
     if err != "" {
-        return ResponseCommit{Base: abci.ResponseErr(1, err), Data: make([]u8, 0)}
+        return abci.ResponseCommit{Base: abci.ResponseErr(1, err), Data: make([]u8, 0)}
     }
     app.DeliverCms = nil
     app.CheckCms = nil
-    return ResponseCommit{Base: abci.ResponseOK(cid.Hash), Data: cid.Hash}
+    return abci.ResponseCommit{Base: abci.ResponseOK(cid.Hash), Data: cid.Hash}
 }
 
 // Queries a committed key in a named store (with IAVL+ Merkle proof) OR evaluates a GnoVM realm (`store_name == "vm/qeval"`).
-func BaseAppQueryStore(app Ref[BaseApp], store_name str, key []u8, height i64) ResponseQuery {
+func BaseAppQueryStore(app Ref[BaseApp], store_name str, key []u8, height i64) abci.ResponseQuery {
     if is_nil(app) {
-        return ResponseQuery{Base: abci.ResponseErr(1, "nil BaseApp"), Key: key, Value: make([]u8, 0), Height: 0, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseErr(1, "nil BaseApp"), Key: key, Value: make([]u8, 0), Height: 0, ProofOK: false}
     }
     var qh i64 = height
     if qh <= 0 {
         qh = BaseAppLastCommitID(app).Version
     }
     if store_name == "vm/qeval" {
-        var vm Ref[GnoMachine] = app.VM
+        var vm Ref[gnovm.GnoMachine] = app.VM
         q_snap := gnovm.BcTxBegin(mut vm)
         out, qerr := vm_qeval(mut vm, bytes_to_str(key))
-        var qrb_stats Ref[BcRunStats] = new(BcRunStats{
+        var qrb_stats Ref[gnovm.BcRunStats] = new(gnovm.BcRunStats{
             Instructions: 0, CPUGas: 0, AllocBytes: 0, MaxAlloc: 0,
             MaxSp: 0, MaxDepth: 0, CompiledOps: 0, CompiledFns: 0,
             StorageBytesDelta: 0, StorageGas: 0, StateRoot: "",
@@ -595,37 +596,37 @@ func BaseAppQueryStore(app Ref[BaseApp], store_name str, key []u8, height i64) R
         })
         _ = gnovm.BcTxRollback(mut vm, q_snap, mut qrb_stats)
         if qerr != "" {
-            return ResponseQuery{Base: abci.ResponseErr(7, qerr), Key: key, Value: make([]u8, 0), Height: qh, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(7, qerr), Key: key, Value: make([]u8, 0), Height: qh, ProofOK: false}
         }
         obz := str_to_bytes(out)
-        return ResponseQuery{Base: abci.ResponseOK(obz), Key: key, Value: obz, Height: qh, ProofOK: true}
+        return abci.ResponseQuery{Base: abci.ResponseOK(obz), Key: key, Value: obz, Height: qh, ProofOK: true}
     }
     val, ep, store_root, ok := store.RmsQueryWithProof(app.Rms, store_name, key, qh)
     if !ok {
-        return ResponseQuery{Base: abci.ResponseErr(6, "key not found"), Key: key, Value: make([]u8, 0), Height: qh, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseErr(6, "key not found"), Key: key, Value: make([]u8, 0), Height: qh, ProofOK: false}
     }
     pok := iavl.VerifyExistenceProof(ep, store_root, key, val) == ""
-    return ResponseQuery{Base: abci.ResponseOK(val), Key: key, Value: val, Height: qh, ProofOK: pok}
+    return abci.ResponseQuery{Base: abci.ResponseOK(val), Key: key, Value: val, Height: qh, ProofOK: pok}
 }
 
 // Convenience helper for tests/CLI: build & Ed25519-sign a Bank MsgSend Tx.
 func BuildSignedSendTx(
-    pv PrivKeyEd25519,
+    pv crypto.PrivKeyEd25519,
     chain_id str,
     acc_num i64,
     seq i64,
-    to_addr Address,
-    amt []Coin,
-    fee Fee,
+    to_addr crypto.Address,
+    amt []std.Coin,
+    fee std.Fee,
     memo str
 ) []u8 {
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     from_addr := crypto.Ed25519PubkeyAddress(pk)
-    var msgs []MsgData = make([]MsgData, 0)
+    var msgs []std.MsgData = make([]std.MsgData, 0)
     push(mut msgs, MakeMsgSendData(MsgSend{FromAddress: from_addr, ToAddress: to_addr, Amount: amt}))
     sdoc := TxSignDocBytes(chain_id, acc_num, seq, fee, msgs, memo)
     sig, _ := crypto.Ed25519PrivkeySign(pv, sdoc)
-    var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{PubKey: pk, Signature: sig})
-    return EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
+    var sigs []std.Signature = make([]std.Signature, 0)
+    push(mut sigs, std.Signature{PubKey: pk, Signature: sig})
+    return EncodeTx(std.Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
 }

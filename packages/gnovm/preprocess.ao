@@ -261,7 +261,7 @@ func type_has_foreign_realm_val(t Ref[GnoType], realm_imports Map[str, i64]) i64
         return 0
     }
     if t.Kind == 0 && len(t.Pkg) > 0 {
-        if map_has(realm_imports, t.Pkg) == 1 {
+        if map_has(realm_imports, t.Pkg) {
             return 1
         }
         return 0
@@ -306,27 +306,27 @@ func dfs_init_cycle(
     mut ctx Ref[CheckCtx]
 ) i64 {
     map_set(mut color, name, 1)
-    if map_has(deps, name) == 1 {
+    if map_has(deps, name) {
         ds := map_get(deps, name)
         var i i64 = 0
         for i < len(ds) {
             d := ds[i]
             var st i64 = 0
-            if map_has(color, d) == 1 {
+            if map_has(color, d) {
                 st = map_get(color, d)
             }
             if st == 1 {
                 // Found a cycle; report once per cycle root.
-                if map_has(reported, d) == 0 && map_has(reported, name) == 0 {
+                if !map_has(reported, d) && !map_has(reported, name) {
                     map_set(mut reported, d, 1)
                     map_set(mut reported, name, 1)
                     var ln i64 = 0
-                    if map_has(var_lines, d) == 1 {
+                    if map_has(var_lines, d) {
                         ln = map_get(var_lines, d)
                     }
                     add_err(mut ctx, ln, "initialization cycle for " + d)
                 }
-            } else if st == 0 && map_has(deps, d) == 1 {
+            } else if st == 0 && map_has(deps, d) {
                 dfs_init_cycle(d, deps, mut color, mut reported, var_lines, mut ctx)
             }
             i++
@@ -384,7 +384,7 @@ func resolve_underlying_type(t Ref[GnoType], ctx Ref[CheckCtx]) Ref[GnoType] {
     var cur Ref[GnoType] = t
     var eff_mut i64 = t.IsMut
     var guard i64 = 0
-    for !is_nil(cur) && cur.Kind == 0 && len(cur.Pkg) == 0 && map_has(ctx.pkg_types, cur.Name) == 1 && guard < 16 {
+    for !is_nil(cur) && cur.Kind == 0 && len(cur.Pkg) == 0 && map_has(ctx.pkg_types, cur.Name) && guard < 16 {
         nxt := map_get(ctx.pkg_types, cur.Name)
         if is_nil(nxt) {
             break
@@ -417,7 +417,7 @@ func type_to_qual_str(t Ref[GnoType], pkgpath str, ctx Ref[CheckCtx]) str {
         if len(t.Pkg) > 0 {
             return pref + t.Pkg + "." + t.Name
         }
-        if len(pkgpath) > 0 && (map_has(ctx.pkg_types, t.Name) == 1 || map_has(ctx.struct_fields, t.Name) == 1) {
+        if len(pkgpath) > 0 && (map_has(ctx.pkg_types, t.Name) || map_has(ctx.struct_fields, t.Name)) {
             return pref + pkgpath + "." + t.Name
         }
         return pref + t.Name
@@ -441,11 +441,11 @@ func conv_target_type(e Ref[GnoExpr], ctx Ref[CheckCtx]) Ref[GnoType] {
     if e.X.Kind == 16 && !is_nil(e.X.Ty) {
         return e.X.Ty
     }
-    if e.X.Kind == 1 && (map_has(ctx.pkg_types, e.X.Name) == 1 || map_has(ctx.struct_fields, e.X.Name) == 1 || e.X.Name == "string" || e.X.Name == "int" || e.X.Name == "byte" || e.X.Name == "rune") {
+    if e.X.Kind == 1 && (map_has(ctx.pkg_types, e.X.Name) || map_has(ctx.struct_fields, e.X.Name) || e.X.Name == "string" || e.X.Name == "int" || e.X.Name == "byte" || e.X.Name == "rune") {
         return new_type_named("", e.X.Name)
     }
     if e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) && e.X.X.Kind == 1 {
-        if map_has(ctx.pkg_types, e.X.X.Name) == 1 || map_has(ctx.struct_fields, e.X.X.Name) == 1 {
+        if map_has(ctx.pkg_types, e.X.X.Name) || map_has(ctx.struct_fields, e.X.X.Name) {
             return new(GnoType{
                 Kind: 1, IsMut: 0, IsScoped: 0, Pkg: "", Name: "", ArrLen: 0,
                 Elem: new_type_named("", e.X.X.Name), KeyTy: nil,
@@ -463,10 +463,10 @@ func infer_expr_type(e Ref[GnoExpr], locals Map[str, Ref[GnoType]], ctx Ref[Chec
     }
     switch e.Kind {
     case 1:
-        if map_has(locals, e.Name) == 1 {
+        if map_has(locals, e.Name) {
             return map_get(locals, e.Name)
         }
-        if map_has(ctx.pkg_vars, e.Name) == 1 {
+        if map_has(ctx.pkg_vars, e.Name) {
             return map_get(ctx.pkg_vars, e.Name)
         }
         return new_type_named("", "int")
@@ -485,7 +485,7 @@ func infer_expr_type(e Ref[GnoExpr], locals Map[str, Ref[GnoType]], ctx Ref[Chec
             sub := infer_expr_type(e.X, locals, ctx)
             var ptr_mut i64 = 1
             rn := root_expr_ident(e.X)
-            if map_has(ctx.imports_map, rn) == 1 {
+            if map_has(ctx.imports_map, rn) {
                 ptr_mut = 0
             }
             return new(GnoType{
@@ -532,15 +532,15 @@ func infer_expr_type(e Ref[GnoExpr], locals Map[str, Ref[GnoType]], ctx Ref[Chec
             return ma
         }
         // Imported package function call `pkg.Fn(...)` -> resolve return type via ext_pkgs
-        if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && map_has(ctx.imports_map, e.X.X.Name) == 1 {
+        if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && map_has(ctx.imports_map, e.X.X.Name) {
             ipath := map_get(ctx.imports_map, e.X.X.Name)
-            if map_has(ctx.ext_pkgs, ipath) == 1 {
+            if map_has(ctx.ext_pkgs, ipath) {
                 epkg := map_get(ctx.ext_pkgs, ipath)
-                if map_has(epkg.Funcs, e.X.Name) == 1 {
+                if map_has(epkg.Funcs, e.X.Name) {
                     efd := map_get(epkg.Funcs, e.X.Name)
                     if len(efd.Rets) >= 1 && !is_nil(efd.Rets[0].Ty) {
                         rt := efd.Rets[0].Ty
-                        if rt.Kind == 1 && !is_nil(rt.Elem) && len(rt.Elem.Pkg) > 0 && map_has(epkg.Imports, rt.Elem.Pkg) == 1 {
+                        if rt.Kind == 1 && !is_nil(rt.Elem) && len(rt.Elem.Pkg) > 0 && map_has(epkg.Imports, rt.Elem.Pkg) {
                             rpath := map_get(epkg.Imports, rt.Elem.Pkg)
                             var nel Ref[GnoType] = new_type_named(rpath, rt.Elem.Name)
                             var npt Ref[GnoType] = new(GnoType{
@@ -564,7 +564,7 @@ func infer_expr_type(e Ref[GnoExpr], locals Map[str, Ref[GnoType]], ctx Ref[Chec
                 if rty.Kind == 1 && !is_nil(rty.Elem) {
                     rname = rty.Elem.Name
                 }
-                if len(rname) > 0 && map_has(ctx.pkg_methods, rname + "." + e.X.Name) == 1 {
+                if len(rname) > 0 && map_has(ctx.pkg_methods, rname + "." + e.X.Name) {
                     md := map_get(ctx.pkg_methods, rname + "." + e.X.Name)
                     if len(md.Rets) >= 1 && !is_nil(md.Rets[0].Ty) {
                         return md.Rets[0].Ty
@@ -572,7 +572,7 @@ func infer_expr_type(e Ref[GnoExpr], locals Map[str, Ref[GnoType]], ctx Ref[Chec
                 }
             }
         }
-        if !is_nil(e.X) && e.X.Kind == 1 && map_has(ctx.pkg_funcs, e.X.Name) == 1 {
+        if !is_nil(e.X) && e.X.Kind == 1 && map_has(ctx.pkg_funcs, e.X.Name) {
             fd := map_get(ctx.pkg_funcs, e.X.Name)
             if len(fd.Rets) >= 1 && !is_nil(fd.Rets[0].Ty) {
                 return fd.Rets[0].Ty
@@ -621,7 +621,7 @@ func check_iface_assign_v3(mut ctx Ref[CheckCtx], line i64, dst_ty Ref[GnoType],
     if ctx.is_v3 == 0 || is_nil(dst_ty) || is_nil(src_ty) {
         return 0
     }
-    if dst_ty.Kind == 0 && dst_ty.IsMut == 0 && map_has(ctx.pkg_ifaces, dst_ty.Name) == 1 {
+    if dst_ty.Kind == 0 && dst_ty.IsMut == 0 && map_has(ctx.pkg_ifaces, dst_ty.Name) {
         ifd := map_get(ctx.pkg_ifaces, dst_ty.Name)
         var tname str = src_ty.Name
         var tpkg str = src_ty.Pkg
@@ -633,7 +633,7 @@ func check_iface_assign_v3(mut ctx Ref[CheckCtx], line i64, dst_ty Ref[GnoType],
         for mi < len(ifd.methods) {
             mn := ifd.methods[mi].Name
             // Check local methods
-            if len(tpkg) == 0 && map_has(ctx.pkg_methods, tname + "." + mn) == 1 {
+            if len(tpkg) == 0 && map_has(ctx.pkg_methods, tname + "." + mn) {
                 md := map_get(ctx.pkg_methods, tname + "." + mn)
                 var req_mut i64 = 0
                 if type_has_mut(md.RecvTy) == 1 {
@@ -656,7 +656,7 @@ func check_iface_assign_v3(mut ctx Ref[CheckCtx], line i64, dst_ty Ref[GnoType],
             } else if mn == "Set" || mn == "Remove" || mn == "Delete" {
                 // Imported mutable library container method (e.g. *gno.land/p/nt/avl/v0.Tree.Set)
                 var ipath str = tpkg
-                if map_has(ctx.imports_map, tpkg) == 1 {
+                if map_has(ctx.imports_map, tpkg) {
                     ipath = map_get(ctx.imports_map, tpkg)
                 }
                 if is_p_path(ipath) == 1 {
@@ -689,9 +689,9 @@ func check_expr(
     case 1:
         // Identifier resolution (#6348)
         if is_universe_ident(e.Name) == 0 &&
-           map_has(locals, e.Name) == 0 &&
-           map_has(ctx.pkg_decls, e.Name) == 0 &&
-           map_has(ctx.imports_map, e.Name) == 0 {
+           !map_has(locals, e.Name) &&
+           !map_has(ctx.pkg_decls, e.Name) &&
+           !map_has(ctx.imports_map, e.Name) {
             add_err(mut ctx, e.Line, "undefined: " + e.Name)
         }
     case 7:
@@ -702,7 +702,7 @@ func check_expr(
     case 9:
         check_expr(mut ctx, e.X, locals, fn_name, is_crossing)
         // Check argument count for direct package-level non-variadic calls (#6362)
-        if !is_nil(e.X) && e.X.Kind == 1 && map_has(ctx.pkg_funcs, e.X.Name) == 1 && map_has(locals, e.X.Name) == 0 {
+        if !is_nil(e.X) && e.X.Kind == 1 && map_has(ctx.pkg_funcs, e.X.Name) && !map_has(locals, e.X.Name) {
             callee := map_get(ctx.pkg_funcs, e.X.Name)
             var is_var i64 = 0
             if len(callee.Params) > 0 {
@@ -715,7 +715,7 @@ func check_expr(
             var skip_arity i64 = 0
             if len(e.Args) == 1 && !is_nil(e.Args[0]) && e.Args[0].Kind == 9 {
                 inner_call := e.Args[0]
-                if !is_nil(inner_call.X) && inner_call.X.Kind == 1 && map_has(ctx.pkg_funcs, inner_call.X.Name) == 1 {
+                if !is_nil(inner_call.X) && inner_call.X.Kind == 1 && map_has(ctx.pkg_funcs, inner_call.X.Name) {
                     inner_fn := map_get(ctx.pkg_funcs, inner_call.X.Name)
                     if len(inner_fn.Rets) > 1 {
                         eff_argc = len(inner_fn.Rets)
@@ -740,7 +740,7 @@ func check_expr(
             i++
         }
         // PR #6580: Check mut parameter & variadic spread & non-mut interface args on direct calls
-        if ctx.is_v3 == 1 && !is_nil(e.X) && e.X.Kind == 1 && map_has(ctx.pkg_funcs, e.X.Name) == 1 {
+        if ctx.is_v3 == 1 && !is_nil(e.X) && e.X.Kind == 1 && map_has(ctx.pkg_funcs, e.X.Name) {
             callee := map_get(ctx.pkg_funcs, e.X.Name)
             var ai i64 = 0
             for ai < len(e.Args) && ai < len(callee.Params) {
@@ -764,7 +764,7 @@ func check_expr(
                             sm = 1
                         }
                         // Package global var in crossing function is mutable
-                        if e.Args[ai].Kind == 1 && map_has(locals, e.Args[ai].Name) == 0 && map_has(ctx.pkg_var_names, e.Args[ai].Name) == 1 && is_crossing == 1 {
+                        if e.Args[ai].Kind == 1 && !map_has(locals, e.Args[ai].Name) && map_has(ctx.pkg_var_names, e.Args[ai].Name) && is_crossing == 1 {
                             sm = 1
                         }
                         if v3_mut_subtyping_ok(sm, 1) == 0 {
@@ -786,7 +786,7 @@ func check_expr(
         // PR #6580: Check calling a mutating method (`Set`/`Remove`/local mut-recv method) on a read-only receiver (e.g. `ifacevictim.Tree().Set`)
         if ctx.is_v3 == 1 && !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) {
             if e.X.X.Kind == 9 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 10 && !is_nil(e.X.X.X.X) && e.X.X.X.X.Kind == 1 {
-                if map_has(ctx.realm_imports, e.X.X.X.X.Name) == 1 && (e.X.Name == "Set" || e.X.Name == "Remove" || e.X.Name == "Delete") {
+                if map_has(ctx.realm_imports, e.X.X.X.X.Name) && (e.X.Name == "Set" || e.X.Name == "Remove" || e.X.Name == "Delete") {
                     add_err(mut ctx, e.Line, "interrealm v3: cannot mutate read-only reference " + e.X.X.X.X.Name + "." + e.X.X.X.Name + "()." + e.X.Name + " (requires mut qualifier)")
                 }
             }
@@ -859,7 +859,7 @@ func check_expr(
         for i < len(e.Args) {
             arg := e.Args[i]
             check_expr(mut ctx, arg, locals, fn_name, is_crossing)
-            if ctx.is_v3 == 1 && !is_nil(arg) && arg.Kind == 1 && map_has(locals, arg.Name) == 1 {
+            if ctx.is_v3 == 1 && !is_nil(arg) && arg.Kind == 1 && map_has(locals, arg.Name) {
                 at := map_get(locals, arg.Name)
                 if type_has_scoped(at) == 1 {
                     add_err(mut ctx, arg.Line, "interrealm v3: scoped value " + arg.Name + " cannot escape its lexical call frame via composite literal")
@@ -941,7 +941,7 @@ func check_write_target(
         return 0
     }
     // Check write to another package's variable (e.g. `fvx.Arr[0].N = 1`)
-    if map_has(locals, rname) == 0 && map_has(ctx.imports_map, rname) == 1 {
+    if !map_has(locals, rname) && map_has(ctx.imports_map, rname) {
         var fvar str = rname
         if target.Kind == 10 {
             fvar = expr_target_name(target)
@@ -960,14 +960,14 @@ func check_write_target(
         return 0
     }
     // Check write to package global in non-crossing (RO) function (`init` and `main` are exempt)
-    if map_has(locals, rname) == 0 && map_has(ctx.pkg_var_names, rname) == 1 {
+    if !map_has(locals, rname) && map_has(ctx.pkg_var_names, rname) {
         if is_crossing == 0 && fn_name != "init" && fn_name != "main" {
             add_err(mut ctx, target.Line, "interrealm v3: cannot mutate package global " + rname + " in non-crossing function " + fn_name)
         }
         return 0
     }
     // Check indirect write through a read-only reference parameter/local (b.V = ..., *p = ..., s[0] = ...)
-    if is_indirect_write(target) == 1 && map_has(locals, rname) == 1 {
+    if is_indirect_write(target) == 1 && map_has(locals, rname) {
         vt := resolve_underlying_type(map_get(locals, rname), ctx)
         if !is_nil(vt) && (vt.Kind == 1 || vt.Kind == 2 || vt.Kind == 4) && vt.IsMut == 0 {
             add_err(mut ctx, target.Line, "interrealm v3: cannot mutate read-only reference " + expr_target_name(target) + " (requires mut qualifier)")
@@ -1010,7 +1010,7 @@ func check_stmt(
             if i < len(st.Rhs) {
                 rty = infer_expr_type(st.Rhs[i], locals, ctx)
                 // PR #6580: scoped value cannot escape via var declaration `var g = f`
-                if ctx.is_v3 == 1 && !is_nil(st.Rhs[i]) && st.Rhs[i].Kind == 1 && map_has(locals, st.Rhs[i].Name) == 1 {
+                if ctx.is_v3 == 1 && !is_nil(st.Rhs[i]) && st.Rhs[i].Kind == 1 && map_has(locals, st.Rhs[i].Name) {
                     lt := map_get(locals, st.Rhs[i].Name)
                     if type_has_scoped(lt) == 1 {
                         if v3_scoped_escape_allowed(1, 1) == 0 {
@@ -1033,7 +1033,7 @@ func check_stmt(
                         if !is_nil(rty_u) && rty_u.IsMut == 1 {
                             sm = 1
                         }
-                        if !is_nil(st.Rhs[i]) && st.Rhs[i].Kind == 1 && map_has(locals, st.Rhs[i].Name) == 0 && map_has(ctx.pkg_var_names, st.Rhs[i].Name) == 1 && is_crossing == 1 {
+                        if !is_nil(st.Rhs[i]) && st.Rhs[i].Kind == 1 && !map_has(locals, st.Rhs[i].Name) && map_has(ctx.pkg_var_names, st.Rhs[i].Name) && is_crossing == 1 {
                             sm = 1
                         }
                         if v3_mut_subtyping_ok(sm, 1) == 0 {
@@ -1089,11 +1089,11 @@ func check_stmt(
                 // Also check scoped escape into package global or heap field
                 if ctx.is_v3 == 1 && i < len(st.Rhs) {
                     rh := st.Rhs[i]
-                    if !is_nil(rh) && rh.Kind == 1 && map_has(locals, rh.Name) == 1 {
+                    if !is_nil(rh) && rh.Kind == 1 && map_has(locals, rh.Name) {
                         rt := map_get(locals, rh.Name)
                         if type_has_scoped(rt) == 1 {
                             rtarget := root_expr_ident(lh)
-                            if is_indirect_write(lh) == 1 || (map_has(locals, rtarget) == 0 && map_has(ctx.pkg_var_names, rtarget) == 1) {
+                            if is_indirect_write(lh) == 1 || (!map_has(locals, rtarget) && map_has(ctx.pkg_var_names, rtarget)) {
                                 if v3_scoped_escape_allowed(1, 1) == 0 {
                                     var td str = type_to_str(rt)
                                     if rt.Kind == 0 && rt.Name == "realm" {
@@ -1118,7 +1118,7 @@ func check_stmt(
         for i < len(st.Rhs) {
             re := st.Rhs[i]
             check_expr(mut ctx, re, locals, fn_name, is_crossing)
-            if ctx.is_v3 == 1 && !is_nil(re) && re.Kind == 1 && map_has(locals, re.Name) == 1 {
+            if ctx.is_v3 == 1 && !is_nil(re) && re.Kind == 1 && map_has(locals, re.Name) {
                 rt := map_get(locals, re.Name)
                 if type_has_scoped(rt) == 1 {
                     add_err(mut ctx, re.Line, "interrealm v3: scoped value " + re.Name + " cannot escape its lexical call frame via return")
@@ -1198,7 +1198,7 @@ func check_stmt(
             var ki i64 = 0
             for ki < len(ks) {
                 kn := ks[ki]
-                if map_has(locals, kn) == 1 {
+                if map_has(locals, kn) {
                     kt := map_get(locals, kn)
                     if type_has_scoped(kt) == 1 {
                         if v3_scoped_escape_allowed(1, 1) == 0 {
@@ -1218,21 +1218,6 @@ func check_stmt(
     case 12:
         check_expr(mut ctx, st.Expr, locals, fn_name, is_crossing)
         check_write_target(mut ctx, st.Expr, locals, fn_name, is_crossing)
-    case 14:
-        var ci i64 = 0
-        for ci < len(st.Names) {
-            if len(st.Names[ci]) > 0 && st.Names[ci] != "_" {
-                var cty Ref[GnoType] = st.Ty
-                if is_nil(cty) { cty = new_type_named("", "any") }
-                map_set(mut locals, st.Names[ci], cty)
-            }
-            ci++
-        }
-        var ri i64 = 0
-        for ri < len(st.Rhs) {
-            check_expr(mut ctx, st.Rhs[ri], locals, fn_name, is_crossing)
-            ri++
-        }
     case 15:
         if len(st.Name) > 0 && st.Name != "_" {
             var tty Ref[GnoType] = st.Ty
@@ -1407,7 +1392,7 @@ func CheckFileWithPkgs(f Ref[GnoFile], gas_limit i64, realm_imports Map[str, i64
         td := f.Types[ti]
         charge_node(mut ctx, 10)
         if td.name != "_" {
-            if map_has(ctx.pkg_decls, td.name) == 1 {
+            if map_has(ctx.pkg_decls, td.name) {
                 add_err(mut ctx, td.line, td.name + " redeclared in this block")
             } else {
                 map_set(mut ctx.pkg_decls, td.name, td.line)
@@ -1449,7 +1434,7 @@ func CheckFileWithPkgs(f Ref[GnoFile], gas_limit i64, realm_imports Map[str, i64
         for mni < len(vnames) {
             vn := vnames[mni]
             if vn != "_" {
-                if map_has(ctx.pkg_decls, vn) == 1 {
+                if map_has(ctx.pkg_decls, vn) {
                     add_err(mut ctx, vd.line, vn + " redeclared in this block")
                 } else {
                     map_set(mut ctx.pkg_decls, vn, vd.line)
@@ -1474,7 +1459,7 @@ func CheckFileWithPkgs(f Ref[GnoFile], gas_limit i64, realm_imports Map[str, i64
             }
             map_set(mut ctx.pkg_methods, rname + "." + fn.Name, fn)
         } else if fn.HasRecv == 0 && fn.Name != "_" && fn.Name != "init" {
-            if map_has(ctx.pkg_decls, fn.Name) == 1 {
+            if map_has(ctx.pkg_decls, fn.Name) {
                 add_err(mut ctx, fn.Line, fn.Name + " redeclared in this block")
             } else {
                 map_set(mut ctx.pkg_decls, fn.Name, fn.Line)
@@ -1496,7 +1481,7 @@ func CheckFileWithPkgs(f Ref[GnoFile], gas_limit i64, realm_imports Map[str, i64
             var dl []str = make([]str, 0)
             var k i64 = 0
             for k < len(ks) {
-                if map_has(ctx.pkg_var_names, ks[k]) == 1 {
+                if map_has(ctx.pkg_var_names, ks[k]) {
                     push(mut dl, ks[k])
                 }
                 k++
@@ -1511,10 +1496,10 @@ func CheckFileWithPkgs(f Ref[GnoFile], gas_limit i64, realm_imports Map[str, i64
     for v3 < len(f.Vars) {
         vn := f.Vars[v3].name
         var st i64 = 0
-        if map_has(color, vn) == 1 {
+        if map_has(color, vn) {
             st = map_get(color, vn)
         }
-        if st == 0 && map_has(deps, vn) == 1 {
+        if st == 0 && map_has(deps, vn) {
             dfs_init_cycle(vn, deps, mut color, mut reported, var_lines, mut ctx)
         }
         v3++
@@ -1678,7 +1663,7 @@ func vgr_check_expr(e Ref[GnoExpr], in_const i64, pkg_funcs Map[str, i64], local
     if e.Kind == 11 {
         // Index `x[y]`: reject literal negative index on non-map operands
         var is_map_x i64 = 0
-        if !is_nil(e.X) && e.X.Kind == 1 && map_has(map_vars, e.X.Name) == 1 {
+        if !is_nil(e.X) && e.X.Kind == 1 && map_has(map_vars, e.X.Name) {
             is_map_x = 1
         } else if !is_nil(e.X) && e.X.Kind == 13 && !is_nil(e.X.Ty) && e.X.Ty.Kind == 4 {
             is_map_x = 1
@@ -1892,7 +1877,7 @@ func vgr_check_stmt(st Ref[GnoStmt], pkg_funcs Map[str, i64], mut locals Map[str
                     }
                 } else {
                     if le.Kind == 1 && le.Name != "_" {
-                        if map_has(locals, le.Name) == 0 && map_has(pkg_funcs, le.Name) == 1 {
+                        if !map_has(locals, le.Name) && map_has(pkg_funcs, le.Name) {
                             return "cannot assign to func " + le.Name
                         }
                     } else if le.Kind != 1 {
@@ -1970,7 +1955,7 @@ func vgr_check_stmt(st Ref[GnoStmt], pkg_funcs Map[str, i64], mut locals Map[str
                     map_set(mut rl, nm, 1)
                 }
             } else if len(nm) > 0 && nm != "_" {
-                if map_has(locals, nm) == 0 && map_has(pkg_funcs, nm) == 1 {
+                if !map_has(locals, nm) && map_has(pkg_funcs, nm) {
                     return "cannot assign to func " + nm
                 }
             }
@@ -2010,10 +1995,10 @@ func vgr_check_stmt(st Ref[GnoStmt], pkg_funcs Map[str, i64], mut locals Map[str
         return vgr_check_expr(st.Expr, 0, pkg_funcs, locals, map_vars)
     case 13:
         if len(st.Name) > 0 && (st.Op == "break" || st.Op == "continue") {
-            if map_has(all_lbls, st.Name) == 0 {
+            if !map_has(all_lbls, st.Name) {
                 return "label " + st.Name + " undefined"
             }
-            if map_has(active_lbls, st.Name) == 0 {
+            if !map_has(active_lbls, st.Name) {
                 return "cannot find branch label \"" + st.Name + "\""
             }
             if st.Op == "continue" && map_get(active_lbls, st.Name) < 2 {
@@ -2187,12 +2172,12 @@ func dg_qualify_type(t Ref[GnoType], ipath str, epkg Ref[GnoPkg]) Ref[GnoType] {
     }
     if t.Kind == 0 {
         if len(t.Pkg) > 0 {
-            if !is_nil(epkg) && map_has(epkg.Imports, t.Pkg) == 1 {
+            if !is_nil(epkg) && map_has(epkg.Imports, t.Pkg) {
                 return new_type_named(map_get(epkg.Imports, t.Pkg), t.Name)
             }
             return t
         }
-        if !is_nil(epkg) && (map_has(epkg.Structs, t.Name) == 1 || map_has(epkg.Types, t.Name) == 1 || map_has(epkg.Ifaces, t.Name) == 1) {
+        if !is_nil(epkg) && (map_has(epkg.Structs, t.Name) || map_has(epkg.Types, t.Name) || map_has(epkg.Ifaces, t.Name)) {
             return new_type_named(ipath, t.Name)
         }
         return t
@@ -2245,7 +2230,7 @@ func dg_qualify_imports(t Ref[GnoType], imports_map Map[str, str], depth i64) Re
     if is_nil(t) || depth > 8 {
         return t
     }
-    if t.Kind == 0 && len(t.Pkg) > 0 && map_has(imports_map, t.Pkg) == 1 {
+    if t.Kind == 0 && len(t.Pkg) > 0 && map_has(imports_map, t.Pkg) {
         return new_type_named(map_get(imports_map, t.Pkg), t.Name)
     }
     if t.Kind == 3 && !is_nil(t.Elem) {
@@ -2311,15 +2296,15 @@ func dg_foreign_val_desc(t Ref[GnoType], cur_pkg str, ext_pkgs Map[str, Ref[GnoP
         return dg_foreign_val_desc(t.Elem, cur_pkg, ext_pkgs)
     }
     if t.Kind == 0 && len(t.Pkg) > 0 && t.Pkg != cur_pkg && str_find(t.Pkg, "/r/") >= 0 {
-        if map_has(ext_pkgs, t.Pkg) == 1 {
+        if map_has(ext_pkgs, t.Pkg) {
             ep := map_get(ext_pkgs, t.Pkg)
-            if map_has(ep.Ifaces, t.Name) == 1 {
+            if map_has(ep.Ifaces, t.Name) {
                 return ""
             }
-            if map_has(ep.Structs, t.Name) == 1 {
+            if map_has(ep.Structs, t.Name) {
                 return t.Pkg + "." + t.Name
             }
-            if map_has(ep.Types, t.Name) == 1 {
+            if map_has(ep.Types, t.Name) {
                 ut := map_get(ep.Types, t.Name)
                 if !is_nil(ut) && (ut.Kind == 3 || ut.Kind == 6) {
                     return t.Pkg + "." + t.Name
@@ -2345,7 +2330,7 @@ func dg_infer_type(
     }
     switch e.Kind {
     case 1:
-        if map_has(locals, e.Name) == 1 {
+        if map_has(locals, e.Name) {
             return map_get(locals, e.Name)
         }
         return nil
@@ -2364,22 +2349,22 @@ func dg_infer_type(
         }
         return nil
     case 9:
-        if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && map_has(imports_map, e.X.X.Name) == 1 {
+        if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && map_has(imports_map, e.X.X.Name) {
             ipath := map_get(imports_map, e.X.X.Name)
-            if map_has(ext_pkgs, ipath) == 1 {
+            if map_has(ext_pkgs, ipath) {
                 ep := map_get(ext_pkgs, ipath)
-                if map_has(ep.Funcs, e.X.Name) == 1 {
+                if map_has(ep.Funcs, e.X.Name) {
                     efd := map_get(ep.Funcs, e.X.Name)
                     if len(efd.Rets) >= 1 && !is_nil(efd.Rets[0].Ty) {
                         return dg_qualify_type(efd.Rets[0].Ty, ipath, ep)
                     }
                 }
-                if map_has(ep.Structs, e.X.Name) == 1 || map_has(ep.Types, e.X.Name) == 1 {
+                if map_has(ep.Structs, e.X.Name) || map_has(ep.Types, e.X.Name) {
                     return new_type_named(ipath, e.X.Name)
                 }
             }
         }
-        if !is_nil(e.X) && e.X.Kind == 1 && map_has(local_funcs, e.X.Name) == 1 {
+        if !is_nil(e.X) && e.X.Kind == 1 && map_has(local_funcs, e.X.Name) {
             lfd := map_get(local_funcs, e.X.Name)
             if len(lfd.Rets) >= 1 {
                 return dg_qualify_imports(lfd.Rets[0].Ty, imports_map, 0)
@@ -2387,9 +2372,9 @@ func dg_infer_type(
         }
         return nil
     case 10:
-        if !is_nil(e.X) && e.X.Kind == 1 && map_has(imports_map, e.X.Name) == 1 {
+        if !is_nil(e.X) && e.X.Kind == 1 && map_has(imports_map, e.X.Name) {
             ipath := map_get(imports_map, e.X.Name)
-            if map_has(ext_pkgs, ipath) == 1 {
+            if map_has(ext_pkgs, ipath) {
                 ep := map_get(ext_pkgs, ipath)
                 if !is_nil(ep.File) {
                     var vi i64 = 0
@@ -2416,10 +2401,10 @@ func dg_infer_type(
             }
             if !is_nil(bt) && bt.Kind == 0 && len(bt.Pkg) > 0 {
                 var rp str = bt.Pkg
-                if map_has(imports_map, rp) == 1 { rp = map_get(imports_map, rp) }
-                if map_has(ext_pkgs, rp) == 1 {
+                if map_has(imports_map, rp) { rp = map_get(imports_map, rp) }
+                if map_has(ext_pkgs, rp) {
                     ep := map_get(ext_pkgs, rp)
-                    if map_has(ep.Structs, bt.Name) == 1 {
+                    if map_has(ep.Structs, bt.Name) {
                         sd := map_get(ep.Structs, bt.Name)
                         var fi i64 = 0
                         for fi < len(sd.Fields) {
@@ -2467,13 +2452,13 @@ func dg_find_foreign_val_method(
     }
     if base.Kind == 0 && len(base.Pkg) > 0 {
         var rpath str = base.Pkg
-        if map_has(imports_map, rpath) == 1 {
+        if map_has(imports_map, rpath) {
             rpath = map_get(imports_map, rpath)
         }
-        if rpath != cur_pkg && str_find(rpath, "/r/") >= 0 && map_has(ext_pkgs, rpath) == 1 {
+        if rpath != cur_pkg && str_find(rpath, "/r/") >= 0 && map_has(ext_pkgs, rpath) {
             ep := map_get(ext_pkgs, rpath)
             key := base.Name + "." + mname
-            if map_has(ep.Methods, key) == 1 {
+            if map_has(ep.Methods, key) {
                 md := map_get(ep.Methods, key)
                 if !is_nil(md.RecvTy) && md.RecvTy.Kind != 1 {
                     return rpath + "." + base.Name
@@ -2482,7 +2467,7 @@ func dg_find_foreign_val_method(
         }
     }
     // Check embedded fields in local structs (e.g. `type W struct{ *fvx.T }`)
-    if base.Kind == 0 && len(base.Pkg) == 0 && map_has(local_structs, base.Name) == 1 {
+    if base.Kind == 0 && len(base.Pkg) == 0 && map_has(local_structs, base.Name) {
         sd := map_get(local_structs, base.Name)
         var fi i64 = 0
         for fi < len(sd.Fields) {
@@ -2513,7 +2498,7 @@ func dg_check_expr_val(
         return 0
     }
     // Method value expression `recv.M` used as a value (NOT immediately called)
-    if e.Kind == 10 && !is_nil(e.X) && !(e.X.Kind == 1 && map_has(imports_map, e.X.Name) == 1) {
+    if e.Kind == 10 && !is_nil(e.X) && !(e.X.Kind == 1 && map_has(imports_map, e.X.Name)) {
         rt := dg_infer_type(e.X, locals, imports_map, ext_pkgs, local_funcs, local_structs)
         ft := dg_find_foreign_val_method(rt, e.Name, cur_pkg, imports_map, ext_pkgs, local_structs)
         if len(ft) > 0 {
@@ -2530,7 +2515,7 @@ func dg_check_expr_val(
     // Recurse into call args (NOT CallExpr.x selector, since `recv.M()` calls directly!)
     if e.Kind == 9 {
         // Pointer conversion to foreign realm type: `(*fvx.T)(&struct{...}{})`
-        if !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) && e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && map_has(imports_map, e.X.X.X.Name) == 1 && len(e.Args) == 1 && !is_nil(e.Args[0]) && e.Args[0].Kind != 6 && !(e.Args[0].Kind == 1 && e.Args[0].Name == "nil") {
+        if !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) && e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && map_has(imports_map, e.X.X.X.Name) && len(e.Args) == 1 && !is_nil(e.Args[0]) && e.Args[0].Kind != 6 && !(e.Args[0].Kind == 1 && e.Args[0].Name == "nil") {
             pt_f := new_type_named(map_get(imports_map, e.X.X.X.Name), e.X.X.Name)
             fd_pt := dg_foreign_val_desc(pt_f, cur_pkg, ext_pkgs)
             if len(fd_pt) > 0 {
@@ -2753,7 +2738,7 @@ func dg_check_stmts(
                             var cty Ref[GnoType] = nil
                             if ce.Kind == 16 && !is_nil(ce.Ty) {
                                 cty = dg_qualify_imports(ce.Ty, imports_map, 0)
-                            } else if ce.Kind == 10 && !is_nil(ce.X) && ce.X.Kind == 1 && map_has(imports_map, ce.X.Name) == 1 {
+                            } else if ce.Kind == 10 && !is_nil(ce.X) && ce.X.Kind == 1 && map_has(imports_map, ce.X.Name) {
                                 cty = new_type_named(map_get(imports_map, ce.X.Name), ce.Name)
                             }
                             fd_sw := dg_foreign_val_desc(cty, cur_pkg, ext_pkgs)
@@ -2824,9 +2809,9 @@ func CheckV3DeployGate(f Ref[GnoFile], ext_pkgs Map[str, Ref[GnoPkg]]) []str {
             fld := sd.Fields[fi_dg]
             if !is_nil(fld.Ty) {
                 var qft Ref[GnoType] = fld.Ty
-                if fld.Ty.Kind == 0 && len(fld.Ty.Pkg) > 0 && map_has(imports_map, fld.Ty.Pkg) == 1 {
+                if fld.Ty.Kind == 0 && len(fld.Ty.Pkg) > 0 && map_has(imports_map, fld.Ty.Pkg) {
                     qft = new_type_named(map_get(imports_map, fld.Ty.Pkg), fld.Ty.Name)
-                } else if (fld.Ty.Kind == 2 || fld.Ty.Kind == 3) && !is_nil(fld.Ty.Elem) && fld.Ty.Elem.Kind == 0 && len(fld.Ty.Elem.Pkg) > 0 && map_has(imports_map, fld.Ty.Elem.Pkg) == 1 {
+                } else if (fld.Ty.Kind == 2 || fld.Ty.Kind == 3) && !is_nil(fld.Ty.Elem) && fld.Ty.Elem.Kind == 0 && len(fld.Ty.Elem.Pkg) > 0 && map_has(imports_map, fld.Ty.Elem.Pkg) {
                     qft = new_type_named(map_get(imports_map, fld.Ty.Elem.Pkg), fld.Ty.Elem.Name)
                 }
                 fd_sf := dg_foreign_val_desc(qft, cur_pkg, ext_pkgs)
@@ -2846,9 +2831,9 @@ func CheckV3DeployGate(f Ref[GnoFile], ext_pkgs Map[str, Ref[GnoPkg]]) []str {
         vdg := f.Vars[vi_dg]
         if !is_nil(vdg.ty) {
             var qvt Ref[GnoType] = vdg.ty
-            if vdg.ty.Kind == 0 && len(vdg.ty.Pkg) > 0 && map_has(imports_map, vdg.ty.Pkg) == 1 {
+            if vdg.ty.Kind == 0 && len(vdg.ty.Pkg) > 0 && map_has(imports_map, vdg.ty.Pkg) {
                 qvt = new_type_named(map_get(imports_map, vdg.ty.Pkg), vdg.ty.Name)
-            } else if (vdg.ty.Kind == 2 || vdg.ty.Kind == 3) && !is_nil(vdg.ty.Elem) && vdg.ty.Elem.Kind == 0 && len(vdg.ty.Elem.Pkg) > 0 && map_has(imports_map, vdg.ty.Elem.Pkg) == 1 {
+            } else if (vdg.ty.Kind == 2 || vdg.ty.Kind == 3) && !is_nil(vdg.ty.Elem) && vdg.ty.Elem.Kind == 0 && len(vdg.ty.Elem.Pkg) > 0 && map_has(imports_map, vdg.ty.Elem.Pkg) {
                 qvt = new_type_named(map_get(imports_map, vdg.ty.Elem.Pkg), vdg.ty.Elem.Name)
             }
             fd_vf := dg_foreign_val_desc(qvt, cur_pkg, ext_pkgs)
@@ -3117,13 +3102,13 @@ func dg_check_cur_realm_expr(f Ref[GnoFile], e Ref[GnoExpr], crossing_fns Map[st
             var is_cur_arg i64 = 0
             if e.Args[0].Kind == 1 && e.Args[0].Name == "cur" { is_cur_arg = 1 }
             if e.Args[0].Kind == 17 && !is_nil(e.Args[0].X) && e.Args[0].X.Kind == 1 && e.Args[0].X.Name == "cur" { is_cur_arg = 1 }
-            if is_cur_arg == 1 && !is_nil(e.X) && e.X.Kind == 1 && map_has(crossing_fns, e.X.Name) == 1 {
+            if is_cur_arg == 1 && !is_nil(e.X) && e.X.Kind == 1 && map_has(crossing_fns, e.X.Name) {
                 push(mut errs, "line " + i64_to_str(e.Line) + ": only the `cur` argument of a containing crossing function maybe passed by cross-call")
             }
         }
         dg_check_cur_realm_expr(f, e.X, crossing_fns, all_local_fns, cur_shadowed, 0, mut errs)
         var arg0_allow i64 = 1
-        if !is_nil(e.X) && e.X.Kind == 1 && map_has(all_local_fns, e.X.Name) == 1 && map_has(crossing_fns, e.X.Name) == 0 {
+        if !is_nil(e.X) && e.X.Kind == 1 && map_has(all_local_fns, e.X.Name) && !map_has(crossing_fns, e.X.Name) {
             arg0_allow = 0
         }
         var ai9 i64 = 0

@@ -238,7 +238,7 @@ func is_func_type_conv_callee(ctx Ref[NonEscCtx], fx Ref[GnoExpr]) i64 {
     if fx.Kind == 16 && !is_nil(fx.Ty) && fx.Ty.Kind == 5 {
         return 1
     }
-    if fx.Kind == 1 && map_has(ctx.pkg_types, fx.Name) == 1 {
+    if fx.Kind == 1 && map_has(ctx.pkg_types, fx.Name) {
         t := map_get(ctx.pkg_types, fx.Name)
         if !is_nil(t) && t.Kind == 5 {
             return 1
@@ -268,9 +268,9 @@ func nonesc_walk_expr(
     switch e.Kind {
     case 1:
         // Identifier use: if it resolves to a tracked variable, verify context_kind AND enclosing literals!
-        if map_has(scope, e.Name) == 1 {
+        if map_has(scope, e.Name) {
             vid := map_get(scope, e.Name)
-            if map_has(tracked, vid) == 1 {
+            if map_has(tracked, vid) {
                 pi := map_get(tracked, vid)
                 if context_kind == 0 {
                     map_set(mut ctx.bad, pi, 1)
@@ -279,7 +279,7 @@ func nonesc_walk_expr(
                     var li i64 = 0
                     for li < len(enclosing_lits) {
                         lid := enclosing_lits[li]
-                        if map_has(ctx.lit_in_place, lid) == 0 || map_get(ctx.lit_in_place, lid) == 0 {
+                        if !map_has(ctx.lit_in_place, lid) || map_get(ctx.lit_in_place, lid) == 0 {
                             map_set(mut ctx.bad, pi, 1)
                         }
                         li++
@@ -439,9 +439,9 @@ func nonesc_walk_stmt(
                     nm := st.Lhs[i].Name
                     // Reusing an already-tracked parameter in `g, ok := ...` at top-level function block reassigns it -> escaping!
                     // Inside an inner block (cur_depth > 0), `g := ...` shadows the parameter without reassigning it.
-                    if ctx.cur_depth == 0 && map_has(scope, nm) == 1 {
+                    if ctx.cur_depth == 0 && map_has(scope, nm) {
                         ovid := map_get(scope, nm)
-                        if map_has(tracked, ovid) == 1 {
+                        if map_has(tracked, ovid) {
                             map_set(mut ctx.bad, map_get(tracked, ovid), 1)
                         }
                     }
@@ -530,9 +530,9 @@ func nonesc_walk_stmt(
         var sw_pi i64 = -1
         if is_type_sw == 1 {
             // Walk the type-switch subject in context_kind == 3 (allowed!)
-            if !is_nil(st.Cond.X) && st.Cond.X.Kind == 1 && map_has(sub, st.Cond.X.Name) == 1 {
+            if !is_nil(st.Cond.X) && st.Cond.X.Kind == 1 && map_has(sub, st.Cond.X.Name) {
                 svid := map_get(sub, st.Cond.X.Name)
-                if map_has(tracked, svid) == 1 {
+                if map_has(tracked, svid) {
                     sw_pi = map_get(tracked, svid)
                 }
             }
@@ -645,7 +645,7 @@ func mark_nonesc_params(f Ref[GnoFile]) i64 {
         var pk i64 = 0
         for pk < len(fd.Params) {
             pn := fd.Params[pk].Name
-            if len(pn) > 0 && pn != "_" && map_has(ctx.bad, pk) == 0 {
+            if len(pn) > 0 && pn != "_" && !map_has(ctx.bad, pk) {
                 res[pk] = 1
             } else {
                 res[pk] = 0
@@ -689,7 +689,7 @@ type HelperCtx struct {
 }
 
 func helper_get_or_new(mut ctx Ref[HelperCtx], vid i64, blk_id i64) Ref[HelperUse] {
-    if map_has(ctx.uses, vid) == 1 {
+    if map_has(ctx.uses, vid) {
         return map_get(ctx.uses, vid)
     }
     var u Ref[HelperUse] = new(HelperUse{
@@ -726,10 +726,10 @@ func helper_is_decl_func(ctx Ref[HelperCtx], scope Map[str, i64], x Ref[GnoExpr]
         return 0
     }
     if x.Kind == 1 {
-        if map_has(scope, x.Name) == 1 {
+        if map_has(scope, x.Name) {
             return 0
         }
-        if map_has(ctx.cur_pkg.Funcs, x.Name) == 1 {
+        if map_has(ctx.cur_pkg.Funcs, x.Name) {
             fd := map_get(ctx.cur_pkg.Funcs, x.Name)
             if fd.IsCrossing == 0 {
                 return 1
@@ -739,17 +739,17 @@ func helper_is_decl_func(ctx Ref[HelperCtx], scope Map[str, i64], x Ref[GnoExpr]
     }
     if x.Kind == 10 && !is_nil(x.X) && x.X.Kind == 1 {
         alias := x.X.Name
-        if map_has(scope, alias) == 1 {
+        if map_has(scope, alias) {
             return 0
         }
         if is_stdlib_alias(alias) == 1 {
             return 1
         }
-        if map_has(ctx.cur_pkg.Imports, alias) == 1 {
+        if map_has(ctx.cur_pkg.Imports, alias) {
             ipath := map_get(ctx.cur_pkg.Imports, alias)
-            if map_has(ctx.pkgs, ipath) == 1 {
+            if map_has(ctx.pkgs, ipath) {
                 ipkg := map_get(ctx.pkgs, ipath)
-                if map_has(ipkg.Funcs, x.Name) == 1 {
+                if map_has(ipkg.Funcs, x.Name) {
                     fd := map_get(ipkg.Funcs, x.Name)
                     if fd.IsCrossing == 0 {
                         return 1
@@ -769,10 +769,10 @@ func is_lib_var_expr(ctx Ref[HelperCtx], scope Map[str, i64], x Ref[GnoExpr]) i6
         return 0
     }
     if x.Kind == 1 {
-        if map_has(scope, x.Name) == 1 {
+        if map_has(scope, x.Name) {
             return 0
         }
-        if is_p_path(ctx.cur_pkg.Pkgpath) == 1 && map_has(ctx.cur_pkg.Funcs, x.Name) == 0 {
+        if is_p_path(ctx.cur_pkg.Pkgpath) == 1 && !map_has(ctx.cur_pkg.Funcs, x.Name) {
             if env_lookup_local_name(ctx.cur_pkg, x.Name) == 1 {
                 return 1
             }
@@ -780,9 +780,9 @@ func is_lib_var_expr(ctx Ref[HelperCtx], scope Map[str, i64], x Ref[GnoExpr]) i6
         return 0
     }
     if x.Kind == 10 && !is_nil(x.X) {
-        if x.X.Kind == 1 && map_has(scope, x.X.Name) == 0 && map_has(ctx.cur_pkg.Imports, x.X.Name) == 1 {
+        if x.X.Kind == 1 && !map_has(scope, x.X.Name) && map_has(ctx.cur_pkg.Imports, x.X.Name) {
             ipath := map_get(ctx.cur_pkg.Imports, x.X.Name)
-            if is_p_path(ipath) == 1 && map_has(ctx.pkgs, ipath) == 1 {
+            if is_p_path(ipath) == 1 && map_has(ctx.pkgs, ipath) {
                 ipkg := map_get(ctx.pkgs, ipath)
                 if env_lookup_local_name(ipkg, x.Name) == 1 {
                     return 1
@@ -818,10 +818,10 @@ func is_static_named_callee(ctx Ref[HelperCtx], scope Map[str, i64], fx Ref[GnoE
         return 0
     }
     if fx.Kind == 1 {
-        if map_has(scope, fx.Name) == 1 {
+        if map_has(scope, fx.Name) {
             return 0
         }
-        if map_has(ctx.cur_pkg.Funcs, fx.Name) == 1 {
+        if map_has(ctx.cur_pkg.Funcs, fx.Name) {
             return 1
         }
         if is_uverse_builtin_name(fx.Name) == 1 {
@@ -831,15 +831,15 @@ func is_static_named_callee(ctx Ref[HelperCtx], scope Map[str, i64], fx Ref[GnoE
     }
     if fx.Kind == 10 && !is_nil(fx.X) {
         // pkg.Func or pkg.LibVar
-        if fx.X.Kind == 1 && map_has(scope, fx.X.Name) == 0 {
+        if fx.X.Kind == 1 && !map_has(scope, fx.X.Name) {
             if is_stdlib_alias(fx.X.Name) == 1 {
                 return 1
             }
-            if map_has(ctx.cur_pkg.Imports, fx.X.Name) == 1 {
+            if map_has(ctx.cur_pkg.Imports, fx.X.Name) {
                 ipath := map_get(ctx.cur_pkg.Imports, fx.X.Name)
-                if map_has(ctx.pkgs, ipath) == 1 {
+                if map_has(ctx.pkgs, ipath) {
                     ipkg := map_get(ctx.pkgs, ipath)
-                    if map_has(ipkg.Funcs, fx.Name) == 1 {
+                    if map_has(ipkg.Funcs, fx.Name) {
                         return 1
                     }
                     if is_p_path(ipath) == 1 && env_lookup_local_name(ipkg, fx.Name) == 1 {
@@ -849,17 +849,17 @@ func is_static_named_callee(ctx Ref[HelperCtx], scope Map[str, i64], fx Ref[GnoE
                 }
             }
             // Local type method expression `T.M`
-            if map_has(ctx.cur_pkg.Structs, fx.X.Name) == 1 || map_has(ctx.cur_pkg.Types, fx.X.Name) == 1 {
+            if map_has(ctx.cur_pkg.Structs, fx.X.Name) || map_has(ctx.cur_pkg.Types, fx.X.Name) {
                 return 1
             }
         }
         // pkg.T.M (method expression on imported type)
-        if fx.X.Kind == 10 && !is_nil(fx.X.X) && fx.X.X.Kind == 1 && map_has(scope, fx.X.X.Name) == 0 {
-            if map_has(ctx.cur_pkg.Imports, fx.X.X.Name) == 1 {
+        if fx.X.Kind == 10 && !is_nil(fx.X.X) && fx.X.X.Kind == 1 && !map_has(scope, fx.X.X.Name) {
+            if map_has(ctx.cur_pkg.Imports, fx.X.X.Name) {
                 ipath := map_get(ctx.cur_pkg.Imports, fx.X.X.Name)
-                if map_has(ctx.pkgs, ipath) == 1 {
+                if map_has(ctx.pkgs, ipath) {
                     ipkg := map_get(ctx.pkgs, ipath)
-                    if map_has(ipkg.Structs, fx.X.Name) == 1 || map_has(ipkg.Types, fx.X.Name) == 1 {
+                    if map_has(ipkg.Structs, fx.X.Name) || map_has(ipkg.Types, fx.X.Name) {
                         return 1
                     }
                 }
@@ -892,12 +892,12 @@ func is_converted_func_arg(ctx Ref[HelperCtx], call_expr Ref[GnoExpr], arg_idx i
         return 0
     }
     var fd Ref[GnoFuncDecl] = nil
-    if call_expr.X.Kind == 1 && map_has(ctx.cur_pkg.Funcs, call_expr.X.Name) == 1 {
+    if call_expr.X.Kind == 1 && map_has(ctx.cur_pkg.Funcs, call_expr.X.Name) {
         fd = map_get(ctx.cur_pkg.Funcs, call_expr.X.Name)
     }
     if !is_nil(fd) && arg_idx >= 0 && arg_idx < len(fd.Params) {
         pt := fd.Params[arg_idx].Ty
-        if !is_nil(pt) && pt.Kind == 0 && map_has(ctx.cur_pkg.Types, pt.Name) == 1 {
+        if !is_nil(pt) && pt.Kind == 0 && map_has(ctx.cur_pkg.Types, pt.Name) {
             ut := map_get(ctx.cur_pkg.Types, pt.Name)
             if !is_nil(ut) && ut.Kind == 5 {
                 return 1
@@ -937,7 +937,7 @@ func helper_walk_expr(
     }
     switch e.Kind {
     case 1:
-        if map_has(scope, e.Name) == 1 {
+        if map_has(scope, e.Name) {
             vid := map_get(scope, e.Name)
             var u Ref[HelperUse] = helper_get_or_new(mut ctx, vid, cur_blk)
             helper_record_caps(mut u, enc_lits, enc_blks)
@@ -1134,9 +1134,9 @@ func helper_walk_stmt(
                 lh := st.Lhs[i]
                 if lh.Kind == 1 && lh.Name != "_" {
                     var reused i64 = 0
-                    if map_has(scope, lh.Name) == 1 {
+                    if map_has(scope, lh.Name) {
                         ovid := map_get(scope, lh.Name)
-                        if map_has(ctx.uses, ovid) == 1 && map_get(ctx.uses, ovid).decl_block == cur_blk {
+                        if map_has(ctx.uses, ovid) && map_get(ctx.uses, ovid).decl_block == cur_blk {
                             var ou Ref[HelperUse] = map_get(ctx.uses, ovid)
                             ou.bad = 1
                             push(mut new_vids, ovid)
@@ -1180,7 +1180,7 @@ func helper_walk_stmt(
                 }
                 k++
             }
-        } else if st.Op == "=" && len(st.Lhs) == 1 && len(st.Rhs) == 1 && st.Lhs[0].Kind == 1 && map_has(scope, st.Lhs[0].Name) == 1 {
+        } else if st.Op == "=" && len(st.Lhs) == 1 && len(st.Rhs) == 1 && st.Lhs[0].Kind == 1 && map_has(scope, st.Lhs[0].Name) {
             // Plain `f = expr`
             vid := map_get(scope, st.Lhs[0].Name)
             var u Ref[HelperUse] = helper_get_or_new(mut ctx, vid, cur_blk)
@@ -1261,7 +1261,7 @@ func helper_walk_stmt(
         var i i64 = 0
         for i < len(st.Names) {
             if st.Names[i] != "_" {
-                if st.Op == "=" && map_has(scope, st.Names[i]) == 1 {
+                if st.Op == "=" && map_has(scope, st.Names[i]) {
                     var ou Ref[HelperUse] = helper_get_or_new(mut ctx, map_get(scope, st.Names[i]), cur_blk)
                     ou.bad = 1
                 } else {
@@ -1401,13 +1401,13 @@ func mark_local_helpers_in_fn(mut ctx Ref[HelperCtx], fd Ref[GnoFuncDecl]) i64 {
                 for ci < len(u.caps) {
                     lid := u.caps[ci]
                     var ip i64 = 0
-                    if map_has(ctx.in_place, lid) == 1 {
+                    if map_has(ctx.in_place, lid) {
                         ip = map_get(ctx.in_place, lid)
                     }
                     var owner_good i64 = 0
-                    if map_has(ctx.lit_owner, lid) == 1 {
+                    if map_has(ctx.lit_owner, lid) {
                         ovid := map_get(ctx.lit_owner, lid)
-                        if map_has(ctx.uses, ovid) == 1 && helper_use_is_good(map_get(ctx.uses, ovid)) == 1 {
+                        if map_has(ctx.uses, ovid) && helper_use_is_good(map_get(ctx.uses, ovid)) == 1 {
                             owner_good = 1
                         }
                     }
@@ -1463,13 +1463,13 @@ func helper_finalize_marks(mut ctx Ref[HelperCtx]) i64 {
                 for ci < len(u.caps) {
                     lid := u.caps[ci]
                     var ip i64 = 0
-                    if map_has(ctx.in_place, lid) == 1 {
+                    if map_has(ctx.in_place, lid) {
                         ip = map_get(ctx.in_place, lid)
                     }
                     var owner_good i64 = 0
-                    if map_has(ctx.lit_owner, lid) == 1 {
+                    if map_has(ctx.lit_owner, lid) {
                         ovid := map_get(ctx.lit_owner, lid)
-                        if map_has(ctx.uses, ovid) == 1 && helper_use_is_good(map_get(ctx.uses, ovid)) == 1 {
+                        if map_has(ctx.uses, ovid) && helper_use_is_good(map_get(ctx.uses, ovid)) == 1 {
                             owner_good = 1
                         }
                     }
@@ -1584,7 +1584,7 @@ func drop_captured_lends_env(mut m Ref[GnoMachine], env_id i64, depth i64) i64 {
         cid := map_get(e.Vars, ks[i])
         v := HeapGet(m, cid)
         if !is_nil(v) && v.Kind == 9 && v.FnID > 0 {
-            if map_has(m.Lends, v.FnID) == 1 {
+            if map_has(m.Lends, v.FnID) {
                 map_del(mut m.Lends, v.FnID)
             }
             if v.EnvID >= 0 && v.EnvID != env_id {
@@ -1600,7 +1600,7 @@ func drop_captured_lends_env(mut m Ref[GnoMachine], env_id i64, depth i64) i64 {
 }
 
 func drop_lend(mut m Ref[GnoMachine], fn_id i64) i64 {
-    if fn_id > 0 && map_has(m.Lends, fn_id) == 1 {
+    if fn_id > 0 && map_has(m.Lends, fn_id) {
         map_del(mut m.Lends, fn_id)
     }
     return 0
@@ -1614,7 +1614,7 @@ func drop_frame_lends(mut m Ref[GnoMachine], frame_tok i64) i64 {
     var i i64 = 0
     for i < len(ks) {
         fid := ks[i]
-        if map_has(m.Lends, fid) == 1 {
+        if map_has(m.Lends, fid) {
             l := map_get(m.Lends, fid)
             if !is_nil(l) && l.frame_tok == frame_tok {
                 map_del(mut m.Lends, fid)
@@ -1629,7 +1629,7 @@ func lend_live_as(m Ref[GnoMachine], fv Ref[GnoVal], realm str, view_only i64) i
     if is_nil(fv) || fv.FnID <= 0 {
         return 0
     }
-    if map_has(m.Lends, fv.FnID) == 0 {
+    if !map_has(m.Lends, fv.FnID) {
         return 0
     }
     l := map_get(m.Lends, fv.FnID)
@@ -1637,14 +1637,17 @@ func lend_live_as(m Ref[GnoMachine], fv Ref[GnoVal], realm str, view_only i64) i
         return 0
     }
     var same_realm i64 = 0
+    _ = same_realm
     if len(realm) > 0 && realm == l.realm {
         same_realm = 1
     }
     var same_cross i64 = 0
+    _ = same_cross
     if m.FrameCrossDepth == l.cross_depth {
         same_cross = 1
     }
     var vo i64 = 0
+    _ = vo
     if view_only != 0 {
         vo = 1
     }
@@ -1701,7 +1704,7 @@ func lend_args(
         if has_nonesc == 1 && i < len(nonesc) && nonesc[i] == 1 {
             ok_param = 1
         }
-        if map_has(m.Lends, av.FnID) == 1 {
+        if map_has(m.Lends, av.FnID) {
             if ok_param == 0 {
                 drop_lend(mut m, av.FnID)
                 if av.EnvID >= 0 {

@@ -62,13 +62,13 @@ func IntegrationBalanceConserved(
 
 type TestingCluster struct {
     chain_id str
-    kb       Ref[KeyBase]
-    node     Ref[GnoLandNode]
-    web      Ref[GnoWebApp]
+    kb       Ref[keyscli.KeyBase]
+    node     Ref[gnoland.GnoLandNode]
+    web      Ref[gnoweb.GnoWebApp]
 }
 
 func NewTestingCluster(chain_id str, init_ugnot i64) (Ref[TestingCluster], str) {
-    var kb Ref[KeyBase] = keyscli.NewKeyBase()
+    var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
     alice, e1 := keyscli.KeyBaseAddFromSecret(mut kb, "alice", "integ-alice-" + chain_id)
     if e1 != "" { return nil, e1 }
     bob, e2 := keyscli.KeyBaseAddFromSecret(mut kb, "bob", "integ-bob-" + chain_id)
@@ -76,10 +76,10 @@ func NewTestingCluster(chain_id str, init_ugnot i64) (Ref[TestingCluster], str) 
     gov, e3 := keyscli.KeyBaseAddFromSecret(mut kb, "gov", "integ-gov-" + chain_id)
     if e3 != "" { return nil, e3 }
 
-    var gs GnoGenesisState = gnoland.DefaultGenesisState(chain_id)
-    push(mut gs.Balances, GenesisBalance{Address: alice.Address, Amount: vm.UgnotCoins(init_ugnot), LockUntilHeight: 0})
-    push(mut gs.Balances, GenesisBalance{Address: bob.Address, Amount: vm.UgnotCoins(1000000), LockUntilHeight: 0})
-    push(mut gs.Balances, GenesisBalance{Address: gov.Address, Amount: vm.UgnotCoins(10000000), LockUntilHeight: 0})
+    var gs gnoland.GnoGenesisState = gnoland.DefaultGenesisState(chain_id)
+    push(mut gs.Balances, gnoland.GenesisBalance{Address: alice.Address, Amount: vm.UgnotCoins(init_ugnot), LockUntilHeight: 0})
+    push(mut gs.Balances, gnoland.GenesisBalance{Address: bob.Address, Amount: vm.UgnotCoins(1000000), LockUntilHeight: 0})
+    push(mut gs.Balances, gnoland.GenesisBalance{Address: gov.Address, Amount: vm.UgnotCoins(10000000), LockUntilHeight: 0})
 
     nd, _, nerr := gnoland.NewInmemoryNode(chain_id, gs, gnoland.DefaultAppOptions("integ-node"))
     if nerr != "" { return nil, nerr }
@@ -93,7 +93,7 @@ func NewTestingCluster(chain_id str, init_ugnot i64) (Ref[TestingCluster], str) 
     }), ""
 }
 
-func ClusterClientFor(c Ref[TestingCluster], key_name str) (Ref[GnoClient], str) {
+func ClusterClientFor(c Ref[TestingCluster], key_name str) (Ref[gnoclient.GnoClient], str) {
     if is_nil(c) {
         return nil, "nil TestingCluster"
     }
@@ -101,20 +101,20 @@ func ClusterClientFor(c Ref[TestingCluster], key_name str) (Ref[GnoClient], str)
 }
 
 func ClusterUpgradeLedgerSmoke(chain_id str) bool {
-    var entries []UpgradeEntry = make([]UpgradeEntry, 0)
-    push(mut entries, UpgradeEntry{
+    var entries []upgrades.UpgradeEntry = make([]upgrades.UpgradeEntry, 0)
+    push(mut entries, upgrades.UpgradeEntry{
         Kind: upgrades.KIND_GENESIS, Version: "v1.0.0",
         Commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         HasHaltHeight: false, HaltHeight: 0, HaltMinVersion: "",
         HasProposal: false, Proposal: 0, ImageRef: "aionland:v1.0.0", ImageDigest: "", ReleaseURL: "",
     })
-    push(mut entries, UpgradeEntry{
+    push(mut entries, upgrades.UpgradeEntry{
         Kind: upgrades.KIND_UPGRADE, Version: "v1.1.0",
         Commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         HasHaltHeight: true, HaltHeight: 100, HaltMinVersion: "v1.1.0",
         HasProposal: true, Proposal: 1, ImageRef: "aionland:v1.1.0", ImageDigest: "", ReleaseURL: "",
     })
-    l := Ledger{
+    l := upgrades.Ledger{
         SchemaVersion: upgrades.SCHEMA_VERSION,
         ChainID: chain_id,
         GenesisSha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

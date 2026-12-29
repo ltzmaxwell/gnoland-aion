@@ -40,8 +40,8 @@ func cmd_init_cluster() i64 {
         return 1
     }
 
-    var val_pvs []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
-    var vals []Validator = make([]Validator, 0)
+    var val_pvs []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     var i i64 = 0
     for i < n_vals {
         var seed []u8 = make([]u8, 32)
@@ -61,11 +61,11 @@ func cmd_init_cluster() i64 {
     alice_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_alice))
     bob_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(pv_bob))
 
-    var accs []GenesisAccount = make([]GenesisAccount, 0)
-    push(mut accs, GenesisAccount{Address: alice_addr, Coins: "1000000ugnot"})
+    var accs []storage.GenesisAccount = make([]storage.GenesisAccount, 0)
+    push(mut accs, storage.GenesisAccount{Address: alice_addr, Coins: "1000000ugnot"})
 
-    gb := GenesisBundle{
-        Doc: GenesisDoc{
+    gb := storage.GenesisBundle{
+        Doc: types.GenesisDoc{
             GenesisTimeSec: 1700000000,
             ChainID: chain_id,
             InitialHeight: 1,
@@ -154,14 +154,14 @@ func cmd_start() i64 {
         }
     }
 
-    var cfg DaemonConfig = netnode.DefaultDaemonConfig(home, moniker, p2p_port, rpc_port, peers)
+    var cfg netnode.DaemonConfig = netnode.DefaultDaemonConfig(home, moniker, p2p_port, rpc_port, peers)
     cfg.MaxHeights = max_h
     d0, berr := netnode.BootLiveDaemon(cfg)
     if berr != "" {
         print_str("boot_live_daemon failed: " + berr + "\n")
         return 1
     }
-    var d Ref[LiveDaemon] = d0
+    var d Ref[netnode.LiveDaemon] = d0
     print_str("TM2D_STARTED moniker=" + moniker + " p2p=" + p2p_s + " rpc=" + rpc_s + " node_id=" + p2p.NodeKeyID(d.NodeKey) + "\n")
     stop_ch := make(Chan[i64], 1)
     rerr := run_live_daemon(mut d, stop_ch)
@@ -213,7 +213,7 @@ func cmd_tx_send() i64 {
         print_str("invalid --fee: " + fe + "\n")
         return 1
     }
-    fee := Fee{GasWanted: 100000, GasFee: fee_coin}
+    fee := std.Fee{GasWanted: 100000, GasFee: fee_coin}
     tx_bytes := sdk.BuildSignedSendTx(pv, chain_id, acc_num, seq, to_addr, amt, fee, memo)
     tx_hex := crypto.BytesToHex(tx_bytes)
 
@@ -254,7 +254,7 @@ func cmd_sts_interop_server() i64 {
         print_str("invalid seed: " + pe + "\n")
         return 1
     }
-    nk := NodeKey{PrivKey: pv}
+    nk := p2p.NodeKey{PrivKey: pv}
     lfd := tcp_listen(port)
     if lfd < 0 {
         print_str("tcp_listen failed\n")
@@ -277,7 +277,7 @@ func cmd_sts_interop_server() i64 {
         print_str("handshake error: " + herr + "\n")
         return 1
     }
-    var sc Ref[SecretConnection] = sc0
+    var sc Ref[p2p.SecretConnection] = sc0
     msg, rerr := netnode.TCPSecretReadChunk(cfd, mut sc)
     if rerr != "" {
         _ = tcp_close(cfd)
@@ -312,7 +312,7 @@ func cmd_mconn_interop_server() i64 {
     }
     pv, pe := crypto.Ed25519GenPrivkeyFromSeed(crypto.HexToBytes(seed_hex))
     if pe != "" { return 1 }
-    nk := NodeKey{PrivKey: pv}
+    nk := p2p.NodeKey{PrivKey: pv}
     lfd := tcp_listen(port)
     if lfd < 0 { return 1 }
     print_str("MCONN_READY port=" + i64_to_str(tcp_port(lfd)) + "\n")
@@ -330,14 +330,14 @@ func cmd_mconn_interop_server() i64 {
         print_str("handshake error: " + herr + "\n")
         return 1
     }
-    var sc Ref[SecretConnection] = sc0
+    var sc Ref[p2p.SecretConnection] = sc0
 
     // 1. Exchange exact upstream Amino NodeInfo over SecretConnection!
     var chs []u8 = make([]u8, 0)
     push(mut chs, p2p.CH_CONS_STATE)
     push(mut chs, p2p.CH_BLOCKCHAIN)
-    loc_ni := NodeInfo{
-        NetAddress: NetAddress{ID: "", IP: "", Port: 0},
+    loc_ni := p2p.NodeInfo{
+        NetAddress: p2p.NetAddress{ID: "", IP: "", Port: 0},
         Network: "gnoland-interop",
         Software: "tm2-aion",
         Version: "1.0.0",
@@ -446,7 +446,7 @@ func cmd_tx_addpkg() i64 {
         return 1
     }
 
-    fee := Fee{GasWanted: 500000, GasFee: fee_coin}
+    fee := std.Fee{GasWanted: 500000, GasFee: fee_coin}
     tx_bytes := sdk.BuildSignedAddpkgTx(pv, chain_id, acc_num, seq, pkg_path, bytes_to_str(src_bz), fee, memo)
     return send_tx_via_http_rpc(rpc_host, rpc_port, tx_bytes, mode)
 }
@@ -484,7 +484,7 @@ func cmd_tx_call() i64 {
         return 1
     }
 
-    var send_cs []Coin = make([]Coin, 0)
+    var send_cs []std.Coin = make([]std.Coin, 0)
     if len(send_s) > 0 {
         cs, ce := std.ParseCoins(send_s)
         if ce != "" {
@@ -497,7 +497,7 @@ func cmd_tx_call() i64 {
     if len(args_s) > 0 {
         call_args = storage.SplitChar(args_s, 44) // ','
     }
-    fee := Fee{GasWanted: 500000, GasFee: fee_coin}
+    fee := std.Fee{GasWanted: 500000, GasFee: fee_coin}
     tx_bytes := sdk.BuildSignedCallTx(pv, chain_id, acc_num, seq, pkg_path, func_name, call_args, send_cs, fee, memo)
     return send_tx_via_http_rpc(rpc_host, rpc_port, tx_bytes, mode)
 }

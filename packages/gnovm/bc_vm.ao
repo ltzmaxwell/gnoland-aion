@@ -70,10 +70,10 @@ func bc_type_alloc_bytes(m Ref[GnoMachine], pkg Ref[GnoPkg], ty Ref[GnoType], de
             return 16
         }
         if !is_nil(pkg) {
-            if map_has(pkg.Types, ty.Name) == 1 {
+            if map_has(pkg.Types, ty.Name) {
                 return bc_type_alloc_bytes(m, pkg, map_get(pkg.Types, ty.Name), depth + 1)
             }
-            if map_has(pkg.Structs, ty.Name) == 1 {
+            if map_has(pkg.Structs, ty.Name) {
                 sd := map_get(pkg.Structs, ty.Name)
                 var tot i64 = 64
                 var fi i64 = 0
@@ -126,12 +126,12 @@ func bc_resolve_fn_id(prog Ref[BcProgram], fv Ref[GnoVal]) i64 {
                 rname = fv.FnDecl.RecvTy.Elem.Name
             }
             mkey := ppath + "::M::" + rname + "." + fv.FnDecl.Name
-            if map_has(prog.FuncByKey, mkey) == 1 {
+            if map_has(prog.FuncByKey, mkey) {
                 return map_get(prog.FuncByKey, mkey)
             }
         }
         fkey := ppath + "::" + fv.FnDecl.Name
-        if map_has(prog.FuncByKey, fkey) == 1 {
+        if map_has(prog.FuncByKey, fkey) {
             return map_get(prog.FuncByKey, fkey)
         }
     }
@@ -702,7 +702,7 @@ func bc_lend_args(
             ok_param = 1
         }
         if ok_param == 0 {
-            if map_has(m.Lends, av.FnID) == 1 {
+            if map_has(m.Lends, av.FnID) {
                 drop_lend(mut m, av.FnID)
             }
             if len(av.BcUpvals) > 0 {
@@ -714,7 +714,7 @@ func bc_lend_args(
             i++
             continue
         }
-        if map_has(m.Lends, av.FnID) == 1 {
+        if map_has(m.Lends, av.FnID) {
             i++
             continue
         }
@@ -880,7 +880,7 @@ func bc_prepare_frame(
                 if fv.FnDecl.RecvTy.Kind == 1 && !is_nil(fv.FnDecl.RecvTy.Elem) { want_rt = fv.FnDecl.RecvTy.Elem.Name }
                 var base_sv Ref[GnoVal] = rval
                 if base_sv.Kind == 7 && base_sv.TargetCell >= 0 { base_sv = HeapGet(m, base_sv.TargetCell) }
-                if base_sv.Kind == 6 && base_sv.TypeName != want_rt && len(want_rt) > 0 && map_has(base_sv.FieldCells, want_rt) == 1 {
+                if base_sv.Kind == 6 && base_sv.TypeName != want_rt && len(want_rt) > 0 && map_has(base_sv.FieldCells, want_rt) {
                     rcell = map_get(base_sv.FieldCells, want_rt)
                     rval = HeapGet(m, rcell)
                 }
@@ -995,12 +995,12 @@ func bc_prepare_frame(
                             var ndp str = ""
                             var tn_use str = tcn
                             var is_xpkg_iface i64 = 0
-                            if len(pty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, pty.Pkg) == 1 {
+                            if len(pty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, pty.Pkg) {
                                 ndp = map_get(pkg.Imports, pty.Pkg)
                                 tn_use = pty.Name
-                                if map_has(m.Pkgs, ndp) == 1 {
+                                if map_has(m.Pkgs, ndp) {
                                     xpk := map_get(m.Pkgs, ndp)
-                                    if !is_nil(xpk) && map_has(xpk.Ifaces, pty.Name) == 1 {
+                                    if !is_nil(xpk) && map_has(xpk.Ifaces, pty.Name) {
                                         is_xpkg_iface = 1
                                     }
                                 }
@@ -1136,8 +1136,8 @@ func bc_call_native_or_special(
         var mpkg Ref[GnoPkg] = m_get_pkg(m, m.CurPkg)
         var dp str = recv.DefPkg
         if len(dp) == 0 && recv.Kind == 7 && recv.TargetCell >= 0 { dp = HeapGet(m, recv.TargetCell).DefPkg }
-        if len(dp) > 0 && map_has(m.Pkgs, dp) == 1 { mpkg = map_get(m.Pkgs, dp) }
-        if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + imn) == 1 {
+        if len(dp) > 0 && map_has(m.Pkgs, dp) { mpkg = map_get(m.Pkgs, dp) }
+        if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + imn) {
             md := map_get(mpkg.Methods, tkey + "." + imn)
             var mfv Ref[GnoVal] = MakeVal(9, "func")
             mfv.PkgName = mpkg.Pkgpath
@@ -1619,7 +1619,7 @@ func bc_exec_loop(
                 cid := EnvLookup(m, gpkg.EnvID, ins.Sval)
                 if cid >= 0 {
                     push(mut stack, HeapGet(m, cid))
-                } else if map_has(gpkg.Funcs, ins.Sval) == 1 {
+                } else if map_has(gpkg.Funcs, ins.Sval) {
                     var fv Ref[GnoVal] = MakeVal(9, "func")
                     fv.PkgName = gpkg.Pkgpath
                     fv.FnDecl = map_get(gpkg.Funcs, ins.Sval)
@@ -1629,7 +1629,7 @@ func bc_exec_loop(
                     fv.MakerPkg = m.CurPkg
                     fv.MakerRo = m.FrameRoMode
                     push(mut stack, fv)
-                } else if map_has(gpkg.Imports, ins.Sval) == 1 || map_has(gpkg.Types, ins.Sval) == 1 || map_has(gpkg.Structs, ins.Sval) == 1 || map_has(gpkg.Ifaces, ins.Sval) == 1 {
+                } else if map_has(gpkg.Imports, ins.Sval) || map_has(gpkg.Types, ins.Sval) || map_has(gpkg.Structs, ins.Sval) || map_has(gpkg.Ifaces, ins.Sval) {
                     push(mut stack, ValNil())
                 } else {
                     m_panic(mut m, val_str("name " + ins.Sval + " not declared"))
@@ -2186,7 +2186,7 @@ func bc_exec_loop(
             } else {
                 ipkg := m_get_pkg(m, ins.Sval)
                 if !is_nil(ipkg) {
-                    if map_has(ipkg.Funcs, ins.Sval2) == 1 {
+                    if map_has(ipkg.Funcs, ins.Sval2) {
                         var fv Ref[GnoVal] = MakeVal(9, "func")
                         fv.PkgName = ipkg.Pkgpath
                         fv.FnDecl = map_get(ipkg.Funcs, ins.Sval2)
@@ -2200,7 +2200,7 @@ func bc_exec_loop(
                         vcid := EnvLookup(m, ipkg.EnvID, ins.Sval2)
                         if vcid >= 0 {
                             push(mut stack, HeapGet(m, vcid))
-                        } else if map_has(ipkg.Types, ins.Sval2) == 1 || map_has(ipkg.Structs, ins.Sval2) == 1 || map_has(ipkg.Ifaces, ins.Sval2) == 1 {
+                        } else if map_has(ipkg.Types, ins.Sval2) || map_has(ipkg.Structs, ins.Sval2) || map_has(ipkg.Ifaces, ins.Sval2) {
                             var tfv Ref[GnoVal] = MakeVal(9, "type_conv:" + ins.Sval2)
                             tfv.PkgName = ipkg.Pkgpath
                             push(mut stack, tfv)
@@ -2233,8 +2233,8 @@ func bc_exec_loop(
                     var vpkg Ref[GnoPkg] = mpkg
                     var dp str = vv.DefPkg
                     if len(dp) == 0 { dp = vv0.DefPkg }
-                    if len(dp) > 0 && map_has(m.Pkgs, dp) == 1 { vpkg = map_get(m.Pkgs, dp) }
-                    if !is_nil(vpkg) && map_has(vpkg.Methods, tkey + "." + mnm) == 1 {
+                    if len(dp) > 0 && map_has(m.Pkgs, dp) { vpkg = map_get(m.Pkgs, dp) }
+                    if !is_nil(vpkg) && map_has(vpkg.Methods, tkey + "." + mnm) {
                         var fv Ref[GnoVal] = MakeVal(9, "func")
                         fv.PkgName = vpkg.Pkgpath
                         fv.FnDecl = map_get(vpkg.Methods, tkey + "." + mnm)
@@ -2250,17 +2250,17 @@ func bc_exec_loop(
                         fv.MakerRo = m.FrameRoMode
                         push(mut stack, fv)
                         v_handled = 1
-                    } else if vv.Kind == 6 && map_has(vv.FieldCells, mnm) == 1 {
+                    } else if vv.Kind == 6 && map_has(vv.FieldCells, mnm) {
                         push(mut stack, HeapGet(m, map_get(vv.FieldCells, mnm)))
                         v_handled = 1
                     }
                 }
             }
             var me_key str = ins.Sval2
-            if !is_nil(mpkg) && dot >= 0 && map_has(mpkg.Methods, me_key) == 0 {
+            if !is_nil(mpkg) && dot >= 0 && !map_has(mpkg.Methods, me_key) {
                 me_tn := gno_resolve_alias_tn(mpkg, str_slice(ins.Sval2, 0, dot))
                 me_key = me_tn + str_slice(ins.Sval2, dot, len(ins.Sval2))
-                if map_has(mpkg.Methods, me_key) == 0 && map_has(mpkg.Structs, me_tn) == 1 {
+                if !map_has(mpkg.Methods, me_key) && map_has(mpkg.Structs, me_tn) {
                     msuf := str_slice(ins.Sval2, dot, len(ins.Sval2))
                     sd_me := map_get(mpkg.Structs, me_tn)
                     var fi_me i64 = 0
@@ -2269,7 +2269,7 @@ func bc_exec_loop(
                         if fld_me.IsEmbedded == 1 && !is_nil(fld_me.Ty) {
                             var etn_me str = fld_me.Ty.Name
                             if fld_me.Ty.Kind == 1 && !is_nil(fld_me.Ty.Elem) { etn_me = fld_me.Ty.Elem.Name }
-                            if map_has(mpkg.Methods, etn_me + msuf) == 1 {
+                            if map_has(mpkg.Methods, etn_me + msuf) {
                                 me_key = etn_me + msuf
                                 break
                             }
@@ -2280,7 +2280,7 @@ func bc_exec_loop(
             }
             if v_handled == 1 {
                 _ = 0
-            } else if !is_nil(mpkg) && map_has(mpkg.Methods, me_key) == 1 {
+            } else if !is_nil(mpkg) && map_has(mpkg.Methods, me_key) {
                 var fv Ref[GnoVal] = MakeVal(9, "func")
                 fv.PkgName = mpkg.Pkgpath
                 fv.FnDecl = map_get(mpkg.Methods, me_key)
@@ -2436,7 +2436,7 @@ func bc_exec_loop(
                         else { push(mut stack, ValInt(0, "int")) }
                     } else if a0.Kind == 7 && len(a0.TypeName) > 1 && str_byte(a0.TypeName, 0) == 42 {
                         tn_pa := str_slice(a0.TypeName, 1, len(a0.TypeName))
-                        if !is_nil(pkg) && map_has(pkg.Types, tn_pa) == 1 && map_get(pkg.Types, tn_pa).Kind == 3 {
+                        if !is_nil(pkg) && map_has(pkg.Types, tn_pa) && map_get(pkg.Types, tn_pa).Kind == 3 {
                             push(mut stack, ValInt(resolve_array_len(m, pkg, map_get(pkg.Types, tn_pa)), "int"))
                         } else {
                             push(mut stack, ValInt(0, "int"))
@@ -2464,7 +2464,7 @@ func bc_exec_loop(
                         else { push(mut stack, ValInt(0, "int")) }
                     } else if a0.Kind == 7 && len(a0.TypeName) > 1 && str_byte(a0.TypeName, 0) == 42 {
                         tn_pa := str_slice(a0.TypeName, 1, len(a0.TypeName))
-                        if !is_nil(pkg) && map_has(pkg.Types, tn_pa) == 1 && map_get(pkg.Types, tn_pa).Kind == 3 {
+                        if !is_nil(pkg) && map_has(pkg.Types, tn_pa) && map_get(pkg.Types, tn_pa).Kind == 3 {
                             push(mut stack, ValInt(resolve_array_len(m, pkg, map_get(pkg.Types, tn_pa)), "int"))
                         } else {
                             push(mut stack, ValInt(0, "int"))
@@ -2478,16 +2478,16 @@ func bc_exec_loop(
                     var eff_mty Ref[GnoType] = ins.Ty
                     var mt_disp str = canonical_type_str(m, pkg, ins.Ty)
                     if ins.Ty.Kind == 0 {
-                        if len(ins.Ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ins.Ty.Pkg) == 1 {
+                        if len(ins.Ty.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, ins.Ty.Pkg) {
                             mdp_b := map_get(pkg.Imports, ins.Ty.Pkg)
                             mt_disp = ins.Ty.Name
-                            if map_has(m.Pkgs, mdp_b) == 1 {
+                            if map_has(m.Pkgs, mdp_b) {
                                 xpk_mb := map_get(m.Pkgs, mdp_b)
-                                if !is_nil(xpk_mb) && map_has(xpk_mb.Types, ins.Ty.Name) == 1 {
+                                if !is_nil(xpk_mb) && map_has(xpk_mb.Types, ins.Ty.Name) {
                                     eff_mty = map_get(xpk_mb.Types, ins.Ty.Name)
                                 }
                             }
-                        } else if !is_nil(pkg) && map_has(pkg.Types, ins.Ty.Name) == 1 {
+                        } else if !is_nil(pkg) && map_has(pkg.Types, ins.Ty.Name) {
                             eff_mty = map_get(pkg.Types, ins.Ty.Name)
                         }
                     }
@@ -2670,10 +2670,10 @@ func bc_exec_loop(
                         continue
                     }
                     dk := val_map_key(m, args[1], 0)
-                    if map_has(dm.MapEntries, dk) == 1 {
+                    if map_has(dm.MapEntries, dk) {
                         bc_tx_touch_ref(mut m, dm)
                         map_del(mut dm.MapEntries, dk)
-                        if map_has(dm.MapKeyCells, dk) == 1 {
+                        if map_has(dm.MapKeyCells, dk) {
                             map_del(mut dm.MapKeyCells, dk)
                         }
                     }
@@ -3011,7 +3011,7 @@ func bc_exec_loop(
             var eff_ty Ref[GnoType] = ins.Ty
             disp := canonical_type_str(m, pkg, ins.Ty)
             var rla i64 = 0
-            for !is_nil(eff_ty) && eff_ty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, eff_ty.Name) == 1 && rla < 16 {
+            for !is_nil(eff_ty) && eff_ty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, eff_ty.Name) && rla < 16 {
                 eff_ty = map_get(pkg.Types, eff_ty.Name)
                 rla++
             }
@@ -3048,7 +3048,7 @@ func bc_exec_loop(
             for bi < sl_len {
                 if m.Panicking == 1 { break }
                 var ev Ref[GnoVal] = nil
-                if map_has(idx_map, bi) == 1 {
+                if map_has(idx_map, bi) {
                     ev = val_copy(mut m, elems_in[map_get(idx_map, bi)])
                     if m.Panicking == 1 { break }
                     gno_stamp_typed_elem(m, pkg, eff_ty.Elem, et, mut ev)
@@ -3084,7 +3084,7 @@ func bc_exec_loop(
             var eff_ty Ref[GnoType] = ins.Ty
             disp := canonical_type_str(m, pkg, ins.Ty)
             var rla i64 = 0
-            for !is_nil(eff_ty) && eff_ty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, eff_ty.Name) == 1 && rla < 16 {
+            for !is_nil(eff_ty) && eff_ty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, eff_ty.Name) && rla < 16 {
                 eff_ty = map_get(pkg.Types, eff_ty.Name)
                 rla++
             }
@@ -3167,7 +3167,7 @@ func bc_exec_loop(
             for bi < alen {
                 if m.Panicking == 1 { break }
                 var ev Ref[GnoVal] = nil
-                if map_has(idx_map, bi) == 1 {
+                if map_has(idx_map, bi) {
                     ev = val_copy(mut m, elems_in[map_get(idx_map, bi)])
                     if m.Panicking == 1 { break }
                     gno_stamp_typed_elem(m, pkg, eff_ty.Elem, et, mut ev)
@@ -3186,7 +3186,7 @@ func bc_exec_loop(
             var eff_ty Ref[GnoType] = ins.Ty
             disp := canonical_type_str(m, pkg, ins.Ty)
             var rla i64 = 0
-            for !is_nil(eff_ty) && eff_ty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, eff_ty.Name) == 1 && rla < 16 {
+            for !is_nil(eff_ty) && eff_ty.Kind == 0 && !is_nil(pkg) && map_has(pkg.Types, eff_ty.Name) && rla < 16 {
                 eff_ty = map_get(pkg.Types, eff_ty.Name)
                 rla++
             }
@@ -3218,7 +3218,7 @@ func bc_exec_loop(
                         if !is_nil(pkg) && gno_is_builtin_type_name(mtn) == 0 { mdp = pkg.Pkgpath }
                         bc_val_set_type(mut m, mut vv, mtn, mdp)
                     }
-                    if map_has(mv.MapEntries, ks) == 0 { push(mut mv.MapKeys, ks) }
+                    if !map_has(mv.MapEntries, ks) { push(mut mv.MapKeys, ks) }
                     map_set(mut mv.MapEntries, ks, heap_alloc(mut m, vv))
                     map_set(mut mv.MapKeyCells, ks, heap_alloc(mut m, val_copy(mut m, kv)))
                     k++
@@ -3308,7 +3308,7 @@ func bc_exec_loop(
                 } else if fi < len(sv.FieldNames) {
                     fnm = sv.FieldNames[fi]
                 }
-                if len(fnm) > 0 && map_has(sv.FieldCells, fnm) == 1 {
+                if len(fnm) > 0 && map_has(sv.FieldCells, fnm) {
                     fcid := map_get(sv.FieldCells, fnm)
                     oldf := HeapGet(m, fcid)
                     if av.Kind == 0 && oldf.Kind == 7 {
@@ -3393,17 +3393,17 @@ func bc_exec_loop(
                         var mpkg Ref[GnoPkg] = pkg
                         var mdp str = bv.DefPkg
                         if len(mdp) == 0 { mdp = bv.OwnerPkg }
-                        if len(mdp) > 0 && map_has(m.Pkgs, mdp) == 1 { mpkg = map_get(m.Pkgs, mdp) }
+                        if len(mdp) > 0 && map_has(m.Pkgs, mdp) { mpkg = map_get(m.Pkgs, mdp) }
                         push(mut stack, zero_val_for_name(mut m, mpkg, bv.ElemType))
                     } else {
                         ks := val_map_key(m, iv, 0)
-                        if map_has(bv.MapEntries, ks) == 1 {
+                        if map_has(bv.MapEntries, ks) {
                             push(mut stack, val_copy(mut m, HeapGet(m, map_get(bv.MapEntries, ks))))
                         } else {
                             var mpkg Ref[GnoPkg] = pkg
                             var mdp str = bv.DefPkg
                             if len(mdp) == 0 { mdp = bv.OwnerPkg }
-                            if len(mdp) > 0 && map_has(m.Pkgs, mdp) == 1 { mpkg = map_get(m.Pkgs, mdp) }
+                            if len(mdp) > 0 && map_has(m.Pkgs, mdp) { mpkg = map_get(m.Pkgs, mdp) }
                             push(mut stack, zero_val_for_name(mut m, mpkg, bv.ElemType))
                         }
                     }
@@ -3429,7 +3429,7 @@ func bc_exec_loop(
                         continue
                     }
                     ks := val_map_key(m, iv, 0)
-                    if map_has(bv.MapEntries, ks) == 1 {
+                    if map_has(bv.MapEntries, ks) {
                         push(mut stack, val_copy(mut m, HeapGet(m, map_get(bv.MapEntries, ks))))
                         push(mut stack, val_bool(1))
                     } else {
@@ -3500,7 +3500,7 @@ func bc_exec_loop(
                             var mpkg0 Ref[GnoPkg] = pkg
                             var mdp0 str = bv.DefPkg
                             if len(mdp0) == 0 { mdp0 = bv.OwnerPkg }
-                            if len(mdp0) > 0 && map_has(m.Pkgs, mdp0) == 1 { mpkg0 = map_get(m.Pkgs, mdp0) }
+                            if len(mdp0) > 0 && map_has(m.Pkgs, mdp0) { mpkg0 = map_get(m.Pkgs, mdp0) }
                             var zv0 Ref[GnoVal] = zero_val_for_name(mut m, mpkg0, bv.ElemType)
                             push(mut stack, val_ptr(heap_alloc(mut m, zv0), "*" + bv.ElemType))
                         } else if ins.B == 1 {
@@ -3522,13 +3522,13 @@ func bc_exec_loop(
                         if ins.B == 2 {
                             // Read-only map element address (for BC_FIELD_GET, e.g. m["x"].N): never mutate mref or trigger write guard.
                             var rec_id i64 = -1
-                            if map_has(mref.MapEntries, ks) == 1 {
+                            if map_has(mref.MapEntries, ks) {
                                 rec_id = map_get(mref.MapEntries, ks)
                             } else {
                                 var mpkg_r Ref[GnoPkg] = pkg
                                 var mdp_r str = mref.DefPkg
                                 if len(mdp_r) == 0 { mdp_r = mref.OwnerPkg }
-                                if len(mdp_r) > 0 && map_has(m.Pkgs, mdp_r) == 1 { mpkg_r = map_get(m.Pkgs, mdp_r) }
+                                if len(mdp_r) > 0 && map_has(m.Pkgs, mdp_r) { mpkg_r = map_get(m.Pkgs, mdp_r) }
                                 var zv_r Ref[GnoVal] = zero_val_for_name(mut m, mpkg_r, mref.ElemType)
                                 rec_id = heap_alloc(mut m, zv_r)
                             }
@@ -3538,13 +3538,13 @@ func bc_exec_loop(
                                 continue
                             }
                             var ecid i64 = -1
-                            if map_has(mref.MapEntries, ks) == 1 {
+                            if map_has(mref.MapEntries, ks) {
                                 ecid = map_get(mref.MapEntries, ks)
                             } else {
                                 var mpkg Ref[GnoPkg] = pkg
                                 var mdp str = mref.DefPkg
                                 if len(mdp) == 0 { mdp = mref.OwnerPkg }
-                                if len(mdp) > 0 && map_has(m.Pkgs, mdp) == 1 { mpkg = map_get(m.Pkgs, mdp) }
+                                if len(mdp) > 0 && map_has(m.Pkgs, mdp) { mpkg = map_get(m.Pkgs, mdp) }
                                 var zv Ref[GnoVal] = zero_val_for_name(mut m, mpkg, mref.ElemType)
                                 if mref.IsGlobal == 1 && (len(mref.OwnerPkg) == 0 || mref.OwnerPkg == m.CurPkg) {
                                     zv.IsGlobal = 1
@@ -3799,10 +3799,10 @@ func bc_exec_loop(
                     var raw_tk str = bv.TypeName
                     if len(raw_tk) > 1 && str_byte(raw_tk, 0) == '*' { raw_tk = str_slice(raw_tk, 1, len(raw_tk)) }
                     p_alias := str_slice(raw_tk, 0, str_find(raw_tk, "."))
-                    if map_has(pkg.Imports, p_alias) == 1 { dp = map_get(pkg.Imports, p_alias) }
+                    if map_has(pkg.Imports, p_alias) { dp = map_get(pkg.Imports, p_alias) }
                 }
-                if len(dp) > 0 && map_has(m.Pkgs, dp) == 1 { mpkg = map_get(m.Pkgs, dp) }
-                if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + ins.Sval) == 1 {
+                if len(dp) > 0 && map_has(m.Pkgs, dp) { mpkg = map_get(m.Pkgs, dp) }
+                if !is_nil(mpkg) && map_has(mpkg.Methods, tkey + "." + ins.Sval) {
                     md := map_get(mpkg.Methods, tkey + "." + ins.Sval)
                     if ins.A == 0 && !is_nil(md.RecvTy) && md.RecvTy.Kind != 1 {
                         if !(bv.ElemType == "iface" && bv.Kind == 7) {
@@ -3839,7 +3839,7 @@ func bc_exec_loop(
                     }
                     sv = HeapGet(m, sv.TargetCell)
                 }
-                if sv.Kind == 6 && map_has(sv.FieldCells, ins.Sval) == 1 {
+                if sv.Kind == 6 && map_has(sv.FieldCells, ins.Sval) {
                     push(mut stack, HeapGet(m, map_get(sv.FieldCells, ins.Sval)))
                     continue
                 }
@@ -3864,7 +3864,7 @@ func bc_exec_loop(
                         ecid := q_cells[qi]
                         ev := HeapGet(m, ecid)
                         if ev.Kind == 7 && ev.TargetCell >= 0 {
-                            if map_has(seen_cyc, ev.TargetCell) == 1 {
+                            if map_has(seen_cyc, ev.TargetCell) {
                                 m_panic(mut m, val_str("cyclic embedded interface in method-value dispatch"))
                                 m.PanicCrossDepth = m.FrameCrossDepth + 1
                                 found_ok = -1
@@ -3890,8 +3890,8 @@ func bc_exec_loop(
                         var epkg Ref[GnoPkg] = pkg
                         var edp str = ev.DefPkg
                         if len(edp) == 0 && ev.Kind == 7 && ev.TargetCell >= 0 { edp = HeapGet(m, ev.TargetCell).DefPkg }
-                        if len(edp) > 0 && map_has(m.Pkgs, edp) == 1 { epkg = map_get(m.Pkgs, edp) }
-                        if !is_nil(epkg) && map_has(epkg.Methods, etk + "." + ins.Sval) == 1 {
+                        if len(edp) > 0 && map_has(m.Pkgs, edp) { epkg = map_get(m.Pkgs, edp) }
+                        if !is_nil(epkg) && map_has(epkg.Methods, etk + "." + ins.Sval) {
                             emd := map_get(epkg.Methods, etk + "." + ins.Sval)
                             if ins.A == 0 && !is_nil(emd.RecvTy) && emd.RecvTy.Kind != 1 {
                                 var erstruct Ref[GnoVal] = ev
@@ -3923,7 +3923,7 @@ func bc_exec_loop(
                         var esv Ref[GnoVal] = ev
                         if esv.Kind == 7 && esv.TargetCell >= 0 { esv = HeapGet(m, esv.TargetCell) }
                         if esv.Kind == 6 {
-                            if map_has(esv.FieldCells, ins.Sval) == 1 {
+                            if map_has(esv.FieldCells, ins.Sval) {
                                 found_val = HeapGet(m, map_get(esv.FieldCells, ins.Sval))
                                 found_ok = 1
                                 break
@@ -3967,7 +3967,7 @@ func bc_exec_loop(
                     cont_cid = sv.TargetCell
                     sv = HeapGet(m, cont_cid)
                 }
-                if sv.Kind == 6 && map_has(sv.FieldCells, ins.Sval) == 1 {
+                if sv.Kind == 6 && map_has(sv.FieldCells, ins.Sval) {
                     fcid := map_get(sv.FieldCells, ins.Sval)
                     ftv := HeapGet(m, fcid)
                     var fptn str = "*" + ftv.TypeName
@@ -3996,7 +3996,7 @@ func bc_exec_loop(
                                 ev = HeapGet(m, cur_c)
                             }
                             if ev.Kind == 6 {
-                                if map_has(ev.FieldCells, ins.Sval) == 1 {
+                                if map_has(ev.FieldCells, ins.Sval) {
                                     fcid_found = map_get(ev.FieldCells, ins.Sval)
                                     emb_cont = cur_c
                                     break
@@ -4362,9 +4362,9 @@ func bc_exec_loop(
                 for rs.idx < rs.limit {
                     k := rs.keys[rs.idx]
                     rs.idx = rs.idx + 1
-                    if map_has(rs.target.MapEntries, k) == 1 {
+                    if map_has(rs.target.MapEntries, k) {
                         var kv Ref[GnoVal] = val_str(k)
-                        if map_has(rs.target.MapKeyCells, k) == 1 {
+                        if map_has(rs.target.MapKeyCells, k) {
                             kv = val_copy(mut m, HeapGet(m, map_get(rs.target.MapKeyCells, k)))
                         } else if tc_is_int_type_name(rs.target.KeyType) == 1 {
                             kv = ValInt(str_to_i64(k), rs.target.KeyType)
@@ -4471,7 +4471,7 @@ func RunFileBc(mut m Ref[GnoMachine], src str, max_alloc i64) (str, Ref[BcRunSta
     if len(ppath) == 0 { ppath = "main" }
     pkg := m_get_pkg(m, ppath)
     if is_nil(pkg) { return "missing package", stats }
-    if map_has(pkg.Funcs, "main") == 0 { return "missing main function", stats }
+    if !map_has(pkg.Funcs, "main") { return "missing main function", stats }
     m.OriginAddr = "g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm"
     _, rerr, trace := bc_exec_tx(mut m, nil, ppath, "main", make([]Ref[GnoVal], 0), mut stats)
     return rerr + trace, stats
@@ -4508,9 +4508,9 @@ func bc_coerce_ret_val(mut m Ref[GnoMachine], pkg Ref[GnoPkg], rt Ref[GnoType], 
     if rt.Kind == 0 {
         var tpkg Ref[GnoPkg] = pkg
         var rtn str = canonical_type_str(m, pkg, rt)
-        if len(rt.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, rt.Pkg) == 1 {
+        if len(rt.Pkg) > 0 && !is_nil(pkg) && map_has(pkg.Imports, rt.Pkg) {
             xp := map_get(pkg.Imports, rt.Pkg)
-            if map_has(m.Pkgs, xp) == 1 {
+            if map_has(m.Pkgs, xp) {
                 tpkg = map_get(m.Pkgs, xp)
                 rtn = rt.Name
             }
@@ -4521,11 +4521,11 @@ func bc_coerce_ret_val(mut m Ref[GnoMachine], pkg Ref[GnoPkg], rt Ref[GnoType], 
         var utn str = rtn
         var is_named i64 = 0
         if !is_nil(tpkg) {
-            if map_has(tpkg.Types, rtn) == 1 && map_has(tpkg.Aliases, rtn) == 0 {
+            if map_has(tpkg.Types, rtn) && !map_has(tpkg.Aliases, rtn) {
                 is_named = 1
             }
             var uh i64 = 0
-            for uh < 8 && map_has(tpkg.Types, utn) == 1 {
+            for uh < 8 && map_has(tpkg.Types, utn) {
                 nt := map_get(tpkg.Types, utn)
                 if !is_nil(nt) && nt.Kind == 0 && len(nt.Name) > 0 && nt.Name != utn {
                     utn = nt.Name

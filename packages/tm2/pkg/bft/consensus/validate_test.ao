@@ -8,18 +8,18 @@ import "../types"
 
 // What a validator knows just before height 2, plus a valid block for that height.
 type BlockFixture struct {
-    vs          Ref[ValidatorSet]
-    next_vs     Ref[ValidatorSet]
-    cp          ConsensusParams
-    last_bid    BlockID
+    vs          Ref[types.ValidatorSet]
+    next_vs     Ref[types.ValidatorSet]
+    cp          abci.ConsensusParams
+    last_bid    types.BlockID
     app_hash    []u8
     results     []u8
-    blk         Block
+    blk         types.Block
 }
 
 // A commit for `bid` signed by the first `signers` validators, `signer` i stamping time t0 + i.
-func fix_commit(vs Ref[ValidatorSet], height i64, bid BlockID, signers i64, t0 i64) Commit {
-    var votes []Vote = make([]Vote, 0)
+func fix_commit(vs Ref[types.ValidatorSet], height i64, bid types.BlockID, signers i64, t0 i64) types.Commit {
+    var votes []types.Vote = make([]types.Vote, 0)
     var has []i64 = make([]i64, 0)
     var k i64 = 0
     for k < len(vs.Validators) {
@@ -34,7 +34,7 @@ func fix_commit(vs Ref[ValidatorSet], height i64, bid BlockID, signers i64, t0 i
         has[v.ValidatorIndex] = 1
         i++
     }
-    return Commit{BlockID: bid, Precommits: votes, HasVote: has}
+    return types.Commit{BlockID: bid, Precommits: votes, HasVote: has}
 }
 
 func block_fixture() BlockFixture {
@@ -42,14 +42,14 @@ func block_fixture() BlockFixture {
     st := nodes[0].cs.State
     last_bid := mk_test_bid("height-1")
     lc := fix_commit(st.Validators, 1, last_bid, 4, 1700000010)
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txs, merkle.BytesStr("tx-a"))
     push(mut txs, merkle.BytesStr("tx-b"))
     med_s, med_n := types.CommitMedianTime(lc, st.Validators)
     cp := abci.DefaultConsensusParams()
     app_hash := tmhash.Sum(str_to_bytes("app"))
     results := tmhash.Sum(str_to_bytes("results"))
-    hdr := Header{
+    hdr := types.Header{
         Version: "v1.0.0-rc.0", ChainID: "bft-unit", Height: 2, TimeSec: med_s, TimeNsec: med_n,
         NumTxs: 2, TotalTxs: 7, AppVersion: "", LastBlockID: last_bid,
         LastCommitHash: types.CommitHash(lc), DataHash: types.TxsHash(txs),
@@ -59,17 +59,17 @@ func block_fixture() BlockFixture {
     }
     return BlockFixture{
         vs: st.Validators, next_vs: st.NextValidators, cp: cp, last_bid: last_bid,
-        app_hash: app_hash, results: results, blk: Block{Header: hdr, Txs: txs, LastCommit: lc},
+        app_hash: app_hash, results: results, blk: types.Block{Header: hdr, Txs: txs, LastCommit: lc},
     }
 }
 
-func fix_block_id(b Block) BlockID {
+func fix_block_id(b types.Block) types.BlockID {
     ps := types.BlockMakePartSet(b, types.BLOCK_PART_SIZE_BYTES)
-    return BlockID{Hash: types.BlockHash(b), PartsHeader: types.PartSetHeaderOf(ps)}
+    return types.BlockID{Hash: types.BlockHash(b), PartsHeader: types.PartSetHeaderOf(ps)}
 }
 
 // Validates `b` under its own id, so only the rule under test can refuse it.
-func fix_validate(f BlockFixture, b Block, foreign bool) str {
+func fix_validate(f BlockFixture, b types.Block, foreign bool) str {
     bid := fix_block_id(b)
     return ValidateBlock(
         b, bid.Hash, bid.PartsHeader, "bft-unit", 2, 1700000000, 0, 1700000001, 0, f.last_bid, 5,
@@ -77,28 +77,28 @@ func fix_validate(f BlockFixture, b Block, foreign bool) str {
     )
 }
 
-func with_header(b Block, h Header) Block {
-    return Block{Header: h, Txs: b.Txs, LastCommit: b.LastCommit}
+func with_header(b types.Block, h types.Header) types.Block {
+    return types.Block{Header: h, Txs: b.Txs, LastCommit: b.LastCommit}
 }
 
 // `f.blk` with another last commit, and a header that commits to it.
-func with_last_commit(f BlockFixture, lc Commit) Block {
-    var h Header = f.blk.Header
+func with_last_commit(f BlockFixture, lc types.Commit) types.Block {
+    var h types.Header = f.blk.Header
     h.LastCommitHash = types.CommitHash(lc)
-    return Block{Header: h, Txs: f.blk.Txs, LastCommit: lc}
+    return types.Block{Header: h, Txs: f.blk.Txs, LastCommit: lc}
 }
 
 // `cm` with vote i carrying the signature of `from`'s vote j.
-func with_sig(cm Commit, i i64, from Commit, j i64) Commit {
-    var votes []Vote = make([]Vote, 0)
+func with_sig(cm types.Commit, i i64, from types.Commit, j i64) types.Commit {
+    var votes []types.Vote = make([]types.Vote, 0)
     var k i64 = 0
     for k < len(cm.Precommits) {
-        var v Vote = cm.Precommits[k]
+        var v types.Vote = cm.Precommits[k]
         if k == i { v.Signature = from.Precommits[j].Signature }
         push(mut votes, v)
         k++
     }
-    return Commit{BlockID: cm.BlockID, Precommits: votes, HasVote: cm.HasVote}
+    return types.Commit{BlockID: cm.BlockID, Precommits: votes, HasVote: cm.HasVote}
 }
 
 func expect_err(got str, want str) {
@@ -110,7 +110,7 @@ func test_validate_block_names_each_wrong_field() {
     expect_err(fix_validate(f, f.blk, false), "")
     bad := tmhash.Sum(str_to_bytes("wrong"))
 
-    var h Header = f.blk.Header
+    var h types.Header = f.blk.Header
     h.Version = "v0"
     expect_err(fix_validate(f, with_header(f.blk, h), false), "wrong Block.Header.Version: v0")
     h = f.blk.Header
@@ -167,7 +167,7 @@ func test_validate_block_checks_last_commit_signatures_and_id() {
     f := block_fixture()
 
     // One forged signature; the header commits to it, so only the signature check can notice.
-    var lc Commit = fix_commit(f.vs, 1, f.last_bid, 4, 1700000010)
+    var lc types.Commit = fix_commit(f.vs, 1, f.last_bid, 4, 1700000010)
     lc = with_sig(lc, 2, lc, 1)
     expect_err(fix_validate(f, with_last_commit(f, lc), false), "invalid LastCommit: invalid Ed25519 signature in commit")
 
@@ -188,7 +188,7 @@ func test_validate_block_checks_last_commit_signatures_and_id() {
     ), "non-canonical Proposal PartSetHeader")
 }
 
-func fix_synced(f BlockFixture, b Block, cm Commit) str {
+func fix_synced(f BlockFixture, b types.Block, cm types.Commit) str {
     bid, err := ValidateSyncedBlock(
         b, cm, "bft-unit", 2, 1700000000, 0, 1700000001, 0, f.last_bid, 5,
         f.app_hash, f.results, f.vs, f.vs, f.next_vs, f.cp, false
@@ -221,15 +221,15 @@ func test_replayed_and_synced_blocks_need_their_commit() {
     expect_err(fix_synced(f, f.blk, good), "")
     expect_err(fix_synced(f, f.blk, forged), "invalid commit: invalid Ed25519 signature in commit")
     expect_err(fix_synced(f, f.blk, few), "invalid commit: insufficient voting power for +2/3 Byzantine commit")
-    var h Header = f.blk.Header
+    var h types.Header = f.blk.Header
     h.DataHash = tmhash.Sum(str_to_bytes("wrong"))
     b := with_header(f.blk, h)
     expect_err(fix_synced(f, b, fix_commit(f.vs, 2, fix_block_id(b), 3, 1700000020)), "wrong Block.Header.DataHash")
 }
 
 // Signs `p` as cluster validator `i`.
-func fix_sign_proposal(p Proposal, i i64) Proposal {
-    var out Proposal = p
+func fix_sign_proposal(p types.Proposal, i i64) types.Proposal {
+    var out types.Proposal = p
     sb, _ := types.ProposalSignBytes("bft-unit", p)
     sig, _ := crypto.Ed25519PrivkeySign(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("cluster-val-" + i64_to_str(i))), sb)
     out.Signature = sig
@@ -238,22 +238,22 @@ func fix_sign_proposal(p Proposal, i i64) Proposal {
 
 func test_proposal_must_be_signed_by_the_proposer() {
     key := make_4_node_cluster("bft-unit")[0].cs.PrivVal.PubKey
-    base := Proposal{Height: 2, Round: 1, PolRound: 0, BlockID: mk_test_bid("A"), TimestampSec: 1700000020, TimestampNsec: 0, Signature: make([]u8, 0)}
+    base := types.Proposal{Height: 2, Round: 1, PolRound: 0, BlockID: mk_test_bid("A"), TimestampSec: 1700000020, TimestampNsec: 0, Signature: make([]u8, 0)}
     expect_err(ValidateProposal("bft-unit", fix_sign_proposal(base, 0), key), "")
     expect_err(ValidateProposal("bft-unit", fix_sign_proposal(base, 1), key), "invalid Ed25519 sig")
     expect_err(ValidateProposal("bft-unit", base, key), "invalid Ed25519 sig")
     expect_err(ValidateProposal("other", fix_sign_proposal(base, 0), key), "invalid Ed25519 sig")
 
-    var p Proposal = base
+    var p types.Proposal = base
     p.PolRound = 1
     expect_err(ValidateProposal("bft-unit", fix_sign_proposal(p, 0), key), "invalid pol_round")
     p = base
-    p.BlockID = BlockID{Hash: base.BlockID.Hash, PartsHeader: PartSetHeader{Total: types.MAX_BLOCK_PARTS_COUNT + 1, Hash: base.BlockID.Hash}}
+    p.BlockID = types.BlockID{Hash: base.BlockID.Hash, PartsHeader: types.PartSetHeader{Total: types.MAX_BLOCK_PARTS_COUNT + 1, Hash: base.BlockID.Hash}}
     expect_err(ValidateProposal("bft-unit", fix_sign_proposal(p, 0), key), "malformed block id")
 }
 
 // For a validator locked on A at round 1 that is offered `prop` with +2/3 prevotes at `pol_round`.
-func expect_prevote(want BlockID, want_lock bool, prop BlockID, pol_round i64) {
+func expect_prevote(want types.BlockID, want_lock bool, prop types.BlockID, pol_round i64) {
     got, on_lock := LockPrevoteTarget(1, mk_test_bid("A"), prop, pol_round, prop)
     assert(on_lock == want_lock && types.BlockIDEquals(got, want), "lock rule at pol_round " + i64_to_str(pol_round))
 }

@@ -3,8 +3,9 @@ package types
 import "../../crypto"
 import "../../crypto/merkle"
 import "../abci"
+import "../../bitarray"
 
-func make_test_val_pair(name str, power i64) (PrivKeyEd25519, Validator) {
+func make_test_val_pair(name str, power i64) (crypto.PrivKeyEd25519, Validator) {
     pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(name))
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     return pv, NewValidator(pk, power)
@@ -41,9 +42,9 @@ func test_valset_weighted_proposer_fairness_and_updates() {
 
     // UpdateWithChangeSet: remove v1 (power 0), add v4 (power 40)
     _, v4 := make_test_val_pair("val-4", 40)
-    var ups []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    push(mut ups, ValidatorUpdate{Address: v1.Address, PubKey: v1.PubKey, Power: 0})
-    push(mut ups, ValidatorUpdate{Address: v4.Address, PubKey: v4.PubKey, Power: 40})
+    var ups []abci.ValidatorUpdate = make([]abci.ValidatorUpdate, 0)
+    push(mut ups, abci.ValidatorUpdate{Address: v1.Address, PubKey: v1.PubKey, Power: 0})
+    push(mut ups, abci.ValidatorUpdate{Address: v4.Address, PubKey: v4.PubKey, Power: 40})
     vs2, uerr := ValsetUpdateWithChanges(vs, ups)
     assert(uerr == "" && ValsetSize(vs2) == 3 && vs2.TotalVotingPower == 90, "validator update 60 - 10 + 40 = 90")
 }
@@ -105,7 +106,7 @@ func test_voteset_quorum_equivocation_and_commit_verify() {
     assert(overlap == 20, "quorum intersection overlap == 20")
 
     chain_id := "gno-test-1"
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txs, merkle.BytesStr("tx1"))
     hdr := Header{
         Version: "0.1",
@@ -136,7 +137,7 @@ func test_voteset_quorum_equivocation_and_commit_verify() {
     assert(verr == "", "new vote_set")
 
     // Sign votes by 3 of 4 validators (power 30 > 26.67 -> +2/3 quorum!)
-    var pvs []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var pvs []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
     push(mut pvs, pv1)
     push(mut pvs, pv2)
     push(mut pvs, pv3)
@@ -352,7 +353,7 @@ func test_upstream_go_consensus_wire_and_block_amino_parity() {
     mh, mr, mt, mbid, merr := DecodeVoteSetMaj23Any(maj_any)
     assert(merr == "" && mh == 5 && mr == 1 && mt == PRECOMMIT_TYPE && BlockIDEquals(mbid, bid))
 
-    var ba Ref[BitArray] = bitarray.NewBitArray(4)
+    var ba Ref[bitarray.BitArray] = bitarray.NewBitArray(4)
     _ = bitarray.SetIndex(mut ba, 0, true)
     _ = bitarray.SetIndex(mut ba, 2, true)
     bits_any := EncodeVoteSetBitsAny(5, 1, PRECOMMIT_TYPE, bid, ba)
@@ -362,7 +363,7 @@ func test_upstream_go_consensus_wire_and_block_amino_parity() {
     assert(bitarray.GetIndex(bba, 0) && !bitarray.GetIndex(bba, 1) && bitarray.GetIndex(bba, 2) && !bitarray.GetIndex(bba, 3))
 
     // 5. Block Amino + Hash + MakePartSet(64 KiB) + BlockPartMessage exact Go parity!
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     push(mut txs, merkle.BytesOf(str_to_bytes("hello")))
     blk := MakeBlock(Header{
         Version: "v1.0.0-rc.0",
@@ -431,7 +432,7 @@ func test_go_tm2_exact_wire_and_hash_parity() {
     // Pubkey: EeHMa9vkeV+Zcia6iz3ehGz4wx5U8C1ILxjC+IhIVpY=
     pk_bz := crypto.HexToBytes("11e1cc6bdbe4795f997226ba8b3dde846cf8c31e54f02d482f18c2f888485696")
     assert(len(pk_bz) == 32)
-    pk := PubKeyEd25519{Data: pk_bz}
+    pk := crypto.PubKeyEd25519{Data: pk_bz}
     addr := crypto.Ed25519PubkeyAddress(pk)
     assert(crypto.AddressToBech32(addr) == "g18ccw8e0w0q8pyehrnu7lc3rx6fyt05lg44n5mc")
 
@@ -443,9 +444,9 @@ func test_go_tm2_exact_wire_and_hash_parity() {
 
     var pk_urls []str = make([]str, 0)
     push(mut pk_urls, "/tm.PubKeyEd25519")
-    cp := ConsensusParams{
-        Block: BlockParams{MaxTxBytes: 1000000, MaxDataBytes: 2000000, MaxBlockBytes: 0, MaxGas: 3000000000, TimeIotaMs: 100},
-        Validator: ValidatorParams{PubKeyTypeURLs: pk_urls},
+    cp := abci.ConsensusParams{
+        Block: abci.BlockParams{MaxTxBytes: 1000000, MaxDataBytes: 2000000, MaxBlockBytes: 0, MaxGas: 3000000000, TimeIotaMs: 100},
+        Validator: abci.ValidatorParams{PubKeyTypeURLs: pk_urls},
     }
     cph := ConsensusParamsHash(cp)
     assert(crypto.BytesToHex(cph) == "b8999a3ff98fcddce6035b77ffacf9416385173978bf5e10b130af8ef26867b0")
@@ -470,7 +471,7 @@ func test_go_tm2_exact_wire_and_hash_parity() {
         LastResultsHash: make([]u8, 0),
         ProposerAddress: addr,
     }
-    blk1 := MakeBlock(hdr1, make([]Bytes, 0), EmptyCommit())
+    blk1 := MakeBlock(hdr1, make([]merkle.Bytes, 0), EmptyCommit())
     b1h := BlockHash(blk1)
     assert(crypto.BytesToHex(b1h) == "9bf8b405953765fed177e505416cec3bc6027ec725308edb8d6ea1bef6a48038")
     ps := BlockMakePartSet(blk1, BLOCK_PART_SIZE_BYTES)
@@ -525,7 +526,7 @@ func test_go_tm2_exact_wire_and_hash_parity() {
     vdec, vde := DecodeVoteMsgAny(vmsg)
     assert(vde == "" && vdec.TimestampSec == 1797314485 && vdec.TimestampNsec == 458971000)
 
-    var ba Ref[BitArray] = bitarray.NewBitArray(1)
+    var ba Ref[bitarray.BitArray] = bitarray.NewBitArray(1)
     _ = bitarray.SetIndex(mut ba, 0, true)
     nvb_bz := EncodeNewValidBlockAny(1, 0, psh, ba, false)
     assert(crypto.BytesToHex(nvb_bz) == "0a182f746d2e4e657756616c6964426c6f636b4d657373616765122f08021a2408021220c673514110e9d03e73e831a94c44afbaec58a46de80771a9f6079a2b93ec393222050802120101")
@@ -572,7 +573,7 @@ func test_hardening_partset_spoof_and_commit_minority_nil_and_neg_round() {
     vs, vse := NewValidatorSet(vals)
     assert(vse == "")
 
-    var pvs []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var pvs []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
     push(mut pvs, pv1)
     push(mut pvs, pv2)
     push(mut pvs, pv3)
