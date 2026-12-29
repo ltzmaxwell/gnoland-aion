@@ -604,3 +604,136 @@ func test_disk_bs_strict_corruption_vs_crash_tail() {
     assert(dbs_tr.IndexedHeight == 5 && dbs_tr.WriteOff == good_off)
     DiskBsClose(mut dbs_tr)
 }
+
+func test_m3_blockstore_prune_crash_injection_and_tx_index() {
+    dir := "/tmp/aion_m3_storage_test_" + i64_to_str(time_ms())
+    assert(dir_mkdir_all(dir) == 0)
+    bs_p := dir + "/blockstore.db"
+
+    // 1. Write 200 blocks, verify DiskBsPruneTo shrinks disk >85%, O(1) reopen works, pruned range fails cleanly!
+    dbs0, e0 := DiskBsOpenStrict(bs_p)
+    assert(e0 == "")
+    var dbs Ref[DiskBlockStore] = dbs0
+    var h i64 = 1
+    for h <= 200 {
+        var hdr types.Header = types.EmptyHeader()
+        hdr.ChainID = "m3-prune-test"
+        hdr.Height = h
+        hdr.TimeSec = 1700000000 + h
+        var txs []merkle.Bytes = make([]merkle.Bytes, 0)
+        push(mut txs, merkle.BytesOf(str_to_bytes("tx-payload-block-" + i64_to_str(h))))
+        blk := types.MakeBlock(hdr, txs, types.EmptyCommit())
+        var cm types.Commit = types.EmptyCommit()
+        cm.BlockID = types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES))}
+        assert(DiskBsSaveBlockIndexedOnly(mut dbs, blk, cm, false) == "")
+        h++
+    }
+    bytes_before := DiskBsActiveBytes(dbs)
+    assert(bytes_before > 10000 && dbs.BaseHeight == 1 && dbs.IndexedHeight == 200)
+
+    // Prune to keep last 20 blocks [181..200]
+    perr := DiskBsPruneTo(mut dbs, 181)
+    assert(perr == "", "DiskBsPruneTo failed: " + perr)
+    bytes_after := DiskBsActiveBytes(dbs)
+    assert(dbs.BaseHeight == 181 && dbs.IndexedHeight == 200 && dbs.Gen == 1)
+    assert(bytes_after * 5 < bytes_before, "expected >80% disk shrinkage after pruning 180/200 blocks")
+
+    // Pruned heights [1..180] fail cleanly; retained heights [181..200] load O(1)!
+    _, _, e_old := DiskBsLoadBlockIndexed(dbs, 180)
+    assert(e_old != "")
+    b181, _, e181 := DiskBsLoadBlockIndexed(dbs, 181)
+    assert(e181 == "" && b181.Header.Height == 181)
+    b200, _, e200 := DiskBsLoadBlockIndexed(dbs, 200)
+    assert(e200 == "" && b200.Header.Height == 200)
+
+    // Append height 201 after prune, close, reopen strictly via CURRENT manifest!
+    var hdr201 types.Header = types.EmptyHeader()
+    hdr201.ChainID = "m3-prune-test"
+    hdr201.Height = 201
+    blk201 := types.MakeBlock(hdr201, make([]merkle.Bytes, 0), types.EmptyCommit())
+    assert(DiskBsSaveBlockIndexedOnly(mut dbs, blk201, types.EmptyCommit(), true) == "")
+    DiskBsClose(mut dbs)
+
+    // 2. Crash-injection: leftover uncommitted g2 + CURRENT.tmp (crash BEFORE CURRENT rename) -> opens g1 cleanly & deletes g2!
+    assert(WriteFileAtomic(bs_p + ".g2", str_to_bytes("uncommitted-junk")) == "")
+    assert(WriteFileAtomic(bs_p + ".g2.idx", str_to_bytes("junk")) == "")
+    assert(WriteFileAtomic(bs_p + ".CURRENT.tmp", str_to_bytes("2\n")) == "")
+    dbs_r1, er1 := DiskBsOpenStrict(bs_p)
+    assert(er1 == "")
+    var dbs1 Ref[DiskBlockStore] = dbs_r1
+    assert(dbs1.Gen == 1 && dbs1.BaseHeight == 181 && dbs1.IndexedHeight == 201)
+    assert(!file_exists(bs_p + ".g2") && !file_exists(bs_p + ".CURRENT.tmp"))
+
+    // Second prune (g1 -> g2, base 195), then simulate crash AFTER CURRENT rename (recreate stale g1) -> opens g2 & deletes g1!
+    assert(DiskBsPruneTo(mut dbs1, 195) == "")
+    assert(dbs1.Gen == 2 && dbs1.BaseHeight == 195 && dbs1.IndexedHeight == 201)
+    DiskBsClose(mut dbs1)
+    assert(WriteFileAtomic(bs_p + ".g1", str_to_bytes("old-gen1")) == "")
+    dbs_r2, er2 := DiskBsOpenStrict(bs_p)
+    assert(er2 == "")
+    var dbs2 Ref[DiskBlockStore] = dbs_r2
+    assert(dbs2.Gen == 2 && dbs2.BaseHeight == 195 && dbs2.IndexedHeight == 201)
+    assert(!file_exists(bs_p + ".g1"))
+    b201, _, e201 := DiskBsLoadBlockIndexed(dbs2, 201)
+    assert(e201 == "" && b201.Header.Height == 201)
+    DiskBsClose(mut dbs2)
+
+    // 3. Corrupt CURRENT manifest -> MUST FAIL CLOSED!
+    assert(WriteFileAtomic(bs_p + ".CURRENT", str_to_bytes("not-a-number\n")) == "")
+    _, e_cur := DiskBsOpenStrict(bs_p)
+    assert(e_cur != "", "corrupt CURRENT manifest must fail closed")
+
+    // 4. DiskTxIndex: O(1) seek, success replaces failure, failure never overwrites success, mid-file corruption fails closed!
+    tx_p := dir + "/tx_index.dat"
+    ti0, te0 := DiskTxIndexOpen(tx_p)
+    assert(te0 == "")
+    var ti Ref[DiskTxIndex] = ti0
+    var ks []str = make([]str, 0)
+    var vs []str = make([]str, 0)
+    push(mut ks, "aaa111")
+    push(mut vs, "{\"hash\":\"aaa111\",\"height\":5,\"ok\":true}")
+    push(mut ks, "bbb222")
+    push(mut vs, "{\"hash\":\"bbb222\",\"height\":10,\"ok\":false}")
+    assert(DiskTxIndexPutBatch(mut ti, ks, vs, true) == "")
+    // Duplicate failed result MUST NOT overwrite earlier success (aaa111),
+    // while a later success MUST replace an earlier failure (bbb222)!
+    var ks_dup []str = make([]str, 0)
+    var vs_dup []str = make([]str, 0)
+    push(mut ks_dup, "aaa111")
+    push(mut vs_dup, "{\"hash\":\"aaa111\",\"height\":99,\"ok\":false}")
+    push(mut ks_dup, "bbb222")
+    push(mut vs_dup, "{\"hash\":\"bbb222\",\"height\":12,\"ok\":true}")
+    assert(DiskTxIndexPutBatch(mut ti, ks_dup, vs_dup, true) == "")
+    v_a, ok_a := DiskTxIndexGet(ti, "aaa111")
+    assert(ok_a && v_a == "{\"hash\":\"aaa111\",\"height\":5,\"ok\":true}")
+    v_b, ok_b := DiskTxIndexGet(ti, "bbb222")
+    assert(ok_b && v_b == "{\"hash\":\"bbb222\",\"height\":12,\"ok\":true}")
+    DiskTxIndexClose(mut ti)
+
+    // Mid-file corruption (flip 1 byte in record 1) MUST FAIL CLOSED (never silently truncate history!)
+    raw_tx_good, _ := ReadFileAll(tx_p)
+    var bad_mid []u8 = SliceSub(raw_tx_good, 0, len(raw_tx_good))
+    bad_mid[20] = bad_mid[20] ^ u8(255)
+    assert(WriteFileAtomic(tx_p, bad_mid) == "")
+    _, e_mid := DiskTxIndexOpen(tx_p)
+    assert(e_mid != "", "mid-file tx_index corruption must fail closed")
+
+    // Restore valid file & append genuine torn partial tail at EOF -> reopen truncates tail cleanly & preserves both txs!
+    var torn_tx []u8 = SliceSub(raw_tx_good, 0, len(raw_tx_good))
+    push(mut torn_tx, u8(84))
+    push(mut torn_tx, u8(88))
+    push(mut torn_tx, u8(73))
+    push(mut torn_tx, u8(49))
+    push(mut torn_tx, u8(0))
+    assert(WriteFileAtomic(tx_p, torn_tx) == "")
+
+    ti2_0, te2 := DiskTxIndexOpen(tx_p)
+    assert(te2 == "")
+    var ti2 Ref[DiskTxIndex] = ti2_0
+    assert(DiskTxIndexCount(ti2) == 2)
+    v_a2, ok_a2 := DiskTxIndexGet(ti2, "aaa111")
+    v_b2, ok_b2 := DiskTxIndexGet(ti2, "bbb222")
+    assert(ok_a2 && v_a2 == "{\"hash\":\"aaa111\",\"height\":5,\"ok\":true}")
+    assert(ok_b2 && v_b2 == "{\"hash\":\"bbb222\",\"height\":12,\"ok\":true}")
+    DiskTxIndexClose(mut ti2)
+}

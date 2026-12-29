@@ -2877,6 +2877,8 @@ type RpcPool struct {
     slow_req  Chan[RpcSlowWork]
     slow_sem  Chan[i64]
     ws_sem    Chan[i64]
+    snap_sem  Chan[i64]
+    snap_dir  str
     ip_conns  Mutex[Map[str, i64]]
     wd        P2PWatchdog
     stop_mu   Mutex[i64]
@@ -2935,6 +2937,8 @@ func new_rpc_pool(init_snap RpcReadSnapshot, num_workers i64) RpcPool {
         slow_req: make(Chan[RpcSlowWork], 64),
         slow_sem: make(Chan[i64], slow_cap),
         ws_sem: make(Chan[i64], ws_cap),
+        snap_sem: make(Chan[i64], 4),
+        snap_dir: "",
         ip_conns: make(Mutex[Map[str, i64]], make(Map[str, i64])),
         wd: P2PWatchdog{deadlines: make(Mutex[Map[i64, i64]], make(Map[i64, i64])), stop_mu: rpc_stop},
         stop_mu: rpc_stop,
@@ -3027,6 +3031,83 @@ func try_serve_rpc_from_snapshot(pool RpcPool, snap RpcReadSnapshot, raw str) (s
             rpc_pool_uptime_sec(pool)
         )
         return http_resp(200, "OK", "text/plain; version=0.0.4; charset=utf-8", live_prom), true
+    }
+    // M3 lock-free snapshot serving from immutable <snap_dir>/<H>.{snap,sha256,blocks} files (NEVER touches DiskBlockStore!).
+    if path == "/snapshots/list" || path == "/snapshots/chunk" || path == "/snapshots/blocks" {
+        if len(pool.snap_dir) == 0 {
+            return http_resp(404, "Not Found", "text/plain", "snapshots disabled"), true
+        }
+        if chan_try_send(pool.snap_sem, 1) <= 0 {
+            return http_resp(503, "Service Unavailable", "text/plain", "snapshot download concurrency limit reached"), true
+        }
+        var s_http str = ""
+        if path == "/snapshots/list" {
+            hs_s := snapshot_heights(pool.snap_dir, 9223372036854775807, false)
+            var out_l str = ""
+            var hi_l i64 = len(hs_s) - 1
+            for hi_l >= 0 {
+                h_l := hs_s[hi_l]
+                hi_l = hi_l - 1
+                sp_l := pool.snap_dir + "/" + i64_to_str(h_l) + ".snap"
+                sh_l := pool.snap_dir + "/" + i64_to_str(h_l) + ".sha256"
+                sb_l := pool.snap_dir + "/" + i64_to_str(h_l) + ".blocks"
+                // Only advertise snapshots that have an immutable <H>.blocks sidecar (H and H+1 both committed)!
+                if file_exists(sp_l) && file_exists(sh_l) && file_exists(sb_l) {
+                    sha_txt := trim_ws_str(file_read_text(sh_l))
+                    sp_parts := gnoland.SplitChar(sha_txt, 32)
+                    if len(sp_parts) >= 2 {
+                        out_l = out_l + i64_to_str(h_l) + " " + sp_parts[0] + " " + sp_parts[1] + "\n"
+                    }
+                }
+            }
+            s_http = http_resp(200, "OK", "text/plain; charset=utf-8", out_l)
+        } else if path == "/snapshots/chunk" {
+            h_q, ok_h := storage.ParseI64Dec(weburl.URLQueryGet(query, "height"))
+            off_q, ok_o := storage.ParseI64Dec(weburl.URLQueryGet(query, "offset"))
+            len_q, ok_l := storage.ParseI64Dec(weburl.URLQueryGet(query, "len"))
+            if !ok_h || !ok_o || !ok_l || h_q < 1 || off_q < 0 || len_q < 1 || len_q > 524288 {
+                s_http = http_resp(400, "Bad Request", "text/plain", "invalid snapshot chunk parameters")
+            } else {
+                sp_c := pool.snap_dir + "/" + i64_to_str(h_q) + ".snap"
+                sb_c := pool.snap_dir + "/" + i64_to_str(h_q) + ".blocks"
+                if !file_exists(sp_c) || !file_exists(sb_c) {
+                    s_http = http_resp(404, "Not Found", "text/plain", "snapshot not found")
+                } else {
+                    sfd := file_open(sp_c, 0)
+                    if sfd < 0 {
+                        s_http = http_resp(404, "Not Found", "text/plain", "snapshot unreadable")
+                    } else {
+                        ssz := file_size(sfd)
+                        if off_q >= ssz || off_q + len_q > ssz {
+                            _ = file_close(sfd)
+                            s_http = http_resp(416, "Range Not Satisfiable", "text/plain", "offset out of range")
+                        } else {
+                            chunk_bz := file_pread(sfd, off_q, len_q)
+                            _ = file_close(sfd)
+                            if len(chunk_bz) != len_q {
+                                s_http = http_resp(500, "Internal Server Error", "text/plain", "short snapshot read")
+                            } else {
+                                s_http = http_resp(200, "OK", "text/plain", crypto.BytesToHex(chunk_bz))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            h_b, ok_b := storage.ParseI64Dec(weburl.URLQueryGet(query, "height"))
+            if !ok_b || h_b < 1 {
+                s_http = http_resp(400, "Bad Request", "text/plain", "invalid height")
+            } else {
+                sb_p := pool.snap_dir + "/" + i64_to_str(h_b) + ".blocks"
+                if !file_exists(sb_p) {
+                    s_http = http_resp(404, "Not Found", "text/plain", "snapshot blocks sidecar not found")
+                } else {
+                    s_http = http_resp(200, "OK", "text/plain", file_read_text(sb_p))
+                }
+            }
+        }
+        _, _ = chan_try_recv(pool.snap_sem)
+        return s_http, true
     }
     if path == "/blocks" && query == "" {
         return http_resp(200, "OK", "application/json", snap.recent_blocks_json), true
@@ -4432,6 +4513,500 @@ func prod_record_halt(snap_dir str, h i64) ([]i64, str) {
     return halts, ""
 }
 
+func trim_ws_str(s str) str {
+    var lo i64 = 0
+    var hi i64 = len(s)
+    for lo < hi && (str_byte(s, lo) == 32 || str_byte(s, lo) == 9 || str_byte(s, lo) == 10 || str_byte(s, lo) == 13) {
+        lo++
+    }
+    for hi > lo && (str_byte(s, hi - 1) == 32 || str_byte(s, hi - 1) == 9 || str_byte(s, hi - 1) == 10 || str_byte(s, hi - 1) == 13) {
+        hi--
+    }
+    return str_slice(s, lo, hi)
+}
+
+func prod_contains_i64(xs []i64, v i64) bool {
+    var i i64 = 0
+    for i < len(xs) {
+        if xs[i] == v { return true }
+        i++
+    }
+    return false
+}
+
+// Configurable snapshot retention policy (`--snapshot-keep-recent K`; K==0 keeps all good snapshots).
+// Always retains `cur_h` and every halt height in `halts`; drops oldest good snapshots beyond K.
+func prod_retain_snapshots(old []i64, status []i64, cur_h i64, halts []i64, keep_recent i64) ([]i64, []i64) {
+    if keep_recent <= 0 {
+        var keep_all []i64 = make([]i64, 0)
+        var drop_bad []i64 = make([]i64, 0)
+        var i i64 = 0
+        for i < len(old) {
+            if old[i] == cur_h {
+                i++
+                continue
+            }
+            if status[i] == gnoland.SNAP_FILE_GOOD || status[i] == gnoland.SNAP_FILE_UNREADABLE || prod_contains_i64(halts, old[i]) {
+                push(mut keep_all, old[i])
+            } else if status[i] == gnoland.SNAP_FILE_BAD {
+                push(mut drop_bad, old[i])
+            }
+            i++
+        }
+        push(mut keep_all, cur_h)
+        return keep_all, drop_bad
+    }
+    // Count newest good old snapshots up to keep_recent - 1 (since cur_h occupies 1 slot!)
+    var want_old i64 = keep_recent - 1
+    if want_old < 0 { want_old = 0 }
+    var keep_map Map[i64, bool] = make(Map[i64, bool])
+    map_set(mut keep_map, cur_h, true)
+    var hi i64 = 0
+    for hi < len(halts) {
+        map_set(mut keep_map, halts[hi], true)
+        hi++
+    }
+    var kept_good i64 = 0
+    var ri i64 = len(old) - 1
+    for ri >= 0 {
+        oh := old[ri]
+        st := status[ri]
+        if oh != cur_h {
+            if st == gnoland.SNAP_FILE_UNREADABLE {
+                map_set(mut keep_map, oh, true)
+            } else if st == gnoland.SNAP_FILE_GOOD && !map_has(keep_map, oh) && kept_good < want_old {
+                map_set(mut keep_map, oh, true)
+                kept_good++
+            }
+        }
+        ri = ri - 1
+    }
+    var keep []i64 = make([]i64, 0)
+    var drop []i64 = make([]i64, 0)
+    var j i64 = 0
+    for j < len(old) {
+        oh := old[j]
+        if oh != cur_h {
+            if map_has(keep_map, oh) {
+                push(mut keep, oh)
+            } else if status[j] != gnoland.SNAP_FILE_MISSING {
+                push(mut drop, oh)
+            }
+        }
+        j++
+    }
+    push(mut keep, cur_h)
+    return keep, drop
+}
+
+type ProdSnapStatus struct {
+    durable_latest_h i64
+    oldest_kept_h    i64
+    written_total    i64
+}
+
+type ProdSnapJob struct {
+    kind        i64 // 1 = write snap+sha256+heights+prune, 2 = write immutable <H>.blocks sidecar, 3 = fence drain
+    snap_dir    str
+    height      i64
+    halt        i64
+    keep_recent i64
+    sbz         []u8
+    blocks_text str
+    ack_ch      Chan[i64]
+}
+
+type ProdSnapWriter struct {
+    jobs_ch  Chan[ProdSnapJob]
+    state_mu Mutex[ProdSnapStatus]
+    tid      i64
+}
+
+func prod_snap_write_file_and_prune(snap_dir str, h i64, halt i64, keep_recent i64, sbz []u8) (i64, str) {
+    _ = dir_mkdir_all(snap_dir)
+    old := snapshot_heights(snap_dir, h, true)
+    path := snap_dir + "/" + i64_to_str(h) + ".snap"
+    werr := storage.WriteFileAtomic(path, sbz)
+    if werr != "" { return 0, "cannot write " + path + ": " + werr }
+    sha_err := storage.WriteFileAtomic(snap_dir + "/" + i64_to_str(h) + ".sha256",
+        str_to_bytes(sha256_hex(bytes_to_str(sbz)) + " " + i64_to_str(len(sbz)) + "\n"))
+    if sha_err != "" { return 0, "cannot write sha256: " + sha_err }
+    var rec i64 = 0
+    if halt > 0 && h == halt { rec = h }
+    halts, herr := prod_record_halt(snap_dir, rec)
+    if herr != "" { return 0, herr }
+    var status []i64 = make([]i64, 0)
+    var present Map[str, bool] = make(Map[str, bool])
+    names := dir_list(snap_dir)
+    var ni i64 = 0
+    for ni < len(names) {
+        map_set(mut present, names[ni], true)
+        ni++
+    }
+    var gi i64 = 0
+    for gi < len(old) {
+        gn := i64_to_str(old[gi]) + ".snap"
+        gp := snap_dir + "/" + gn
+        var st i64 = gnoland.SNAP_FILE_GOOD
+        if !map_has(present, gn) {
+            st = gnoland.SNAP_FILE_MISSING
+        } else {
+            fd := file_open(gp, 0)
+            if fd < 0 {
+                st = gnoland.SNAP_FILE_UNREADABLE
+            } else {
+                _ = file_close(fd)
+                raw_o, roe := storage.ReadFileAll(gp)
+                if roe != "" || gnoland.NodeSnapshotCheck(raw_o) != "" {
+                    st = gnoland.SNAP_FILE_BAD
+                }
+            }
+        }
+        push(mut status, st)
+        gi++
+    }
+    keep, drop := prod_retain_snapshots(old, status, h, halts, keep_recent)
+    var list str = ""
+    var oldest_h i64 = h
+    var i i64 = 0
+    for i < len(keep) {
+        if keep[i] > 0 && keep[i] < oldest_h { oldest_h = keep[i] }
+        list = list + i64_to_str(keep[i]) + "\n"
+        i++
+    }
+    lerr := storage.WriteFileAtomic(snap_dir + "/heights", str_to_bytes(list))
+    if lerr != "" { return 0, "cannot write the snapshot list: " + lerr }
+    i = 0
+    for i < len(drop) {
+        _ = file_remove(snap_dir + "/" + i64_to_str(drop[i]) + ".snap")
+        _ = file_remove(snap_dir + "/" + i64_to_str(drop[i]) + ".sha256")
+        _ = file_remove(snap_dir + "/" + i64_to_str(drop[i]) + ".blocks")
+        i++
+    }
+    print_str("[snapshot] wrote height " + i64_to_str(h) + " to " + path + " (kept=" + i64_to_str(len(keep)) + " oldest=" + i64_to_str(oldest_h) + ")\n")
+    _ = flush_stdout()
+    return oldest_h, ""
+}
+
+func prod_snap_state_update(mu Mutex[ProdSnapStatus], h i64, oldest_h i64) {
+    with mut st := mu {
+        if h > st.durable_latest_h { st.durable_latest_h = h }
+        st.oldest_kept_h = oldest_h
+        st.written_total = st.written_total + 1
+    }
+}
+
+func spawn_prod_snap_writer(init_latest i64, init_oldest i64) ProdSnapWriter {
+    jobs_ch := make(Chan[ProdSnapJob], 8)
+    st_mu := make(Mutex[ProdSnapStatus], ProdSnapStatus{
+        durable_latest_h: init_latest,
+        oldest_kept_h: init_oldest,
+        written_total: 0,
+    })
+    tid := thread_spawn(func() i64 {
+        for true {
+            job, ok := chan_recv(jobs_ch)
+            if !ok { break }
+            if job.kind == 1 {
+                oldest_h, werr := prod_snap_write_file_and_prune(job.snap_dir, job.height, job.halt, job.keep_recent, job.sbz)
+                if werr != "" {
+                    print_str("[snapshot] warn: " + werr + "\n")
+                    _ = flush_stdout()
+                } else {
+                    prod_snap_state_update(st_mu, job.height, oldest_h)
+                }
+            } else if job.kind == 2 {
+                // Write immutable <H>.blocks sidecar (Block(H), Commit(H), Block(H+1), Commit(H+1)) atomically!
+                if file_exists(job.snap_dir + "/" + i64_to_str(job.height) + ".snap") {
+                    berr := storage.WriteFileAtomic(job.snap_dir + "/" + i64_to_str(job.height) + ".blocks", str_to_bytes(job.blocks_text))
+                    if berr != "" {
+                        print_str("[snapshot] warn: failed to write blocks sidecar at H=" + i64_to_str(job.height) + ": " + berr + "\n")
+                        _ = flush_stdout()
+                    }
+                }
+            } else if job.kind == 3 {
+                _ = chan_try_send(job.ack_ch, 1)
+            }
+        }
+        return 0
+    })
+    return ProdSnapWriter{jobs_ch: jobs_ch, state_mu: st_mu, tid: tid}
+}
+
+func prod_snap_writer_drain(sw ProdSnapWriter) {
+    ack := make(Chan[i64], 1)
+    _ = chan_send(sw.jobs_ch, ProdSnapJob{
+        kind: 3, snap_dir: "", height: 0, halt: 0, keep_recent: 0,
+        sbz: make([]u8, 0), blocks_text: "", ack_ch: ack,
+    })
+    _, _ = chan_recv_timeout(ack, 30000)
+}
+
+func prod_snap_writer_stop(sw ProdSnapWriter) {
+    _ = chan_close(sw.jobs_ch)
+    _ = thread_join(sw.tid)
+}
+
+func prod_format_snap_blocks_sidecar(blk_h types.Block, cm_h types.Commit, blk_h1 types.Block, cm_h1 types.Commit) str {
+    return crypto.BytesToHex(blockchain.EncodeBlock(blk_h)) + "\n" +
+        crypto.BytesToHex(blockchain.EncodeCommit(cm_h)) + "\n" +
+        crypto.BytesToHex(blockchain.EncodeBlock(blk_h1)) + "\n" +
+        crypto.BytesToHex(blockchain.EncodeCommit(cm_h1)) + "\n"
+}
+
+// Simple bounded HTTP GET client for M3 --snapshot-rpc endpoints (reads up to 4 MiB body within timeout_ms).
+func prod_http_get_url(raw_url str, path_query str, timeout_ms i64) (i64, str) {
+    host, port, perr := netnode.ParseListenAddr(raw_url, "127.0.0.1")
+    if perr != "" {
+        return 0, "invalid snapshot rpc url: " + perr
+    }
+    fd := tcp_connect_timeout(host, port, timeout_ms)
+    if fd < 0 {
+        return 0, "connect failed to " + host + ":" + i64_to_str(port)
+    }
+    _ = tcp_set_timeout(fd, timeout_ms)
+    req := "GET " + path_query + " HTTP/1.1\r\nHost: " + host + ":" + i64_to_str(port) + "\r\nConnection: close\r\n\r\n"
+    if !tcp_write_all_node(fd, req) {
+        _ = tcp_close(fd)
+        return 0, "http request write failed"
+    }
+    var buf []u8 = make([]u8, 0)
+    deadline := time_ms() + timeout_ms
+    for time_ms() < deadline && len(buf) < 4194304 {
+        var rem i64 = deadline - time_ms()
+        if rem <= 0 { break }
+        if rem > 1000 { rem = 1000 }
+        _ = tcp_set_timeout(fd, rem)
+        chunk := tcp_read(fd, 65536)
+        if len(chunk) == 0 { break }
+        cbz := str_to_bytes(chunk)
+        var ci i64 = 0
+        for ci < len(cbz) {
+            push(mut buf, cbz[ci])
+            ci++
+        }
+    }
+    _ = tcp_close(fd)
+    raw := bytes_to_str(buf)
+    sep := str_find(raw, "\r\n\r\n")
+    if sep < 0 {
+        return 0, "incomplete HTTP response"
+    }
+    hdr := str_slice(raw, 0, sep)
+    body := str_slice(raw, sep + 4, len(raw))
+    sp1 := str_find(hdr, " ")
+    if sp1 < 0 || sp1 + 4 > len(hdr) {
+        return 0, "malformed HTTP status line"
+    }
+    code, cok := storage.ParseI64Dec(str_slice(hdr, sp1 + 1, sp1 + 4))
+    if !cok {
+        return 0, "non-numeric HTTP status code"
+    }
+    return code, body
+}
+
+// Production trust-pinned peer snapshot join (`gnoland node --full-node --snapshot-sync`):
+//   - Refuses non-empty home (blockstore, CURRENT, base, state_tip, tx_index, priv_validator_state, snapshots).
+//   - Stages in `<data_dir>/.snapshot_sync_staging`, downloads full snapshot chunks, verifies SHA-256 == trust_sha.
+//   - ALWAYS requires & verifies BOTH Block(H)+Commit(H) (under ns.LastVals) AND Block(H+1)+Commit(H+1) (AppHash==ns.AppHash under ns.Vals).
+//   - Verifies DecodeNonVM + RulesVersion BEFORE committing snapshots/, blockstore.db (BaseHeight=H), and state_tip.json!
+func prod_peer_snapshot_sync_join(
+    data_dir str,
+    chain_id str,
+    trust_sha str,
+    snap_rpcs_csv str,
+    app_opts gnoland.AppOptions
+) (i64, str) {
+    if len(data_dir) == 0 {
+        return 0, "--snapshot-sync requires --home/--data-dir"
+    }
+    // Fail closed if home already has ANY chain state (also prevents accidental re-join on restart with --snapshot-sync!)
+    bs_p := data_dir + "/blockstore.db"
+    snap_dir := data_dir + "/snapshots"
+    if file_exists(bs_p) || file_exists(bs_p + ".CURRENT") || file_exists(bs_p + ".base") ||
+       file_exists(data_dir + "/state_tip.json") || file_exists(data_dir + "/tx_index.dat") ||
+       file_exists(data_dir + "/priv_validator_state.json") || file_exists(snap_dir + "/heights") {
+        return 0, "--snapshot-sync requires an empty home directory (existing chain state found; remove --snapshot-sync on restart)"
+    }
+    rpcs := gnoland.SplitChar(snap_rpcs_csv, 44)
+    if len(rpcs) == 0 {
+        return 0, "--snapshot-sync requires --snapshot-rpc <url,...>"
+    }
+
+    var found_rpc str = ""
+    var snap_h i64 = 0
+    var snap_size i64 = 0
+    var ri i64 = 0
+    for ri < len(rpcs) && len(found_rpc) == 0 {
+        url := trim_ws_str(rpcs[ri])
+        if len(url) > 0 {
+            code, body := prod_http_get_url(url, "/snapshots/list", 5000)
+            if code == 200 && len(body) > 0 {
+                lines := gnoland.SplitChar(body, 10)
+                var li i64 = 0
+                for li < len(lines) {
+                    parts := gnoland.SplitChar(trim_ws_str(lines[li]), 32)
+                    if len(parts) >= 3 {
+                        cand_sha, ok_sha := normalize_hex64(parts[1])
+                        cand_h, ok_h := storage.ParseI64Dec(parts[0])
+                        cand_sz, ok_sz := storage.ParseI64Dec(parts[2])
+                        if ok_sha && ok_h && ok_sz && cand_sha == trust_sha && cand_h >= 1 && cand_sz > 0 && cand_sz <= 67108864 {
+                            found_rpc = url
+                            snap_h = cand_h
+                            snap_size = cand_sz
+                            break
+                        }
+                    }
+                    li++
+                }
+            }
+        }
+        ri++
+    }
+    if len(found_rpc) == 0 {
+        return 0, "no --snapshot-rpc offered a snapshot with immutable blocks sidecar matching --trust-snapshot-sha256 " + trust_sha
+    }
+
+    // Download full snapshot in bounded 512 KiB chunks
+    var snap_bz []u8 = make([]u8, 0)
+    var off i64 = 0
+    for off < snap_size {
+        var req_len i64 = 524288
+        if snap_size - off < req_len { req_len = snap_size - off }
+        q := "/snapshots/chunk?height=" + i64_to_str(snap_h) + "&offset=" + i64_to_str(off) + "&len=" + i64_to_str(req_len)
+        c, hbody := prod_http_get_url(found_rpc, q, 10000)
+        if c != 200 || len(hbody) == 0 {
+            return 0, "snapshot chunk download failed at offset " + i64_to_str(off) + " (HTTP " + i64_to_str(c) + ")"
+        }
+        chunk := crypto.HexToBytes(trim_ws_str(hbody))
+        if len(chunk) != req_len {
+            return 0, "snapshot chunk length mismatch at offset " + i64_to_str(off)
+        }
+        var ci i64 = 0
+        for ci < len(chunk) {
+            push(mut snap_bz, chunk[ci])
+            ci++
+        }
+        off = off + len(chunk)
+    }
+    got_sha := sha256_hex(bytes_to_str(snap_bz))
+    if got_sha != trust_sha {
+        return 0, "downloaded snapshot sha256 " + got_sha + " does not match trusted " + trust_sha
+    }
+    ns, derr, _ := gnoland.NodeSnapshotDecode(snap_bz)
+    if derr != "" {
+        return 0, "downloaded snapshot decode failed: " + derr
+    }
+    if ns.Height != snap_h {
+        return 0, "downloaded snapshot height mismatch"
+    }
+
+    // ALWAYS require and verify BOTH Block(H)+Commit(H) AND Block(H+1)+Commit(H+1) from immutable sidecar!
+    bc, bbody := prod_http_get_url(found_rpc, "/snapshots/blocks?height=" + i64_to_str(snap_h), 10000)
+    if bc != 200 || len(bbody) == 0 {
+        return 0, "failed to fetch immutable snapshot blocks sidecar (HTTP " + i64_to_str(bc) + ")"
+    }
+    blines := gnoland.SplitChar(bbody, 10)
+    if len(blines) < 4 {
+        return 0, "malformed snapshot blocks sidecar (expected 4 hex lines: H, CommitH, H+1, CommitH+1)"
+    }
+    blk_h, be1 := blockchain.DecodeBlock(crypto.HexToBytes(trim_ws_str(blines[0])))
+    if be1 != "" { return 0, "decode snapshot Block(H) failed: " + be1 }
+    cm_h, ce1 := blockchain.DecodeCommit(crypto.HexToBytes(trim_ws_str(blines[1])))
+    if ce1 != "" { return 0, "decode snapshot Commit(H) failed: " + ce1 }
+    blk_h1, be2 := blockchain.DecodeBlock(crypto.HexToBytes(trim_ws_str(blines[2])))
+    if be2 != "" { return 0, "decode snapshot Block(H+1) failed: " + be2 }
+    cm_h1, ce2 := blockchain.DecodeCommit(crypto.HexToBytes(trim_ws_str(blines[3])))
+    if ce2 != "" { return 0, "decode snapshot Commit(H+1) failed: " + ce2 }
+
+    if blk_h.Header.Height != ns.Height || blk_h.Header.ChainID != chain_id {
+        return 0, "snapshot Block(H) height or chain_id mismatch"
+    }
+    if !crypto.BytesEqCt(types.BlockHash(blk_h), ns.LastBid.Hash) {
+        return 0, "snapshot Block(H) hash differs from snapshot last_block_id"
+    }
+    if !crypto.BytesEqCt(blk_h.Header.DataHash, types.TxsHash(blk_h.Txs)) {
+        return 0, "snapshot Block(H) data_hash mismatch"
+    }
+    if !crypto.BytesEqCt(blk_h.Header.ValidatorsHash, types.ValsetHash(ns.LastVals)) {
+        return 0, "snapshot Block(H) validators_hash differs from snapshot last_vals"
+    }
+    if !crypto.BytesEqCt(blk_h.Header.NextValidatorsHash, types.ValsetHash(ns.Vals)) {
+        return 0, "snapshot Block(H) next_validators_hash differs from snapshot vals"
+    }
+    verr_h := types.VerifyCommit(ns.LastVals, chain_id, ns.LastBid, ns.Height, cm_h)
+    if verr_h != "" {
+        return 0, "snapshot Block(H) commit verification failed: " + verr_h
+    }
+    if blk_h1.Header.Height != ns.Height + 1 || blk_h1.Header.ChainID != chain_id {
+        return 0, "snapshot Block(H+1) height or chain_id mismatch"
+    }
+    if !crypto.BytesEqCt(blk_h1.Header.LastBlockID.Hash, ns.LastBid.Hash) {
+        return 0, "snapshot Block(H+1) last_block_id differs from snapshot last_block_id"
+    }
+    if !crypto.BytesEqCt(blk_h1.Header.AppHash, ns.AppHash) {
+        return 0, "snapshot Block(H+1) app_hash differs from snapshot app_hash"
+    }
+    ps_h1 := types.BlockMakePartSet(blk_h1, types.BLOCK_PART_SIZE_BYTES)
+    bid_h1 := types.BlockID{Hash: types.BlockHash(blk_h1), PartsHeader: types.PartSetHeaderOf(ps_h1)}
+    verr_h1 := types.VerifyCommit(ns.Vals, chain_id, bid_h1, ns.Height + 1, cm_h1)
+    if verr_h1 != "" {
+        return 0, "snapshot Block(H+1) commit verification failed: " + verr_h1
+    }
+
+    // Trial-decode app state & check RulesVersion BEFORE writing anything to `<data_dir>`!
+    var trial_app Ref[gnoland.GnoLandApp] = gnoland.NewGnoLandApp(app_opts)
+    aerr := gnoland.DecodeNonVM(ns.AppBz, app_opts, mut trial_app)
+    if aerr != "" {
+        return 0, "snapshot app state decode failed: " + aerr
+    }
+    rverr := gnoland.GnolandRulesInRange(trial_app.RulesVersion)
+    if rverr != "" {
+        return 0, "snapshot " + rverr
+    }
+
+    // Stage & commit verified snapshot + base_height=H blockstore + state_tip.json atomically!
+    stage_dir := data_dir + "/.snapshot_sync_staging"
+    _ = dir_mkdir_all(stage_dir)
+    if dir_mkdir_all(snap_dir) < 0 {
+        return 0, "cannot create snapshots dir: " + snap_dir
+    }
+    st_snap := stage_dir + "/" + i64_to_str(snap_h) + ".snap"
+    w1 := storage.WriteFileAtomic(st_snap, snap_bz)
+    if w1 != "" { return 0, "staging snapshot write failed: " + w1 }
+    if file_rename(st_snap, snap_dir + "/" + i64_to_str(snap_h) + ".snap") < 0 {
+        return 0, "failed to commit staged snapshot file"
+    }
+    w2 := storage.WriteFileAtomic(snap_dir + "/" + i64_to_str(snap_h) + ".sha256",
+        str_to_bytes(got_sha + " " + i64_to_str(len(snap_bz)) + "\n"))
+    if w2 != "" { return 0, "failed to write snapshot sha256: " + w2 }
+    w3 := storage.WriteFileAtomic(snap_dir + "/" + i64_to_str(snap_h) + ".blocks", str_to_bytes(bbody))
+    if w3 != "" { return 0, "failed to write snapshot blocks sidecar: " + w3 }
+    w4 := storage.WriteFileAtomic(snap_dir + "/heights", str_to_bytes(i64_to_str(snap_h) + "\n"))
+    if w4 != "" { return 0, "failed to write snapshots/heights: " + w4 }
+
+    dbs0, dbe := storage.DiskBsOpenStrict(bs_p)
+    if dbe != "" { return 0, "failed to initialize blockstore for snapshot-sync: " + dbe }
+    var dbs Ref[storage.DiskBlockStore] = dbs0
+    bse1 := storage.DiskBsSetBaseHeight(mut dbs, snap_h)
+    if bse1 != "" {
+        storage.DiskBsClose(mut dbs)
+        return 0, bse1
+    }
+    bse2 := storage.DiskBsSaveBlockIndexedOnly(mut dbs, blk_h, cm_h, true)
+    if bse2 != "" {
+        storage.DiskBsClose(mut dbs)
+        return 0, bse2
+    }
+    storage.DiskBsClose(mut dbs)
+    terr := prod_write_state_tip(data_dir, snap_h, ns.AppHash)
+    if terr != "" { return 0, "failed to write state_tip.json: " + terr }
+    _ = file_remove(stage_dir)
+    print_str("[snapshot-sync] joined at height " + i64_to_str(snap_h) + " sha256=" + got_sha + " base_height=" + i64_to_str(snap_h) + " (zero genesis replay)\n")
+    _ = flush_stdout()
+    return snap_h, ""
+}
+
 func prod_write_snapshot_now(
     snap_dir str,
     h i64,
@@ -4508,9 +5083,120 @@ func prod_write_snapshot_now(
     for i < len(drop) {
         _ = file_remove(snap_dir + "/" + i64_to_str(drop[i]) + ".snap")
         _ = file_remove(snap_dir + "/" + i64_to_str(drop[i]) + ".sha256")
+        _ = file_remove(snap_dir + "/" + i64_to_str(drop[i]) + ".blocks")
         i++
     }
     print_str("[snapshot] wrote height " + i64_to_str(h) + " to " + path + "\n")
+    _ = flush_stdout()
+    return ""
+}
+
+// Enqueues snapshot write off-loop to the dedicated ProdSnapWriter; returns true if a snapshot job was enqueued for `h`.
+func prod_enqueue_snapshot_if_due(
+    sw ProdSnapWriter,
+    snap_dir str,
+    snap_interval i64,
+    snap_keep_recent i64,
+    halt_height i64,
+    allow_foreign_app_hash bool,
+    h i64,
+    last_enqueued_snap_h i64,
+    last_bid types.BlockID,
+    last_time_sec i64,
+    last_total_txs i64,
+    last_results_hash []u8,
+    last_app_hash []u8,
+    valset_last Ref[types.ValidatorSet],
+    valset_cur Ref[types.ValidatorSet],
+    valset_next Ref[types.ValidatorSet],
+    app Ref[gnoland.GnoLandApp],
+    tx_res []gnoland.GnoTxResultEntry,
+    mut mstats Ref[NodeMetricStats]
+) bool {
+    // Refresh published durable metrics from background writer
+    st := mutex_get(sw.state_mu)
+    if !is_nil(mstats) {
+        if st.durable_latest_h > mstats.snap_latest_height { mstats.snap_latest_height = st.durable_latest_h }
+        if st.written_total > mstats.snapshots_written_total { mstats.snapshots_written_total = st.written_total }
+    }
+    if allow_foreign_app_hash || snap_dir == "" || snap_interval <= 0 || h < 1 { return false }
+    if app.NeedsBinary != "" { return false }
+    var newest i64 = last_enqueued_snap_h
+    if st.durable_latest_h > newest { newest = st.durable_latest_h }
+    due, why := gnoland.NodeSnapshotDueState(app, valset_cur, valset_next, h, newest, snap_interval, halt_height)
+    if why != "" { print_str("[snapshot] skip height " + i64_to_str(h) + ": " + why + "\n") }
+    if !due { return false }
+    sbz := gnoland.NodeSnapshotEncodeFields(
+        h, last_bid, last_time_sec, last_total_txs, 1,
+        last_results_hash, last_app_hash,
+        valset_last, valset_cur, valset_next,
+        app, tx_res, make([]rpc.BlockResultsEntry, 0), make([]rpc.TxResultEntry, 0)
+    )
+    sent := chan_try_send(sw.jobs_ch, ProdSnapJob{
+        kind: 1, snap_dir: snap_dir, height: h, halt: halt_height, keep_recent: snap_keep_recent,
+        sbz: sbz, blocks_text: "", ack_ch: make(Chan[i64], 1),
+    })
+    if sent <= 0 {
+        print_str("[snapshot] warn: background snapshot writer busy at height " + i64_to_str(h) + "; skipping\n")
+        return false
+    }
+    return true
+}
+
+// Prunes DiskBlockStore safely up to min(oldest_kept_durable_snap_h, tip - retain_blocks + 1)
+// and evicts pruned heights from the in-RAM block caches so RAM and disk stay consistent!
+func prod_maybe_prune_blockstore(
+    mut dbs Ref[storage.DiskBlockStore],
+    sw ProdSnapWriter,
+    tip_h i64,
+    retain_blocks i64,
+    mut blocks_by_height Map[i64, str],
+    mut raw_blocks_by_height Map[i64, types.Block]
+) str {
+    if is_nil(dbs) || retain_blocks <= 0 || tip_h <= retain_blocks {
+        return ""
+    }
+    st := mutex_get(sw.state_mu)
+    if st.oldest_kept_h <= 1 {
+        return ""
+    }
+    var target i64 = tip_h - retain_blocks + 1
+    if st.oldest_kept_h < target {
+        target = st.oldest_kept_h
+    }
+    var batch i64 = retain_blocks / 2
+    if batch < 5 { batch = 5 }
+    if target <= dbs.BaseHeight || (target - dbs.BaseHeight) < batch {
+        return ""
+    }
+    bytes_before := storage.DiskBsActiveBytes(dbs)
+    t0 := time_ms()
+    perr := storage.DiskBsPruneTo(mut dbs, target)
+    if perr != "" {
+        print_str("CRITICAL [AION_CONS] STOP: blockstore prune to base=" + i64_to_str(target) + " failed: " + perr + "\n")
+        _ = flush_stdout()
+        return perr
+    }
+    // Evict pruned heights from RAM caches
+    bks := map_keys(blocks_by_height)
+    var bi i64 = 0
+    for bi < len(bks) {
+        if bks[bi] < dbs.BaseHeight {
+            map_del(mut blocks_by_height, bks[bi])
+        }
+        bi++
+    }
+    rks := map_keys(raw_blocks_by_height)
+    var ri i64 = 0
+    for ri < len(rks) {
+        if rks[ri] < dbs.BaseHeight {
+            map_del(mut raw_blocks_by_height, rks[ri])
+        }
+        ri++
+    }
+    bytes_after := storage.DiskBsActiveBytes(dbs)
+    print_str("[storage] pruned blockstore base_height=" + i64_to_str(dbs.BaseHeight) + " tip=" + i64_to_str(dbs.IndexedHeight) +
+        " bytes=" + i64_to_str(bytes_before) + "->" + i64_to_str(bytes_after) + " ms=" + i64_to_str(time_ms() - t0) + "\n")
     _ = flush_stdout()
     return ""
 }
@@ -5040,6 +5726,12 @@ func cons_prune_caches(
 
 // Single canonical block executor for live commit, disk replay, and CH_BLOCKCHAIN catchup.
 // Returns (app_hash, results_hash, validator_updates, needs_binary_err).
+// Caps tx index log/data fields deterministically so a large realm return value can NEVER exceed DISK_TX_IDX_MAX_VAL (1 MiB) and halt validators!
+func trunc_tx_idx_str(s str, max_len i64) str {
+    if len(s) <= max_len { return s }
+    return str_slice(s, 0, max_len) + "...[truncated]"
+}
+
 func cons_apply_block_to_app(
     mut app Ref[gnoland.GnoLandApp],
     chain_id str,
@@ -5047,7 +5739,9 @@ func cons_apply_block_to_app(
     mut tracked_addrs []str,
     mut txs_by_hash Map[str, str],
     mut recent_tx_hashes []str,
-    mut tx_res_list []gnoland.GnoTxResultEntry
+    mut tx_res_list []gnoland.GnoTxResultEntry,
+    mut blk_tx_keys []str,
+    mut blk_tx_vals []str
 ) ([]u8, []u8, []abci.ValidatorUpdate, str) {
     _ = gnoland.GnolandBeginBlock(mut app, abci.RequestBeginBlock{
         Hash: types.BlockHash(blk),
@@ -5103,7 +5797,19 @@ func cons_apply_block_to_app(
         tx_hx := tmhash.SumHex(tx_bz)
         var ok_s str = "true"
         if dres.Base.Code != 0 { ok_s = "false" }
-        map_set(mut txs_by_hash, tx_hx, "{\"hash\":\"" + tx_hx + "\",\"height\":" + i64_to_str(blk.Header.Height) + ",\"index\":" + i64_to_str(ti) + ",\"ok\":" + ok_s + ",\"tx_result\":{\"code\":" + i64_to_str(dres.Base.Code) + ",\"gas_used\":" + i64_to_str(dres.GasUsed) + ",\"log\":\"" + vm.VMJSONEscape(dres.Base.Log) + "\",\"data\":\"" + vm.VMJSONEscape(bytes_to_str(dres.Base.Data)) + "\"},\"gas_used\":" + i64_to_str(dres.GasUsed) + ",\"log\":\"" + vm.VMJSONEscape(dres.Base.Log) + "\"}")
+        log_esc := vm.VMJSONEscape(trunc_tx_idx_str(dres.Base.Log, 16384))
+        data_esc := vm.VMJSONEscape(trunc_tx_idx_str(bytes_to_str(dres.Base.Data), 65536))
+        tx_js := "{\"hash\":\"" + tx_hx + "\",\"height\":" + i64_to_str(blk.Header.Height) + ",\"index\":" + i64_to_str(ti) + ",\"ok\":" + ok_s + ",\"tx_result\":{\"code\":" + i64_to_str(dres.Base.Code) + ",\"gas_used\":" + i64_to_str(dres.GasUsed) + ",\"log\":\"" + log_esc + "\",\"data\":\"" + data_esc + "\"},\"gas_used\":" + i64_to_str(dres.GasUsed) + ",\"log\":\"" + log_esc + "\"}"
+        // Match DiskTxIndex upgrade-only semantics in RAM cache: success replaces earlier failure, failure never overwrites success!
+        var ram_should_set bool = !map_has(txs_by_hash, tx_hx)
+        if !ram_should_set && dres.Base.Code == 0 && str_find(map_get(txs_by_hash, tx_hx), "\"ok\":true") < 0 {
+            ram_should_set = true
+        }
+        if ram_should_set {
+            map_set(mut txs_by_hash, tx_hx, tx_js)
+        }
+        push(mut blk_tx_keys, tx_hx)
+        push(mut blk_tx_vals, tx_js)
         push(mut recent_tx_hashes, tx_hx)
         push(mut tx_res_list, gnoland.GnoTxResultEntry{
             HashHex: tx_hx, Height: blk.Header.Height, Index: ti,
@@ -5126,8 +5832,8 @@ func cons_apply_block_to_app(
     return cres.Data, state.DeliverResultsHash(d_res), eresp.ValidatorUpdates, app.NeedsBinary
 }
 
-// Persists a committed block & +2/3 commit to O(1)-indexed DiskBlockStore and updates state_tip.json.
-func prod_save_block_disk(mut dbs Ref[storage.DiskBlockStore], data_dir str, blk types.Block, commit types.Commit, app_hash []u8) str {
+// Strict crash-safe commit ordering: (1) DiskBlockStore + fsync -> (2) DiskTxIndex + fsync -> (3) state_tip.json + fsync!
+func prod_save_block_disk(mut dbs Ref[storage.DiskBlockStore], mut tx_idx Ref[storage.DiskTxIndex], data_dir str, blk types.Block, commit types.Commit, app_hash []u8, blk_tx_keys []str, blk_tx_vals []str) str {
     if is_nil(dbs) {
         return ""
     }
@@ -5136,6 +5842,14 @@ func prod_save_block_disk(mut dbs Ref[storage.DiskBlockStore], data_dir str, blk
         print_str("CRITICAL [AION_CONS] STOP: block " + i64_to_str(blk.Header.Height) + " was not saved to " + dbs.Path + ": " + err + "\n")
         _ = flush_stdout()
         return err
+    }
+    if !is_nil(tx_idx) && len(blk_tx_keys) > 0 {
+        txerr := storage.DiskTxIndexPutBatch(mut tx_idx, blk_tx_keys, blk_tx_vals, true)
+        if txerr != "" {
+            print_str("CRITICAL [AION_CONS] STOP: block " + i64_to_str(blk.Header.Height) + " tx_index.dat write failed: " + txerr + "\n")
+            _ = flush_stdout()
+            return txerr
+        }
     }
     terr := prod_write_state_tip(data_dir, blk.Header.Height, app_hash)
     if terr != "" {
@@ -6608,7 +7322,13 @@ func run_production_node(
     seeds_csv str,
     pex_enabled bool,
     private_peer_ids_csv str,
-    allow_private_addrs bool
+    allow_private_addrs bool,
+    retain_blocks i64,
+    snap_keep_recent i64,
+    tx_index_enabled bool,
+    snapshot_sync bool,
+    trust_snap_sha str,
+    snap_rpcs_csv str
 ) i64 {
     _ = sig_trap_shutdown()
     if !file_exists(genesis_path) {
@@ -6635,6 +7355,10 @@ func run_production_node(
         if file_exists(data_dir + "/secrets/priv_validator_key.json") || file_exists(data_dir + "/priv_validator_key.json") {
             print_str("[AION_CONS] --full-node: ignoring priv_validator_key.json on disk (signer disabled)\n")
         }
+    }
+    if retain_blocks > 0 && snap_interval <= 0 {
+        print_str("gnoland node error: --retain-blocks requires --snapshot-interval > 0 (pruning needs a durable snapshot)\n")
+        return 1
     }
     var peers []ConsPeerSlot = cons_parse_peers_csv(peers_csv)
     seeds_err := cons_append_seeds_csv(mut peers, seeds_csv)
@@ -6778,14 +7502,24 @@ func run_production_node(
         _ = gnoland.GnolandCommit(mut app)
     }
 
-    // 3. Open strict DiskBlockStore, refuse legacy cons_blocks.hex-only homes, enforce anti-double-sign!
+    // 3. Optional M3 trust-pinned peer snapshot join (BEFORE opening blockstore/tx_index!)
+    if snapshot_sync {
+        _, jerr := prod_peer_snapshot_sync_join(data_dir, chain_id, trust_snap_sha, snap_rpcs_csv, app.Opts)
+        if jerr != "" {
+            print_str("CRITICAL gnoland node error: snapshot-sync failed: " + jerr + "\n")
+            return 1
+        }
+    }
+
+    // Open strict DiskBlockStore + optional DiskTxIndex, refuse legacy cons_blocks.hex-only homes, enforce anti-double-sign!
     var pv_state_path str = ""
     var lock_state_path str = ""
     var snap_dir str = ""
     var dbs Ref[storage.DiskBlockStore] = nil
+    var tx_idx Ref[storage.DiskTxIndex] = nil
     if data_dir != "" {
         _ = dir_mkdir_all(data_dir)
-        if file_exists(data_dir + "/cons_blocks.hex") && !file_exists(data_dir + "/blockstore.db") {
+        if file_exists(data_dir + "/cons_blocks.hex") && !file_exists(data_dir + "/blockstore.db") && !file_exists(data_dir + "/blockstore.db.CURRENT") {
             print_str("CRITICAL gnoland node error: legacy cons_blocks.hex found without blockstore.db in " + data_dir + "; refusing unmigrated legacy home\n")
             return 1
         }
@@ -6796,10 +7530,20 @@ func run_production_node(
         }
         dbs = dbs0
         snap_dir = data_dir + "/snapshots"
+        if tx_index_enabled {
+            txi0, txie := storage.DiskTxIndexOpen(data_dir + "/tx_index.dat")
+            if txie != "" {
+                storage.DiskBsClose(mut dbs)
+                print_str("CRITICAL gnoland node error: DiskTxIndex open failed: " + txie + "\n")
+                return 1
+            }
+            tx_idx = txi0
+        }
         if !full_node {
             pv_state_path = data_dir + "/priv_validator_state.json"
             lock_state_path = data_dir + "/consensus_lock.json"
             if dbs.IndexedHeight > 0 && !file_exists(pv_state_path) {
+                storage.DiskTxIndexClose(mut tx_idx)
                 storage.DiskBsClose(mut dbs)
                 print_str("CRITICAL gnoland node error: blockstore has blocks up to height " + i64_to_str(dbs.IndexedHeight) + " but priv_validator_state.json is missing; refusing to start to prevent double-signing\n")
                 return 1
@@ -6898,8 +7642,15 @@ func run_production_node(
             }
         }
         if snap_h == 0 {
+            if dbs.BaseHeight > 1 {
+                storage.DiskTxIndexClose(mut tx_idx)
+                storage.DiskBsClose(mut dbs)
+                print_str("CRITICAL gnoland node error: blockstore base_height=" + i64_to_str(dbs.BaseHeight) + " > 1 requires a verified snapshot >= base_height\n")
+                return 1
+            }
             gverr := gnoland.GnolandRulesInRange(app.RulesVersion)
             if gverr != "" {
+                storage.DiskTxIndexClose(mut tx_idx)
                 storage.DiskBsClose(mut dbs)
                 print_str("CRITICAL gnoland node error: no usable snapshot and genesis " + gverr + "\n")
                 return 1
@@ -6912,6 +7663,7 @@ func run_production_node(
             }
             blk_r, cm_r, lerr := storage.DiskBsLoadBlockIndexed(dbs, rh)
             if lerr != "" {
+                storage.DiskTxIndexClose(mut tx_idx)
                 storage.DiskBsClose(mut dbs)
                 print_str("CRITICAL gnoland node error: stored block " + i64_to_str(rh) + " unreadable/corrupt: " + lerr + "\n")
                 return 1
@@ -6922,11 +7674,23 @@ func run_production_node(
                 last_app_hash, last_results_hash, valset_last, valset_cur, valset_next, cp, allow_foreign_app_hash
             )
             if cverr != "" {
+                storage.DiskTxIndexClose(mut tx_idx)
                 storage.DiskBsClose(mut dbs)
                 print_str("CRITICAL gnoland node error: stored block " + i64_to_str(rh) + " failed verification: " + cverr + "\n")
                 return 1
             }
-            ah_r, rh_r, vu_r, nb_r := cons_apply_block_to_app(mut app, chain_id, blk_r, mut tracked_addrs, mut txs_by_hash, mut recent_tx_hashes, mut tx_res_list)
+            var r_tx_ks []str = make([]str, 0)
+            var r_tx_vs []str = make([]str, 0)
+            ah_r, rh_r, vu_r, nb_r := cons_apply_block_to_app(mut app, chain_id, blk_r, mut tracked_addrs, mut txs_by_hash, mut recent_tx_hashes, mut tx_res_list, mut r_tx_ks, mut r_tx_vs)
+            if !is_nil(tx_idx) && len(r_tx_ks) > 0 {
+                tx_rerr := storage.DiskTxIndexPutBatch(mut tx_idx, r_tx_ks, r_tx_vs, true)
+                if tx_rerr != "" {
+                    storage.DiskTxIndexClose(mut tx_idx)
+                    storage.DiskBsClose(mut dbs)
+                    print_str("CRITICAL gnoland node error: tx_index replay write failed at height " + i64_to_str(rh) + ": " + tx_rerr + "\n")
+                    return 1
+                }
+            }
             last_app_hash = ah_r
             last_results_hash = rh_r
             map_set(mut blocks_by_height, blk_r.Header.Height, format_tm2_block_result_json(blk_r, bid_r))
@@ -7013,6 +7777,7 @@ func run_production_node(
     if len(eff_p2p_host) == 0 { eff_p2p_host = "127.0.0.1" }
     var rpc_fd i64 = -1
     var pool RpcPool = new_rpc_pool(empty_rpc_read_snapshot(chain_id, moniker, node_id), eff_rpc_workers)
+    pool.snap_dir = snap_dir
     var rpc_tids []i64 = make([]i64, 0)
     if rpc_port > 0 {
         rpc_fd = tcp_listen_addr(eff_rpc_host, rpc_port)
@@ -7252,6 +8017,20 @@ func run_production_node(
     var rx_peer_cursor i64 = 0
     var peer_threads_map Map[i64, P2PPeerThreads] = make(Map[i64, P2PPeerThreads])
 
+    // M3 Dedicated Background Snapshot Writer + immutable <H>.blocks sidecar tracker
+    var init_oldest_snap i64 = 0
+    if len(snap_dir) > 0 {
+        init_shs := snapshot_heights(snap_dir, 9223372036854775807, false)
+        if len(init_shs) > 0 {
+            init_oldest_snap = init_shs[0]
+        }
+    }
+    snap_writer := spawn_prod_snap_writer(mstats.snap_latest_height, init_oldest_snap)
+    var last_enqueued_snap_h i64 = mstats.snap_latest_height
+    var pending_sidecar_h i64 = 0
+    var pending_sidecar_blk types.Block = blockchain.EmptyBlock()
+    var pending_sidecar_cm types.Commit = types.EmptyCommit()
+
     var disk_err str = ""
     var exit_status i64 = 0
     var halt_grace_until_ms i64 = 0
@@ -7313,6 +8092,13 @@ func run_production_node(
                 }
                 if map_has(txs_by_hash, hx) {
                     sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":" + map_get(txs_by_hash, hx) + "}")
+                } else if !is_nil(tx_idx) {
+                    dtx_js, dtx_ok := storage.DiskTxIndexGet(tx_idx, hx)
+                    if dtx_ok {
+                        sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":" + dtx_js + "}")
+                    } else {
+                        sresp = http_resp(404, "Not Found", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"error\":{\"code\":-32603,\"message\":\"tx not found\"}}")
+                    }
                 } else {
                     sresp = http_resp(404, "Not Found", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"error\":{\"code\":-32603,\"message\":\"tx not found\"}}")
                 }
@@ -7329,6 +8115,8 @@ func run_production_node(
                 if bh_q <= 0 { bh_q = last_height }
                 if map_has(blocks_by_height, bh_q) {
                     sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rid_b + ",\"result\":" + map_get(blocks_by_height, bh_q) + "}")
+                } else if !is_nil(dbs) && bh_q >= 1 && bh_q < dbs.BaseHeight {
+                    sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rid_b + ",\"error\":{\"code\":-32603,\"message\":\"block pruned (base_height=" + i64_to_str(dbs.BaseHeight) + ")\"}}")
                 } else if !is_nil(dbs) && bh_q >= dbs.BaseHeight && bh_q <= dbs.IndexedHeight {
                     blk_q, _, bq_err := storage.DiskBsLoadBlockIndexed(dbs, bh_q)
                     if bq_err == "" {
@@ -8169,16 +8957,27 @@ func run_production_node(
                                         cons_peer_close(mut pcur)
                                         break
                                     } else {
-                                        ah_c, rh_c, vu_c, nb_c := cons_apply_block_to_app(mut app, chain_id, blk_h, mut tracked_addrs, mut txs_by_hash, mut recent_tx_hashes, mut tx_res_list)
+                                        var c_tx_ks []str = make([]str, 0)
+                                        var c_tx_vs []str = make([]str, 0)
+                                        ah_c, rh_c, vu_c, nb_c := cons_apply_block_to_app(mut app, chain_id, blk_h, mut tracked_addrs, mut txs_by_hash, mut recent_tx_hashes, mut tx_res_list, mut c_tx_ks, mut c_tx_vs)
                                         last_app_hash = ah_c
                                         last_results_hash = rh_c
                                         map_set(mut blocks_by_height, cur_height, format_tm2_block_result_json(blk_h, bid_c))
                                         map_set(mut raw_blocks_by_height, cur_height, blk_h)
                                         cons_prune_caches(mut blocks_by_height, mut raw_blocks_by_height, mut txs_by_hash, mut recent_tx_hashes, cur_height)
-                                        disk_err = prod_save_block_disk(mut dbs, data_dir, blk_h, blk_h1.LastCommit, last_app_hash)
+                                        disk_err = prod_save_block_disk(mut dbs, mut tx_idx, data_dir, blk_h, blk_h1.LastCommit, last_app_hash, c_tx_ks, c_tx_vs)
                                         if disk_err != "" {
                                             mstats.disk_save_errors_total = mstats.disk_save_errors_total + 1
                                             break
+                                        }
+                                        // If previous height H-1 had a snapshot enqueued, write its immutable <H-1>.blocks sidecar now that H committed!
+                                        if pending_sidecar_h > 0 && cur_height == pending_sidecar_h + 1 && len(snap_dir) > 0 {
+                                            sc_txt := prod_format_snap_blocks_sidecar(pending_sidecar_blk, pending_sidecar_cm, blk_h, blk_h1.LastCommit)
+                                            _ = chan_try_send(snap_writer.jobs_ch, ProdSnapJob{
+                                                kind: 2, snap_dir: snap_dir, height: pending_sidecar_h, halt: 0, keep_recent: 0,
+                                                sbz: make([]u8, 0), blocks_text: sc_txt, ack_ch: make(Chan[i64], 1),
+                                            })
+                                            pending_sidecar_h = 0
                                         }
                                         cons_evict_committed_txs(mut pending_txs, mut pending_txs_seen, blk_h.Txs)
                                         pending_txs_bytes = 0
@@ -8208,11 +9007,22 @@ func run_production_node(
                                             my_val_idx = -1
                                             found_me = false
                                         }
-                                        prod_write_snapshot_if_due(
-                                            snap_dir, snap_interval, halt_height, allow_foreign_app_hash,
-                                            last_height, last_bid, last_time_sec, last_total_txs, last_results_hash, last_app_hash,
+                                        if prod_enqueue_snapshot_if_due(
+                                            snap_writer, snap_dir, snap_interval, snap_keep_recent, halt_height, allow_foreign_app_hash,
+                                            last_height, last_enqueued_snap_h, last_bid, last_time_sec, last_total_txs, last_results_hash, last_app_hash,
                                             valset_last, valset_cur, valset_next, app, tx_res_list, mut mstats
-                                        )
+                                        ) {
+                                            last_enqueued_snap_h = last_height
+                                            pending_sidecar_h = last_height
+                                            pending_sidecar_blk = blk_h
+                                            pending_sidecar_cm = last_commit
+                                        }
+                                        perr_c := prod_maybe_prune_blockstore(mut dbs, snap_writer, last_height, retain_blocks, mut blocks_by_height, mut raw_blocks_by_height)
+                                        if perr_c != "" {
+                                            exit_status = 1
+                                            disk_err = perr_c
+                                            break
+                                        }
                                         if nb_c != "" {
                                             print_str("[upgrade] stopping at height " + i64_to_str(last_height) + " app_hash " + crypto.BytesToHex(last_app_hash) + ": " + nb_c + "\n")
                                             _ = flush_stdout()
@@ -8221,6 +9031,7 @@ func run_production_node(
                                             break
                                         }
                                         if halt_height > 0 && last_height >= halt_height {
+                                            prod_snap_writer_drain(snap_writer)
                                             hserr_c := prod_write_halt_snapshot(
                                                 snap_dir, halt_height, allow_foreign_app_hash, last_height, last_bid, last_time_sec,
                                                 last_total_txs, last_results_hash, last_app_hash, valset_last, valset_cur, valset_next,
@@ -8736,16 +9547,26 @@ func run_production_node(
                         if commit_obj.HasVote[si] == 1 { sig_cnt++ }
                         si++
                     }
-                    ah_cm, rh_cm, vu_cm, nb_cm := cons_apply_block_to_app(mut app, chain_id, commit_blk, mut tracked_addrs, mut txs_by_hash, mut recent_tx_hashes, mut tx_res_list)
+                    var l_tx_ks []str = make([]str, 0)
+                    var l_tx_vs []str = make([]str, 0)
+                    ah_cm, rh_cm, vu_cm, nb_cm := cons_apply_block_to_app(mut app, chain_id, commit_blk, mut tracked_addrs, mut txs_by_hash, mut recent_tx_hashes, mut tx_res_list, mut l_tx_ks, mut l_tx_vs)
                     last_app_hash = ah_cm
                     last_results_hash = rh_cm
                     map_set(mut blocks_by_height, cur_height, format_tm2_block_result_json(commit_blk, pc_maj_bid))
                     map_set(mut raw_blocks_by_height, cur_height, commit_blk)
                     cons_prune_caches(mut blocks_by_height, mut raw_blocks_by_height, mut txs_by_hash, mut recent_tx_hashes, cur_height)
-                    disk_err = prod_save_block_disk(mut dbs, data_dir, commit_blk, commit_obj, last_app_hash)
+                    disk_err = prod_save_block_disk(mut dbs, mut tx_idx, data_dir, commit_blk, commit_obj, last_app_hash, l_tx_ks, l_tx_vs)
                     if disk_err != "" {
                         mstats.disk_save_errors_total = mstats.disk_save_errors_total + 1
                         break
+                    }
+                    if pending_sidecar_h > 0 && cur_height == pending_sidecar_h + 1 && len(snap_dir) > 0 {
+                        sc_txt := prod_format_snap_blocks_sidecar(pending_sidecar_blk, pending_sidecar_cm, commit_blk, commit_obj)
+                        _ = chan_try_send(snap_writer.jobs_ch, ProdSnapJob{
+                            kind: 2, snap_dir: snap_dir, height: pending_sidecar_h, halt: 0, keep_recent: 0,
+                            sbz: make([]u8, 0), blocks_text: sc_txt, ack_ch: make(Chan[i64], 1),
+                        })
+                        pending_sidecar_h = 0
                     }
                     cons_evict_committed_txs(mut pending_txs, mut pending_txs_seen, commit_blk.Txs)
                     pending_txs_bytes = 0
@@ -8786,11 +9607,22 @@ func run_production_node(
                         " hash=" + crypto.BytesToHex(last_bid.Hash) + "\n")
                     _ = flush_stdout()
 
-                    prod_write_snapshot_if_due(
-                        snap_dir, snap_interval, halt_height, allow_foreign_app_hash,
-                        last_height, last_bid, last_time_sec, last_total_txs, last_results_hash, last_app_hash,
+                    if prod_enqueue_snapshot_if_due(
+                        snap_writer, snap_dir, snap_interval, snap_keep_recent, halt_height, allow_foreign_app_hash,
+                        last_height, last_enqueued_snap_h, last_bid, last_time_sec, last_total_txs, last_results_hash, last_app_hash,
                         valset_last, valset_cur, valset_next, app, tx_res_list, mut mstats
-                    )
+                    ) {
+                        last_enqueued_snap_h = last_height
+                        pending_sidecar_h = last_height
+                        pending_sidecar_blk = commit_blk
+                        pending_sidecar_cm = last_commit
+                    }
+                    perr_l := prod_maybe_prune_blockstore(mut dbs, snap_writer, last_height, retain_blocks, mut blocks_by_height, mut raw_blocks_by_height)
+                    if perr_l != "" {
+                        exit_status = 1
+                        disk_err = perr_l
+                        break
+                    }
 
                     if rpc_port > 0 {
                         var de_ok i64 = 0
@@ -8813,6 +9645,7 @@ func run_production_node(
                         break
                     }
                     if halt_height > 0 && last_height >= halt_height {
+                        prod_snap_writer_drain(snap_writer)
                         hserr_l := prod_write_halt_snapshot(
                             snap_dir, halt_height, allow_foreign_app_hash, last_height, last_bid, last_time_sec,
                             last_total_txs, last_results_hash, last_app_hash, valset_last, valset_cur, valset_next,
@@ -8901,6 +9734,11 @@ func run_production_node(
             _ = sleep_ms(5)
         }
     }
+
+    // Drain & stop background snapshot writer cleanly before closing storage!
+    prod_snap_writer_drain(snap_writer)
+    prod_snap_writer_stop(snap_writer)
+    storage.DiskTxIndexClose(mut tx_idx)
 
     // Persist AddrBook atomically on clean shutdown before tearing down P2P pools
     if len(addrbook_path) > 0 && netnode.PexAddrBookSize(addrbook) > 0 {
@@ -9141,11 +9979,12 @@ func main() i64 {
         var b_dir str = "/tmp/aionland_bench_storage"
         var b_accs i64 = 10000
         var b_blks i64 = 500
+        var b_retain i64 = 0
         var bi i64 = 2
         for bi < args_len() {
             ba := args_get(bi)
             if ba == "--help" || ba == "-h" {
-                print_str("usage: gnoland bench-storage [--dir <path>] [--accounts <N>] [--blocks <N>]\n")
+                print_str("usage: gnoland bench-storage [--dir <path>] [--accounts <N>] [--blocks <N>] [--retain-blocks <N>]\n")
                 return 0
             } else if ba == "--dir" {
                 bv, ok := require_flag_value("bench-storage", ba, bi)
@@ -9162,6 +10001,11 @@ func main() i64 {
                 if !ok { return 1 }
                 b_blks = bv
                 bi = bi + 2
+            } else if ba == "--retain-blocks" {
+                bv, ok := require_flag_u64_i64("bench-storage", ba, bi)
+                if !ok { return 1 }
+                b_retain = bv
+                bi = bi + 2
             } else {
                 print_str("gnoland bench-storage error: unknown option: " + ba + "\n")
                 return 1
@@ -9170,9 +10014,13 @@ func main() i64 {
         _ = dir_mkdir_all(b_dir)
         kv_p := b_dir + "/state.db"
         bs_p := b_dir + "/blockstore.db"
+        txi_p := b_dir + "/tx_index.dat"
         _ = file_remove(kv_p)
         _ = file_remove(bs_p)
         _ = file_remove(bs_p + ".idx")
+        _ = file_remove(bs_p + ".base")
+        _ = file_remove(bs_p + ".CURRENT")
+        _ = file_remove(txi_p)
 
         t0 := time_ms()
         dkv0, ke := storage.DiskKVOpen(kv_p)
@@ -9244,6 +10092,53 @@ func main() i64 {
         kv_compactions := dkv.Compactions
         kv_live_keys := dkv.LiveKeys
         bs_bytes := dbs.WriteOff
+        var bs_bytes_before_prune i64 = storage.DiskBsActiveBytes(dbs)
+        var bs_bytes_after_prune i64 = bs_bytes_before_prune
+        var prune_ms i64 = 0
+        var prune_base i64 = 1
+        var tx_idx_ok i64 = 0
+        var tx_idx_reopen_ms i64 = 0
+        if b_retain > 0 && b_blks > b_retain {
+            // Also benchmark DiskTxIndex across 1000 indexed txs + DiskBsPruneTo!
+            txi_b0, txie_b := storage.DiskTxIndexOpen(txi_p)
+            if txie_b != "" {
+                print_str("bench-storage tx_index open error: " + txie_b + "\n")
+                return 1
+            }
+            var txi_b Ref[storage.DiskTxIndex] = txi_b0
+            var tks []str = make([]str, 0)
+            var tvs []str = make([]str, 0)
+            var tk_i i64 = 1
+            for tk_i <= 1000 {
+                push(mut tks, "txhash_" + i64_to_str(tk_i))
+                push(mut tvs, "{\"hash\":\"txhash_" + i64_to_str(tk_i) + "\",\"height\":" + i64_to_str(tk_i) + ",\"ok\":true}")
+                tk_i++
+            }
+            _ = storage.DiskTxIndexPutBatch(mut txi_b, tks, tvs, true)
+            storage.DiskTxIndexClose(mut txi_b)
+            t_txr0 := time_ms()
+            txi_r0, txie_r := storage.DiskTxIndexOpen(txi_p)
+            tx_idx_reopen_ms = time_ms() - t_txr0
+            if txie_r == "" {
+                var txi_r Ref[storage.DiskTxIndex] = txi_r0
+                v_t1, ok_t1 := storage.DiskTxIndexGet(txi_r, "txhash_1")
+                v_t2, ok_t2 := storage.DiskTxIndexGet(txi_r, "txhash_1000")
+                if ok_t1 && ok_t2 && str_find(v_t1, "txhash_1") >= 0 && str_find(v_t2, "txhash_1000") >= 0 {
+                    tx_idx_ok = 1
+                }
+                storage.DiskTxIndexClose(mut txi_r)
+            }
+            prune_target := b_blks - b_retain + 1
+            t_pr0 := time_ms()
+            perr_b := storage.DiskBsPruneTo(mut dbs, prune_target)
+            prune_ms = time_ms() - t_pr0
+            if perr_b != "" {
+                print_str("bench-storage prune error: " + perr_b + "\n")
+                return 1
+            }
+            prune_base = dbs.BaseHeight
+            bs_bytes_after_prune = storage.DiskBsActiveBytes(dbs)
+        }
         storage.DiskKVClose(mut dkv)
         storage.DiskBsClose(mut dbs)
 
@@ -9266,12 +10161,13 @@ func main() i64 {
         var dkv_r Ref[storage.DiskKV] = dkv_r0
         t_kv_reopen := time_ms() - t_kv_r0
 
-        // Verify 100 O(1) random-access height seeks across the 500 blocks
+        // Verify 100 O(1) random-access height seeks across the retained range [prune_base .. b_blks]
         t_seek0 := time_ms()
         var s_ok i64 = 0
+        span_h := b_blks - prune_base + 1
         var si i64 = 0
         for si < 100 {
-            target_h := 1 + ((si * 37) % b_blks)
+            target_h := prune_base + ((si * 37) % span_h)
             lb, _, lerr := storage.DiskBsLoadBlockIndexed(dbs_r, target_h)
             if lerr == "" && lb.Header.Height == target_h && len(lb.Txs) == 1 {
                 s_ok++
@@ -9279,6 +10175,12 @@ func main() i64 {
             si++
         }
         t_seeks := time_ms() - t_seek0
+        // If pruned, also assert a pruned height (< prune_base) fails cleanly without corruption!
+        var pruned_clean i64 = 1
+        if prune_base > 1 {
+            _, _, ep_chk := storage.DiskBsLoadBlockIndexed(dbs_r, prune_base - 1)
+            if ep_chk == "" { pruned_clean = 0 }
+        }
         // Verify BOTH hot overwritten keys (0..199) AND cold keys across all accounts after cold reopen!
         var kv_ok_all bool = (dkv_r.LiveKeys == b_accs)
         var ki i64 = 0
@@ -9321,7 +10223,14 @@ func main() i64 {
             " kv_reopen_ms=" + i64_to_str(t_kv_reopen) +
             " seeks_100_ok=" + i64_to_str(s_ok) +
             " seeks_100_ms=" + i64_to_str(t_seeks) +
-            " acc_verify=" + chk_s + "\n")
+            " acc_verify=" + chk_s +
+            " prune_ms=" + i64_to_str(prune_ms) +
+            " prune_base=" + i64_to_str(prune_base) +
+            " bs_before_prune=" + i64_to_str(bs_bytes_before_prune) +
+            " bs_after_prune=" + i64_to_str(bs_bytes_after_prune) +
+            " pruned_clean=" + i64_to_str(pruned_clean) +
+            " tx_idx_ok=" + i64_to_str(tx_idx_ok) +
+            " tx_idx_reopen_ms=" + i64_to_str(tx_idx_reopen_ms) + "\n")
         return 0
     }
     if cmd == "genesis" {
@@ -9486,11 +10395,17 @@ func main() i64 {
         var c_pex bool = true
         var c_private_peer_ids str = ""
         var c_allow_private_addrs bool = false
+        var c_retain_blocks i64 = 0
+        var c_snap_keep_recent i64 = 3
+        var c_tx_index bool = true
+        var c_snapshot_sync bool = false
+        var c_trust_snap_sha str = ""
+        var c_snap_rpcs str = ""
         var ci i64 = 2
         for ci < args_len() {
             ca := args_get(ci)
             if ca == "--help" || ca == "-h" {
-                print_str("usage: gnoland " + cmd + " [--home|--data-dir <dir>] [--genesis <path>] [--priv-val-key <path> | --full-node] [--peer|--peers <host:port,...>] [--seeds <id@host:port,...>] [--pex[=true|false]] [--private-peer-ids <id,...>] [--allow-private-addrs] [--p2p-laddr <host:port> | --p2p-port <port>] [--rpc-laddr <host:port> | --rpc-port <port>] [--external-addr <host:port>] [--rpc-workers <N>] [--snapshot-interval <N>] [--halt-height <H>] [--block-ms <ms>] [--moniker <name>] [--allow-shutdown]\n")
+                print_str("usage: gnoland " + cmd + " [--home|--data-dir <dir>] [--genesis <path>] [--priv-val-key <path> | --full-node] [--peer|--peers <host:port,...>] [--seeds <id@host:port,...>] [--pex[=true|false]] [--private-peer-ids <id,...>] [--allow-private-addrs] [--p2p-laddr <host:port> | --p2p-port <port>] [--rpc-laddr <host:port> | --rpc-port <port>] [--external-addr <host:port>] [--rpc-workers <N>] [--snapshot-interval <N>] [--snapshot-keep-recent <K>] [--retain-blocks <N>] [--tx-index=true|false] [--snapshot-sync --trust-snapshot-sha256 <hex64> --snapshot-rpc <url,...>] [--halt-height <H>] [--block-ms <ms>] [--moniker <name>] [--allow-shutdown]\n")
                 return 0
             } else if ca == "--genesis" {
                 cv, ok := require_flag_value(cmd, ca, ci)
@@ -9638,6 +10553,39 @@ func main() i64 {
             } else if ca == "--allow-private-addrs" {
                 c_allow_private_addrs = true
                 ci = ci + 1
+            } else if ca == "--retain-blocks" {
+                cv, ok := require_flag_u64_i64(cmd, ca, ci)
+                if !ok { return 1 }
+                c_retain_blocks = cv
+                ci = ci + 2
+            } else if ca == "--snapshot-keep-recent" {
+                cv, ok := require_flag_u64_i64(cmd, ca, ci)
+                if !ok { return 1 }
+                c_snap_keep_recent = cv
+                ci = ci + 2
+            } else if ca == "--tx-index" || ca == "--tx-index=true" {
+                c_tx_index = true
+                ci = ci + 1
+            } else if ca == "--tx-index=false" {
+                c_tx_index = false
+                ci = ci + 1
+            } else if ca == "--snapshot-sync" {
+                c_snapshot_sync = true
+                ci = ci + 1
+            } else if ca == "--trust-snapshot-sha256" {
+                cv, ok := require_flag_value(cmd, ca, ci)
+                if !ok { return 1 }
+                c_trust_snap_sha = cv
+                ci = ci + 2
+            } else if ca == "--snapshot-rpc" {
+                cv, ok := require_flag_value(cmd, ca, ci)
+                if !ok { return 1 }
+                if len(c_snap_rpcs) > 0 {
+                    c_snap_rpcs = c_snap_rpcs + "," + cv
+                } else {
+                    c_snap_rpcs = cv
+                }
+                ci = ci + 2
             } else {
                 print_str("gnoland " + cmd + " error: unknown option: " + ca + "\n")
                 return 1
@@ -9659,6 +10607,31 @@ func main() i64 {
             print_str("gnoland " + cmd + " error: --unsafe-test-only is only valid together with --allow-foreign-app-hash\n")
             return 1
         }
+        var norm_trust_sha str = ""
+        if c_snapshot_sync {
+            if !c_full_node {
+                print_str("gnoland " + cmd + " error: --snapshot-sync is only allowed with --full-node\n")
+                return 1
+            }
+            if c_allow_foreign_ah {
+                print_str("gnoland " + cmd + " error: --snapshot-sync is forbidden with --allow-foreign-app-hash\n")
+                return 1
+            }
+            ns_sha, sha_ok := normalize_hex64(c_trust_snap_sha)
+            if !sha_ok {
+                print_str("gnoland " + cmd + " error: --snapshot-sync requires valid 64-hex --trust-snapshot-sha256\n")
+                return 1
+            }
+            norm_trust_sha = ns_sha
+            if len(c_data_dir) == 0 {
+                print_str("gnoland " + cmd + " error: --snapshot-sync requires --home/--data-dir\n")
+                return 1
+            }
+            if len(c_snap_rpcs) == 0 {
+                print_str("gnoland " + cmd + " error: --snapshot-sync requires --snapshot-rpc <url,...>\n")
+                return 1
+            }
+        }
         if c_genesis == "" && c_data_dir != "" {
             if file_exists(c_data_dir + "/config/genesis.json") {
                 c_genesis = c_data_dir + "/config/genesis.json"
@@ -9669,7 +10642,7 @@ func main() i64 {
         if len(c_peers) == 0 && len(c_seeds) == 0 && c_p2p_port == 0 {
             c_peers = "127.0.0.1:26656"
         }
-        return run_production_node(c_genesis, c_pvkey, c_full_node, c_peers, c_p2p_host, c_p2p_port, c_rpc_host, c_rpc_port, c_ext_host, c_ext_port, c_rpc_workers, c_data_dir, c_moniker, c_snap_interval, c_halt_height, c_block_ms, c_allow_foreign_ah, c_allow_shutdown, c_seeds, c_pex, c_private_peer_ids, c_allow_private_addrs)
+        return run_production_node(c_genesis, c_pvkey, c_full_node, c_peers, c_p2p_host, c_p2p_port, c_rpc_host, c_rpc_port, c_ext_host, c_ext_port, c_rpc_workers, c_data_dir, c_moniker, c_snap_interval, c_halt_height, c_block_ms, c_allow_foreign_ah, c_allow_shutdown, c_seeds, c_pex, c_private_peer_ids, c_allow_private_addrs, c_retain_blocks, c_snap_keep_recent, c_tx_index, c_snapshot_sync, norm_trust_sha, c_snap_rpcs)
     }
     if cmd == "p2p-bridge" {
         var peer_addr str = "127.0.0.1:26656"

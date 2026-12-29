@@ -732,15 +732,80 @@ func DiskWALClose(mut dw Ref[DiskWAL]) {
 }
 
 type DiskBlockStore struct {
+    RootPath      str
+    Gen           i64 // 0 = legacy `<RootPath>`, >=1 = `<RootPath>.g<Gen>` committed via `<RootPath>.CURRENT`
     Path          str
     IdxPath       str
     Fd            i64
     IdxFd         i64
     WriteOff      i64
-    BaseHeight    i64 // 1 for genesis-synced homes; H > 1 for peer-snapshot-joined homes
+    BaseHeight    i64 // 1 for genesis-synced homes; H > 1 for peer-snapshot-joined or pruned homes
     IndexedHeight i64
     Bs            Ref[blockstore.BlockStore]
     SaveErr       str // first failed save; the node must stop, later blocks cannot be saved
+}
+
+func disk_bs_gen_path(root_path str, gen i64) str {
+    if gen <= 0 {
+        return root_path
+    }
+    return root_path + ".g" + i64_to_str(gen)
+}
+
+func disk_bs_remove_gen_files(root_path str, gen i64) {
+    p := disk_bs_gen_path(root_path, gen)
+    if file_exists(p) { _ = file_remove(p) }
+    if file_exists(p + ".idx") { _ = file_remove(p + ".idx") }
+    if file_exists(p + ".base") { _ = file_remove(p + ".base") }
+}
+
+// Resolves active DiskBlockStore generation via single-rename atomic `<root_path>.CURRENT`.
+// Fails closed if `<root_path>.CURRENT` is corrupt/non-numeric; cleans up stale temp/uncommitted generations.
+func disk_bs_resolve_active_gen(root_path str) (str, i64, str) {
+    cur_file := root_path + ".CURRENT"
+    if file_exists(cur_file + ".tmp") {
+        _ = file_remove(cur_file + ".tmp")
+    }
+    if !file_exists(cur_file) {
+        // No CURRENT committed yet -> active is legacy gen 0; clean up any uncommitted g1 leftovers!
+        disk_bs_remove_gen_files(root_path, 1)
+        return root_path, 0, ""
+    }
+    raw, err := ReadFileAll(cur_file)
+    if err != "" {
+        return "", 0, "failed to read DiskBlockStore CURRENT manifest: " + err
+    }
+    s := bytes_to_str(raw)
+    var end i64 = len(s)
+    for end > 0 && (str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13 || str_byte(s, end - 1) == 32) {
+        end--
+    }
+    gen, ok := ParseI64Dec(str_slice(s, 0, end))
+    if !ok || gen < 1 || gen > 1000000000 {
+        return "", 0, "corrupt DiskBlockStore CURRENT manifest: " + cur_file
+    }
+    // Clean up previous committed generation (crash after CURRENT rename) or uncommitted next generation (crash before CURRENT rename)
+    if gen == 1 {
+        disk_bs_remove_gen_files(root_path, 0)
+    } else {
+        disk_bs_remove_gen_files(root_path, gen - 1)
+    }
+    disk_bs_remove_gen_files(root_path, gen + 1)
+    return disk_bs_gen_path(root_path, gen), gen, ""
+}
+
+func DiskBsActiveBytes(dbs Ref[DiskBlockStore]) i64 {
+    if is_nil(dbs) { return 0 }
+    var tot i64 = 0
+    if dbs.Fd >= 0 {
+        s1 := file_size(dbs.Fd)
+        if s1 > 0 { tot = tot + s1 }
+    }
+    if dbs.IdxFd >= 0 {
+        s2 := file_size(dbs.IdxFd)
+        if s2 > 0 { tot = tot + s2 }
+    }
+    return tot
 }
 
 func disk_bs_read_base(path str) (i64, str) {
@@ -884,7 +949,11 @@ func decode_bs_payload(pay []u8) (types.Block, types.Commit, str) {
     return blk, cm, ""
 }
 
-func DiskBsOpen(path str) (Ref[DiskBlockStore], str) {
+func DiskBsOpen(root_path str) (Ref[DiskBlockStore], str) {
+    path, gen, gerr := disk_bs_resolve_active_gen(root_path)
+    if gerr != "" {
+        return nil, gerr
+    }
     var bs Ref[blockstore.BlockStore] = blockstore.NewBlockStore()
     var valid_off i64 = 0
     base_h, berr := disk_bs_read_base(path)
@@ -973,6 +1042,7 @@ func DiskBsOpen(path str) (Ref[DiskBlockStore], str) {
         return nil, "failed to open DiskBlockStore index: " + idx_path
     }
     return new(DiskBlockStore{
+        RootPath: root_path, Gen: gen,
         Path: path, IdxPath: idx_path, Fd: fd, IdxFd: idx_fd,
         WriteOff: valid_off, BaseHeight: base_h, IndexedHeight: max_h, Bs: bs, SaveErr: "",
     }), ""
@@ -981,7 +1051,11 @@ func DiskBsOpen(path str) (Ref[DiskBlockStore], str) {
 // Fast O(1) indexed open: reads ONLY the last 24-byte CRC32C record of `<path>.idx` AND verifies
 // the tail block frame in `<path>` without scanning historical blocks! Falls back to full scan +
 // crash-tail truncation whenever `<path>` has unindexed trailing blocks or any mismatch.
-func DiskBsOpenIndexed(path str) (Ref[DiskBlockStore], str) {
+func DiskBsOpenIndexed(root_path str) (Ref[DiskBlockStore], str) {
+    path, gen, gerr := disk_bs_resolve_active_gen(root_path)
+    if gerr != "" {
+        return nil, gerr
+    }
     idx_path := path + ".idx"
     base_h, berr := disk_bs_read_base(path)
     if berr != "" {
@@ -999,6 +1073,7 @@ func DiskBsOpenIndexed(path str) (Ref[DiskBlockStore], str) {
                 th, toff, tlen, ok := decode_bs_idx_entry(tail_rec)
                 if ok && th >= base_h && (th - base_h + 1) == (isz / DISK_BS_IDX_REC_SIZE) && (toff + tlen) == dsz {
                     cand := new(DiskBlockStore{
+                        RootPath: root_path, Gen: gen,
                         Path: path, IdxPath: idx_path, Fd: fd, IdxFd: idx_fd,
                         WriteOff: toff + tlen, BaseHeight: base_h, IndexedHeight: th,
                         Bs: blockstore.NewBlockStore(), SaveErr: "",
@@ -1018,7 +1093,7 @@ func DiskBsOpenIndexed(path str) (Ref[DiskBlockStore], str) {
         }
     }
     // Index missing, behind data file, or damaged after crash -> scan once, truncate torn tail & rebuild!
-    dbs0, oerr := DiskBsOpen(path)
+    dbs0, oerr := DiskBsOpen(root_path)
     if oerr != "" {
         return nil, oerr
     }
@@ -1048,13 +1123,20 @@ func bs_has_magic_after(raw []u8, start i64) bool {
 //   data write and idx write, or torn partial tail at EOF).
 // - When rebuilding a missing/empty `.idx`, fails closed on ANY complete-length corrupt frame
 //   instead of truncating committed history.
-func DiskBsOpenStrict(path str) (Ref[DiskBlockStore], str) {
+func DiskBsOpenStrict(root_path str) (Ref[DiskBlockStore], str) {
+    path, gen, gerr := disk_bs_resolve_active_gen(root_path)
+    if gerr != "" {
+        return nil, gerr
+    }
     idx_path := path + ".idx"
     base_h, berr := disk_bs_read_base(path)
     if berr != "" {
         return nil, berr
     }
     if !file_exists(path) {
+        if gen > 0 {
+            return nil, "committed DiskBlockStore generation missing data file: " + path
+        }
         if file_exists(idx_path) {
             ifd_chk := file_open(idx_path, 0)
             if ifd_chk >= 0 {
@@ -1073,6 +1155,7 @@ func DiskBsOpenStrict(path str) (Ref[DiskBlockStore], str) {
             return nil, "failed to create DiskBlockStore index: " + idx_path
         }
         return new(DiskBlockStore{
+            RootPath: root_path, Gen: gen,
             Path: path, IdxPath: idx_path, Fd: fd0, IdxFd: ifd0,
             WriteOff: 0, BaseHeight: base_h, IndexedHeight: 0,
             Bs: blockstore.NewBlockStore(), SaveErr: "",
@@ -1137,6 +1220,7 @@ func DiskBsOpenStrict(path str) (Ref[DiskBlockStore], str) {
                 }
                 tip_h := base_h + n_recs - 1
                 var cand Ref[DiskBlockStore] = new(DiskBlockStore{
+                    RootPath: root_path, Gen: gen,
                     Path: path, IdxPath: idx_path, Fd: fd, IdxFd: idx_fd,
                     WriteOff: exp_off, BaseHeight: base_h, IndexedHeight: tip_h,
                     Bs: blockstore.NewBlockStore(), SaveErr: "",
@@ -1229,6 +1313,7 @@ func DiskBsOpenStrict(path str) (Ref[DiskBlockStore], str) {
                     return nil, "failed to reopen DiskBlockStore index: " + idx_path
                 }
                 return new(DiskBlockStore{
+                    RootPath: root_path, Gen: gen,
                     Path: path, IdxPath: idx_path, Fd: fd2, IdxFd: idx_fd2,
                     WriteOff: pos, BaseHeight: base_h, IndexedHeight: cur_tip,
                     Bs: blockstore.NewBlockStore(), SaveErr: "",
@@ -1308,10 +1393,136 @@ func DiskBsOpenStrict(path str) (Ref[DiskBlockStore], str) {
         return nil, "failed to open DiskBlockStore index: " + idx_path
     }
     return new(DiskBlockStore{
+        RootPath: root_path, Gen: gen,
         Path: path, IdxPath: idx_path, Fd: fd3, IdxFd: idx_fd3,
         WriteOff: pos, BaseHeight: base_h, IndexedHeight: max_h,
         Bs: blockstore.NewBlockStore(), SaveErr: "",
     }), ""
+}
+
+// Crash-safe atomic generation-switched pruning & compaction of DiskBlockStore to `new_base`:
+//   1. Streams raw verified frames [new_base .. IndexedHeight] into `<RootPath>.g<gen+1>`, `.idx`, `.base`.
+//   2. Fsyncs data, index, base, and parent directory.
+//   3. Atomically switches `<RootPath>.CURRENT` (temp -> fsync -> rename -> dir fsync) — SINGLE commit point!
+//   4. Closes & removes the previous generation and updates `dbs` in-place.
+func DiskBsPruneTo(mut dbs Ref[DiskBlockStore], new_base i64) str {
+    if is_nil(dbs) || dbs.Fd < 0 || dbs.IdxFd < 0 {
+        return "closed DiskBlockStore"
+    }
+    var old_bh i64 = dbs.BaseHeight
+    if old_bh < 1 { old_bh = 1 }
+    if new_base <= old_bh {
+        return ""
+    }
+    if new_base > dbs.IndexedHeight || dbs.IndexedHeight > DISK_BS_MAX_HEIGHT || new_base > DISK_BS_MAX_HEIGHT {
+        return "prune target new_base exceeds indexed tip height"
+    }
+    old_gen := dbs.Gen
+    next_gen := old_gen + 1
+    next_path := disk_bs_gen_path(dbs.RootPath, next_gen)
+    next_idx := next_path + ".idx"
+    next_base := next_path + ".base"
+    disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+
+    nfd := file_open(next_path, 2)
+    if nfd < 0 {
+        return "failed to open compacted blockstore generation: " + next_path
+    }
+    nifd := file_open(next_idx, 2)
+    if nifd < 0 {
+        _ = file_close(nfd)
+        disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+        return "failed to open compacted blockstore index: " + next_idx
+    }
+
+    var new_off i64 = 0
+    var h i64 = new_base
+    var tip_h i64 = dbs.IndexedHeight
+    for h <= tip_h {
+        if h < old_bh || h < new_base || h > DISK_BS_MAX_HEIGHT {
+            break
+        }
+        old_ioff := disk_bs_idx_offset_base(old_bh, h)
+        rec := file_pread(dbs.IdxFd, old_ioff, DISK_BS_IDX_REC_SIZE)
+        rh, boff, blen, ok := decode_bs_idx_entry(rec)
+        if !ok || rh != h || blen < 12 || blen > 12 + DISK_MAX_VAL_LEN {
+            _ = file_close(nifd)
+            _ = file_close(nfd)
+            disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+            return "corrupt source blocks.idx during prune at height " + i64_to_str(h)
+        }
+        raw := file_pread(dbs.Fd, boff, blen)
+        if len(raw) != blen || wal.ReadBe32(raw, 0) != DISK_BS_MAGIC {
+            _ = file_close(nifd)
+            _ = file_close(nfd)
+            disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+            return "corrupt source block frame during prune at height " + i64_to_str(h)
+        }
+        body := SliceSub(raw, 0, blen - 4)
+        if wal.ReadBe32(raw, blen - 4) != u64(wal.Crc32cBytes(body)) {
+            _ = file_close(nifd)
+            _ = file_close(nfd)
+            disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+            return "source block frame CRC32C mismatch during prune at height " + i64_to_str(h)
+        }
+        if file_pwrite(nfd, new_off, raw) != blen {
+            _ = file_close(nifd)
+            _ = file_close(nfd)
+            disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+            return "short write during blockstore prune at height " + i64_to_str(h)
+        }
+        nrec := encode_bs_idx_entry(h, new_off, blen)
+        nioff := disk_bs_idx_offset_base(new_base, h)
+        if file_pwrite(nifd, nioff, nrec) != len(nrec) {
+            _ = file_close(nifd)
+            _ = file_close(nfd)
+            disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+            return "short index write during blockstore prune at height " + i64_to_str(h)
+        }
+        new_off = new_off + blen
+        h++
+    }
+
+    if file_fsync(nfd) < 0 || file_fsync(nifd) < 0 {
+        _ = file_close(nifd)
+        _ = file_close(nfd)
+        disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+        return "fsync failed during blockstore prune"
+    }
+    berr := WriteFileAtomic(next_base, str_to_bytes(i64_to_str(new_base) + "\n"))
+    if berr != "" {
+        _ = file_close(nifd)
+        _ = file_close(nfd)
+        disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+        return "failed to write compacted base_height: " + berr
+    }
+    sync_parent_dir(next_path)
+
+    // SINGLE ATOMIC COMMIT POINT: switch `<RootPath>.CURRENT` -> next_gen!
+    cerr := WriteFileAtomic(dbs.RootPath + ".CURRENT", str_to_bytes(i64_to_str(next_gen) + "\n"))
+    if cerr != "" {
+        _ = file_close(nifd)
+        _ = file_close(nfd)
+        disk_bs_remove_gen_files(dbs.RootPath, next_gen)
+        return "failed to commit blockstore CURRENT manifest: " + cerr
+    }
+
+    // Close & remove previous generation and update dbs handle in-place.
+    _ = file_close(dbs.Fd)
+    _ = file_close(dbs.IdxFd)
+    disk_bs_remove_gen_files(dbs.RootPath, old_gen)
+    dbs.Gen = next_gen
+    dbs.Path = next_path
+    dbs.IdxPath = next_idx
+    dbs.Fd = nfd
+    dbs.IdxFd = nifd
+    dbs.WriteOff = new_off
+    dbs.BaseHeight = new_base
+    _, _, verr := DiskBsLoadBlockIndexed(dbs, new_base)
+    if verr != "" {
+        return "post-prune verification failed at new_base: " + verr
+    }
+    return ""
 }
 
 // Strict O(1) random-access block loader using binary `blocks.idx` (24B pread + 1 block frame pread).
