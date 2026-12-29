@@ -1028,6 +1028,292 @@ func DiskBsOpenIndexed(path str) (Ref[DiskBlockStore], str) {
     return dbs, ""
 }
 
+// Checks whether another valid blockstore frame magic appears after `start` (guards against truncating history on a corrupted length field).
+func bs_has_magic_after(raw []u8, start i64) bool {
+    var p i64 = start
+    lim := len(raw) - 4
+    for p <= lim {
+        if wal.ReadBe32(raw, p) == DISK_BS_MAGIC {
+            return true
+        }
+        p++
+    }
+    return false
+}
+
+// Fail-closed O(1) indexed open for production nodes:
+// - Verifies every 24-byte CRC32C entry in `<path>.idx` for height & offset continuity.
+// - Verifies the tail indexed block frame in `<path>` (never silently truncates an indexed block!).
+// - Recovers cleanly ONLY from unindexed trailing bytes after the last indexed block (crash between
+//   data write and idx write, or torn partial tail at EOF).
+// - When rebuilding a missing/empty `.idx`, fails closed on ANY complete-length corrupt frame
+//   instead of truncating committed history.
+func DiskBsOpenStrict(path str) (Ref[DiskBlockStore], str) {
+    idx_path := path + ".idx"
+    base_h, berr := disk_bs_read_base(path)
+    if berr != "" {
+        return nil, berr
+    }
+    if !file_exists(path) {
+        if file_exists(idx_path) {
+            ifd_chk := file_open(idx_path, 0)
+            if ifd_chk >= 0 {
+                isz_chk := file_size(ifd_chk)
+                _ = file_close(ifd_chk)
+                if isz_chk > 0 {
+                    return nil, "orphaned non-empty blockstore index without blockstore.db: " + idx_path
+                }
+            }
+        }
+        fd0 := file_open(path, 1)
+        if fd0 < 0 { return nil, "failed to create DiskBlockStore: " + path }
+        ifd0 := file_open(idx_path, 1)
+        if ifd0 < 0 {
+            _ = file_close(fd0)
+            return nil, "failed to create DiskBlockStore index: " + idx_path
+        }
+        return new(DiskBlockStore{
+            Path: path, IdxPath: idx_path, Fd: fd0, IdxFd: ifd0,
+            WriteOff: 0, BaseHeight: base_h, IndexedHeight: 0,
+            Bs: blockstore.NewBlockStore(), SaveErr: "",
+        }), ""
+    }
+
+    // Check existing `.idx`: if present and non-empty, validate EVERY entry strictly.
+    var has_idx bool = false
+    if file_exists(idx_path) {
+        idx_raw, ire := ReadFileAll(idx_path)
+        if ire != "" {
+            return nil, "failed to read DiskBlockStore index: " + ire
+        }
+        if len(idx_raw) > 0 {
+            has_idx = true
+            var idx_bytes []u8 = idx_raw
+            idx_rem := len(idx_bytes) % DISK_BS_IDX_REC_SIZE
+            n_recs := len(idx_bytes) / DISK_BS_IDX_REC_SIZE
+            fd := file_open(path, 1)
+            if fd < 0 { return nil, "failed to open DiskBlockStore: " + path }
+            dsz := file_size(fd)
+            var exp_off i64 = 0
+            var ri i64 = 0
+            for ri < n_recs {
+                rec := SliceSub(idx_bytes, ri * DISK_BS_IDX_REC_SIZE, (ri + 1) * DISK_BS_IDX_REC_SIZE)
+                rh, roff, rlen, rok := decode_bs_idx_entry(rec)
+                if !rok {
+                    _ = file_close(fd)
+                    return nil, "corrupt blockstore.db.idx CRC or bounds at record " + i64_to_str(ri)
+                }
+                if rh != base_h + ri {
+                    _ = file_close(fd)
+                    return nil, "corrupt blockstore.db.idx height mismatch at record " + i64_to_str(ri)
+                }
+                if roff != exp_off {
+                    _ = file_close(fd)
+                    return nil, "corrupt blockstore.db.idx offset gap at height " + i64_to_str(rh)
+                }
+                if roff + rlen > dsz {
+                    _ = file_close(fd)
+                    return nil, "corrupt blockstore.db.idx points past end of blockstore.db at height " + i64_to_str(rh)
+                }
+                exp_off = roff + rlen
+                ri++
+            }
+            if idx_rem != 0 {
+                // Only tolerate a torn trailing partial `.idx` append (<24B) when a matching unindexed block follows in blockstore.db!
+                if exp_off >= dsz {
+                    _ = file_close(fd)
+                    return nil, "corrupt blockstore.db.idx: trailing partial record without unindexed block"
+                }
+                idx_bytes = SliceSub(idx_bytes, 0, n_recs * DISK_BS_IDX_REC_SIZE)
+            }
+            if n_recs == 0 {
+                // Only torn bytes (<24B) existed in .idx -> fall through to strict full scan!
+                _ = file_close(fd)
+            } else {
+                idx_fd := file_open(idx_path, 1)
+                if idx_fd < 0 {
+                    _ = file_close(fd)
+                    return nil, "failed to open DiskBlockStore index: " + idx_path
+                }
+                tip_h := base_h + n_recs - 1
+                var cand Ref[DiskBlockStore] = new(DiskBlockStore{
+                    Path: path, IdxPath: idx_path, Fd: fd, IdxFd: idx_fd,
+                    WriteOff: exp_off, BaseHeight: base_h, IndexedHeight: tip_h,
+                    Bs: blockstore.NewBlockStore(), SaveErr: "",
+                })
+                // Verify tail indexed block frame CRC + decode + height (fail closed on corruption!)
+                _, _, verr := DiskBsLoadBlockIndexed(cand, tip_h)
+                if verr != "" {
+                    DiskBsClose(mut cand)
+                    return nil, "corrupt indexed tip block at height " + i64_to_str(tip_h) + ": " + verr
+                }
+                if exp_off == dsz && idx_rem == 0 {
+                    return cand, ""
+                }
+                // Unindexed trailing bytes exist after the last indexed block (e.g., crash before/during idx write).
+                // Recover complete valid blocks into .idx, or truncate a torn partial EOF frame.
+                DiskBsClose(mut cand)
+                raw_all, rerr := ReadFileAll(path)
+                if rerr != "" {
+                    return nil, "failed to read DiskBlockStore for tail recovery: " + rerr
+                }
+                var new_idx []u8 = idx_bytes
+                var pos i64 = exp_off
+                var cur_tip i64 = tip_h
+                for pos < len(raw_all) {
+                    if pos + 12 > len(raw_all) {
+                        break
+                    }
+                    if wal.ReadBe32(raw_all, pos) != DISK_BS_MAGIC {
+                        if pos == exp_off && !bs_has_magic_after(raw_all, pos + 4) {
+                            break
+                        }
+                        return nil, "corrupt unindexed blockstore.db magic at offset " + i64_to_str(pos)
+                    }
+                    plen := i64(wal.ReadBe32(raw_all, pos + 4))
+                    if plen < 0 || plen > DISK_MAX_VAL_LEN {
+                        if pos == exp_off && !bs_has_magic_after(raw_all, pos + 4) {
+                            break
+                        }
+                        return nil, "corrupt unindexed blockstore.db length at offset " + i64_to_str(pos)
+                    }
+                    flen := disk_bs_frame_size(plen)
+                    if pos + flen > len(raw_all) {
+                        if bs_has_magic_after(raw_all, pos + 4) {
+                            return nil, "corrupt unindexed blockstore.db length points past EOF with subsequent frame magic at offset " + i64_to_str(pos)
+                        }
+                        // Genuine torn partial frame at EOF
+                        break
+                    }
+                    body := SliceSub(raw_all, pos, pos + flen - 4)
+                    got_crc := wal.ReadBe32(raw_all, pos + flen - 4)
+                    exp_crc := u64(wal.Crc32cBytes(body))
+                    if got_crc != exp_crc {
+                        if pos + flen == len(raw_all) {
+                            // Torn unflushed last unindexed frame at EOF
+                            break
+                        }
+                        return nil, "corrupt unindexed blockstore.db CRC at offset " + i64_to_str(pos)
+                    }
+                    pay := SliceSub(raw_all, pos + 8, pos + 8 + plen)
+                    blk, _, derr := decode_bs_payload(pay)
+                    if derr != "" || blk.Header.Height != cur_tip + 1 {
+                        return nil, "corrupt unindexed blockstore.db payload at offset " + i64_to_str(pos)
+                    }
+                    rec_n := encode_bs_idx_entry(blk.Header.Height, pos, flen)
+                    var rni i64 = 0
+                    for rni < len(rec_n) {
+                        push(mut new_idx, rec_n[rni])
+                        rni++
+                    }
+                    cur_tip = blk.Header.Height
+                    pos = pos + flen
+                }
+                if pos < len(raw_all) {
+                    terr := truncate_file_prefix_atomic(path, raw_all, pos)
+                    if terr != "" {
+                        return nil, "failed to truncate DiskBlockStore crash tail: " + terr
+                    }
+                }
+                if len(new_idx) != len(idx_raw) || idx_rem != 0 {
+                    wierr := WriteFileAtomic(idx_path, new_idx)
+                    if wierr != "" {
+                        return nil, "failed to update DiskBlockStore index after tail recovery: " + wierr
+                    }
+                }
+                fd2 := file_open(path, 1)
+                if fd2 < 0 { return nil, "failed to reopen DiskBlockStore: " + path }
+                idx_fd2 := file_open(idx_path, 1)
+                if idx_fd2 < 0 {
+                    _ = file_close(fd2)
+                    return nil, "failed to reopen DiskBlockStore index: " + idx_path
+                }
+                return new(DiskBlockStore{
+                    Path: path, IdxPath: idx_path, Fd: fd2, IdxFd: idx_fd2,
+                    WriteOff: pos, BaseHeight: base_h, IndexedHeight: cur_tip,
+                    Bs: blockstore.NewBlockStore(), SaveErr: "",
+                }), ""
+            }
+        }
+    }
+
+    // No `.idx` (or empty `.idx`): strict full scan — fail closed on any complete-frame corruption!
+    _ = has_idx
+    raw, rerr := ReadFileAll(path)
+    if rerr != "" {
+        return nil, "failed to read DiskBlockStore: " + rerr
+    }
+    n := len(raw)
+    var pos i64 = 0
+    var max_h i64 = 0
+    var idx_buf []u8 = make([]u8, 0)
+    for pos < n {
+        if pos + 12 > n {
+            // Genuine partial header at EOF
+            break
+        }
+        if wal.ReadBe32(raw, pos) != DISK_BS_MAGIC {
+            return nil, "corrupt blockstore.db magic at offset " + i64_to_str(pos)
+        }
+        plen := i64(wal.ReadBe32(raw, pos + 4))
+        if plen < 0 || plen > DISK_MAX_VAL_LEN {
+            return nil, "corrupt blockstore.db frame length at offset " + i64_to_str(pos)
+        }
+        flen := disk_bs_frame_size(plen)
+        if pos + flen > n {
+            if bs_has_magic_after(raw, pos + 4) {
+                return nil, "corrupt blockstore.db length points past EOF with subsequent frame magic at offset " + i64_to_str(pos)
+            }
+            // Genuine torn partial frame at EOF
+            break
+        }
+        body := SliceSub(raw, pos, pos + flen - 4)
+        got_crc := wal.ReadBe32(raw, pos + flen - 4)
+        exp_crc := u64(wal.Crc32cBytes(body))
+        if got_crc != exp_crc {
+            return nil, "corrupt blockstore.db CRC32C at offset " + i64_to_str(pos)
+        }
+        pay := SliceSub(raw, pos + 8, pos + 8 + plen)
+        blk, _, derr := decode_bs_payload(pay)
+        if derr != "" {
+            return nil, "corrupt blockstore.db decode error at offset " + i64_to_str(pos) + ": " + derr
+        }
+        var expect_h i64 = max_h + 1
+        if max_h == 0 { expect_h = base_h }
+        if blk.Header.Height != expect_h {
+            return nil, "corrupt blockstore.db height mismatch: got " + i64_to_str(blk.Header.Height) + ", expected " + i64_to_str(expect_h)
+        }
+        rec := encode_bs_idx_entry(blk.Header.Height, pos, flen)
+        var ri2 i64 = 0
+        for ri2 < len(rec) {
+            push(mut idx_buf, rec[ri2])
+            ri2++
+        }
+        max_h = blk.Header.Height
+        pos = pos + flen
+    }
+    if pos < n {
+        terr := truncate_file_prefix_atomic(path, raw, pos)
+        if terr != "" {
+            return nil, "failed to truncate DiskBlockStore crash tail: " + terr
+        }
+    }
+    ierr := WriteFileAtomic(idx_path, idx_buf)
+    if ierr != "" { return nil, "failed to write DiskBlockStore index: " + ierr }
+    fd3 := file_open(path, 1)
+    if fd3 < 0 { return nil, "failed to open DiskBlockStore: " + path }
+    idx_fd3 := file_open(idx_path, 1)
+    if idx_fd3 < 0 {
+        _ = file_close(fd3)
+        return nil, "failed to open DiskBlockStore index: " + idx_path
+    }
+    return new(DiskBlockStore{
+        Path: path, IdxPath: idx_path, Fd: fd3, IdxFd: idx_fd3,
+        WriteOff: pos, BaseHeight: base_h, IndexedHeight: max_h,
+        Bs: blockstore.NewBlockStore(), SaveErr: "",
+    }), ""
+}
+
 // Strict O(1) random-access block loader using binary `blocks.idx` (24B pread + 1 block frame pread).
 // Verifies BOTH index CRC32C and block frame CRC32C + decoded height without scanning any other block!
 func DiskBsLoadBlockIndexed(dbs Ref[DiskBlockStore], height i64) (Block, Commit, str) {

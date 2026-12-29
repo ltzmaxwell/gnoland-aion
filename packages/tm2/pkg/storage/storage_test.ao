@@ -483,3 +483,123 @@ func test_hardening_crash_tail_truncation_and_pv_json_compat() {
     assert(e_missing_base != "", "missing .base on base_height=10 store must fail")
     assert(!file_exists(bs_base_path + ".base"), "must not fabricate missing .base")
 }
+
+func test_disk_bs_strict_corruption_vs_crash_tail() {
+    base := "/tmp/tm2_storage_strict_bs_test"
+    assert(InitHomeDirs(base) == "")
+    bs_p := base + "/data/strict.db"
+    _ = file_remove(bs_p)
+    _ = file_remove(bs_p + ".idx")
+    _ = file_remove(bs_p + ".base")
+
+    pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("strict-bs-seed-1234567890123456789"))
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
+    var vals []Validator = make([]Validator, 0)
+    push(mut vals, types.NewValidator(pk, 10))
+    doc := GenesisDoc{
+        GenesisTimeSec: 1700000000, ChainID: "strict-bs", InitialHeight: 1,
+        ConsensusParams: abci.DefaultConsensusParams(), Validators: vals,
+        AppHash: make([]u8, 0), AppStateJSON: "{}",
+    }
+    st, ste := state.MakeGenesisState(doc)
+    assert(ste == "")
+
+    // 1. Write 5 blocks cleanly
+    dbs0, e0 := DiskBsOpenStrict(bs_p)
+    assert(e0 == "")
+    var dbs Ref[DiskBlockStore] = dbs0
+    var h i64 = 1
+    for h <= 5 {
+        b := state.StateMakeBlock(st, h, make([]Bytes, 0), types.EmptyCommit(), addr, 1700000000 + h)
+        assert(DiskBsSaveBlockIndexedOnly(mut dbs, b, types.EmptyCommit(), true) == "")
+        h++
+    }
+    good_off := dbs.WriteOff
+    DiskBsClose(mut dbs)
+
+    // 2. Append torn partial unindexed frame at EOF -> DiskBsOpenStrict MUST truncate tail & keep all 5 blocks!
+    raw0, re0 := ReadFileAll(bs_p)
+    assert(re0 == "" && len(raw0) == good_off)
+    var torn []u8 = make([]u8, 0)
+    var ti i64 = 0
+    for ti < len(raw0) {
+        push(mut torn, raw0[ti])
+        ti++
+    }
+    // Append partial header + 4 bytes (torn crash tail after indexed block 5)
+    push(mut torn, u8(65))
+    push(mut torn, u8(66))
+    push(mut torn, u8(67))
+    push(mut torn, u8(68))
+    push(mut torn, u8(0))
+    push(mut torn, u8(0))
+    push(mut torn, u8(1))
+    push(mut torn, u8(0))
+    assert(WriteFileAtomic(bs_p, torn) == "")
+
+    dbs1, e1 := DiskBsOpenStrict(bs_p)
+    assert(e1 == "")
+    var dbs_r1 Ref[DiskBlockStore] = dbs1
+    assert(dbs_r1.IndexedHeight == 5 && dbs_r1.WriteOff == good_off)
+    DiskBsClose(mut dbs_r1)
+
+    // 3. Corrupt newest indexed block (block 5) in place -> MUST FAIL CLOSED!
+    raw_ok, _ := ReadFileAll(bs_p)
+    idx_ok, _ := ReadFileAll(bs_p + ".idx")
+    var bad_tip []u8 = SliceSub(raw_ok, 0, len(raw_ok))
+    bad_tip[len(bad_tip) - 6] = bad_tip[len(bad_tip) - 6] ^ u8(255)
+    assert(WriteFileAtomic(bs_p, bad_tip) == "")
+    _, e_tip := DiskBsOpenStrict(bs_p)
+    assert(e_tip != "", "corrupted indexed tip block must fail closed")
+
+    // 4. Restore blockstore.db, corrupt .idx entry -> MUST FAIL CLOSED!
+    assert(WriteFileAtomic(bs_p, raw_ok) == "")
+    var bad_idx []u8 = SliceSub(idx_ok, 0, len(idx_ok))
+    bad_idx[25] = bad_idx[25] ^ u8(255)
+    assert(WriteFileAtomic(bs_p + ".idx", bad_idx) == "")
+    _, e_idx := DiskBsOpenStrict(bs_p)
+    assert(e_idx != "", "corrupted .idx must fail closed")
+
+    // 5. Corrupt old block (block 2), delete .idx to force rebuild -> MUST FAIL CLOSED (never truncate)!
+    assert(WriteFileAtomic(bs_p + ".idx", idx_ok) == "")
+    _, boff2, blen2, ok2 := decode_bs_idx_entry(SliceSub(idx_ok, 24, 48))
+    assert(ok2 && blen2 > 16)
+    var bad_old []u8 = SliceSub(raw_ok, 0, len(raw_ok))
+    bad_old[boff2 + 12] = bad_old[boff2 + 12] ^ u8(255)
+    assert(WriteFileAtomic(bs_p, bad_old) == "")
+    // 5a: with intact .idx, loading old block 2 MUST fail closed on CRC32C!
+    dbs_o, eo := DiskBsOpenStrict(bs_p)
+    assert(eo == "")
+    var dbs_old Ref[DiskBlockStore] = dbs_o
+    _, _, e_ld2 := DiskBsLoadBlockIndexed(dbs_old, 2)
+    assert(e_ld2 != "", "loading corrupted old block 2 must fail CRC32C")
+    DiskBsClose(mut dbs_old)
+    // 5b: without .idx, strict rebuild MUST fail closed instead of silently truncating blocks 2..5!
+    _ = file_remove(bs_p + ".idx")
+    _, e_reb := DiskBsOpenStrict(bs_p)
+    assert(e_reb != "", "strict rebuild on corrupted old block must fail closed")
+    raw_still, _ := ReadFileAll(bs_p)
+    assert(len(raw_still) == len(bad_old), "strict rebuild must not silently truncate corrupted blockstore.db")
+
+    // 6. Corrupt frame length of block 2 so it points past EOF while blocks 3..5 magic follows -> MUST fail closed!
+    var bad_len []u8 = SliceSub(raw_ok, 0, len(raw_ok))
+    bad_len[boff2 + 4] = u8(0)
+    bad_len[boff2 + 5] = u8(255)
+    bad_len[boff2 + 6] = u8(255)
+    bad_len[boff2 + 7] = u8(0)
+    assert(WriteFileAtomic(bs_p, bad_len) == "")
+    _ = file_remove(bs_p + ".idx")
+    _, e_blen := DiskBsOpenStrict(bs_p)
+    assert(e_blen != "", "corrupted frame length pointing past EOF with following frames must fail closed")
+
+    // 7. Torn partial .idx append (4 full records + 10 torn bytes of record 5, all 5 blocks intact in db) -> recovers height 5!
+    assert(WriteFileAtomic(bs_p, raw_ok) == "")
+    var torn_idx []u8 = SliceSub(idx_ok, 0, 4 * 24 + 10)
+    assert(WriteFileAtomic(bs_p + ".idx", torn_idx) == "")
+    dbs_t, et := DiskBsOpenStrict(bs_p)
+    assert(et == "", "torn partial .idx append with complete block 5 in db must recover cleanly")
+    var dbs_tr Ref[DiskBlockStore] = dbs_t
+    assert(dbs_tr.IndexedHeight == 5 && dbs_tr.WriteOff == good_off)
+    DiskBsClose(mut dbs_tr)
+}

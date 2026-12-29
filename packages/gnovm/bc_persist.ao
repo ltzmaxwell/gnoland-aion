@@ -388,6 +388,9 @@ type BcTxSnapshot struct {
     cells_used     i64
     free_cells     []i64
     gc_live        i64
+    cur_realm      str
+    cur_realm_val  Ref[GnoVal]
+    cur_realm_prev i64
 }
 
 // Fast-path guard: true when `cid` was allocated inside the active tx (or no tx is open).
@@ -712,6 +715,10 @@ func BcTxBegin(mut m Ref[GnoMachine]) Ref[BcTxSnapshot] {
         touched_realms: make(Map[str, i64]),
         new_pkgs: make(Map[str, i64]),
     }))
+    var cr_prev i64 = -1
+    if !is_nil(m.CurRealmVal) {
+        cr_prev = m.CurRealmVal.RealmPrev
+    }
     return new(BcTxSnapshot{
         tx_id: tid,
         avl_root: StoreSnapshot(m.Store),
@@ -729,6 +736,9 @@ func BcTxBegin(mut m Ref[GnoMachine]) Ref[BcTxSnapshot] {
         cells_used: m.CellsUsed,
         free_cells: m.FreeCells,
         gc_live: m.GcLive,
+        cur_realm: m.CurRealm,
+        cur_realm_val: m.CurRealmVal,
+        cur_realm_prev: cr_prev,
     })
 }
 
@@ -891,6 +901,12 @@ func BcTxRollback(mut m Ref[GnoMachine], snap Ref[BcTxSnapshot], mut stats Ref[B
     m.CellsUsed = snap.cells_used
     m.FreeCells = snap.free_cells
     m.GcLive = snap.gc_live
+    m.CurRealm = snap.cur_realm
+    m.CurRealmVal = snap.cur_realm_val
+    if !is_nil(m.CurRealmVal) {
+        var crv_r Ref[GnoVal] = m.CurRealmVal
+        crv_r.RealmPrev = snap.cur_realm_prev
+    }
     if snap.heap_len < len(m.Heap) {
         hp := m.Heap
         m.Heap = hp[0 : snap.heap_len]
