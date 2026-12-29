@@ -174,8 +174,8 @@ V2ADDR="$(comm -13 <(signers $((TIP + 2))) <(signers $((R + 1))) | head -n 1)"
 for h in $((R + 1)) $((R + 2)) $((R + 3)); do
     signers "$h" | grep -qx "$V2ADDR" || fail "validator 2 ($V2ADDR) did not sign the commit for height $h"
 done
-wait_height 4 "$(height 2)" "full node catch-up"
 END_H="$(height 2)"
+wait_height 4 "$END_H" "full node catch-up"
 app_hashes 2 | awk -v r="$TIP" -v e="$END_H" '$1 > r && $1 <= e' >"$TMP/ah2"
 app_hashes 4 | awk -v r="$TIP" -v e="$END_H" '$1 > r && $1 <= e' >"$TMP/ah4"
 [[ "$(wc -l <"$TMP/ah2")" -ge $((END_H - TIP)) ]] || fail "validator 2 lists $(wc -l <"$TMP/ah2") heights in ($TIP, $END_H]"
