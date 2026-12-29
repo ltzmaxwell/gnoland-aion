@@ -4964,6 +4964,10 @@ func prod_peer_snapshot_sync_join(
     if rverr != "" {
         return 0, "snapshot " + rverr
     }
+    vrerr := gnoland.GnolandVerifyValsetAgainstRegistry(trial_app, ns.NextVals)
+    if vrerr != "" {
+        return 0, "snapshot validator registry mismatch: " + vrerr
+    }
 
     // Stage & commit verified snapshot + base_height=H blockstore + state_tip.json atomically!
     stage_dir := data_dir + "/.snapshot_sync_staging"
@@ -5366,6 +5370,13 @@ func prod_load_newest_snapshot(
         rverr := gnoland.GnolandRulesInRange(app.RulesVersion)
         if rverr != "" {
             return 0, empty_ns, empty_b, empty_c, "snapshot " + path + ": " + rverr
+        }
+        vrerr := gnoland.GnolandVerifyValsetAgainstRegistry(app, ns.NextVals)
+        if vrerr != "" {
+            return 0, empty_ns, empty_b, empty_c, "snapshot " + path + ": " + vrerr
+        }
+        if len(blk_h.Header.NextValidatorsHash) == 32 && !crypto.BytesEqCt(types.ValsetHash(ns.Vals), blk_h.Header.NextValidatorsHash) {
+            return 0, empty_ns, empty_b, empty_c, "snapshot " + path + ": vals hash differs from stored block NextValidatorsHash"
         }
         if ns.MigratedFrom > 0 {
             print_str("[snapshot] migrated " + path + " from format " + i64_to_str(ns.MigratedFrom) + " to " +
@@ -7012,6 +7023,356 @@ func cons_can_start_catchup_from(peers []ConsPeerSlot, cd Map[str, i64], pid str
     return true
 }
 
+// =========================================================================
+// M4 Live & Late-Vote Equivocation Tracker + Persistent Per-Offender Evidence Pool
+// =========================================================================
+
+const EVIDENCE_VOTE_WINDOW_HEIGHTS i64 = 64
+const EVIDENCE_LOW_ROUND_GUARANTEE i64 = 8
+const EVIDENCE_MAX_HIGH_PER_VAL_H  i64 = 16
+const EVIDENCE_MAX_LATE_ROUND      i64 = 256
+const EVIDENCE_POOL_MAX_OFFENDERS  i64 = 128
+
+type ConsVoteTracker struct {
+    seen      Map[str, types.Vote]
+    heights   Map[str, i64]
+    per_val_h Map[str, i64]
+    keys      []str
+}
+
+type ConsEvidencePool struct {
+    by_offender Map[str, []u8]
+    offenders   []str
+    disk_path   str
+}
+
+func cons_new_vote_tracker() Ref[ConsVoteTracker] {
+    return new(ConsVoteTracker{
+        seen: make(Map[str, types.Vote]),
+        heights: make(Map[str, i64]),
+        per_val_h: make(Map[str, i64]),
+        keys: make([]str, 0),
+    })
+}
+
+func cons_vote_tracker_prune(mut vt Ref[ConsVoteTracker], cur_height i64) {
+    if is_nil(vt) { return }
+    min_h := cur_height - EVIDENCE_VOTE_WINDOW_HEIGHTS
+    if min_h <= 1 { return }
+    var new_seen Map[str, types.Vote] = make(Map[str, types.Vote])
+    var new_heights Map[str, i64] = make(Map[str, i64])
+    var new_pvh Map[str, i64] = make(Map[str, i64])
+    var new_keys []str = make([]str, 0)
+    var i i64 = 0
+    for i < len(vt.keys) {
+        k := vt.keys[i]
+        if map_has(vt.heights, k) && map_has(vt.seen, k) {
+            h := map_get(vt.heights, k)
+            if h >= min_h {
+                v := map_get(vt.seen, k)
+                map_set(mut new_seen, k, v)
+                map_set(mut new_heights, k, h)
+                if v.Round >= EVIDENCE_LOW_ROUND_GUARANTEE {
+                    vhk := crypto.AddressToBech32(v.ValidatorAddress) + ":" + i64_to_str(h)
+                    var cur_c i64 = 0
+                    if map_has(new_pvh, vhk) { cur_c = map_get(new_pvh, vhk) }
+                    map_set(mut new_pvh, vhk, cur_c + 1)
+                }
+                push(mut new_keys, k)
+            }
+        }
+        i++
+    }
+    vt.seen = new_seen
+    vt.heights = new_heights
+    vt.per_val_h = new_pvh
+    vt.keys = new_keys
+}
+
+func cons_ev_pool_save(ep Ref[ConsEvidencePool]) {
+    if is_nil(ep) || len(ep.disk_path) == 0 { return }
+    var out str = ""
+    var i i64 = 0
+    for i < len(ep.offenders) {
+        a := ep.offenders[i]
+        if map_has(ep.by_offender, a) {
+            tx_bz := map_get(ep.by_offender, a)
+            if len(tx_bz) > 0 {
+                out = out + a + "=" + crypto.BytesToHex(tx_bz) + "\n"
+            }
+        }
+        i++
+    }
+    _ = storage.WriteFileAtomic(ep.disk_path, str_to_bytes(out))
+}
+
+func cons_ev_pool_load(disk_path str, app Ref[gnoland.GnoLandApp]) Ref[ConsEvidencePool] {
+    var ep Ref[ConsEvidencePool] = new(ConsEvidencePool{
+        by_offender: make(Map[str, []u8]),
+        offenders: make([]str, 0),
+        disk_path: disk_path,
+    })
+    if len(disk_path) == 0 || !file_exists(disk_path) {
+        return ep
+    }
+    raw_bz, rerr := storage.ReadFileAll(disk_path)
+    if rerr != "" || len(raw_bz) == 0 {
+        return ep
+    }
+    lines := storage.SplitChar(bytes_to_str(raw_bz), 10)
+    var i i64 = 0
+    for i < len(lines) && len(ep.offenders) < EVIDENCE_POOL_MAX_OFFENDERS {
+        ln := std.TrimASCIISpace(lines[i])
+        eq := str_find(ln, "=")
+        if eq > 0 && eq + 1 < len(ln) {
+            addr := str_slice(ln, 0, eq)
+            tx_hex := str_slice(ln, eq + 1, len(ln))
+            tx_bz := crypto.HexToBytes(tx_hex)
+            if len(tx_bz) > 0 && !gnoland.GnolandValsetIsTombstoned(app, addr) && !map_has(ep.by_offender, addr) {
+                if gnoland.GnolandPrecheckTxStateless(tx_bz, gnoland.VALSET_MAX_EVIDENCE_TX_BYTES) == "" {
+                    map_set(mut ep.by_offender, addr, tx_bz)
+                    push(mut ep.offenders, addr)
+                }
+            }
+        }
+        i++
+    }
+    return ep
+}
+
+func cons_ev_pool_add(mut ep Ref[ConsEvidencePool], addr_b32 str, ev_tx []u8) bool {
+    if is_nil(ep) || len(addr_b32) == 0 || len(ev_tx) == 0 { return false }
+    if map_has(ep.by_offender, addr_b32) { return false }
+    if len(ep.offenders) >= EVIDENCE_POOL_MAX_OFFENDERS { return false }
+    map_set(mut ep.by_offender, addr_b32, ev_tx)
+    push(mut ep.offenders, addr_b32)
+    cons_ev_pool_save(ep)
+    return true
+}
+
+func cons_ev_pool_prune_tombstoned(mut ep Ref[ConsEvidencePool], app Ref[gnoland.GnoLandApp], cur_height i64) {
+    if is_nil(ep) || len(ep.offenders) == 0 { return }
+    valset_on := gnoland.GnolandValsetIsInitialized(app)
+    var kept_m Map[str, []u8] = make(Map[str, []u8])
+    var kept_a []str = make([]str, 0)
+    var changed bool = false
+    var i i64 = 0
+    for i < len(ep.offenders) {
+        a := ep.offenders[i]
+        var drop bool = !valset_on || gnoland.GnolandValsetIsTombstoned(app, a)
+        if !drop && map_has(ep.by_offender, a) {
+            tx_bz := map_get(ep.by_offender, a)
+            _, ev_h, ok_ev := gnoland.GnolandEvidenceTxOffender(tx_bz)
+            if !ok_ev || (cur_height > 0 && cur_height - ev_h > gnoland.VALSET_EVIDENCE_MAX_AGE) {
+                drop = true
+            }
+        }
+        if drop {
+            changed = true
+        } else if map_has(ep.by_offender, a) {
+            map_set(mut kept_m, a, map_get(ep.by_offender, a))
+            push(mut kept_a, a)
+        }
+        i++
+    }
+    if changed {
+        ep.by_offender = kept_m
+        ep.offenders = kept_a
+        cons_ev_pool_save(ep)
+    }
+}
+
+func cons_resolve_val_pk_at_height(
+    app Ref[gnoland.GnoLandApp],
+    valset_last Ref[types.ValidatorSet],
+    valset_cur Ref[types.ValidatorSet],
+    cur_height i64,
+    v types.Vote
+) (crypto.PubKeyEd25519, bool) {
+    if v.Height == cur_height && !is_nil(valset_cur) {
+        _, val, ok := types.ValsetGetByAddress(valset_cur, v.ValidatorAddress)
+        if ok { return val.PubKey, true }
+    }
+    if v.Height == cur_height - 1 && !is_nil(valset_last) {
+        _, val, ok := types.ValsetGetByAddress(valset_last, v.ValidatorAddress)
+        if ok { return val.PubKey, true }
+    }
+    addr_b32 := crypto.AddressToBech32(v.ValidatorAddress)
+    return gnoland.GnolandValsetPubKeyAtHeight(app, addr_b32, v.Height)
+}
+
+// Tracks an incoming or self-signed vote across [cur_height-64 .. cur_height], verifies Ed25519
+// against the validator set at v.Height, catches both same-height and late post-advance equivocation,
+// persists canonical zero-fee MsgSubmitEvidence tx per offender, and broadcasts it over CH_MEMPOOL!
+func cons_track_vote_for_evidence(
+    app Ref[gnoland.GnoLandApp],
+    chain_id str,
+    valset_last Ref[types.ValidatorSet],
+    valset_cur Ref[types.ValidatorSet],
+    cur_height i64,
+    v types.Vote,
+    already_verified bool,
+    mut vt Ref[ConsVoteTracker],
+    mut ep Ref[ConsEvidencePool],
+    mut pending_txs []merkle.Bytes,
+    mut pending_txs_seen Map[str, bool],
+    mut pending_txs_bytes i64,
+    peers []ConsPeerSlot
+) bool {
+    if is_nil(vt) || is_nil(ep) { return false }
+    if v.Height < 1 || v.Height > cur_height || cur_height - v.Height > EVIDENCE_VOTE_WINDOW_HEIGHTS {
+        return false
+    }
+    if v.Round < 0 || v.Round > EVIDENCE_MAX_LATE_ROUND || (v.VoteType != types.PREVOTE_TYPE && v.VoteType != types.PRECOMMIT_TYPE) {
+        return false
+    }
+    if len(v.ValidatorAddress.Data) != 20 || len(v.Signature) != 64 {
+        return false
+    }
+    pk, has_pk := cons_resolve_val_pk_at_height(app, valset_last, valset_cur, cur_height, v)
+    if !has_pk || len(pk.Data) != 32 {
+        return false
+    }
+    if !already_verified {
+        sb, sbe := types.VoteSignBytes(chain_id, v)
+        if sbe != "" || !crypto.Ed25519PubkeyVerify(pk, sb, v.Signature) {
+            return false
+        }
+    }
+    addr_b32 := crypto.AddressToBech32(v.ValidatorAddress)
+    k := addr_b32 + ":" + i64_to_str(v.Height) + ":" + i64_to_str(v.Round) + ":" + i64_to_str(v.VoteType)
+    if !map_has(vt.seen, k) {
+        // Low rounds (< 8, at most 16 bounded slots per validator per height) and committed
+        // precommits (`already_verified` from LastCommit) are ALWAYS stored; high rounds
+        // (>= 8) share a separate per-(validator, height) cap so self-flooding high rounds
+        // can NEVER starve low-round or committed-vote double-sign detection!
+        var allow_store bool = v.Round < EVIDENCE_LOW_ROUND_GUARANTEE || already_verified
+        var vhk str = addr_b32 + ":" + i64_to_str(v.Height)
+        var cur_c i64 = 0
+        if !allow_store {
+            if map_has(vt.per_val_h, vhk) { cur_c = map_get(vt.per_val_h, vhk) }
+            if cur_c < EVIDENCE_MAX_HIGH_PER_VAL_H {
+                allow_store = true
+            }
+        }
+        if allow_store {
+            map_set(mut vt.seen, k, v)
+            map_set(mut vt.heights, k, v.Height)
+            if v.Round >= EVIDENCE_LOW_ROUND_GUARANTEE {
+                if map_has(vt.per_val_h, vhk) { cur_c = map_get(vt.per_val_h, vhk) }
+                map_set(mut vt.per_val_h, vhk, cur_c + 1)
+            }
+            push(mut vt.keys, k)
+        }
+        return false
+    }
+    prev := map_get(vt.seen, k)
+    if types.BlockIDEquals(prev.BlockID, v.BlockID) {
+        return false
+    }
+    // Genuine Ed25519-verified double-sign equivocation detected!
+    if !gnoland.GnolandValsetIsInitialized(app) || gnoland.GnolandValsetIsTombstoned(app, addr_b32) {
+        return true
+    }
+    ev_tx, eerr := gnoland.MakeCanonicalEvidenceTx(pk, prev, v)
+    if eerr != "" || len(ev_tx) == 0 {
+        return true
+    }
+    if cons_ev_pool_add(mut ep, addr_b32, ev_tx) {
+        print_str("[AION_EVIDENCE] DETECTED double-sign addr=" + addr_b32 +
+            " height=" + i64_to_str(v.Height) + " round=" + i64_to_str(v.Round) +
+            " type=" + i64_to_str(v.VoteType) + "\n")
+        _ = flush_stdout()
+        tx_hx := tmhash.SumHex(ev_tx)
+        if !map_has(pending_txs_seen, tx_hx) {
+            map_set(mut pending_txs_seen, tx_hx, true)
+            push(mut pending_txs, merkle.BytesOf(ev_tx))
+            pending_txs_bytes = pending_txs_bytes + len(ev_tx)
+        }
+        cons_broadcast_msg(peers, p2p.CH_MEMPOOL, p2p.EncodeMempoolTxMsg(ev_tx), -1)
+    }
+    return true
+}
+
+func cons_ev_pool_reinject_mempool(
+    ep Ref[ConsEvidencePool],
+    app Ref[gnoland.GnoLandApp],
+    mut pending_txs []merkle.Bytes,
+    mut pending_txs_seen Map[str, bool],
+    mut pending_txs_bytes i64
+) {
+    if is_nil(ep) || !gnoland.GnolandValsetIsInitialized(app) { return }
+    var i i64 = 0
+    for i < len(ep.offenders) {
+        a := ep.offenders[i]
+        if !gnoland.GnolandValsetIsTombstoned(app, a) && map_has(ep.by_offender, a) {
+            tx_bz := map_get(ep.by_offender, a)
+            tx_hx := tmhash.SumHex(tx_bz)
+            if !map_has(pending_txs_seen, tx_hx) {
+                map_set(mut pending_txs_seen, tx_hx, true)
+                push(mut pending_txs, merkle.BytesOf(tx_bz))
+                pending_txs_bytes = pending_txs_bytes + len(tx_bz)
+            }
+        }
+        i++
+    }
+}
+
+// Fallback for HvsAddVote `is_conf == true`: extracts the original conflicting vote directly
+// from `hvs`'s VoteSet so current-height equivocation can NEVER be evicted by vote floods!
+func cons_record_hvs_conflict_fallback(
+    app Ref[gnoland.GnoLandApp],
+    mut hvs Ref[consensus.HeightVoteSet],
+    valset_cur Ref[types.ValidatorSet],
+    v_new types.Vote,
+    mut ep Ref[ConsEvidencePool],
+    mut pending_txs []merkle.Bytes,
+    mut pending_txs_seen Map[str, bool],
+    mut pending_txs_bytes i64,
+    peers []ConsPeerSlot
+) {
+    if is_nil(hvs) || is_nil(valset_cur) || is_nil(ep) || !gnoland.GnolandValsetIsInitialized(app) { return }
+    addr_b32 := crypto.AddressToBech32(v_new.ValidatorAddress)
+    if gnoland.GnolandValsetIsTombstoned(app, addr_b32) || map_has(ep.by_offender, addr_b32) { return }
+    v_idx, val, ok := types.ValsetGetByAddress(valset_cur, v_new.ValidatorAddress)
+    if !ok || v_idx < 0 { return }
+    var vs Ref[types.VoteSet] = nil
+    if v_new.VoteType == types.PREVOTE_TYPE {
+        vs = consensus.HvsPrevotes(mut hvs, v_new.Round)
+    } else if v_new.VoteType == types.PRECOMMIT_TYPE {
+        vs = consensus.HvsPrecommits(mut hvs, v_new.Round)
+    }
+    if is_nil(vs) || v_idx >= len(vs.Votes) || v_idx >= len(vs.HasVote) || vs.HasVote[v_idx] == 0 { return }
+    v_old := vs.Votes[v_idx]
+    if types.BlockIDEquals(v_old.BlockID, v_new.BlockID) { return }
+    ev_tx, eerr := gnoland.MakeCanonicalEvidenceTx(val.PubKey, v_old, v_new)
+    if eerr != "" || len(ev_tx) == 0 { return }
+    if cons_ev_pool_add(mut ep, addr_b32, ev_tx) {
+        print_str("[AION_EVIDENCE] DETECTED double-sign (hvs) addr=" + addr_b32 +
+            " height=" + i64_to_str(v_new.Height) + " round=" + i64_to_str(v_new.Round) +
+            " type=" + i64_to_str(v_new.VoteType) + "\n")
+        _ = flush_stdout()
+        tx_hx := tmhash.SumHex(ev_tx)
+        if !map_has(pending_txs_seen, tx_hx) {
+            map_set(mut pending_txs_seen, tx_hx, true)
+            push(mut pending_txs, merkle.BytesOf(ev_tx))
+            pending_txs_bytes = pending_txs_bytes + len(ev_tx)
+        }
+        cons_broadcast_msg(peers, p2p.CH_MEMPOOL, p2p.EncodeMempoolTxMsg(ev_tx), -1)
+    }
+}
+
+func cons_rebuild_ev_offenders(pending_txs []merkle.Bytes) Map[str, bool] {
+    var m Map[str, bool] = make(Map[str, bool])
+    var i i64 = 0
+    for i < len(pending_txs) {
+        off_a, _, ok := gnoland.GnolandEvidenceTxOffender(pending_txs[i].Data)
+        if ok { map_set(mut m, off_a, true) }
+        i++
+    }
+    return m
+}
+
 func cons_count_stranger_inbound(peers []ConsPeerSlot) i64 {
     var cnt i64 = 0
     var i i64 = 0
@@ -7475,6 +7836,11 @@ func run_production_node(
             return 1
         }
     }
+    vsierr := gnoland.GnolandInitGenesisValidators(mut app, valset_cur, 1, false)
+    if vsierr != "" {
+        print_str("CRITICAL gnoland node error: genesis validator registry failed: " + vsierr + "\n")
+        return 1
+    }
     bal_sheet, tracked_addrs0 := parse_genesis_balances_json(gen_raw)
     var tracked_addrs []str = tracked_addrs0
     if len(bal_sheet) > 0 {
@@ -7708,7 +8074,12 @@ func run_production_node(
             valset_next = types.ValsetCopy(valset_next)
             if len(vu_r) > 0 {
                 nv_u, uerr := types.ValsetUpdateWithChanges(valset_next, vu_r)
-                if uerr == "" { valset_next = nv_u }
+                if uerr != "" {
+                    restore_stop_msg = "CRITICAL validator update error during replay at height " + i64_to_str(last_height) + ": " + uerr
+                    restore_stop_code = 1
+                    break
+                }
+                valset_next = nv_u
             }
             types.ValsetIncrementProposerPriority(mut valset_next, 1)
             reexec_cnt++
@@ -7919,6 +8290,13 @@ func run_production_node(
     var pending_txs []merkle.Bytes = make([]merkle.Bytes, 0)
     var pending_txs_bytes i64 = 0
     var pending_txs_seen Map[str, bool] = make(Map[str, bool])
+    var pending_ev_offenders Map[str, bool] = make(Map[str, bool])
+    var vote_tracker Ref[ConsVoteTracker] = cons_new_vote_tracker()
+    var ev_pool_path str = ""
+    if data_dir != "" { ev_pool_path = data_dir + "/evidence_pool.dat" }
+    var ev_pool Ref[ConsEvidencePool] = cons_ev_pool_load(ev_pool_path, app)
+    cons_ev_pool_reinject_mempool(ev_pool, app, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes)
+    pending_ev_offenders = cons_rebuild_ev_offenders(pending_txs)
     var outbound_txs_queue []merkle.Bytes = make([]merkle.Bytes, 0)
 
     var hvs Ref[consensus.HeightVoteSet] = consensus.NewHeightVoteSet(chain_id, cur_height, valset_cur)
@@ -8185,8 +8563,10 @@ func run_production_node(
                         sresp = http_resp(200, "OK", "application/json", "{\"jsonrpc\":\"2.0\",\"id\":" + rid + ",\"result\":{\"code\":" + i64_to_str(chk.Base.Code) + ",\"error\":" + err_js + ",\"data\":null,\"log\":\"" + vm.VMJSONEscape(chk.Base.Log) + "\",\"hash\":\"" + hb64 + "\"}}")
                     } else {
                         tx_hx := tmhash.SumHex(tx_bz)
-                        if !map_has(pending_txs_seen, tx_hx) {
+                        ev_off_r, _, is_ev_r := gnoland.GnolandEvidenceTxOffender(tx_bz)
+                        if !map_has(pending_txs_seen, tx_hx) && (!is_ev_r || !map_has(pending_ev_offenders, ev_off_r)) {
                             map_set(mut pending_txs_seen, tx_hx, true)
+                            if is_ev_r { map_set(mut pending_ev_offenders, ev_off_r, true) }
                             push(mut pending_txs, merkle.BytesOf(tx_bz))
                             pending_txs_bytes = pending_txs_bytes + len(tx_bz)
                             push(mut outbound_txs_queue, merkle.BytesOf(tx_bz))
@@ -8541,10 +8921,34 @@ func run_production_node(
                     if blk_tx_cap < data_cap { data_cap = blk_tx_cap }
                 }
                 var sum_b i64 = 0
+                var blk_tx_seen Map[str, bool] = make(Map[str, bool])
+                // M4: Reserve up to VALSET_MAX_EVIDENCE_PER_BLOCK slots at the front of the block for
+                // still-untombstoned double-sign evidence so mempool floods cannot delay slashing!
+                var ev_packed i64 = 0
+                var ev_i i64 = 0
+                for ev_i < len(ev_pool.offenders) && ev_packed < gnoland.VALSET_MAX_EVIDENCE_PER_BLOCK {
+                    off_a := ev_pool.offenders[ev_i]
+                    if !gnoland.GnolandValsetIsTombstoned(app, off_a) && map_has(ev_pool.by_offender, off_a) {
+                        ev_bz := map_get(ev_pool.by_offender, off_a)
+                        el := len(ev_bz)
+                        if (cp.Block.MaxTxBytes <= 0 || el <= cp.Block.MaxTxBytes) && sum_b + el <= data_cap {
+                            ev_hx := tmhash.SumHex(ev_bz)
+                            if !map_has(blk_tx_seen, ev_hx) {
+                                map_set(mut blk_tx_seen, ev_hx, true)
+                                push(mut blk_txs, merkle.BytesOf(ev_bz))
+                                sum_b = sum_b + el
+                                ev_packed++
+                            }
+                        }
+                    }
+                    ev_i++
+                }
                 var t_i i64 = 0
                 for t_i < len(pending_txs) {
                     tl := len(pending_txs[t_i].Data)
-                    if (cp.Block.MaxTxBytes <= 0 || tl <= cp.Block.MaxTxBytes) && sum_b + tl <= data_cap {
+                    tx_hx_p := tmhash.SumHex(pending_txs[t_i].Data)
+                    if !map_has(blk_tx_seen, tx_hx_p) && (cp.Block.MaxTxBytes <= 0 || tl <= cp.Block.MaxTxBytes) && sum_b + tl <= data_cap {
+                        map_set(mut blk_tx_seen, tx_hx_p, true)
                         push(mut blk_txs, pending_txs[t_i])
                         sum_b = sum_b + tl
                     }
@@ -8837,10 +9241,12 @@ func run_production_node(
                     tx_bz, mok := p2p.DecodeMempoolTxMsg(pay)
                     if mok && len(tx_bz) > 0 && (cp.Block.MaxTxBytes <= 0 || len(tx_bz) <= cp.Block.MaxTxBytes) && len(pending_txs) < MAX_PENDING_TXS && pending_txs_bytes + len(tx_bz) <= MAX_PENDING_TX_BYTES {
                         tx_hx := tmhash.SumHex(tx_bz)
-                        if !map_has(pending_txs_seen, tx_hx) {
+                        ev_off_m, _, is_ev_m := gnoland.GnolandEvidenceTxOffender(tx_bz)
+                        if !map_has(pending_txs_seen, tx_hx) && (!is_ev_m || !map_has(pending_ev_offenders, ev_off_m)) {
                             chk_m := gnoland.GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: tx_bz, CheckTyp: 0})
                             if chk_m.Base.Code == 0 {
                                 map_set(mut pending_txs_seen, tx_hx, true)
+                                if is_ev_m { map_set(mut pending_ev_offenders, ev_off_m, true) }
                                 push(mut pending_txs, merkle.BytesOf(tx_bz))
                                 pending_txs_bytes = pending_txs_bytes + len(tx_bz)
                                 cons_broadcast_msg(peers, p2p.CH_MEMPOOL, pay, pi_rx)
@@ -8986,6 +9392,10 @@ func run_production_node(
                                             pending_txs_bytes = pending_txs_bytes + len(pending_txs[pbi].Data)
                                             pbi++
                                         }
+                                        cons_vote_tracker_prune(mut vote_tracker, cur_height + 1)
+                                        cons_ev_pool_prune_tombstoned(mut ev_pool, app, cur_height)
+                                        cons_ev_pool_reinject_mempool(ev_pool, app, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes)
+                                        pending_ev_offenders = cons_rebuild_ev_offenders(pending_txs)
                                         last_height = cur_height
                                         last_bid = bid_c
                                         last_commit = blk_h1.LastCommit
@@ -8998,7 +9408,12 @@ func run_production_node(
                                         valset_next = types.ValsetCopy(valset_next)
                                         if len(vu_c) > 0 {
                                             nv_u, uerr := types.ValsetUpdateWithChanges(valset_next, vu_c)
-                                            if uerr == "" { valset_next = nv_u }
+                                            if uerr != "" {
+                                                exit_status = 1
+                                                disk_err = "CRITICAL validator update error during catchup at height " + i64_to_str(last_height) + ": " + uerr
+                                                break
+                                            }
+                                            valset_next = nv_u
                                         }
                                         types.ValsetIncrementProposerPriority(mut valset_next, 1)
                                         if !full_node {
@@ -9238,11 +9653,13 @@ func run_production_node(
                                 if lsbe == "" && crypto.Ed25519PubkeyVerify(lv.PubKey, lsb, v_in.Signature) {
                                     last_commit.Precommits[v_in.ValidatorIndex] = v_in
                                     last_commit.HasVote[v_in.ValidatorIndex] = 1
+                                    _ = cons_track_vote_for_evidence(app, chain_id, valset_last, valset_cur, cur_height, v_in, true, mut vote_tracker, mut ev_pool, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes, peers)
                                 }
                             }
                         } else if ve_in == "" && v_in.Height == cur_height && v_in.Round >= 0 && v_in.Round <= cur_round + 256 {
-                            added, _, verr_v := consensus.HvsAddVote(mut hvs, v_in)
+                            added, is_conf, verr_v := consensus.HvsAddVote(mut hvs, v_in)
                             if added {
+                                _ = cons_track_vote_for_evidence(app, chain_id, valset_last, valset_cur, cur_height, v_in, true, mut vote_tracker, mut ev_pool, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes, peers)
                                 if v_in.VoteType == types.PREVOTE_TYPE {
                                     print_str("[AION_CONS] RECV_PREVOTE height=" + i64_to_str(v_in.Height) + " round=" + i64_to_str(v_in.Round) + " val=" + i64_to_str(v_in.ValidatorIndex) + " nil=" + cons_bool_str(types.BlockIDIsZero(v_in.BlockID)) + " sig=VALID\n")
                                 } else if v_in.VoteType == types.PRECOMMIT_TYPE {
@@ -9260,6 +9677,10 @@ func run_production_node(
                                         jump_round = v_in.Round
                                     }
                                 }
+                            } else if is_conf {
+                                // Current-height double-sign detected by HvsAddVote (verified Ed25519)!
+                                _ = cons_track_vote_for_evidence(app, chain_id, valset_last, valset_cur, cur_height, v_in, true, mut vote_tracker, mut ev_pool, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes, peers)
+                                cons_record_hvs_conflict_fallback(app, mut hvs, valset_cur, v_in, mut ev_pool, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes, peers)
                             } else if verr_v != "" {
                                 print_str("[AION_CONS] REJECT_VOTE err=" + verr_v + "\n")
                                 _ = flush_stdout()
@@ -9267,6 +9688,9 @@ func run_production_node(
                                     cons_maybe_ban_peer(p2p_ban_tbl, peers, pcur.peer_id, "bad_vote_sig", time_ms())
                                 }
                             }
+                        } else if ve_in == "" && v_in.Height >= 1 && v_in.Height < cur_height && cur_height - v_in.Height <= EVIDENCE_VOTE_WINDOW_HEIGHTS && v_in.Round >= 0 && v_in.Round <= EVIDENCE_MAX_LATE_ROUND {
+                            // M4 Late-vote equivocation check (bounded round + per-val quota prevents tracker flood!)
+                            _ = cons_track_vote_for_evidence(app, chain_id, valset_last, valset_cur, cur_height, v_in, false, mut vote_tracker, mut ev_pool, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes, peers)
                         }
                     }
                 }
@@ -9575,6 +9999,17 @@ func run_production_node(
                         pending_txs_bytes = pending_txs_bytes + len(pending_txs[pbi2].Data)
                         pbi2++
                     }
+                    var lci_vt i64 = 0
+                    for lci_vt < len(commit_obj.Precommits) {
+                        if lci_vt < len(commit_obj.HasVote) && commit_obj.HasVote[lci_vt] != 0 {
+                            _ = cons_track_vote_for_evidence(app, chain_id, valset_last, valset_cur, cur_height, commit_obj.Precommits[lci_vt], true, mut vote_tracker, mut ev_pool, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes, peers)
+                        }
+                        lci_vt++
+                    }
+                    cons_vote_tracker_prune(mut vote_tracker, cur_height + 1)
+                    cons_ev_pool_prune_tombstoned(mut ev_pool, app, cur_height)
+                    cons_ev_pool_reinject_mempool(ev_pool, app, mut pending_txs, mut pending_txs_seen, mut pending_txs_bytes)
+                    pending_ev_offenders = cons_rebuild_ev_offenders(pending_txs)
 
                     last_height = cur_height
                     last_bid = pc_maj_bid
@@ -9589,7 +10024,12 @@ func run_production_node(
                     valset_next = types.ValsetCopy(valset_next)
                     if len(vu_cm) > 0 {
                         nv_u, uerr := types.ValsetUpdateWithChanges(valset_next, vu_cm)
-                        if uerr == "" { valset_next = nv_u }
+                        if uerr != "" {
+                            exit_status = 1
+                            disk_err = "CRITICAL validator update error at height " + i64_to_str(last_height) + ": " + uerr
+                            break
+                        }
+                        valset_next = nv_u
                     }
                     types.ValsetIncrementProposerPriority(mut valset_next, 1)
                     if !full_node {
@@ -10285,6 +10725,36 @@ func main() i64 {
                 gv, ok := require_flag_value("genesis init", ga, gi)
                 if !ok { return 1 }
                 push(mut g_params, gv)
+                gi = gi + 2
+            } else if ga == "--valset-authority" {
+                gv, ok := require_flag_value("genesis init", ga, gi)
+                if !ok { return 1 }
+                _, aerr := crypto.AddressFromBech32(gv)
+                if aerr != "" {
+                    print_str("gnoland genesis init error: invalid --valset-authority address: " + aerr + "\n")
+                    return 1
+                }
+                push(mut g_params, "valset/authority=" + gv)
+                gi = gi + 2
+            } else if ga == "--slash-double-sign-bps" {
+                gv, ok := require_flag_value("genesis init", ga, gi)
+                if !ok { return 1 }
+                bps_v, bps_ok := storage.ParseI64Dec(gv)
+                if !bps_ok || !gnoland.SlashBpsValid(bps_v) {
+                    print_str("gnoland genesis init error: --slash-double-sign-bps must be in [500, 10000] (5%..100%)\n")
+                    return 1
+                }
+                push(mut g_params, "slash/double_sign_bps=" + i64_to_str(bps_v))
+                gi = gi + 2
+            } else if ga == "--genesis-bond" {
+                gv, ok := require_flag_value("genesis init", ga, gi)
+                if !ok { return 1 }
+                gb_v, gb_ok := storage.ParseI64Dec(gv)
+                if !gb_ok || gb_v < 0 {
+                    print_str("gnoland genesis init error: --genesis-bond must be >= 0 (ugnot)\n")
+                    return 1
+                }
+                push(mut g_params, "valset/genesis_bond_default=" + i64_to_str(gb_v))
                 gi = gi + 2
             } else {
                 print_str("gnoland genesis init error: unknown option: " + ga + "\n")

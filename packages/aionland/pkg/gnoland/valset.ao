@@ -1,0 +1,1130 @@
+package gnoland
+
+import "../../../tm2/pkg/amino"
+import "../../../tm2/pkg/bft/abci"
+import "../../../tm2/pkg/bft/types"
+import "../../../tm2/pkg/crypto"
+import "../../../tm2/pkg/sdk"
+import "../../../tm2/pkg/std"
+import "../../../tm2/pkg/store"
+import "./ugnot"
+
+// M4 Validator Lifecycle & Double-Sign Slashing (Decision A3):
+// - PoA/Governance-authorized validator set updates (`MsgUpdateValidator`: add/remove/power + locked bond)
+// - Canonical zero-fee double-sign equivocation evidence (`MsgSubmitEvidence`)
+// - Permanent tombstone + overflow-safe configurable slash (5%..100%, `slash/double_sign_bps` in [500, 10000])
+// - Exact Tendermint2 H+2 activation/deactivation period history (`valset/per/<addr>`)
+// - Net-diff EndBlock emission (handlers mutate ONLY `ctx.Cms`, never `app.PendingValUpdates`,
+//   so failed multi-msg txs, simulations, and same-block add+remove are 100% rollback/crash-safe)
+
+const VALSET_KEY_INITIALIZED   str = "valset/initialized"
+const VALSET_KEY_ENABLED       str = "valset/enabled"
+const VALSET_KEY_AUTHORITY     str = "valset/authority"
+const VALSET_KEY_ADDRS         str = "valset/addrs"
+const VALSET_KEY_PUBKEY_PFX    str = "valset/pk/"
+const VALSET_KEY_POWER_PFX     str = "valset/pow/"
+const VALSET_KEY_PERIODS_PFX   str = "valset/per/"
+const VALSET_KEY_TOMB_PFX      str = "valset/tomb/"
+const VALSET_KEY_BOND_PFX      str = "valset/bond/"
+const VALSET_KEY_REFUND_PFX    str = "valset/refundable/"
+const VALSET_KEY_OWNER_PFX     str = "valset/owner/"
+const VALSET_KEY_SLASHED_PFX   str = "valset/slashed/"
+const VALSET_KEY_GEN_BOND_PFX  str = "valset/genesis_bond/"
+const VALSET_KEY_GEN_BOND_DEF  str = "valset/genesis_bond_default"
+
+const SLASH_KEY_DOUBLE_SIGN_BPS str = "slash/double_sign_bps"
+
+const TYPE_URL_MSG_UPDATE_VALIDATOR str = "/valset.MsgUpdateValidator"
+const TYPE_URL_MSG_SUBMIT_EVIDENCE  str = "/valset.MsgSubmitEvidence"
+
+const VALSET_MIN_SLASH_BPS          i64 = 500
+const VALSET_MAX_SLASH_BPS          i64 = 10000
+const VALSET_DEFAULT_SLASH_BPS      i64 = 500
+const VALSET_MAX_VALIDATORS         i64 = 128
+const VALSET_MAX_POWER              i64 = 1000000000
+const VALSET_MAX_TOTAL_POWER        i64 = 1000000000000
+const VALSET_EVIDENCE_MAX_AGE       i64 = 100000
+const VALSET_MAX_EVIDENCE_PER_BLOCK i64 = 4
+const VALSET_MAX_EVIDENCE_TX_BYTES  i64 = 4096
+const VALSET_EVIDENCE_GAS           i64 = 50000
+
+// =========================================================================
+// 1. Formally Verified Pure Kernels (nopanic)
+// =========================================================================
+
+func SlashBpsValid(bps i64) bool
+    nopanic
+    ensures result ==> (bps >= VALSET_MIN_SLASH_BPS && bps <= VALSET_MAX_SLASH_BPS)
+    ensures (bps < VALSET_MIN_SLASH_BPS) ==> !result
+    ensures (bps > VALSET_MAX_SLASH_BPS) ==> !result
+{
+    if bps < VALSET_MIN_SLASH_BPS { return false }
+    if bps > VALSET_MAX_SLASH_BPS { return false }
+    return true
+}
+
+func ValsetPowerValid(power i64) bool
+    nopanic
+    ensures result ==> (power >= 0 && power <= VALSET_MAX_POWER)
+    ensures (power < 0) ==> !result
+    ensures (power > VALSET_MAX_POWER) ==> !result
+{
+    if power < 0 { return false }
+    if power > VALSET_MAX_POWER { return false }
+    return true
+}
+
+func ValsetEvidenceHeightValid(ev_h i64, cur_h i64) bool
+    nopanic
+    ensures result ==> (cur_h >= 1 && ev_h >= 1 && ev_h <= cur_h && cur_h - ev_h <= VALSET_EVIDENCE_MAX_AGE)
+    ensures (cur_h < 1) ==> !result
+    ensures (ev_h < 1) ==> !result
+    ensures (ev_h > cur_h) ==> !result
+{
+    if cur_h < 1 { return false }
+    if ev_h < 1 { return false }
+    if ev_h > cur_h { return false }
+    if cur_h - ev_h > VALSET_EVIDENCE_MAX_AGE { return false }
+    return true
+}
+
+// Overflow-safe basis-point slash calculation for ALL non-negative i64 balances.
+func SlashAmountSafe(bal i64, bps i64) i64
+    nopanic
+    requires bal >= 0 && bps >= VALSET_MIN_SLASH_BPS && bps <= VALSET_MAX_SLASH_BPS
+    ensures result >= 0 && result <= bal
+{
+    q := bal / 10000
+    r := bal % 10000
+    part1 := q * bps
+    part2 := (r * bps) / 10000
+    if part1 < 0 || part2 < 0 { return 0 }
+    if part1 > bal { return bal }
+    if part2 > bal - part1 { return bal }
+    res := part1 + part2
+    return res
+}
+
+func ValsetProtectedParamKey(key str) bool {
+    if len(key) >= 7 && str_slice(key, 0, 7) == "valset/" {
+        return true
+    }
+    if len(key) >= 6 && str_slice(key, 0, 6) == "slash/" {
+        return true
+    }
+    return false
+}
+
+// =========================================================================
+// 2. Message Types & Amino Proto3 Codecs
+// =========================================================================
+
+type MsgUpdateValidator struct {
+    Authority crypto.Address
+    PubKey    []u8
+    Power     i64
+    Deposit   i64
+}
+
+type MsgSubmitEvidence struct {
+    PubKey []u8
+    VoteA  []u8
+    VoteB  []u8
+}
+
+func EncodeMsgUpdateValidator(m MsgUpdateValidator) []u8 {
+    var buf []u8 = make([]u8, 0)
+    _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, m.Authority.Data)
+    _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, m.PubKey)
+    if m.Power != 0 {
+        _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_VARINT)
+        amino.EncodeVarint(mut buf, m.Power)
+    }
+    if m.Deposit != 0 {
+        _ = amino.EncodeFieldKey(mut buf, 4, amino.TYP3_VARINT)
+        amino.EncodeVarint(mut buf, m.Deposit)
+    }
+    return buf
+}
+
+func DecodeMsgUpdateValidator(buf []u8) (MsgUpdateValidator, str) {
+    empty := MsgUpdateValidator{Authority: crypto.ZeroAddress(), PubKey: make([]u8, 0), Power: 0, Deposit: 0}
+    var m MsgUpdateValidator = empty
+    var off i64 = 0
+    for off < len(buf) {
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
+        if err != "" { return empty, err }
+        off = off + hlen
+        if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            a, ae := sdk.DecodeAddrFlex(bs)
+            if ae != "" { return empty, ae }
+            m.Authority = a
+            off = off + n
+        } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            m.PubKey = bs
+            off = off + n
+        } else if fnum == 3 && typ == amino.TYP3_VARINT {
+            v, n, e := amino.DecodeVarintAt(buf, off)
+            if e != "" { return empty, e }
+            m.Power = v
+            off = off + n
+        } else if fnum == 4 && typ == amino.TYP3_VARINT {
+            v, n, e := amino.DecodeVarintAt(buf, off)
+            if e != "" { return empty, e }
+            m.Deposit = v
+            off = off + n
+        } else {
+            return empty, "unexpected field in MsgUpdateValidator"
+        }
+    }
+    return m, ""
+}
+
+func MakeMsgUpdateValidatorData(m MsgUpdateValidator) std.MsgData {
+    var signers []crypto.Address = make([]crypto.Address, 0)
+    push(mut signers, m.Authority)
+    return std.MsgData{TypeURL: TYPE_URL_MSG_UPDATE_VALIDATOR, Signers: signers, Payload: EncodeMsgUpdateValidator(m)}
+}
+
+func EncodeMsgSubmitEvidence(m MsgSubmitEvidence) []u8 {
+    var buf []u8 = make([]u8, 0)
+    if len(m.PubKey) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, m.PubKey)
+    }
+    if len(m.VoteA) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, m.VoteA)
+    }
+    if len(m.VoteB) > 0 {
+        _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_BYTE_LENGTH)
+        amino.EncodeByteSlice(mut buf, m.VoteB)
+    }
+    return buf
+}
+
+func DecodeMsgSubmitEvidence(buf []u8) (MsgSubmitEvidence, str) {
+    empty := MsgSubmitEvidence{PubKey: make([]u8, 0), VoteA: make([]u8, 0), VoteB: make([]u8, 0)}
+    var m MsgSubmitEvidence = empty
+    var off i64 = 0
+    for off < len(buf) {
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
+        if err != "" { return empty, err }
+        off = off + hlen
+        if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            m.PubKey = bs
+            off = off + n
+        } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            m.VoteA = bs
+            off = off + n
+        } else if fnum == 3 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            m.VoteB = bs
+            off = off + n
+        } else {
+            return empty, "unexpected field in MsgSubmitEvidence"
+        }
+    }
+    return m, ""
+}
+
+func valset_str_lt(a str, b str) bool {
+    la := len(a)
+    lb := len(b)
+    var n i64 = la
+    if lb < n { n = lb }
+    var i i64 = 0
+    for i < n {
+        ba := str_byte(a, i)
+        bb := str_byte(b, i)
+        if ba != bb { return ba < bb }
+        i++
+    }
+    return la < lb
+}
+
+func valset_block_id_sort_key(bid types.BlockID) str {
+    return crypto.BytesToHex(bid.Hash) + ":" + i64_to_str(bid.PartsHeader.Total) + ":" + crypto.BytesToHex(bid.PartsHeader.Hash)
+}
+
+func EncodeCanonicalEvidenceTxBytes(ev MsgSubmitEvidence) []u8 {
+    payload := EncodeMsgSubmitEvidence(ev)
+    any_m := amino.MarshalAny(TYPE_URL_MSG_SUBMIT_EVIDENCE, payload)
+    var out []u8 = make([]u8, 0)
+    _ = amino.EncodeFieldKey(mut out, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut out, any_m)
+    var fee_buf []u8 = make([]u8, 0)
+    _ = amino.EncodeFieldKey(mut fee_buf, 1, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut fee_buf, VALSET_EVIDENCE_GAS)
+    _ = amino.EncodeFieldKey(mut out, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut out, fee_buf)
+    return out
+}
+
+// Constructs a canonical zero-fee single-message MsgSubmitEvidence tx with ValidatorIndex normalized
+// to 0 and (VoteA, VoteB) lexicographically ordered by BlockID (eliminates tx-hash malleability).
+func MakeCanonicalEvidenceTx(pub crypto.PubKeyEd25519, va_in types.Vote, vb_in types.Vote) ([]u8, str) {
+    if len(pub.Data) != 32 || crypto.Ed25519IsSmallOrder(pub.Data) {
+        return make([]u8, 0), "invalid Ed25519 pubkey"
+    }
+    if types.BlockIDEquals(va_in.BlockID, vb_in.BlockID) {
+        return make([]u8, 0), "votes have identical BlockID"
+    }
+    var va types.Vote = va_in
+    var vb types.Vote = vb_in
+    va.ValidatorIndex = 0
+    vb.ValidatorIndex = 0
+    ka := valset_block_id_sort_key(va.BlockID)
+    kb := valset_block_id_sort_key(vb.BlockID)
+    if valset_str_lt(kb, ka) {
+        tmp := va
+        va = vb
+        vb = tmp
+    } else if ka == kb {
+        // Fallback tie-break on signature hex (should never happen since BlockID differs)
+        if valset_str_lt(crypto.BytesToHex(vb.Signature), crypto.BytesToHex(va.Signature)) {
+            tmp := va
+            va = vb
+            vb = tmp
+        }
+    }
+    ev := MsgSubmitEvidence{
+        PubKey: pub.Data,
+        VoteA: types.EncodeVoteAmino(va),
+        VoteB: types.EncodeVoteAmino(vb),
+    }
+    tx_bz := EncodeCanonicalEvidenceTxBytes(ev)
+    if len(tx_bz) > VALSET_MAX_EVIDENCE_TX_BYTES {
+        return make([]u8, 0), "evidence tx exceeds max size"
+    }
+    return tx_bz, ""
+}
+
+func GnolandIsEvidenceTx(tx std.Tx) bool {
+    return len(tx.Msgs) == 1 && tx.Msgs[0].TypeURL == TYPE_URL_MSG_SUBMIT_EVIDENCE
+}
+
+// Strictly verifies canonical zero-fee shape of an evidence tx before touching app state or Ed25519.
+func GnolandVerifyEvidenceTxShape(tx_bytes []u8, tx std.Tx) (MsgSubmitEvidence, str) {
+    empty := MsgSubmitEvidence{PubKey: make([]u8, 0), VoteA: make([]u8, 0), VoteB: make([]u8, 0)}
+    if len(tx_bytes) == 0 || len(tx_bytes) > VALSET_MAX_EVIDENCE_TX_BYTES {
+        return empty, "evidence tx size out of bounds"
+    }
+    if len(tx.Msgs) != 1 || tx.Msgs[0].TypeURL != TYPE_URL_MSG_SUBMIT_EVIDENCE {
+        return empty, "evidence tx must contain exactly one MsgSubmitEvidence"
+    }
+    if len(tx.Signatures) != 0 {
+        return empty, "evidence tx must be unsigned (zero signatures)"
+    }
+    if len(tx.Memo) != 0 {
+        return empty, "evidence tx memo must be empty"
+    }
+    if tx.Fee.GasWanted != VALSET_EVIDENCE_GAS {
+        return empty, "evidence tx must use canonical gas_wanted"
+    }
+    if tx.Fee.GasFee.Amount != 0 || len(tx.Fee.GasFee.Denom) != 0 {
+        return empty, "evidence tx must have zero fee"
+    }
+    ev, derr := DecodeMsgSubmitEvidence(tx.Msgs[0].Payload)
+    if derr != "" {
+        return empty, derr
+    }
+    if len(ev.PubKey) != 32 || crypto.Ed25519IsSmallOrder(ev.PubKey) {
+        return empty, "invalid evidence Ed25519 pubkey"
+    }
+    if len(ev.VoteA) == 0 || len(ev.VoteB) == 0 {
+        return empty, "empty vote in MsgSubmitEvidence"
+    }
+    va, ea := types.DecodeVoteAmino(ev.VoteA)
+    if ea != "" { return empty, "invalid VoteA: " + ea }
+    vb, eb := types.DecodeVoteAmino(ev.VoteB)
+    if eb != "" { return empty, "invalid VoteB: " + eb }
+    if va.ValidatorIndex != 0 || vb.ValidatorIndex != 0 {
+        return empty, "evidence votes must normalize ValidatorIndex to 0"
+    }
+    if va.Height != vb.Height || va.Round != vb.Round || va.VoteType != vb.VoteType {
+        return empty, "evidence votes mismatch height/round/type"
+    }
+    if va.VoteType != types.PREVOTE_TYPE && va.VoteType != types.PRECOMMIT_TYPE {
+        return empty, "invalid evidence vote type"
+    }
+    if types.BlockIDEquals(va.BlockID, vb.BlockID) {
+        return empty, "evidence votes have identical BlockID"
+    }
+    ka := valset_block_id_sort_key(va.BlockID)
+    kb := valset_block_id_sort_key(vb.BlockID)
+    if valset_str_lt(kb, ka) {
+        return empty, "evidence votes are not canonically ordered"
+    }
+    if !crypto.AddressEquals(va.ValidatorAddress, vb.ValidatorAddress) {
+        return empty, "evidence votes are from different validators"
+    }
+    pk := crypto.PubKeyEd25519{Data: ev.PubKey}
+    val_addr := crypto.Ed25519PubkeyAddress(pk)
+    if !crypto.AddressEquals(va.ValidatorAddress, val_addr) {
+        return empty, "evidence pubkey does not match vote validator address"
+    }
+    // Canonical re-encoding check (exact bytes, zero malleability!)
+    canon := EncodeCanonicalEvidenceTxBytes(MsgSubmitEvidence{
+        PubKey: ev.PubKey,
+        VoteA: types.EncodeVoteAmino(va),
+        VoteB: types.EncodeVoteAmino(vb),
+    })
+    if !crypto.BytesEqCt(tx_bytes, canon) {
+        return empty, "non-canonical MsgSubmitEvidence tx encoding"
+    }
+    return ev, ""
+}
+
+// =========================================================================
+// 3. On-Chain Validator Registry & Period History Helpers (`sdk.Params`)
+// =========================================================================
+
+func valset_parse_i64_nonneg(s str) (i64, bool) {
+    if len(s) == 0 { return 0, false }
+    v, ok := snap_hdr_i64(s)
+    return v, ok && v >= 0
+}
+
+func valset_list_addrs_cms(cms Ref[store.CacheMultiStore]) []str {
+    raw, ok := sdk.CmsParamsGet(cms, VALSET_KEY_ADDRS)
+    if !ok || len(raw) == 0 {
+        return make([]str, 0)
+    }
+    parts := SplitChar(raw, 44) // ','
+    var out []str = make([]str, 0)
+    var i i64 = 0
+    for i < len(parts) {
+        if len(parts[i]) > 0 {
+            push(mut out, parts[i])
+        }
+        i++
+    }
+    return out
+}
+
+func valset_join_addrs(addrs []str) str {
+    var out str = ""
+    var i i64 = 0
+    for i < len(addrs) {
+        if i > 0 { out = out + "," }
+        out = out + addrs[i]
+        i++
+    }
+    return out
+}
+
+// Inserts `addr` into a sorted deduplicated slice of bech32 addresses.
+func valset_insert_addr_sorted(addrs []str, addr str) []str {
+    var out []str = make([]str, 0)
+    var inserted bool = false
+    var i i64 = 0
+    for i < len(addrs) {
+        if addrs[i] == addr {
+            return addrs
+        }
+        if !inserted && valset_str_lt(addr, addrs[i]) {
+            push(mut out, addr)
+            inserted = true
+        }
+        push(mut out, addrs[i])
+        i++
+    }
+    if !inserted {
+        push(mut out, addr)
+    }
+    return out
+}
+
+func valset_get_power_cms(cms Ref[store.CacheMultiStore], addr_b32 str) i64 {
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_POWER_PFX + addr_b32)
+    if !ok { return 0 }
+    v, pok := valset_parse_i64_nonneg(s)
+    if !pok { return 0 }
+    return v
+}
+
+func valset_get_bond_cms(cms Ref[store.CacheMultiStore], addr_b32 str) i64 {
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_BOND_PFX + addr_b32)
+    if !ok { return 0 }
+    v, pok := valset_parse_i64_nonneg(s)
+    if !pok { return 0 }
+    return v
+}
+
+func valset_is_tombstoned_cms(cms Ref[store.CacheMultiStore], addr_b32 str) bool {
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_TOMB_PFX + addr_b32)
+    return ok && s == "1"
+}
+
+func valset_is_initialized_cms(cms Ref[store.CacheMultiStore]) bool {
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_INITIALIZED)
+    return ok && s == "1"
+}
+
+func valset_height_in_periods(periods_str str, h i64) bool {
+    if h < 1 || len(periods_str) == 0 { return false }
+    toks := SplitChar(periods_str, 44) // ','
+    var i i64 = 0
+    for i < len(toks) {
+        t := toks[i]
+        c := str_find(t, ":")
+        if c > 0 && c + 1 < len(t) {
+            s_val, s_ok := valset_parse_i64_nonneg(str_slice(t, 0, c))
+            e_val, e_ok := valset_parse_i64_nonneg(str_slice(t, c + 1, len(t)))
+            if s_ok && e_ok && s_val >= 1 {
+                if e_val == 0 {
+                    if h >= s_val { return true }
+                } else if e_val > s_val {
+                    if h >= s_val && h < e_val { return true }
+                }
+            }
+        }
+        i++
+    }
+    return false
+}
+
+func valset_periods_open(periods_str str, start_h i64) str {
+    if start_h < 1 { return periods_str }
+    entry := i64_to_str(start_h) + ":0"
+    if len(periods_str) == 0 {
+        return entry
+    }
+    toks := SplitChar(periods_str, 44)
+    if len(toks) > 0 {
+        last := toks[len(toks) - 1]
+        c := str_find(last, ":")
+        if c > 0 && str_slice(last, c + 1, len(last)) == "0" {
+            return periods_str // already open
+        }
+    }
+    return periods_str + "," + entry
+}
+
+func valset_periods_close(periods_str str, end_h i64) str {
+    if len(periods_str) == 0 { return "" }
+    toks := SplitChar(periods_str, 44)
+    var out []str = make([]str, 0)
+    var i i64 = 0
+    for i < len(toks) {
+        t := toks[i]
+        if i == len(toks) - 1 {
+            c := str_find(t, ":")
+            if c > 0 && str_slice(t, c + 1, len(t)) == "0" {
+                s_val, s_ok := valset_parse_i64_nonneg(str_slice(t, 0, c))
+                if s_ok && end_h > s_val {
+                    push(mut out, i64_to_str(s_val) + ":" + i64_to_str(end_h))
+                }
+                // if end_h <= s_val: drop empty interval
+                i++
+                continue
+            }
+        }
+        if len(t) > 0 {
+            push(mut out, t)
+        }
+        i++
+    }
+    return valset_join_addrs(out)
+}
+
+// Computes total active power and count of all active validators excluding `exclude_addr` (if non-empty).
+func valset_active_totals_cms(cms Ref[store.CacheMultiStore], exclude_addr str) (i64, i64) {
+    addrs := valset_list_addrs_cms(cms)
+    var total_p i64 = 0
+    var active_cnt i64 = 0
+    var i i64 = 0
+    for i < len(addrs) {
+        a := addrs[i]
+        if a != exclude_addr {
+            p := valset_get_power_cms(cms, a)
+            if p > 0 {
+                total_p = total_p + p
+                active_cnt++
+            }
+        }
+        i++
+    }
+    return total_p, active_cnt
+}
+
+// =========================================================================
+// 4. Genesis Initialization (`GnolandInitGenesisValidators`)
+// =========================================================================
+
+// Seeds the on-chain validator registry in `sdk.Params` at genesis ONLY when valset/slashing
+// is opted into (`valset/authority`, `slash/double_sign_bps`, `valset/enabled=true`, or `force=true`),
+// keeping upstream Go `gno.land` G0 genesis AppHash 100% untouched.
+func GnolandInitGenesisValidators(mut app Ref[GnoLandApp], vs Ref[types.ValidatorSet], initial_height i64, force bool) str {
+    if is_nil(app) || is_nil(vs) {
+        return "nil app or validator set"
+    }
+    var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    auth_s, has_auth := sdk.CmsParamsGet(cms, VALSET_KEY_AUTHORITY)
+    bps_s, has_bps := sdk.CmsParamsGet(cms, SLASH_KEY_DOUBLE_SIGN_BPS)
+    en_s, has_en := sdk.CmsParamsGet(cms, VALSET_KEY_ENABLED)
+    gb_def_s, has_gb_def := sdk.CmsParamsGet(cms, VALSET_KEY_GEN_BOND_DEF)
+    if !force && !has_auth && !has_bps && !(has_en && en_s == "true") && !has_gb_def {
+        return ""
+    }
+    var init_h i64 = initial_height
+    if init_h < 1 { init_h = 1 }
+
+    var slash_bps i64 = VALSET_DEFAULT_SLASH_BPS
+    if has_bps && len(bps_s) > 0 {
+        parsed_bps, ok_b := snap_hdr_i64(bps_s)
+        if !ok_b || !SlashBpsValid(parsed_bps) {
+            return "invalid genesis param slash/double_sign_bps: must be in [500, 10000] (5%..100%)"
+        }
+        slash_bps = parsed_bps
+    }
+    if has_auth && len(auth_s) > 0 {
+        _, aerr := crypto.AddressFromBech32(auth_s)
+        if aerr != "" {
+            return "invalid genesis param valset/authority: " + aerr
+        }
+    }
+    var default_bond i64 = 0
+    if has_gb_def && len(gb_def_s) > 0 {
+        db, ok_db := valset_parse_i64_nonneg(gb_def_s)
+        if !ok_db {
+            return "invalid genesis param valset/genesis_bond_default"
+        }
+        default_bond = db
+    }
+    n := types.ValsetSize(vs)
+    if n < 1 || n > VALSET_MAX_VALIDATORS {
+        return "genesis validator count out of bounds [1, 128]"
+    }
+
+    var ctx Ref[sdk.Context] = new(sdk.Context{
+        ChainID: app.Base.ChainID,
+        BlockHeight: 0,
+        BlockTimeSec: 0,
+        Cms: cms,
+        GasMeter: store.NewInfiniteGasMeter(),
+        IsCheckTx: false,
+        RulesVersion: sdk.CmsRulesVersion(cms),
+        Events: make([]abci.Event, 0),
+    })
+    sdk.ParamsSet(mut ctx, SLASH_KEY_DOUBLE_SIGN_BPS, i64_to_str(slash_bps))
+
+    var addrs []str = make([]str, 0)
+    var i i64 = 0
+    for i < n {
+        v := vs.Validators[i]
+        if len(v.PubKey.Data) != 32 || crypto.Ed25519IsSmallOrder(v.PubKey.Data) {
+            return "invalid genesis validator Ed25519 pubkey"
+        }
+        if !ValsetPowerValid(v.VotingPower) || v.VotingPower <= 0 {
+            return "invalid genesis validator power"
+        }
+        b32 := crypto.AddressToBech32(v.Address)
+        addrs = valset_insert_addr_sorted(addrs, b32)
+        sdk.ParamsSet(mut ctx, VALSET_KEY_PUBKEY_PFX + b32, crypto.BytesToHex(v.PubKey.Data))
+        sdk.ParamsSet(mut ctx, VALSET_KEY_POWER_PFX + b32, i64_to_str(v.VotingPower))
+        sdk.ParamsSet(mut ctx, VALSET_KEY_PERIODS_PFX + b32, i64_to_str(init_h) + ":0")
+        var vbond i64 = default_bond
+        gb_v, has_gbv := sdk.CmsParamsGet(cms, VALSET_KEY_GEN_BOND_PFX + b32)
+        if has_gbv && len(gb_v) > 0 {
+            pv, ok_pv := valset_parse_i64_nonneg(gb_v)
+            if !ok_pv { return "invalid genesis_bond for " + b32 }
+            vbond = pv
+        }
+        if vbond > 0 {
+            sdk.ParamsSet(mut ctx, VALSET_KEY_BOND_PFX + b32, i64_to_str(vbond))
+        }
+        if has_auth && len(auth_s) > 0 {
+            sdk.ParamsSet(mut ctx, VALSET_KEY_OWNER_PFX + b32, auth_s)
+        } else {
+            sdk.ParamsSet(mut ctx, VALSET_KEY_OWNER_PFX + b32, b32)
+        }
+        i++
+    }
+    sdk.ParamsSet(mut ctx, VALSET_KEY_ADDRS, valset_join_addrs(addrs))
+    sdk.ParamsSet(mut ctx, VALSET_KEY_INITIALIZED, "1")
+    store.CmsWrite(mut cms)
+    _ = sdk.BaseAppCommit(mut app.Base)
+    cid := sdk.BaseAppLastCommitID(app.Base)
+    app.AppHash = cid.Hash
+    return ""
+}
+
+// =========================================================================
+// 5. MsgUpdateValidator & MsgSubmitEvidence Handlers (Context-Only Mutations)
+// =========================================================================
+
+func GnolandUpdateValidator(mut ctx Ref[sdk.Context], m MsgUpdateValidator) str {
+    if !valset_is_initialized_cms(ctx.Cms) {
+        return "validator update refused: valset module not initialized in genesis"
+    }
+    auth, ok := sdk.ParamsGet(ctx, VALSET_KEY_AUTHORITY)
+    if !ok || len(auth) == 0 {
+        return "validator update refused: genesis sets no valset/authority"
+    }
+    who := crypto.AddressToBech32(m.Authority)
+    if who != auth {
+        return "validator update refused: signer " + who + " is not valset/authority"
+    }
+    if len(m.PubKey) != 32 || crypto.Ed25519IsSmallOrder(m.PubKey) {
+        return "validator update refused: invalid 32-byte Ed25519 pubkey"
+    }
+    if !ValsetPowerValid(m.Power) {
+        return "validator update refused: power out of bounds [0, 1000000000]"
+    }
+    if m.Deposit < 0 {
+        return "validator update refused: negative deposit"
+    }
+    pk := crypto.PubKeyEd25519{Data: m.PubKey}
+    val_addr := crypto.Ed25519PubkeyAddress(pk)
+    val_b32 := crypto.AddressToBech32(val_addr)
+
+    // Permanent tombstone guard: even governance authority can NEVER re-add a tombstoned key!
+    if valset_is_tombstoned_cms(ctx.Cms, val_b32) {
+        return "validator update refused: validator " + val_b32 + " is permanently tombstoned"
+    }
+    cur_p := valset_get_power_cms(ctx.Cms, val_b32)
+    other_power, other_cnt := valset_active_totals_cms(ctx.Cms, val_b32)
+
+    if m.Power == 0 {
+        if cur_p <= 0 {
+            return "validator update refused: validator " + val_b32 + " is not active"
+        }
+        if m.Deposit != 0 {
+            return "validator update refused: deposit must be 0 when removing a validator"
+        }
+        if other_power <= 0 {
+            return "validator update refused: cannot remove last active validator (total power would become 0)"
+        }
+        sdk.ParamsSet(mut ctx, VALSET_KEY_POWER_PFX + val_b32, "0")
+        // Clean voluntary removal: refund ONLY refundable bond actually deposited from an account
+        // (never mints new coins from genesis-only bonds, preserving strict supply conservation!).
+        cur_bond := valset_get_bond_cms(ctx.Cms, val_b32)
+        ref_s, has_ref := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_REFUND_PFX + val_b32)
+        var ref_amt i64 = 0
+        if has_ref {
+            rv, rok := valset_parse_i64_nonneg(ref_s)
+            if rok { ref_amt = rv }
+        }
+        if ref_amt > cur_bond { ref_amt = cur_bond }
+        if ref_amt > 0 {
+            owner_b32, has_ow := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_OWNER_PFX + val_b32)
+            var refund_addr crypto.Address = m.Authority
+            if has_ow && len(owner_b32) > 0 {
+                ra, rerr := crypto.AddressFromBech32(owner_b32)
+                if rerr == "" { refund_addr = ra }
+            }
+            var ref_coins []std.Coin = make([]std.Coin, 0)
+            push(mut ref_coins, std.Coin{Denom: ugnot.DENOM, Amount: ref_amt})
+            aerr := sdk.BankAddCoins(mut ctx, refund_addr, ref_coins)
+            if aerr != "" { return "bond refund failed: " + aerr }
+        }
+        if cur_bond > 0 {
+            sdk.ParamsSet(mut ctx, VALSET_KEY_BOND_PFX + val_b32, "0")
+        }
+        if ref_amt > 0 {
+            sdk.ParamsSet(mut ctx, VALSET_KEY_REFUND_PFX + val_b32, "0")
+        }
+    } else {
+        if cur_p <= 0 && other_cnt >= VALSET_MAX_VALIDATORS {
+            return "validator update refused: max validator count (128) reached"
+        }
+        if other_power > VALSET_MAX_TOTAL_POWER - m.Power {
+            return "validator update refused: total voting power overflow"
+        }
+        if m.Deposit > 0 {
+            cur_bond := valset_get_bond_cms(ctx.Cms, val_b32)
+            if cur_bond > GNOLAND_MAX_I64 - m.Deposit {
+                return "validator update refused: bond overflow"
+            }
+            var dep_coins []std.Coin = make([]std.Coin, 0)
+            push(mut dep_coins, std.Coin{Denom: ugnot.DENOM, Amount: m.Deposit})
+            serr := sdk.BankSubtractCoins(mut ctx, m.Authority, dep_coins)
+            if serr != "" {
+                return "validator bond deposit failed: " + serr
+            }
+            sdk.ParamsSet(mut ctx, VALSET_KEY_BOND_PFX + val_b32, i64_to_str(cur_bond + m.Deposit))
+            ref_s0, has_r0 := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_REFUND_PFX + val_b32)
+            var cur_ref i64 = 0
+            if has_r0 {
+                rv0, rok0 := valset_parse_i64_nonneg(ref_s0)
+                if rok0 { cur_ref = rv0 }
+            }
+            if cur_ref <= GNOLAND_MAX_I64 - m.Deposit {
+                sdk.ParamsSet(mut ctx, VALSET_KEY_REFUND_PFX + val_b32, i64_to_str(cur_ref + m.Deposit))
+            }
+            _, has_ow := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_OWNER_PFX + val_b32)
+            if !has_ow {
+                sdk.ParamsSet(mut ctx, VALSET_KEY_OWNER_PFX + val_b32, who)
+            }
+        }
+        addrs := valset_insert_addr_sorted(valset_list_addrs_cms(ctx.Cms), val_b32)
+        sdk.ParamsSet(mut ctx, VALSET_KEY_ADDRS, valset_join_addrs(addrs))
+        sdk.ParamsSet(mut ctx, VALSET_KEY_PUBKEY_PFX + val_b32, crypto.BytesToHex(m.PubKey))
+        sdk.ParamsSet(mut ctx, VALSET_KEY_POWER_PFX + val_b32, i64_to_str(m.Power))
+    }
+
+    var attrs []abci.EventAttribute = make([]abci.EventAttribute, 0)
+    push(mut attrs, abci.EventAttribute{Key: "address", Value: val_b32})
+    push(mut attrs, abci.EventAttribute{Key: "power", Value: i64_to_str(m.Power)})
+    push(mut attrs, abci.EventAttribute{Key: "deposit", Value: i64_to_str(m.Deposit)})
+    var evs []abci.Event = ctx.Events
+    push(mut evs, abci.Event{Kind: "validator_updated", Attrs: attrs})
+    ctx.Events = evs
+    return ""
+}
+
+// Deterministically verifies and applies MsgSubmitEvidence in CheckTx or DeliverTx.
+// Mutates ONLY `ctx.Cms` (never touches `app.PendingValUpdates` or external state).
+func GnolandSubmitEvidence(mut ctx Ref[sdk.Context], ev MsgSubmitEvidence, cur_block_ev_count i64) (i64, str) {
+    if !ctx.IsCheckTx && cur_block_ev_count >= VALSET_MAX_EVIDENCE_PER_BLOCK {
+        return 0, "evidence refused: max evidence per block reached"
+    }
+    if !valset_is_initialized_cms(ctx.Cms) {
+        return 0, "evidence refused: valset module not initialized in genesis"
+    }
+    va, ea := types.DecodeVoteAmino(ev.VoteA)
+    if ea != "" { return 0, "invalid VoteA: " + ea }
+    vb, eb := types.DecodeVoteAmino(ev.VoteB)
+    if eb != "" { return 0, "invalid VoteB: " + eb }
+
+    // Cheap height window check BEFORE Ed25519 signature verification!
+    var max_h i64 = ctx.BlockHeight
+    if ctx.IsCheckTx {
+        // CheckTx runs at last committed height H while live equivocation may occur at H+1!
+        max_h = ctx.BlockHeight + 1
+    }
+    if !ValsetEvidenceHeightValid(va.Height, max_h) {
+        return 0, "evidence refused: vote height outside valid window"
+    }
+
+    pk := crypto.PubKeyEd25519{Data: ev.PubKey}
+    val_addr := crypto.Ed25519PubkeyAddress(pk)
+    val_b32 := crypto.AddressToBech32(val_addr)
+
+    // Cheap tombstone & membership checks BEFORE Ed25519!
+    if valset_is_tombstoned_cms(ctx.Cms, val_b32) {
+        return 0, "evidence refused: validator " + val_b32 + " already tombstoned"
+    }
+    stored_pk, has_pk := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_PUBKEY_PFX + val_b32)
+    if !has_pk || stored_pk != crypto.BytesToHex(ev.PubKey) {
+        return 0, "evidence refused: unknown validator pubkey"
+    }
+    periods, has_per := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_PERIODS_PFX + val_b32)
+    if !has_per || !valset_height_in_periods(periods, va.Height) {
+        return 0, "evidence refused: validator was not active at vote height " + i64_to_str(va.Height)
+    }
+
+    // Cryptographic verification of BOTH conflicting Ed25519 vote signatures!
+    sba, sbea := types.VoteSignBytes(ctx.ChainID, va)
+    if sbea != "" { return 0, "VoteA sign bytes failed: " + sbea }
+    sbb, sbeb := types.VoteSignBytes(ctx.ChainID, vb)
+    if sbeb != "" { return 0, "VoteB sign bytes failed: " + sbeb }
+    if !crypto.Ed25519PubkeyVerify(pk, sba, va.Signature) {
+        return 0, "evidence refused: invalid Ed25519 signature on VoteA"
+    }
+    if !crypto.Ed25519PubkeyVerify(pk, sbb, vb.Signature) {
+        return 0, "evidence refused: invalid Ed25519 signature on VoteB"
+    }
+
+    // Consume fixed gas
+    var gm Ref[store.GasMeter] = ctx.GasMeter
+    gerr := store.GasConsume(mut gm, VALSET_EVIDENCE_GAS, "submitEvidence")
+    if gerr != "" { return 0, gerr }
+
+    // Apply permanent tombstone + configurable slash (5%..100%)
+    sdk.ParamsSet(mut ctx, VALSET_KEY_TOMB_PFX + val_b32, "1")
+
+    var slash_bps i64 = VALSET_DEFAULT_SLASH_BPS
+    bps_s, has_bps := sdk.CmsParamsGet(ctx.Cms, SLASH_KEY_DOUBLE_SIGN_BPS)
+    if has_bps {
+        pb, ok_b := snap_hdr_i64(bps_s)
+        if ok_b && SlashBpsValid(pb) { slash_bps = pb }
+    }
+
+    // 1. Slash locked un-frontrunnable validator bond (burned from circulation)
+    cur_bond := valset_get_bond_cms(ctx.Cms, val_b32)
+    var slashed_bond i64 = 0
+    if cur_bond > 0 && slash_bps >= VALSET_MIN_SLASH_BPS && slash_bps <= VALSET_MAX_SLASH_BPS {
+        slashed_bond = SlashAmountSafe(cur_bond, slash_bps)
+        sdk.ParamsSet(mut ctx, VALSET_KEY_BOND_PFX + val_b32, i64_to_str(cur_bond - slashed_bond))
+    }
+
+    // 2. Also slash liquid ugnot balance on the validator address itself (burned)
+    var slashed_bal i64 = 0
+    coins := sdk.BankGetCoins(ctx, val_addr)
+    var ci i64 = 0
+    for ci < len(coins) {
+        camt := coins[ci].Amount
+        if coins[ci].Denom == ugnot.DENOM && camt > 0 && slash_bps >= VALSET_MIN_SLASH_BPS && slash_bps <= VALSET_MAX_SLASH_BPS {
+            sb := SlashAmountSafe(camt, slash_bps)
+            if sb > 0 {
+                var sub_c []std.Coin = make([]std.Coin, 0)
+                push(mut sub_c, std.Coin{Denom: ugnot.DENOM, Amount: sb})
+                serr := sdk.BankSubtractCoins(mut ctx, val_addr, sub_c)
+                if serr == "" {
+                    slashed_bal = sb
+                }
+            }
+            break
+        }
+        ci++
+    }
+    total_slashed := slashed_bond + slashed_bal
+    prev_sl_s, has_ps := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_SLASHED_PFX + val_b32)
+    var prev_sl i64 = 0
+    if has_ps {
+        psv, ok_ps := valset_parse_i64_nonneg(prev_sl_s)
+        if ok_ps { prev_sl = psv }
+    }
+    sdk.ParamsSet(mut ctx, VALSET_KEY_SLASHED_PFX + val_b32, i64_to_str(prev_sl + total_slashed))
+
+    // 3. Immediately zero voting power unless sole remaining validator (keep power until replacement added!)
+    cur_p := valset_get_power_cms(ctx.Cms, val_b32)
+    if cur_p > 0 {
+        other_power, _ := valset_active_totals_cms(ctx.Cms, val_b32)
+        if other_power > 0 {
+            sdk.ParamsSet(mut ctx, VALSET_KEY_POWER_PFX + val_b32, "0")
+        }
+    }
+
+    var attrs []abci.EventAttribute = make([]abci.EventAttribute, 0)
+    push(mut attrs, abci.EventAttribute{Key: "address", Value: val_b32})
+    push(mut attrs, abci.EventAttribute{Key: "ev_height", Value: i64_to_str(va.Height)})
+    push(mut attrs, abci.EventAttribute{Key: "ev_round", Value: i64_to_str(va.Round)})
+    push(mut attrs, abci.EventAttribute{Key: "vote_type", Value: i64_to_str(va.VoteType)})
+    push(mut attrs, abci.EventAttribute{Key: "slash_bps", Value: i64_to_str(slash_bps)})
+    push(mut attrs, abci.EventAttribute{Key: "slashed_bond", Value: i64_to_str(slashed_bond)})
+    push(mut attrs, abci.EventAttribute{Key: "slashed_balance", Value: i64_to_str(slashed_bal)})
+    push(mut attrs, abci.EventAttribute{Key: "slashed_total", Value: i64_to_str(total_slashed)})
+    push(mut attrs, abci.EventAttribute{Key: "tombstoned", Value: "true"})
+    var evs []abci.Event = ctx.Events
+    push(mut evs, abci.Event{Kind: "validator_slashed", Attrs: attrs})
+    ctx.Events = evs
+    return total_slashed, ""
+}
+
+// =========================================================================
+// 6. BeginBlock Snapshot & EndBlock Net-Diff Emission (H+2 Periods)
+// =========================================================================
+
+func gnoland_valset_begin_block(mut app Ref[GnoLandApp]) {
+    if is_nil(app) { return }
+    app.BlockEvidenceCount = 0
+    var snap Map[str, i64] = make(Map[str, i64])
+    var cms Ref[store.CacheMultiStore] = app.Base.DeliverCms
+    if is_nil(cms) {
+        cms = store.RmsCacheMultiStore(app.Base.Rms)
+    }
+    if valset_is_initialized_cms(cms) {
+        addrs := valset_list_addrs_cms(cms)
+        var i i64 = 0
+        for i < len(addrs) {
+            map_set(mut snap, addrs[i], valset_get_power_cms(cms, addrs[i]))
+            i++
+        }
+    }
+    app.BlockStartValPowers = snap
+}
+
+func gnoland_valset_end_block(mut app Ref[GnoLandApp], h i64, resp abci.ResponseEndBlock) abci.ResponseEndBlock {
+    var r abci.ResponseEndBlock = resp
+    if is_nil(app) { return r }
+    var ba Ref[sdk.BaseApp] = app.Base
+    if is_nil(ba.DeliverCms) {
+        ba.DeliverCms = store.RmsCacheMultiStore(ba.Rms)
+    }
+    if !valset_is_initialized_cms(ba.DeliverCms) {
+        return r
+    }
+    var ctx Ref[sdk.Context] = new(sdk.Context{
+        ChainID: ba.ChainID,
+        BlockHeight: h,
+        BlockTimeSec: ba.DeliverTime,
+        Cms: ba.DeliverCms,
+        GasMeter: store.NewInfiniteGasMeter(),
+        IsCheckTx: false,
+        Events: make([]abci.Event, 0),
+        RulesVersion: sdk.CmsRulesVersion(ba.DeliverCms),
+    })
+
+    addrs := valset_list_addrs_cms(ba.DeliverCms)
+
+    // Deferred sole-validator tombstone cleanup: if a tombstoned validator kept power
+    // because it was the sole validator, remove it as soon as any non-tombstoned validator is active!
+    var non_tomb_power i64 = 0
+    var i i64 = 0
+    for i < len(addrs) {
+        a := addrs[i]
+        if !valset_is_tombstoned_cms(ba.DeliverCms, a) {
+            non_tomb_power = non_tomb_power + valset_get_power_cms(ba.DeliverCms, a)
+        }
+        i++
+    }
+    if non_tomb_power > 0 {
+        i = 0
+        for i < len(addrs) {
+            a := addrs[i]
+            if valset_is_tombstoned_cms(ba.DeliverCms, a) && valset_get_power_cms(ba.DeliverCms, a) > 0 {
+                sdk.ParamsSet(mut ctx, VALSET_KEY_POWER_PFX + a, "0")
+            }
+            i++
+        }
+    }
+
+    // Emit exact net difference between BlockStartValPowers and block-end active powers (sorted by addr)!
+    i = 0
+    for i < len(addrs) {
+        a := addrs[i]
+        var old_p i64 = 0
+        if map_has(app.BlockStartValPowers, a) {
+            old_p = map_get(app.BlockStartValPowers, a)
+        }
+        new_p := valset_get_power_cms(ba.DeliverCms, a)
+        if old_p != new_p {
+            // Update H+2 Tendermint2 active periods on actual net transitions!
+            per, _ := sdk.CmsParamsGet(ba.DeliverCms, VALSET_KEY_PERIODS_PFX + a)
+            if old_p == 0 && new_p > 0 {
+                sdk.ParamsSet(mut ctx, VALSET_KEY_PERIODS_PFX + a, valset_periods_open(per, h + 2))
+            } else if old_p > 0 && new_p == 0 {
+                sdk.ParamsSet(mut ctx, VALSET_KEY_PERIODS_PFX + a, valset_periods_close(per, h + 2))
+            }
+            pk_hex, has_pk := sdk.CmsParamsGet(ba.DeliverCms, VALSET_KEY_PUBKEY_PFX + a)
+            if has_pk {
+                pk_bz := crypto.HexToBytes(pk_hex)
+                addr_obj, aerr := crypto.AddressFromBech32(a)
+                if len(pk_bz) == 32 && aerr == "" {
+                    push(mut r.ValidatorUpdates, abci.ValidatorUpdate{
+                        Address: addr_obj,
+                        PubKey: crypto.PubKeyEd25519{Data: pk_bz},
+                        Power: new_p,
+                    })
+                }
+            }
+        }
+        i++
+    }
+    return r
+}
+
+// =========================================================================
+// 7. Read-Only Queries & Snapshot Consistency Verification
+// =========================================================================
+
+func GnolandValsetIsInitialized(app Ref[GnoLandApp]) bool {
+    if is_nil(app) { return false }
+    return valset_is_initialized_cms(store.RmsCacheMultiStore(app.Base.Rms))
+}
+
+func GnolandValsetIsTombstoned(app Ref[GnoLandApp], addr_b32 str) bool {
+    if is_nil(app) { return false }
+    return valset_is_tombstoned_cms(store.RmsCacheMultiStore(app.Base.Rms), addr_b32)
+}
+
+func GnolandValsetGetPower(app Ref[GnoLandApp], addr_b32 str) i64 {
+    if is_nil(app) { return 0 }
+    return valset_get_power_cms(store.RmsCacheMultiStore(app.Base.Rms), addr_b32)
+}
+
+func GnolandValsetGetBond(app Ref[GnoLandApp], addr_b32 str) i64 {
+    if is_nil(app) { return 0 }
+    return valset_get_bond_cms(store.RmsCacheMultiStore(app.Base.Rms), addr_b32)
+}
+
+func GnolandValsetGetSlashed(app Ref[GnoLandApp], addr_b32 str) i64 {
+    if is_nil(app) { return 0 }
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_SLASHED_PFX + addr_b32)
+    if !ok { return 0 }
+    v, pok := valset_parse_i64_nonneg(s)
+    if !pok { return 0 }
+    return v
+}
+
+// Returns the Ed25519 PubKey of `addr_b32` if it was an active validator at `height` (for late-vote verification).
+func GnolandValsetPubKeyAtHeight(app Ref[GnoLandApp], addr_b32 str, height i64) (crypto.PubKeyEd25519, bool) {
+    empty := crypto.PubKeyEd25519{Data: make([]u8, 0)}
+    if is_nil(app) || height < 1 { return empty, false }
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    if !valset_is_initialized_cms(cms) { return empty, false }
+    per, has_per := sdk.CmsParamsGet(cms, VALSET_KEY_PERIODS_PFX + addr_b32)
+    if !has_per || !valset_height_in_periods(per, height) {
+        return empty, false
+    }
+    pk_hex, has_pk := sdk.CmsParamsGet(cms, VALSET_KEY_PUBKEY_PFX + addr_b32)
+    if !has_pk { return empty, false }
+    pk_bz := crypto.HexToBytes(pk_hex)
+    if len(pk_bz) != 32 { return empty, false }
+    return crypto.PubKeyEd25519{Data: pk_bz}, true
+}
+
+// Verifies that a restored snapshot's `valset_next` matches the AppHash-committed on-chain
+// `valset/*` registry (so a malicious snapshot cannot forge validator sets outside AppHash!).
+func GnolandVerifyValsetAgainstRegistry(app Ref[GnoLandApp], valset_next Ref[types.ValidatorSet]) str {
+    if is_nil(app) || is_nil(valset_next) {
+        return "nil app or valset_next"
+    }
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    if !valset_is_initialized_cms(cms) {
+        return ""
+    }
+    addrs := valset_list_addrs_cms(cms)
+    var expected_cnt i64 = 0
+    var i i64 = 0
+    for i < len(addrs) {
+        a := addrs[i]
+        p := valset_get_power_cms(cms, a)
+        if p > 0 {
+            expected_cnt++
+            ao, aerr := crypto.AddressFromBech32(a)
+            if aerr != "" { return "corrupt registry address: " + a }
+            _, v, ok := types.ValsetGetByAddress(valset_next, ao)
+            if !ok {
+                return "snapshot valset_next missing registry validator " + a
+            }
+            if v.VotingPower != p {
+                return "snapshot valset_next power mismatch for " + a
+            }
+            pk_hex, has_pk := sdk.CmsParamsGet(cms, VALSET_KEY_PUBKEY_PFX + a)
+            if !has_pk || crypto.BytesToHex(v.PubKey.Data) != pk_hex {
+                return "snapshot valset_next pubkey mismatch for " + a
+            }
+        }
+        i++
+    }
+    if types.ValsetSize(valset_next) != expected_cnt {
+        return "snapshot valset_next size mismatch against registry"
+    }
+    return ""
+}
+
+// Extracts (offender_addr_b32, ev_height, true) if tx_bytes is a canonical MsgSubmitEvidence tx.
+func GnolandEvidenceTxOffender(tx_bytes []u8) (str, i64, bool) {
+    if len(tx_bytes) == 0 || len(tx_bytes) > VALSET_MAX_EVIDENCE_TX_BYTES {
+        return "", 0, false
+    }
+    tx, derr := GnolandDecodeTx(tx_bytes)
+    if derr != "" || !GnolandIsEvidenceTx(tx) {
+        return "", 0, false
+    }
+    ev, serr := GnolandVerifyEvidenceTxShape(tx_bytes, tx)
+    if serr != "" {
+        return "", 0, false
+    }
+    va, ea := types.DecodeVoteAmino(ev.VoteA)
+    if ea != "" { return "", 0, false }
+    addr := crypto.Ed25519PubkeyAddress(crypto.PubKeyEd25519{Data: ev.PubKey})
+    return crypto.AddressToBech32(addr), va.Height, true
+}

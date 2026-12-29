@@ -38,8 +38,10 @@ type GnoLandApp struct {
     BlockGasUsed      i64
     MinGasPriceAmt    i64
     MinGasPriceGas    i64
-    PendingValUpdates []abci.ValidatorUpdate
-    UpgradeHaltHeight i64
+    PendingValUpdates   []abci.ValidatorUpdate
+    BlockStartValPowers Map[str, i64]
+    BlockEvidenceCount  i64
+    UpgradeHaltHeight   i64
     EvidenceSlashed   i64
     RulesVersion      i64 // copy of the params store value, refilled at BeginBlock and snapshot load
     NeedsBinary       str // set when an applied upgrade needs rules above MAX_RULES; the node stops
@@ -76,6 +78,8 @@ func NewGnoLandApp(opts AppOptions) Ref[GnoLandApp] {
         MinGasPriceAmt: 1,
         MinGasPriceGas: 1000,
         PendingValUpdates: make([]abci.ValidatorUpdate, 0),
+        BlockStartValPowers: make(Map[str, i64]),
+        BlockEvidenceCount: 0,
         UpgradeHaltHeight: opts.HaltHeight,
         EvidenceSlashed: 0,
         RulesVersion: 1,
@@ -214,6 +218,7 @@ func GnolandBeginBlock(mut app Ref[GnoLandApp], req abci.RequestBeginBlock) abci
     app.BlockGasUsed = 0
     resp := sdk.BaseAppBeginBlock(mut app.Base, req)
     app.RulesVersion = sdk.CmsRulesVersion(app.Base.DeliverCms)
+    gnoland_valset_begin_block(mut app)
     return resp
 }
 
@@ -263,6 +268,23 @@ func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[sdk.Context], msgs []
                 return "", serr
             }
             last_out = ""
+        } else if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
+            uv, derr := DecodeMsgUpdateValidator(m.Payload)
+            if derr != "" {
+                return "", derr
+            }
+            var gm Ref[store.GasMeter] = ctx.GasMeter
+            gerr := store.GasConsume(mut gm, 10000, "updateValidator")
+            if gerr != "" {
+                return "", gerr
+            }
+            uerr := GnolandUpdateValidator(mut ctx, uv)
+            if uerr != "" {
+                return "", uerr
+            }
+            last_out = ""
+        } else if m.TypeURL == TYPE_URL_MSG_SUBMIT_EVIDENCE {
+            return "", "MsgSubmitEvidence must be submitted as a standalone canonical unsigned tx"
         } else {
             return "", "unknown message route: " + m.TypeURL
         }
@@ -301,6 +323,10 @@ func GnolandHydrateTxSigners(tx_in std.Tx) (std.Tx, str) {
                 push(mut m.Signers, dm.Caller)
             } else if m.TypeURL == TYPE_URL_MSG_SCHEDULE_UPGRADE {
                 dm, err := DecodeMsgScheduleUpgrade(m.Payload)
+                if err != "" { return tx, err }
+                push(mut m.Signers, dm.Authority)
+            } else if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
+                dm, err := DecodeMsgUpdateValidator(m.Payload)
                 if err != "" { return tx, err }
                 push(mut m.Signers, dm.Authority)
             }
@@ -511,6 +537,13 @@ func gnoland_msg_amino_json(m std.MsgData) (str, bool) {
         if err != "" { return "", false }
         return "{\"@type\":\"/upgrade.MsgScheduleUpgrade\",\"authority\":\"" + crypto.AddressToBech32(dm.Authority) +
             "\",\"height\":\"" + i64_to_str(dm.Height) + "\",\"rules_version\":\"" + i64_to_str(dm.RulesVersion) + "\"}", true
+    }
+    if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
+        dm, err := DecodeMsgUpdateValidator(m.Payload)
+        if err != "" { return "", false }
+        return "{\"@type\":\"/valset.MsgUpdateValidator\",\"authority\":\"" + crypto.AddressToBech32(dm.Authority) +
+            "\",\"deposit\":\"" + i64_to_str(dm.Deposit) + "\",\"power\":\"" + i64_to_str(dm.Power) +
+            "\",\"pub_key\":\"" + GnolandEncodeBase64(dm.PubKey) + "\"}", true
     }
     return "", false
 }
@@ -947,6 +980,24 @@ func gnoland_validate_msgs_basic(msgs []std.MsgData) str {
             if len(su.Authority.Data) != 20 || su.Height < 1 || su.RulesVersion < 1 {
                 return "invalid MsgScheduleUpgrade"
             }
+        } else if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
+            uv, derr := DecodeMsgUpdateValidator(m.Payload)
+            if derr != "" { return derr }
+            if len(uv.Authority.Data) != 20 || len(uv.PubKey) != 32 || crypto.Ed25519IsSmallOrder(uv.PubKey) {
+                return "invalid MsgUpdateValidator authority or pubkey"
+            }
+            if !ValsetPowerValid(uv.Power) || uv.Deposit < 0 {
+                return "invalid MsgUpdateValidator power or deposit"
+            }
+        } else if m.TypeURL == TYPE_URL_MSG_SUBMIT_EVIDENCE {
+            if len(msgs) != 1 {
+                return "MsgSubmitEvidence cannot be combined with other messages"
+            }
+            ev, derr := DecodeMsgSubmitEvidence(m.Payload)
+            if derr != "" { return derr }
+            if len(ev.PubKey) != 32 || len(ev.VoteA) == 0 || len(ev.VoteB) == 0 {
+                return "invalid MsgSubmitEvidence payload"
+            }
         } else if m.TypeURL == vm.TYPE_URL_MSG_ADDPKG {
             dm, derr := vm.DecodeMsgAddPackage(m.Payload)
             if derr != "" { return derr }
@@ -1092,6 +1143,63 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
         return abci.ResponseErr(3, mverr), gw, 0
     }
 
+    // Dedicated canonical unsigned zero-fee protocol path for double-sign evidence (M4 Option B).
+    if GnolandIsEvidenceTx(tx) {
+        ev, sh_err := GnolandVerifyEvidenceTxShape(tx_bytes, tx)
+        if sh_err != "" {
+            return abci.ResponseErr(3, sh_err), gw, 0
+        }
+        if is_check {
+            var ba_ev Ref[sdk.BaseApp] = app.Base
+            var chk_base Ref[store.CacheMultiStore] = ba_ev.CheckCms
+            if is_nil(chk_base) {
+                chk_base = store.RmsCacheMultiStore(ba_ev.Rms)
+            }
+            var ev_chk_branch Ref[store.CacheMultiStore] = store.CmsClone(chk_base)
+            var ev_chk_ctx Ref[sdk.Context] = new(sdk.Context{
+                ChainID: ba_ev.ChainID,
+                BlockHeight: app.Height,
+                BlockTimeSec: ba_ev.DeliverTime,
+                Cms: ev_chk_branch,
+                GasMeter: gm,
+                IsCheckTx: true,
+                RulesVersion: sdk.CmsRulesVersion(ev_chk_branch),
+                Events: make([]abci.Event, 0),
+            })
+            _, everr := GnolandSubmitEvidence(mut ev_chk_ctx, ev, 0)
+            if everr != "" {
+                return abci.ResponseErr(5, everr), gw, store.GasConsumedToLimit(gm)
+            }
+            // CheckTx never mutates shared CheckCms for evidence; mempool deduplicates by offender.
+            return abci.ResponseOK(make([]u8, 0)), gw, store.GasConsumedToLimit(gm)
+        }
+        var ba_evd Ref[sdk.BaseApp] = app.Base
+        if is_nil(ba_evd.DeliverCms) {
+            ba_evd.DeliverCms = store.RmsCacheMultiStore(ba_evd.Rms)
+        }
+        var ev_branch Ref[store.CacheMultiStore] = store.CmsBranch(ba_evd.DeliverCms)
+        var ev_ctx Ref[sdk.Context] = new(sdk.Context{
+            ChainID: ba_evd.ChainID,
+            BlockHeight: ba_evd.DeliverHeight,
+            BlockTimeSec: ba_evd.DeliverTime,
+            Cms: ev_branch,
+            GasMeter: gm,
+            IsCheckTx: false,
+            RulesVersion: sdk.CmsRulesVersion(ev_branch),
+            Events: make([]abci.Event, 0),
+        })
+        slashed_amt, everr := GnolandSubmitEvidence(mut ev_ctx, ev, app.BlockEvidenceCount)
+        if everr != "" {
+            return abci.ResponseErr(5, everr), gw, store.GasConsumedToLimit(gm)
+        }
+        store.CmsWrite(mut ev_branch)
+        app.BlockEvidenceCount = app.BlockEvidenceCount + 1
+        app.EvidenceSlashed = app.EvidenceSlashed + 1
+        var resp_ev abci.ResponseBase = abci.ResponseOK(str_to_bytes("slashed=" + i64_to_str(slashed_amt)))
+        resp_ev.Events = ev_ctx.Events
+        return resp_ev, gw, store.GasConsumedToLimit(gm)
+    }
+
     if is_check {
         var ba Ref[sdk.BaseApp] = app.Base
         if is_nil(ba.CheckCms) {
@@ -1114,6 +1222,27 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
             if ante_err != "" {
                 return abci.ResponseErr(4, ante_err), gw, store.GasConsumedToLimit(gm)
             }
+        }
+        // Early CheckTx filter for MsgUpdateValidator (rejects unauthorized / tombstoned without mutating CheckCms)
+        var uvi i64 = 0
+        for uvi < len(tx.Msgs) {
+            if tx.Msgs[uvi].TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
+                uv_m, uvd := DecodeMsgUpdateValidator(tx.Msgs[uvi].Payload)
+                if uvd != "" { return abci.ResponseErr(5, uvd), gw, store.GasConsumedToLimit(gm) }
+                if !valset_is_initialized_cms(chk_branch) {
+                    return abci.ResponseErr(5, "validator update refused: valset module not initialized in genesis"), gw, store.GasConsumedToLimit(gm)
+                }
+                auth_c, has_ac := sdk.CmsParamsGet(chk_branch, VALSET_KEY_AUTHORITY)
+                who_c := crypto.AddressToBech32(uv_m.Authority)
+                if !has_ac || len(auth_c) == 0 || who_c != auth_c {
+                    return abci.ResponseErr(5, "validator update refused: signer " + who_c + " is not valset/authority"), gw, store.GasConsumedToLimit(gm)
+                }
+                v_addr_c := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(crypto.PubKeyEd25519{Data: uv_m.PubKey}))
+                if valset_is_tombstoned_cms(chk_branch, v_addr_c) {
+                    return abci.ResponseErr(5, "validator update refused: validator " + v_addr_c + " is permanently tombstoned"), gw, store.GasConsumedToLimit(gm)
+                }
+            }
+            uvi++
         }
         ba.CheckCms = chk_branch
         return abci.ResponseOK(make([]u8, 0)), gw, store.GasConsumedToLimit(gm)
@@ -1210,6 +1339,10 @@ func GnolandPrecheckTxStateless(tx_bytes []u8, max_tx_bytes i64) str {
     if mverr != "" {
         return mverr
     }
+    if GnolandIsEvidenceTx(tx) {
+        _, sh_err := GnolandVerifyEvidenceTxShape(tx_bytes, tx)
+        return sh_err
+    }
     if len(tx.Signatures) == 0 {
         return "missing tx signatures"
     }
@@ -1268,6 +1401,7 @@ func gnoland_end_block_tail(mut app Ref[GnoLandApp], h i64, resp abci.ResponseEn
     if is_nil(app) {
         return r
     }
+    r = gnoland_valset_end_block(mut app, h, r)
     if len(app.PendingValUpdates) > 0 {
         var vi i64 = 0
         for vi < len(app.PendingValUpdates) {
@@ -1416,6 +1550,32 @@ func GnolandQuery(mut app Ref[GnoLandApp], req abci.RequestQuery) abci.ResponseQ
             cs_str = std.CoinsToString(acc.Coins)
         }
         js := "\"" + cs_str + "\""
+        return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
+    }
+    if req.Path == "valset/slash_bps" {
+        var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+        bps_s0, ok := sdk.CmsParamsGet(cms, SLASH_KEY_DOUBLE_SIGN_BPS)
+        var bps_s str = bps_s0
+        if !ok || len(bps_s) == 0 { bps_s = i64_to_str(VALSET_DEFAULT_SLASH_BPS) }
+        return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(bps_s)), Key: str_to_bytes(req.Path), Value: str_to_bytes(bps_s), Height: app.Height, ProofOK: false}
+    }
+    if vm.HasPrefixStr(req.Path, "valset/info/") {
+        addr_s := str_slice(req.Path, 12, len(req.Path))
+        _, aerr := crypto.AddressFromBech32(addr_s)
+        if aerr != "" {
+            return abci.ResponseQuery{Base: abci.ResponseErr(2, "invalid address: " + aerr), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
+        }
+        var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+        pow := valset_get_power_cms(cms, addr_s)
+        bond := valset_get_bond_cms(cms, addr_s)
+        tomb := valset_is_tombstoned_cms(cms, addr_s)
+        slashed := GnolandValsetGetSlashed(app, addr_s)
+        per, _ := sdk.CmsParamsGet(cms, VALSET_KEY_PERIODS_PFX + addr_s)
+        var tomb_s str = "false"
+        if tomb { tomb_s = "true" }
+        js := "{\"address\":\"" + addr_s + "\",\"power\":" + i64_to_str(pow) +
+            ",\"bond\":" + i64_to_str(bond) + ",\"slashed\":" + i64_to_str(slashed) +
+            ",\"tombstoned\":" + tomb_s + ",\"periods\":\"" + gnoland_amino_json_escape(per) + "\"}"
         return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
     }
     if vm.HasPrefixStr(req.Path, "store/") {

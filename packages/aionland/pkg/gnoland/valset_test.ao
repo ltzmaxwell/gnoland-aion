@@ -1,0 +1,279 @@
+package gnoland
+
+import "../../../tm2/pkg/bft/abci"
+import "../../../tm2/pkg/bft/types"
+import "../../../tm2/pkg/crypto"
+import "../../../tm2/pkg/sdk"
+import "../../../tm2/pkg/std"
+import "../../../tm2/pkg/store"
+import "./ugnot"
+
+func vs_test_key(label str) (crypto.PrivKeyEd25519, crypto.PubKeyEd25519, crypto.Address) {
+    seed := crypto.HexToBytes(sha256_hex(label))
+    pv, _ := crypto.Ed25519GenPrivkeyFromSeed(seed)
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
+    return pv, pk, addr
+}
+
+func vs_test_secp_key(label str) ([]u8, crypto.Address) {
+    priv32 := crypto.HexToBytes(sha256_hex(label))
+    pub, _ := crypto.Secp256k1PrivkeyPubkey(priv32)
+    addr := crypto.Secp256k1PubkeyAddress(pub)
+    return priv32, addr
+}
+
+func vs_test_make_vote(chain_id str, pv crypto.PrivKeyEd25519, addr crypto.Address, h i64, r i64, vt i64, bh_label str) types.Vote {
+    bh := crypto.HexToBytes(sha256_hex(bh_label))
+    ph := crypto.HexToBytes(sha256_hex(bh_label + "-parts"))
+    var v types.Vote = types.Vote{
+        VoteType: vt,
+        Height: h,
+        Round: r,
+        BlockID: types.BlockID{Hash: bh, PartsHeader: types.PartSetHeader{Total: 1, Hash: ph}},
+        TimestampSec: 1700000000 + h,
+        TimestampNsec: 0,
+        ValidatorAddress: addr,
+        ValidatorIndex: 0,
+        Signature: make([]u8, 0),
+    }
+    sb, _ := types.VoteSignBytes(chain_id, v)
+    sig, _ := crypto.Ed25519PrivkeySign(pv, sb)
+    v.Signature = sig
+    return v
+}
+
+func vs_test_setup_app(chain_id str, bps i64, auth_addr crypto.Address, vals []types.Validator, gen_bond i64) Ref[GnoLandApp] {
+    opts := DefaultAppOptions("valset-test")
+    var app Ref[GnoLandApp] = NewGnoLandApp(opts)
+    var ba Ref[sdk.BaseApp] = app.Base
+    ba.ChainID = chain_id
+    params := "valset/authority = \"" + crypto.AddressToBech32(auth_addr) + "\"\n" +
+        "slash/double_sign_bps = \"" + i64_to_str(bps) + "\"\n" +
+        "valset/genesis_bond_default = \"" + i64_to_str(gen_bond) + "\"\n"
+    _, perr := GnolandApplyGenesisParams(mut app, params)
+    assert(perr == "", "apply genesis params: " + perr)
+    vs, vserr := types.NewValidatorSet(vals)
+    assert(vserr == "", "new valset: " + vserr)
+    ierr := GnolandInitGenesisValidators(mut app, vs, 1, false)
+    assert(ierr == "", "init genesis validators: " + ierr)
+    // Fund authority and validators
+    var sheet str = crypto.AddressToBech32(auth_addr) + "=1000000000ugnot\n"
+    var i i64 = 0
+    for i < len(vals) {
+        sheet = sheet + crypto.AddressToBech32(vals[i].Address) + "=1000000ugnot\n"
+        i++
+    }
+    _, berr := GnolandCreditGenesisBalances(mut app, sheet)
+    assert(berr == "", "credit balances: " + berr)
+    return app
+}
+
+func vs_test_begin_end(mut app Ref[GnoLandApp], chain_id str, h i64, txs [][]u8) ([]abci.ResponseDeliverTx, abci.ResponseEndBlock) {
+    hdr := abci.ABCIHeader{
+        ChainID: chain_id, Height: h, TimeSec: 1700000000 + h,
+        NumTxs: len(txs), TotalTxs: h, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress(),
+    }
+    bb := GnolandBeginBlock(mut app, abci.RequestBeginBlock{Hash: make([]u8, 0), Header: hdr})
+    assert(bb.Base.Code == 0, "BeginBlock ok: " + bb.Base.Log)
+    var res []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
+    var i i64 = 0
+    for i < len(txs) {
+        push(mut res, GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: txs[i]}))
+        i++
+    }
+    eb := GnolandEndBlock(mut app, abci.RequestEndBlock{Height: h})
+    cm := GnolandCommit(mut app)
+    assert(cm.Base.Code == 0, "Commit ok: " + cm.Base.Log)
+    return res, eb
+}
+
+func vs_test_sign_uv(priv32 []u8, chain_id str, acc_num i64, seq i64, m MsgUpdateValidator) []u8 {
+    var msgs []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs, MakeMsgUpdateValidatorData(m))
+    fee := std.Fee{GasWanted: 200000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    bz, err := BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, fee, "")
+    assert(err == "", "sign uv tx: " + err)
+    return bz
+}
+
+func test_m4_valset_kernels_and_slash_math() {
+    assert(SlashBpsValid(500), "5% valid")
+    assert(SlashBpsValid(10000), "100% valid")
+    assert(!SlashBpsValid(499), "below 5% rejected")
+    assert(!SlashBpsValid(10001), "above 100% rejected")
+    assert(SlashAmountSafe(1000000, 500) == 50000, "5% of 1M")
+    assert(SlashAmountSafe(1000000, 2500) == 250000, "25% of 1M")
+    assert(SlashAmountSafe(1000000, 10000) == 1000000, "100% of 1M")
+    // Overflow-safe near i64 max!
+    huge := 9000000000000000000
+    s_huge := SlashAmountSafe(huge, 500)
+    assert(s_huge == 450000000000000000, "overflow-safe huge 5% slash")
+    assert(ValsetProtectedParamKey("valset/authority"), "valset/ protected")
+    assert(ValsetProtectedParamKey("slash/double_sign_bps"), "slash/ protected")
+    assert(!ValsetProtectedParamKey("bank/send_enabled"), "bank/ not valset protected")
+}
+
+func test_m4_same_block_add_remove_and_failed_multimsg_rollback() {
+    chain_id := "m4-test-1"
+    auth_priv, auth_addr := vs_test_secp_key("auth")
+    _, pk0, a0 := vs_test_key("v0")
+    _, pk1, a1 := vs_test_key("v1")
+    _, pk2, a2 := vs_test_key("v2")
+
+    var init_vals []types.Validator = make([]types.Validator, 0)
+    push(mut init_vals, types.NewValidator(pk0, 10))
+    push(mut init_vals, types.NewValidator(pk1, 10))
+    var app Ref[GnoLandApp] = vs_test_setup_app(chain_id, 500, auth_addr, init_vals, 50000)
+
+    // Block 1: tx1 adds v2 (power 10, deposit 20000), tx2 removes v2 (power 0) -> NET DIFF MUST BE 0 UPDATES!
+    tx1 := vs_test_sign_uv(auth_priv, chain_id, 0, 0, MsgUpdateValidator{Authority: auth_addr, PubKey: pk2.Data, Power: 10, Deposit: 20000})
+    tx2 := vs_test_sign_uv(auth_priv, chain_id, 0, 1, MsgUpdateValidator{Authority: auth_addr, PubKey: pk2.Data, Power: 0, Deposit: 0})
+    var b1_txs [][]u8 = make([][]u8, 0)
+    push(mut b1_txs, tx1)
+    push(mut b1_txs, tx2)
+    r1, eb1 := vs_test_begin_end(mut app, chain_id, 1, b1_txs)
+    assert(r1[0].Base.Code == 0 && r1[1].Base.Code == 0, "add then remove both succeeded")
+    assert(len(eb1.ValidatorUpdates) == 0, "net diff emitted 0 ValidatorUpdates (no ValsetUpdateWithChanges crash!)")
+    assert(GnolandValsetGetPower(app, crypto.AddressToBech32(a2)) == 0, "v2 power is 0")
+    assert(GnolandValsetGetBond(app, crypto.AddressToBech32(a2)) == 0, "v2 bond refunded cleanly")
+
+    // Block 2: multi-msg tx where msg1 adds v2 and msg2 fails (insufficient funds) -> MUST roll back completely!
+    var mm []std.MsgData = make([]std.MsgData, 0)
+    push(mut mm, MakeMsgUpdateValidatorData(MsgUpdateValidator{Authority: auth_addr, PubKey: pk2.Data, Power: 15, Deposit: 10000}))
+    var bad_coins []std.Coin = make([]std.Coin, 0)
+    push(mut bad_coins, std.Coin{Denom: ugnot.DENOM, Amount: 9999999999999})
+    push(mut mm, std.MsgData{
+        TypeURL: sdk.TYPE_URL_MSG_SEND,
+        Signers: make([]crypto.Address, 0),
+        Payload: EncodeUpstreamMsgSend(sdk.MsgSend{FromAddress: auth_addr, ToAddress: a0, Amount: bad_coins}),
+    })
+    fee := std.Fee{GasWanted: 200000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    bad_tx, berr := BuildUpstreamSecp256k1Tx(auth_priv, chain_id, 0, 2, mm, fee, "")
+    assert(berr == "", "build bad multi-msg tx")
+    var b2_txs [][]u8 = make([][]u8, 0)
+    push(mut b2_txs, bad_tx)
+    r2, eb2 := vs_test_begin_end(mut app, chain_id, 2, b2_txs)
+    assert(r2[0].Base.Code != 0, "failed multi-msg tx returned error")
+    assert(len(eb2.ValidatorUpdates) == 0, "failed multi-msg tx emitted 0 ValidatorUpdates!")
+    assert(GnolandValsetGetPower(app, crypto.AddressToBech32(a2)) == 0, "v2 power still 0 after rollback")
+    _ = a1
+}
+
+func test_m4_h_plus_2_periods_remove_readd_and_old_evidence_slash() {
+    chain_id := "m4-test-2"
+    auth_priv, auth_addr := vs_test_secp_key("auth2")
+    _, pk0, _ := vs_test_key("v0b")
+    pv1, pk1, a1 := vs_test_key("v1b")
+
+    var init_vals []types.Validator = make([]types.Validator, 0)
+    push(mut init_vals, types.NewValidator(pk0, 10))
+    push(mut init_vals, types.NewValidator(pk1, 10))
+    // 25% configurable slash (2500 bps) + 400000 ugnot genesis locked bond
+    var app Ref[GnoLandApp] = vs_test_setup_app(chain_id, 2500, auth_addr, init_vals, 400000)
+    a1_b32 := crypto.AddressToBech32(a1)
+
+    // Block 3: remove v1 -> active period closes at H+2 = 5 -> period [1, 5)
+    tx_rm := vs_test_sign_uv(auth_priv, chain_id, 0, 0, MsgUpdateValidator{Authority: auth_addr, PubKey: pk1.Data, Power: 0, Deposit: 0})
+    var b3 [][]u8 = make([][]u8, 0)
+    push(mut b3, tx_rm)
+    r3, eb3 := vs_test_begin_end(mut app, chain_id, 3, b3)
+    assert(r3[0].Base.Code == 0, "remove v1 ok: " + r3[0].Base.Log)
+    assert(len(eb3.ValidatorUpdates) == 1 && eb3.ValidatorUpdates[0].Power == 0, "EndBlock emitted v1 removal")
+
+    // Evidence for height 5 (H+2, AFTER removal takes effect) MUST be rejected!
+    va5 := vs_test_make_vote(chain_id, pv1, a1, 5, 0, types.PREVOTE_TYPE, "blk5a")
+    vb5 := vs_test_make_vote(chain_id, pv1, a1, 5, 0, types.PREVOTE_TYPE, "blk5b")
+    ev5, e5 := MakeCanonicalEvidenceTx(pk1, va5, vb5)
+    assert(e5 == "", "make ev5")
+    var b5 [][]u8 = make([][]u8, 0)
+    push(mut b5, ev5)
+    r5, _ := vs_test_begin_end(mut app, chain_id, 5, b5)
+    assert(r5[0].Base.Code != 0, "evidence at H+2=5 after removal must be rejected")
+
+    // Block 6: re-add v1 with 200000 locked deposit -> opens second period [8, 0)! Periods = "1:5,8:0"
+    tx_re := vs_test_sign_uv(auth_priv, chain_id, 0, 1, MsgUpdateValidator{Authority: auth_addr, PubKey: pk1.Data, Power: 12, Deposit: 200000})
+    var b6 [][]u8 = make([][]u8, 0)
+    push(mut b6, tx_re)
+    r6, eb6 := vs_test_begin_end(mut app, chain_id, 6, b6)
+    assert(r6[0].Base.Code == 0, "re-add v1 ok: " + r6[0].Base.Log)
+    assert(len(eb6.ValidatorUpdates) == 1 && eb6.ValidatorUpdates[0].Power == 12, "EndBlock emitted v1 re-add")
+
+    // Block 9: submit OLD evidence from height 4 (which was H+1 right after block 3 removal, inside [1, 5)!)
+    va4 := vs_test_make_vote(chain_id, pv1, a1, 4, 0, types.PRECOMMIT_TYPE, "blk4a")
+    vb4 := vs_test_make_vote(chain_id, pv1, a1, 4, 0, types.PRECOMMIT_TYPE, "blk4b")
+    ev4, e4 := MakeCanonicalEvidenceTx(pk1, va4, vb4)
+    assert(e4 == "", "make ev4")
+    assert(GnolandPrecheckTxStateless(ev4, 1048576) == "", "stateless precheck accepts canonical evidence tx")
+    chk := GnolandCheckTx(mut app, abci.RequestCheckTx{Tx: ev4})
+    assert(chk.Base.Code == 0, "CheckTx accepts valid evidence: " + chk.Base.Log)
+    // Verify CheckTx did NOT pollute committed state!
+    assert(!GnolandValsetIsTombstoned(app, a1_b32), "CheckTx must not mutate committed tombstone state")
+
+    var b9 [][]u8 = make([][]u8, 0)
+    push(mut b9, ev4)
+    r9, eb9 := vs_test_begin_end(mut app, chain_id, 9, b9)
+    assert(r9[0].Base.Code == 0, "DeliverTx accepted old evidence from first period: " + r9[0].Base.Log)
+    assert(len(eb9.ValidatorUpdates) == 1 && eb9.ValidatorUpdates[0].Power == 0, "EndBlock removed tombstoned v1")
+    assert(GnolandValsetIsTombstoned(app, a1_b32), "v1 is permanently tombstoned")
+    // 25% of 200000 bond = 50000; 25% of 1000000 balance = 250000; total slashed = 300000!
+    assert(GnolandValsetGetBond(app, a1_b32) == 150000, "25% bond slashed (200000 -> 150000)")
+    assert(GnolandValsetGetSlashed(app, a1_b32) == 300000, "total slashed = 300000 ugnot")
+
+    // Block 10: Governance trying to re-add permanently tombstoned v1 MUST BE REFUSED!
+    tx_readd := vs_test_sign_uv(auth_priv, chain_id, 0, 2, MsgUpdateValidator{Authority: auth_addr, PubKey: pk1.Data, Power: 10, Deposit: 0})
+    var b10 [][]u8 = make([][]u8, 0)
+    push(mut b10, tx_readd)
+    r10, eb10 := vs_test_begin_end(mut app, chain_id, 10, b10)
+    assert(r10[0].Base.Code != 0, "governance re-add of tombstoned validator MUST be refused")
+    assert(len(eb10.ValidatorUpdates) == 0, "no validator update emitted for refused re-add")
+}
+
+func test_m4_sole_validator_deferred_removal_and_snapshot_verify() {
+    chain_id := "m4-test-3"
+    auth_priv, auth_addr := vs_test_secp_key("auth3")
+    pv0, pk0, a0 := vs_test_key("sole0")
+    _, pk1, _ := vs_test_key("repl1")
+
+    var init_vals []types.Validator = make([]types.Validator, 0)
+    push(mut init_vals, types.NewValidator(pk0, 10))
+    var app Ref[GnoLandApp] = vs_test_setup_app(chain_id, 1000, auth_addr, init_vals, 100000)
+    a0_b32 := crypto.AddressToBech32(a0)
+
+    // Sole validator double-signs at H=1 -> tombstoned & 10% slashed, keeps power until replacement added!
+    va := vs_test_make_vote(chain_id, pv0, a0, 1, 0, types.PREVOTE_TYPE, "s1a")
+    vb := vs_test_make_vote(chain_id, pv0, a0, 1, 0, types.PREVOTE_TYPE, "s1b")
+    ev, ee := MakeCanonicalEvidenceTx(pk0, va, vb)
+    assert(ee == "", "make sole ev")
+    var b1 [][]u8 = make([][]u8, 0)
+    push(mut b1, ev)
+    r1, eb1 := vs_test_begin_end(mut app, chain_id, 1, b1)
+    assert(r1[0].Base.Code == 0, "sole validator evidence accepted")
+    assert(GnolandValsetIsTombstoned(app, a0_b32), "sole validator tombstoned")
+    assert(GnolandValsetGetPower(app, a0_b32) == 10, "sole validator keeps power so chain does not halt")
+    assert(len(eb1.ValidatorUpdates) == 0, "no power=0 emitted while sole validator")
+
+    // Block 2: add replacement v1 -> EndBlock adds v1 AND automatically removes deferred tombstoned v0!
+    tx_add := vs_test_sign_uv(auth_priv, chain_id, 0, 0, MsgUpdateValidator{Authority: auth_addr, PubKey: pk1.Data, Power: 10, Deposit: 0})
+    var b2 [][]u8 = make([][]u8, 0)
+    push(mut b2, tx_add)
+    r2, eb2 := vs_test_begin_end(mut app, chain_id, 2, b2)
+    assert(r2[0].Base.Code == 0, "add replacement ok")
+    assert(len(eb2.ValidatorUpdates) == 2, "EndBlock emitted both replacement add and deferred sole removal")
+    assert(GnolandValsetGetPower(app, a0_b32) == 0, "deferred tombstoned validator now power 0")
+
+    // Snapshot registry verification: valid vs tampered valset_next
+    var good_v []types.Validator = make([]types.Validator, 0)
+    push(mut good_v, types.NewValidator(pk1, 10))
+    vs_good, _ := types.NewValidatorSet(good_v)
+    assert(GnolandVerifyValsetAgainstRegistry(app, vs_good) == "", "matching valset_next passes")
+
+    var bad_v []types.Validator = make([]types.Validator, 0)
+    push(mut bad_v, types.NewValidator(pk1, 99))
+    vs_bad, _ := types.NewValidatorSet(bad_v)
+    assert(GnolandVerifyValsetAgainstRegistry(app, vs_bad) != "", "tampered valset_next fails closed")
+
+    // Verify canonical evidence offender extractor
+    off_a, off_h, off_ok := GnolandEvidenceTxOffender(ev)
+    assert(off_ok && off_a == a0_b32 && off_h == 1, "evidence offender extractor matches")
+}
