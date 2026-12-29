@@ -1130,3 +1130,375 @@ func ParseListenAddr(raw str, default_host str) (str, i64, str) {
     }
     return host, port, ""
 }
+
+// =========================================================================
+// M2b: Strict Numeric IP Routability, /16 Group Key, & Peer/Seed Spec Parsers
+// =========================================================================
+
+func parse_ipv4_octets(ip str) (i64, i64, i64, i64, bool) {
+    if len(ip) < 7 || len(ip) > 15 {
+        return 0, 0, 0, 0, false
+    }
+    var o0 i64 = 0
+    var o1 i64 = 0
+    var o2 i64 = 0
+    var o3 i64 = 0
+    var idx i64 = 0
+    var cur i64 = 0
+    var digs i64 = 0
+    var first_dig i64 = -1
+    var i i64 = 0
+    for i < len(ip) {
+        b := str_byte(ip, i)
+        if b == 46 { // '.'
+            if digs == 0 || digs > 3 || cur > 255 || idx >= 3 {
+                return 0, 0, 0, 0, false
+            }
+            if digs > 1 && first_dig == 48 {
+                return 0, 0, 0, 0, false
+            }
+            if idx == 0 { o0 = cur }
+            else if idx == 1 { o1 = cur }
+            else if idx == 2 { o2 = cur }
+            idx++
+            cur = 0
+            digs = 0
+            first_dig = -1
+        } else if b >= 48 && b <= 57 {
+            if digs == 0 { first_dig = b }
+            cur = cur * 10 + (b - 48)
+            digs++
+            if digs > 3 || cur > 255 {
+                return 0, 0, 0, 0, false
+            }
+        } else {
+            return 0, 0, 0, 0, false
+        }
+        i++
+    }
+    if idx != 3 || digs == 0 || digs > 3 || cur > 255 {
+        return 0, 0, 0, 0, false
+    }
+    if digs > 1 && first_dig == 48 {
+        return 0, 0, 0, 0, false
+    }
+    o3 = cur
+    return o0, o1, o2, o3, true
+}
+
+func is_ipv4_public_routable(b0 i64, b1 i64, b2 i64, b3 i64) bool {
+    _ = b3
+    if b0 == 0 { return false }                             // 0.0.0.0/8 unspecified
+    if b0 == 10 { return false }                            // 10.0.0.0/8 RFC 1918
+    if b0 == 100 && b1 >= 64 && b1 <= 127 { return false }  // 100.64.0.0/10 CGNAT RFC 6598
+    if b0 == 127 { return false }                           // 127.0.0.0/8 loopback
+    if b0 == 169 && b1 == 254 { return false }              // 169.254.0.0/16 link-local
+    if b0 == 172 && b1 >= 16 && b1 <= 31 { return false }   // 172.16.0.0/12 RFC 1918
+    if b0 == 192 && b1 == 0 && b2 == 0 { return false }     // 192.0.0.0/24 IETF protocol
+    if b0 == 192 && b1 == 0 && b2 == 2 { return false }     // 192.0.2.0/24 TEST-NET-1
+    if b0 == 192 && b1 == 168 { return false }              // 192.168.0.0/16 RFC 1918
+    if b0 == 198 && (b1 == 18 || b1 == 19) { return false } // 198.18.0.0/15 benchmark
+    if b0 == 198 && b1 == 51 && b2 == 100 { return false }  // 198.51.100.0/24 TEST-NET-2
+    if b0 == 203 && b1 == 0 && b2 == 113 { return false }   // 203.0.113.0/24 TEST-NET-3
+    if b0 >= 224 { return false }                           // 224.0.0.0/4 multicast + 240/4 reserved + 255.255.255.255
+    return true
+}
+
+func is_hex_byte_nn(b i64) bool {
+    return (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+func to_lower_ascii_nn(s str) str {
+    var out []u8 = make([]u8, len(s))
+    var i i64 = 0
+    for i < len(s) {
+        b := str_byte(s, i)
+        if b >= 65 && b <= 90 {
+            out[i] = u8(b + 32)
+        } else {
+            out[i] = u8(b)
+        }
+        i++
+    }
+    return bytes_to_str(out)
+}
+
+func hex_val_nn(b i64) i64 {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 97 && b <= 102 { return 10 + (b - 97) }
+    if b >= 65 && b <= 70 { return 10 + (b - 65) }
+    return -1
+}
+
+// Strict IPv6 parser expanding into 8 16-bit groups (supports `::` compression and `::ffff:a.b.c.d`).
+func parse_ipv6_groups(raw str) ([]i64, bool) {
+    empty := make([]i64, 0)
+    if len(raw) < 2 || len(raw) > 45 {
+        return empty, false
+    }
+    s := to_lower_ascii_nn(raw)
+    // Check for embedded IPv4 suffix after last ':'
+    var v4_tail bool = false
+    var v4_g0 i64 = 0
+    var v4_g1 i64 = 0
+    var head str = s
+    if str_find(s, ".") >= 0 {
+        var last_col i64 = -1
+        var ci i64 = 0
+        for ci < len(s) {
+            if str_byte(s, ci) == 58 { last_col = ci }
+            ci++
+        }
+        if last_col < 0 {
+            return empty, false
+        }
+        tail := str_slice(s, last_col + 1, len(s))
+        b0, b1, b2, b3, v4ok := parse_ipv4_octets(tail)
+        if !v4ok {
+            return empty, false
+        }
+        v4_tail = true
+        v4_g0 = b0 * 256 + b1
+        v4_g1 = b2 * 256 + b3
+        if last_col > 0 && str_byte(s, last_col - 1) == 58 {
+            head = str_slice(s, 0, last_col + 1)
+        } else {
+            head = str_slice(s, 0, last_col)
+        }
+    }
+
+    var left []i64 = make([]i64, 0)
+    var right []i64 = make([]i64, 0)
+    var saw_double bool = false
+    var i i64 = 0
+    for i < len(head) {
+        if i + 1 < len(head) && str_byte(head, i) == 58 && str_byte(head, i + 1) == 58 {
+            if saw_double {
+                return empty, false
+            }
+            saw_double = true
+            i = i + 2
+            continue
+        }
+        if str_byte(head, i) == 58 {
+            if i == 0 || i == len(head) - 1 {
+                return empty, false
+            }
+            i++
+            continue
+        }
+        var val i64 = 0
+        var hdigs i64 = 0
+        for i < len(head) && str_byte(head, i) != 58 {
+            hv := hex_val_nn(str_byte(head, i))
+            if hv < 0 || hdigs >= 4 {
+                return empty, false
+            }
+            val = val * 16 + hv
+            hdigs++
+            i++
+        }
+        if hdigs == 0 {
+            return empty, false
+        }
+        if saw_double {
+            push(mut right, val)
+        } else {
+            push(mut left, val)
+        }
+        if i < len(head) && str_byte(head, i) == 58 {
+            if i + 1 < len(head) && str_byte(head, i + 1) == 58 {
+                // next loop iteration handles "::"
+            } else if i == len(head) - 1 {
+                return empty, false
+            } else {
+                i++
+            }
+        }
+    }
+    if v4_tail {
+        if saw_double {
+            push(mut right, v4_g0)
+            push(mut right, v4_g1)
+        } else {
+            push(mut left, v4_g0)
+            push(mut left, v4_g1)
+        }
+    }
+    total := len(left) + len(right)
+    if saw_double {
+        if total > 7 {
+            return empty, false
+        }
+    } else {
+        if total != 8 {
+            return empty, false
+        }
+    }
+    var out []i64 = make([]i64, 8)
+    var li i64 = 0
+    for li < len(left) {
+        out[li] = left[li]
+        li++
+    }
+    zeros := 8 - total
+    var ri i64 = 0
+    for ri < len(right) {
+        out[len(left) + zeros + ri] = right[ri]
+        ri++
+    }
+    return out, true
+}
+
+func IsNumericIP(host str) bool {
+    _, _, _, _, v4ok := parse_ipv4_octets(host)
+    if v4ok { return true }
+    _, v6ok := parse_ipv6_groups(host)
+    return v6ok
+}
+
+func IsRoutablePublicIP(host str) bool {
+    b0, b1, b2, b3, v4ok := parse_ipv4_octets(host)
+    if v4ok {
+        return is_ipv4_public_routable(b0, b1, b2, b3)
+    }
+    g, v6ok := parse_ipv6_groups(host)
+    if !v6ok || len(g) != 8 {
+        return false
+    }
+    // :: (unspecified) and ::1 (loopback)
+    all_zero_7 := g[0] == 0 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 0 && g[6] == 0
+    if all_zero_7 && (g[7] == 0 || g[7] == 1) {
+        return false
+    }
+    // ::ffff:0:0/96 IPv4-mapped IPv6 -> apply IPv4 routability rules!
+    if g[0] == 0 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 65535 {
+        return is_ipv4_public_routable(g[6] / 256, g[6] % 256, g[7] / 256, g[7] % 256)
+    }
+    // 64:ff9b::/96 NAT64 well-known prefix -> check embedded IPv4
+    if g[0] == 100 && g[1] == 65435 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 0 {
+        return is_ipv4_public_routable(g[6] / 256, g[6] % 256, g[7] / 256, g[7] % 256)
+    }
+    // fc00::/7 Unique Local (0xfc00..0xfdff)
+    if g[0] >= 64512 && g[0] <= 65023 { return false }
+    // fe80::/10 Link-Local (0xfe80..0xfebf)
+    if g[0] >= 65152 && g[0] <= 65215 { return false }
+    // ff00::/8 Multicast (0xff00..0xffff)
+    if g[0] >= 65280 { return false }
+    // 2001:db8::/32 Documentation (0x2001, 0x0db8)
+    if g[0] == 8193 && g[1] == 3512 { return false }
+    // 100::/64 Discard-Only
+    if g[0] == 256 && g[1] == 0 && g[2] == 0 && g[3] == 0 { return false }
+    return true
+}
+
+func IsAllowedPexIP(host str, allow_private bool) bool {
+    if !IsNumericIP(host) {
+        return false
+    }
+    if IsWildcardHost(host) {
+        return false
+    }
+    if allow_private {
+        return true
+    }
+    return IsRoutablePublicIP(host)
+}
+
+func IPGroupKey(ip str) str {
+    b0, b1, _, _, v4ok := parse_ipv4_octets(ip)
+    if v4ok {
+        return "v4:" + i64_to_str(b0) + "." + i64_to_str(b1)
+    }
+    g, v6ok := parse_ipv6_groups(ip)
+    if v6ok && len(g) == 8 {
+        if g[0] == 0 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 65535 {
+            return "v4:" + i64_to_str(g[6] / 256) + "." + i64_to_str(g[6] % 256)
+        }
+        return "v6:" + i64_to_str(g[0]) + ":" + i64_to_str(g[1])
+    }
+    return "other:" + ip
+}
+
+// Parses `[id@][tcp://]host:port` into `(peer_id, host, port, err)`.
+func ParsePeerSpec(raw str) (str, str, i64, str) {
+    if len(raw) == 0 {
+        return "", "", 0, "empty peer spec"
+    }
+    var peer_id str = ""
+    var rest str = raw
+    at := str_find(raw, "@")
+    if at >= 0 {
+        peer_id = str_slice(raw, 0, at)
+        rest = str_slice(raw, at + 1, len(raw))
+        if len(peer_id) == 0 {
+            return "", "", 0, "empty peer_id before '@' in " + raw
+        }
+        if str_find(rest, "@") >= 0 {
+            return "", "", 0, "multiple '@' in peer spec: " + raw
+        }
+        var ci i64 = 0
+        for ci < len(peer_id) {
+            b := str_byte(peer_id, ci)
+            if b <= 32 || b == 127 {
+                return "", "", 0, "invalid character in peer_id: " + raw
+            }
+            ci++
+        }
+    }
+    host, port, err := ParseListenAddr(rest, "")
+    if err != "" {
+        return "", "", 0, err
+    }
+    return peer_id, host, port, ""
+}
+
+// Strict canonical lowercase bech32 node ID validator (prevents oversized / malformed / mixed-case peer ID issues).
+func IsValidNodeID(id str) bool {
+    if len(id) < 10 || len(id) > 64 {
+        return false
+    }
+    addr, err := crypto.AddressFromBech32(id)
+    if err != "" {
+        return false
+    }
+    return crypto.AddressToBech32(addr) == id
+}
+
+// Normalizes a node ID (lowercase/uppercase bech32 or 40-char hex) into canonical lowercase bech32.
+func NormalizeNodeID(raw str) (str, bool) {
+    if len(raw) >= 10 && len(raw) <= 64 {
+        addr, err := crypto.AddressFromBech32(raw)
+        if err == "" {
+            return crypto.AddressToBech32(addr), true
+        }
+    }
+    if len(raw) == 40 {
+        bz := crypto.HexToBytes(raw)
+        if len(bz) == 20 {
+            addr, aerr := crypto.AddressFromBytes(bz)
+            if aerr == "" {
+                return crypto.AddressToBech32(addr), true
+            }
+        }
+    }
+    return "", false
+}
+
+// Strict seed parser: requires explicit valid bech32 `id@host:port` with non-wildcard host!
+func ParseSeedSpec(raw str) (str, str, i64, str) {
+    pid, host, port, err := ParsePeerSpec(raw)
+    if err != "" {
+        return "", "", 0, err
+    }
+    if len(pid) == 0 {
+        return "", "", 0, "seed address must include node ID (id@host:port): " + raw
+    }
+    if !IsValidNodeID(pid) {
+        return "", "", 0, "invalid bech32 node ID in address: " + pid
+    }
+    if IsWildcardHost(host) {
+        return "", "", 0, "seed address cannot use wildcard host: " + raw
+    }
+    return pid, host, port, ""
+}

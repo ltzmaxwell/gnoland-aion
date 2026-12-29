@@ -1,0 +1,515 @@
+package netnode
+
+import "../amino"
+import "../p2p"
+
+// Eclipse-resistant persistent PEX AddrBook (M2b):
+//   - Two buckets: `new` (unverified gossip/inbound, max 512) and `tried` (outbound-dialed & ID-verified, max 256).
+//   - Never lets gossip overwrite a `tried` entry; promotes to `tried` ONLY on verified outbound dial.
+//   - Current-entry per-source cap (32) and per-/16 IPv4 (/32 IPv6) group caps (8 new, 4 tried).
+//   - Private peer IDs are strictly excluded from insertion, persistence, and gossip sharing.
+//   - Exponential per-address dial backoff (2s .. 300s) and deterministic eviction when full.
+
+const PEX_MAX_NEW i64 = 512
+const PEX_MAX_TRIED i64 = 256
+const PEX_MAX_PER_SRC i64 = 32
+const PEX_MAX_NEW_PER_GROUP i64 = 8
+const PEX_MAX_TRIED_PER_GROUP i64 = 4
+const PEX_MAX_SHARE i64 = 16
+const PEX_MAX_ACCEPT_RESP i64 = 32
+const PEX_BASE_BACKOFF_MS i64 = 2000
+const PEX_MAX_BACKOFF_MS i64 = 300000
+
+type PexEntry struct {
+    ID            str
+    IP            str
+    Port          i64
+    SrcID         str
+    GroupKey      str
+    IsTried       bool
+    Attempts      i64
+    LastAttemptMs i64
+    NextDialMs    i64
+}
+
+type PexAddrBook struct {
+    SelfID       str
+    AllowPrivate bool
+    PrivateIDs   Map[str, bool]
+    Entries      []PexEntry
+}
+
+func NewPexAddrBook(self_id str, allow_private bool, private_ids Map[str, bool]) Ref[PexAddrBook] {
+    return new(PexAddrBook{
+        SelfID: self_id,
+        AllowPrivate: allow_private,
+        PrivateIDs: private_ids,
+        Entries: make([]PexEntry, 0),
+    })
+}
+
+func pex_find_by_id(entries []PexEntry, id str) i64 {
+    var i i64 = 0
+    for i < len(entries) {
+        if entries[i].ID == id {
+            return i
+        }
+        i++
+    }
+    return -1
+}
+
+func pex_find_by_host_port(entries []PexEntry, ip str, port i64) i64 {
+    var i i64 = 0
+    for i < len(entries) {
+        if entries[i].IP == ip && entries[i].Port == port {
+            return i
+        }
+        i++
+    }
+    return -1
+}
+
+func pex_count_bucket(entries []PexEntry, tried bool) i64 {
+    var cnt i64 = 0
+    var i i64 = 0
+    for i < len(entries) {
+        if entries[i].IsTried == tried {
+            cnt++
+        }
+        i++
+    }
+    return cnt
+}
+
+func pex_count_new_by_src(entries []PexEntry, src_id str) i64 {
+    if len(src_id) == 0 { return 0 }
+    var cnt i64 = 0
+    var i i64 = 0
+    for i < len(entries) {
+        if !entries[i].IsTried && entries[i].SrcID == src_id {
+            cnt++
+        }
+        i++
+    }
+    return cnt
+}
+
+func pex_count_by_group(entries []PexEntry, grp str, tried bool) i64 {
+    var cnt i64 = 0
+    var i i64 = 0
+    for i < len(entries) {
+        if entries[i].IsTried == tried && entries[i].GroupKey == grp {
+            cnt++
+        }
+        i++
+    }
+    return cnt
+}
+
+func pex_remove_at(entries []PexEntry, idx i64) []PexEntry {
+    if idx < 0 || idx >= len(entries) {
+        return entries
+    }
+    var out []PexEntry = make([]PexEntry, 0)
+    var i i64 = 0
+    for i < len(entries) {
+        if i != idx {
+            push(mut out, entries[i])
+        }
+        i++
+    }
+    return out
+}
+
+func pex_evict_one_new(entries []PexEntry) []PexEntry {
+    var ev_idx i64 = -1
+    var best_att i64 = -1
+    var i i64 = 0
+    for i < len(entries) {
+        if !entries[i].IsTried {
+            if ev_idx < 0 || entries[i].Attempts > best_att {
+                ev_idx = i
+                best_att = entries[i].Attempts
+            }
+        }
+        i++
+    }
+    if ev_idx < 0 {
+        return entries
+    }
+    return pex_remove_at(entries, ev_idx)
+}
+
+func pex_evict_one_tried(entries []PexEntry) []PexEntry {
+    var i i64 = 0
+    for i < len(entries) {
+        if entries[i].IsTried {
+            return pex_remove_at(entries, i)
+        }
+        i++
+    }
+    return entries
+}
+
+func PexAddrBookSize(ab Ref[PexAddrBook]) i64 {
+    if is_nil(ab) { return 0 }
+    return len(ab.Entries)
+}
+
+func PexAddrBookTriedCount(ab Ref[PexAddrBook]) i64 {
+    if is_nil(ab) { return 0 }
+    return pex_count_bucket(ab.Entries, true)
+}
+
+func PexAddrBookNewCount(ab Ref[PexAddrBook]) i64 {
+    if is_nil(ab) { return 0 }
+    return pex_count_bucket(ab.Entries, false)
+}
+
+// Adds a candidate address to the `new` bucket.
+// Strictly skips self, private peer IDs, invalid ports, and disallowed/non-numeric IPs.
+// NEVER overwrites a `tried` entry!
+func PexAddrBookAddNew(mut ab Ref[PexAddrBook], na p2p.NetAddress, src_id str, now_ms i64) bool {
+    _ = now_ms
+    if is_nil(ab) { return false }
+    if !IsValidNodeID(na.ID) || na.ID == ab.SelfID { return false }
+    if map_has(ab.PrivateIDs, na.ID) { return false }
+    if !p2p.NetPortValid(na.Port) { return false }
+    if !IsAllowedPexIP(na.IP, ab.AllowPrivate) { return false }
+
+    grp := IPGroupKey(na.IP)
+    var ex i64 = pex_find_by_id(ab.Entries, na.ID)
+    if ex >= 0 {
+        if ab.Entries[ex].IsTried {
+            // Never let gossip overwrite a verified tried entry!
+            return false
+        }
+        if ab.Entries[ex].IP == na.IP && ab.Entries[ex].Port == na.Port {
+            return false
+        }
+        // Check if new IP:Port collides with another entry
+        hp_idx := pex_find_by_host_port(ab.Entries, na.IP, na.Port)
+        if hp_idx >= 0 && hp_idx != ex {
+            return false
+        }
+        if len(src_id) > 0 && ab.Entries[ex].SrcID != src_id && pex_count_new_by_src(ab.Entries, src_id) >= PEX_MAX_PER_SRC {
+            return false
+        }
+        if !ab.AllowPrivate && ab.Entries[ex].GroupKey != grp && pex_count_by_group(ab.Entries, grp, false) >= PEX_MAX_NEW_PER_GROUP {
+            return false
+        }
+        var es []PexEntry = ab.Entries
+        var e PexEntry = es[ex]
+        e.IP = na.IP
+        e.Port = na.Port
+        e.GroupKey = grp
+        e.SrcID = src_id
+        es[ex] = e
+        ab.Entries = es
+        return true
+    }
+
+    // Deduplicate exact IP:Port so one endpoint cannot occupy multiple slots under fake IDs
+    if pex_find_by_host_port(ab.Entries, na.IP, na.Port) >= 0 {
+        return false
+    }
+    // Current per-source cap in `new` bucket
+    if len(src_id) > 0 && pex_count_new_by_src(ab.Entries, src_id) >= PEX_MAX_PER_SRC {
+        return false
+    }
+    // Per-/16 (/32) group cap when routable-only mode is active
+    if !ab.AllowPrivate && pex_count_by_group(ab.Entries, grp, false) >= PEX_MAX_NEW_PER_GROUP {
+        return false
+    }
+
+    var es2 []PexEntry = ab.Entries
+    if pex_count_bucket(es2, false) >= PEX_MAX_NEW {
+        es2 = pex_evict_one_new(es2)
+    }
+    push(mut es2, PexEntry{
+        ID: na.ID,
+        IP: na.IP,
+        Port: na.Port,
+        SrcID: src_id,
+        GroupKey: grp,
+        IsTried: false,
+        Attempts: 0,
+        LastAttemptMs: 0,
+        NextDialMs: 0,
+    })
+    ab.Entries = es2
+    return true
+}
+
+// Promotes an entry to `tried` ONLY after our own outbound dial succeeded with the proven peer ID.
+func PexAddrBookMarkTried(mut ab Ref[PexAddrBook], na p2p.NetAddress, now_ms i64) bool {
+    _ = now_ms
+    if is_nil(ab) { return false }
+    if !IsValidNodeID(na.ID) || na.ID == ab.SelfID { return false }
+    if map_has(ab.PrivateIDs, na.ID) { return false }
+    if !p2p.NetPortValid(na.Port) { return false }
+    if !IsAllowedPexIP(na.IP, ab.AllowPrivate) { return false }
+
+    grp := IPGroupKey(na.IP)
+    var ex i64 = pex_find_by_id(ab.Entries, na.ID)
+    if ex >= 0 {
+        was_tried := ab.Entries[ex].IsTried
+        if !was_tried && !ab.AllowPrivate && pex_count_by_group(ab.Entries, grp, true) >= PEX_MAX_TRIED_PER_GROUP {
+            return false
+        }
+        var es []PexEntry = ab.Entries
+        if !was_tried && pex_count_bucket(es, true) >= PEX_MAX_TRIED {
+            es = pex_evict_one_tried(es)
+            ex = pex_find_by_id(es, na.ID)
+            if ex < 0 {
+                ab.Entries = es
+                return false
+            }
+        }
+        var e PexEntry = es[ex]
+        e.IP = na.IP
+        e.Port = na.Port
+        e.GroupKey = grp
+        e.IsTried = true
+        e.Attempts = 0
+        e.NextDialMs = 0
+        es[ex] = e
+        ab.Entries = es
+        return true
+    }
+
+    if !ab.AllowPrivate && pex_count_by_group(ab.Entries, grp, true) >= PEX_MAX_TRIED_PER_GROUP {
+        return false
+    }
+    var es2 []PexEntry = ab.Entries
+    // If another unverified entry held this IP:Port, drop the stale unverified entry
+    hp := pex_find_by_host_port(es2, na.IP, na.Port)
+    if hp >= 0 && !es2[hp].IsTried {
+        es2 = pex_remove_at(es2, hp)
+    }
+    if pex_count_bucket(es2, true) >= PEX_MAX_TRIED {
+        es2 = pex_evict_one_tried(es2)
+    }
+    push(mut es2, PexEntry{
+        ID: na.ID,
+        IP: na.IP,
+        Port: na.Port,
+        SrcID: "",
+        GroupKey: grp,
+        IsTried: true,
+        Attempts: 0,
+        LastAttemptMs: 0,
+        NextDialMs: 0,
+    })
+    ab.Entries = es2
+    return true
+}
+
+func PexAddrBookMarkAttempt(mut ab Ref[PexAddrBook], id str, now_ms i64) {
+    if is_nil(ab) || len(id) == 0 { return }
+    idx := pex_find_by_id(ab.Entries, id)
+    if idx < 0 { return }
+    var es []PexEntry = ab.Entries
+    var e PexEntry = es[idx]
+    e.Attempts = e.Attempts + 1
+    e.LastAttemptMs = now_ms
+    var shift i64 = e.Attempts - 1
+    if shift > 7 { shift = 7 }
+    var backoff i64 = PEX_BASE_BACKOFF_MS
+    var si i64 = 0
+    for si < shift {
+        backoff = backoff * 2
+        si++
+    }
+    if backoff > PEX_MAX_BACKOFF_MS {
+        backoff = PEX_MAX_BACKOFF_MS
+    }
+    e.NextDialMs = now_ms + backoff
+    es[idx] = e
+    ab.Entries = es
+}
+
+// Selects up to `limit` due entries for outbound dialing (preferring `tried` before `new`),
+// rotating the scan offset by `now_ms` for eclipse resistance instead of fixed index-0 bias.
+func PexAddrBookPickForDial(ab Ref[PexAddrBook], connected_ids Map[str, bool], banned_ids Map[str, bool], now_ms i64, limit i64) []PexEntry {
+    var out []PexEntry = make([]PexEntry, 0)
+    if is_nil(ab) || limit <= 0 || len(ab.Entries) == 0 {
+        return out
+    }
+    n := len(ab.Entries)
+    var start i64 = now_ms % n
+    if start < 0 { start = 0 }
+    var pass i64 = 0
+    for pass < 2 && len(out) < limit {
+        want_tried := pass == 0
+        var step i64 = 0
+        for step < n && len(out) < limit {
+            e := ab.Entries[(start + step) % n]
+            if e.IsTried == want_tried && e.ID != ab.SelfID && !map_has(ab.PrivateIDs, e.ID) && !map_has(connected_ids, e.ID) && !map_has(banned_ids, e.ID) && e.NextDialMs <= now_ms {
+                push(mut out, e)
+            }
+            step++
+        }
+        pass++
+    }
+    return out
+}
+
+// Formats NetAddress with RFC 3986 brackets around IPv6 (`id@[ip]:port`) so PEX IPv6 entries round-trip!
+func FormatNetAddressRFC(na p2p.NetAddress) str {
+    if str_find(na.IP, ":") >= 0 && str_find(na.IP, "[") < 0 {
+        return na.ID + "@[" + na.IP + "]:" + i64_to_str(na.Port)
+    }
+    return na.ID + "@" + na.IP + ":" + i64_to_str(na.Port)
+}
+
+// Encodes upstream `/p2p.Response` with RFC-3986 IPv6 bracketing (`id@[ipv6]:port`).
+func EncodeDiscoveryResponseSafe(peers []p2p.NetAddress) []u8 {
+    var val []u8 = make([]u8, 0)
+    var i i64 = 0
+    for i < len(peers) {
+        if IsValidNodeID(peers[i].ID) && len(peers[i].IP) > 0 && p2p.NetPortValid(peers[i].Port) {
+            _ = amino.EncodeFieldKey(mut val, 1, amino.TYP3_BYTE_LENGTH)
+            amino.EncodeString(mut val, FormatNetAddressRFC(peers[i]))
+        }
+        i++
+    }
+    return amino.MarshalAny(p2p.TYPE_URL_DISC_RESPONSE, val)
+}
+
+// Builds a bounded `CH_DISCOVERY` reply list (<= PEX_MAX_SHARE):
+// prioritizes connected authenticated peers (enabling seed-only mesh bootstrap) followed by `tried` entries.
+func PexAddrBookSelectShare(ab Ref[PexAddrBook], connected_addrs []p2p.NetAddress, exclude_id str, max_n i64) []p2p.NetAddress {
+    var out []p2p.NetAddress = make([]p2p.NetAddress, 0)
+    if is_nil(ab) { return out }
+    var lim i64 = max_n
+    if lim <= 0 || lim > PEX_MAX_SHARE { lim = PEX_MAX_SHARE }
+    var seen Map[str, bool] = make(Map[str, bool])
+
+    var ci i64 = 0
+    for ci < len(connected_addrs) && len(out) < lim {
+        na := connected_addrs[ci]
+        if len(na.ID) > 0 && na.ID != ab.SelfID && na.ID != exclude_id && !map_has(ab.PrivateIDs, na.ID) && !map_has(seen, na.ID) && p2p.NetPortValid(na.Port) && IsAllowedPexIP(na.IP, ab.AllowPrivate) {
+            map_set(mut seen, na.ID, true)
+            push(mut out, na)
+        }
+        ci++
+    }
+    var ei i64 = 0
+    for ei < len(ab.Entries) && len(out) < lim {
+        e := ab.Entries[ei]
+        if e.IsTried && len(e.ID) > 0 && e.ID != ab.SelfID && e.ID != exclude_id && !map_has(ab.PrivateIDs, e.ID) && !map_has(seen, e.ID) && p2p.NetPortValid(e.Port) && IsAllowedPexIP(e.IP, ab.AllowPrivate) {
+            map_set(mut seen, e.ID, true)
+            push(mut out, p2p.NetAddress{ID: e.ID, IP: e.IP, Port: e.Port})
+        }
+        ei++
+    }
+    return out
+}
+
+func pex_json_escape(s str) str {
+    var out []u8 = make([]u8, 0)
+    var i i64 = 0
+    for i < len(s) {
+        b := str_byte(s, i)
+        if b == 34 || b == 92 {
+            push(mut out, u8(92))
+            push(mut out, u8(b))
+        } else if b >= 32 && b < 127 {
+            push(mut out, u8(b))
+        }
+        i++
+    }
+    return bytes_to_str(out)
+}
+
+func PexAddrBookEncodeJSON(ab Ref[PexAddrBook]) str {
+    if is_nil(ab) {
+        return "{\"version\":1,\"addrs\":[]}\n"
+    }
+    var out str = "{\"version\":1,\"addrs\":[\n"
+    var wrote i64 = 0
+    var i i64 = 0
+    for i < len(ab.Entries) {
+        e := ab.Entries[i]
+        if !map_has(ab.PrivateIDs, e.ID) && e.ID != ab.SelfID && p2p.NetPortValid(e.Port) && IsAllowedPexIP(e.IP, ab.AllowPrivate) {
+            if wrote > 0 {
+                out = out + ",\n"
+            }
+            var ts str = "false"
+            if e.IsTried { ts = "true" }
+            out = out + "  {\"id\":\"" + pex_json_escape(e.ID) + "\",\"ip\":\"" + pex_json_escape(e.IP) + "\",\"port\":" + i64_to_str(e.Port) + ",\"tried\":" + ts + "}"
+            wrote++
+        }
+        i++
+    }
+    out = out + "\n]}\n"
+    return out
+}
+
+func pex_extract_json_str(line str, key str) (str, bool) {
+    pat := "\"" + key + "\":\""
+    idx := str_find(line, pat)
+    if idx < 0 { return "", false }
+    start := idx + len(pat)
+    var end i64 = start
+    for end < len(line) && str_byte(line, end) != 34 {
+        end++
+    }
+    if end >= len(line) { return "", false }
+    return str_slice(line, start, end), true
+}
+
+func pex_extract_json_i64(line str, key str) (i64, bool) {
+    pat := "\"" + key + "\":"
+    idx := str_find(line, pat)
+    if idx < 0 { return 0, false }
+    pos := idx + len(pat)
+    var end i64 = pos
+    for end < len(line) && str_byte(line, end) >= 48 && str_byte(line, end) <= 57 {
+        end++
+    }
+    if end == pos { return 0, false }
+    return str_to_i64(str_slice(line, pos, end)), true
+}
+
+// Loads persisted `addrbook.json` lines strictly; returns (loaded_count, err).
+// On corrupt syntax returns err != "" so caller logs a warning and continues with a fresh book.
+func PexAddrBookLoadJSON(mut ab Ref[PexAddrBook], raw str, now_ms i64) (i64, str) {
+    if is_nil(ab) { return 0, "nil AddrBook" }
+    if len(raw) == 0 { return 0, "empty addrbook.json" }
+    if str_find(raw, "\"version\":1") < 0 || str_find(raw, "\"addrs\":[") < 0 || str_find(raw, "]}") < 0 {
+        return 0, "corrupt addrbook.json envelope"
+    }
+    var loaded i64 = 0
+    var pos i64 = 0
+    for pos < len(raw) {
+        var nl i64 = pos
+        for nl < len(raw) && str_byte(raw, nl) != 10 {
+            nl++
+        }
+        line := str_slice(raw, pos, nl)
+        if str_find(line, "\"id\":\"") >= 0 {
+            id_s, ok1 := pex_extract_json_str(line, "id")
+            ip_s, ok2 := pex_extract_json_str(line, "ip")
+            port_v, ok3 := pex_extract_json_i64(line, "port")
+            if !ok1 || !ok2 || !ok3 {
+                return loaded, "corrupt addrbook.json entry"
+            }
+            is_tried := str_find(line, "\"tried\":true") >= 0
+            na := p2p.NetAddress{ID: id_s, IP: ip_s, Port: port_v}
+            var added bool = false
+            if is_tried {
+                added = PexAddrBookMarkTried(mut ab, na, now_ms)
+            } else {
+                added = PexAddrBookAddNew(mut ab, na, "", now_ms)
+            }
+            if added {
+                loaded++
+            }
+        }
+        pos = nl + 1
+    }
+    return loaded, ""
+}
