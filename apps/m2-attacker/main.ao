@@ -1,0 +1,205 @@
+package main
+
+import "../../packages/tm2/pkg/bft/blockchain"
+import "../../packages/tm2/pkg/bft/types"
+import "../../packages/tm2/pkg/crypto"
+import "../../packages/tm2/pkg/netnode"
+import "../../packages/tm2/pkg/p2p"
+
+// Authenticated hostile P2P peer harness for M2a anti-DoS verification gate
+// (`scripts/verify_m2_network_dos.sh`). Completes real X25519 + HKDF-SHA256 +
+// ChaCha20-Poly1305 STS + NodeInfo handshakes, then executes adversarial attacks:
+//   - non-reader    : logs in and never reads (tests outbound priority queue & write deadline)
+//   - vote-flood    : logs in and blasts CH_CONS_VOTE frames (tests per-peer rate & inbox cap)
+//   - partial-frame : logs in, sends 500/1044 raw bytes, stalls (tests partial-frame deadline)
+//   - catchup-lie   : logs in, spams fake H=999999 StatusResponse+NRS, ignores BlockRequests
+
+func make_attacker_ni(nk p2p.NodeKey, chain_id str, moniker str) p2p.NodeInfo {
+    var chs []u8 = make([]u8, 0)
+    push(mut chs, p2p.CH_BLOCKCHAIN)
+    push(mut chs, p2p.CH_CONS_STATE)
+    push(mut chs, p2p.CH_CONS_DATA)
+    push(mut chs, p2p.CH_CONS_VOTE)
+    push(mut chs, p2p.CH_MEMPOOL)
+    return p2p.NodeInfo{
+        NetAddress: p2p.NetAddress{ID: p2p.NodeKeyID(nk), IP: "127.0.0.1", Port: 49999},
+        Network: chain_id,
+        Software: "m2-attacker",
+        Version: "v1.0.0-rc.0",
+        Channels: chs,
+        Moniker: moniker,
+        RPCAddress: "",
+    }
+}
+
+func main() i64 {
+    if args_len() < 6 {
+        print_str("usage: m2-attacker <non-reader|vote-flood|partial-frame> <host> <port> <chain_id> <arg_n>\n")
+        return 2
+    }
+    mode := args_get(1)
+    host := args_get(2)
+    port := str_to_i64(args_get(3))
+    chain_id := args_get(4)
+    arg_n := str_to_i64(args_get(5))
+
+    seed := csprng_bytes(32)
+    if len(seed) != 32 {
+        print_str("attacker error: csprng_bytes failed\n")
+        return 1
+    }
+    nk_priv, kerr := crypto.Ed25519GenPrivkeyFromSeed(seed)
+    if kerr != "" {
+        print_str("attacker error: keygen failed: " + kerr + "\n")
+        return 1
+    }
+    nk := p2p.NodeKey{PrivKey: nk_priv}
+    ni := make_attacker_ni(nk, chain_id, "evil-" + mode)
+
+    var fd i64 = -1
+    var c_tries i64 = 1
+    if mode == "catchup-lie" { c_tries = 25 }
+    var ci i64 = 0
+    for ci < c_tries {
+        fd = tcp_connect_timeout(host, port, 1500)
+        if fd >= 0 { break }
+        _ = sleep_ms(120)
+        ci++
+    }
+    if fd < 0 {
+        print_str("attacker error: connect failed to " + host + ":" + i64_to_str(port) + "\n")
+        return 1
+    }
+    _ = tcp_set_timeout(fd, 2000)
+    sc0, serr := netnode.TCPMakeSecretConnectionTimeout(fd, nk, 2500)
+    if serr != "" {
+        _ = tcp_close(fd)
+        print_str("attacker error: sts handshake failed: " + serr + "\n")
+        return 1
+    }
+    var sc Ref[p2p.SecretConnection] = sc0
+    var rx_buf []u8 = make([]u8, 0)
+    _, nerr := netnode.TCPExchangeNodeInfoStreamDeadline(fd, mut sc, ni, mut rx_buf, 2500)
+    if nerr != "" {
+        _ = tcp_close(fd)
+        print_str("attacker error: NodeInfo failed: " + nerr + "\n")
+        return 1
+    }
+    print_str("ATTACKER_LOGGED_IN mode=" + mode + " target=" + host + ":" + i64_to_str(port) + "\n")
+    _ = flush_stdout()
+
+    if mode == "non-reader" {
+        var hold i64 = arg_n
+        if hold <= 0 { hold = 4000 }
+        _ = sleep_ms(hold)
+        // Probe if remote closed us by sending a ping after hold
+        _ = netnode.TCPMconnSendPing(fd, mut sc)
+        _ = tcp_close(fd)
+        print_str("ATTACKER_DONE mode=non-reader\n")
+        return 0
+    }
+
+    if mode == "vote-flood" {
+        var count i64 = arg_n
+        if count <= 0 { count = 4000 }
+        var target_h i64 = 1
+        if args_len() >= 7 {
+            target_h = str_to_i64(args_get(6))
+            if target_h <= 0 { target_h = 1 }
+        }
+        var bad_sig []u8 = make([]u8, 64)
+        var si i64 = 0
+        for si < 64 {
+            bad_sig[si] = u8((si * 7 + 13) % 251)
+            si++
+        }
+        fake_v := types.Vote{
+            VoteType: types.PREVOTE_TYPE,
+            Height: target_h,
+            Round: 0,
+            BlockID: types.ZeroBlockID(),
+            TimestampSec: 1700000000,
+            TimestampNsec: 0,
+            ValidatorAddress: crypto.ZeroAddress(),
+            ValidatorIndex: 0,
+            Signature: bad_sig,
+        }
+        vpay := types.EncodeVoteMsgAny(fake_v)
+        var sent i64 = 0
+        var disconnected bool = false
+        _ = tcp_set_timeout(fd, 500)
+        for sent < count {
+            werr := netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_CONS_VOTE, vpay)
+            if werr != "" {
+                disconnected = true
+                break
+            }
+            sent++
+        }
+        _ = tcp_close(fd)
+        var d_s str = "0"
+        if disconnected { d_s = "1" }
+        print_str("ATTACKER_DONE mode=vote-flood sent=" + i64_to_str(sent) + " height=" + i64_to_str(target_h) + " disconnected=" + d_s + "\n")
+        return 0
+    }
+
+    if mode == "partial-frame" {
+        var hold i64 = arg_n
+        if hold <= 0 { hold = 5000 }
+        // Send 500 raw bytes (half of a 1044-byte STS frame) and stall!
+        var half []u8 = make([]u8, 500)
+        var hi i64 = 0
+        for hi < 500 {
+            half[hi] = u8(65)
+            hi++
+        }
+        _ = netnode.TCPWriteAll(fd, half)
+        t0 := time_ms()
+        var closed_by_peer bool = false
+        _ = tcp_set_timeout(fd, 300)
+        for time_ms() - t0 < hold {
+            r0 := time_ms()
+            chunk := tcp_read(fd, 256)
+            if len(chunk) == 0 && (time_ms() - r0) < 50 {
+                closed_by_peer = true
+                break
+            }
+        }
+        _ = tcp_close(fd)
+        var c_s str = "0"
+        if closed_by_peer { c_s = "1" }
+        print_str("ATTACKER_DONE mode=partial-frame closed_by_peer=" + c_s + " elapsed_ms=" + i64_to_str(time_ms() - t0) + "\n")
+        return 0
+    }
+
+    if mode == "catchup-lie" {
+        var hold i64 = arg_n
+        if hold <= 0 { hold = 12000 }
+        sresp := blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{
+            Kind: blockchain.BC_MSG_STATUS_RESPONSE,
+            Height: 999999,
+            Block: blockchain.EmptyBlock(),
+        })
+        nrs := types.EncodeNewRoundStepAny(999999, 0, 1, 0, 0)
+        t0 := time_ms()
+        var sent i64 = 0
+        _ = tcp_set_timeout(fd, 300)
+        for time_ms() - t0 < hold {
+            e1 := netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_BLOCKCHAIN, sresp)
+            if e1 != "" { break }
+            e2 := netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_CONS_STATE, nrs)
+            if e2 != "" { break }
+            sent++
+            // Drain incoming bytes (pings/block requests) without ever answering block requests!
+            _ = tcp_read(fd, 4096)
+            _ = sleep_ms(100)
+        }
+        _ = tcp_close(fd)
+        print_str("ATTACKER_DONE mode=catchup-lie sent=" + i64_to_str(sent) + "\n")
+        return 0
+    }
+
+    _ = tcp_close(fd)
+    print_str("unknown mode: " + mode + "\n")
+    return 2
+}
