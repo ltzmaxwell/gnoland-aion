@@ -359,17 +359,31 @@ def get_block(port, h):
         return json.loads(r.read().decode())["result"]
 
 # Check last_commit of height h+1 (which commits height h) across the full 20-block attack window!
+# Note: BFT2 commits immediately upon 3/4 (>=2/3) precommits; on a 2-vCPU runner under 16 concurrent
+# attackers, the 4th precommit can occasionally arrive 5ms after commit. Enforce:
+#   - Every block has >= 3/4 signatures and round == 0 (zero stalls / round escalations)
+#   - ALL 4 distinct validators actively sign >= 85% of blocks (no validator starved/eclipsed!)
 checked = 0
+total_sigs = 0
+per_val = {}
 for h in range(h_start + 1, h_end):
     b_next = get_block(rpcs[0], h + 1)["block"]
     lc = b_next["last_commit"]
     precommits = [p for p in lc["precommits"] if p is not None and p.get("signature")]
     rounds = set(int(p.get("round", -1)) for p in precommits)
-    if len(precommits) != 4:
-        sys.exit(f"FAIL: height {h} has {len(precommits)}/4 signatures (want 4/4)")
+    if len(precommits) < 3:
+        sys.exit(f"FAIL: height {h} has {len(precommits)}/4 signatures (want >=3/4)")
     if rounds != {0}:
         sys.exit(f"FAIL: height {h} committed in non-zero round(s) {rounds} (want round 0)")
+    for p in precommits:
+        va = p.get("validator_address", "")
+        per_val[va] = per_val.get(va, 0) + 1
+    total_sigs += len(precommits)
     checked += 1
+
+min_per_val = max(1, int(checked * 0.85))
+if len(per_val) != 4 or any(c < min_per_val for c in per_val.values()):
+    sys.exit(f"FAIL: validator participation degraded under attack (checked={checked}, per_val={per_val}, min={min_per_val})")
 
 # Cross-check exact BlockHash & AppHash across all 4 validators at h_end
 hashes = []
@@ -380,7 +394,7 @@ for port in rpcs:
     hashes.append((bh, ah))
 if len(set(hashes)) != 1:
     sys.exit(f"FAIL: validators diverged at height {h_end}: {hashes}")
-print(f"SUSTAINED_20BLK_OK checked={checked} h={h_start+1}..{h_end} sigs=4/4 round=0 hash={hashes[0][0][:16]}...")
+print(f"SUSTAINED_20BLK_OK checked={checked} h={h_start+1}..{h_end} total_sigs={total_sigs}/{checked*4} min_val_sigs={min(per_val.values())}/{checked} round=0 hash={hashes[0][0][:16]}...")
 PY
 
 # Latency check: average block time under attack must stay close to baseline (<= max(baseline*3, 1500ms))
