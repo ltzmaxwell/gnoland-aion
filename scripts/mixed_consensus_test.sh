@@ -222,7 +222,7 @@ done
     --rpc-port "$AION_RPC_PORT" \
     --data-dir "$AION_DATA" \
     --moniker "aion-val1" \
-    --allow-foreign-app-hash \
+    --allow-foreign-app-hash --unsafe-test-only \
     >"$TMP_DIR/aion.log" 2>&1 &
 AION_PID=$!
 
@@ -342,7 +342,7 @@ echo "[5/5] Restarting Pure-Aion val1 from persisted state -> verifying BFT2 con
     --rpc-port "$AION_RPC_PORT" \
     --data-dir "$AION_DATA" \
     --moniker "aion-val1" \
-    --allow-foreign-app-hash \
+    --allow-foreign-app-hash --unsafe-test-only \
     >>"$TMP_DIR/aion.log" 2>&1 &
 AION_PID=$!
 

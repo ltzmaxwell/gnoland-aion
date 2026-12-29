@@ -1,42 +1,34 @@
-# Second-Client Roadmap: `gnoland-aion` & Aion → Gno Convergence
+# Roadmap: Industry-Grade `aion.land` Chain (`M0–M6`) & `gno.land` Mixed-Node Parity (`G0 → G1+`)
 
-> **Mission:** `gnoland-aion` is **the Reth to `gno.land`'s Geth** — **not a separate chain, and no separate token.** Its sole purpose is to strengthen [`gno.land`](https://gno.land) (`gnolang/gno`) with a zero-GC, formally verified second client, a live Go ↔ Aion differential bug-hunter, and an L1 proving ground as [Aion](https://github.com/ltzmaxwell/aion) evolves toward next-generation Gno.
+> **Dual-Track Mission:** `aion.land` (`gnoland-aion`) is built in [Aion](https://github.com/ltzmaxwell/aion) for two concrete goals:
+> 1. **Own Industry-Grade Chain (`M0–M6`):** Run a zero-GC, capability-isolated, formally verified multi-machine L1 Tendermint2 BFT2 + GnoVM chain (with PoA governance-authorized validator set updates and immediate double-sign tombstone slashing planned for M4).
+> 2. **True `gno.land` Mixed-Node Compatibility (`G0 → G1+`):** Achieve byte-exact `AppHash` and `LastResultsHash` parity with upstream [`gnolang/gno`](https://github.com/gnolang/gno) so Aion and Go validators can co-validate without `--allow-foreign-app-hash` — gated first on a bounded `G0` trial.
 >
-> All code is licensed under **GNGL v6 with the `gno.land` Strong Attribution clause** (`NewTendermint, LLC`, with `packages/tm2/` matching upstream `gnolang/gno/tm2/LICENSE`) and is ready to integrate under `gnolang/` whenever aligned.
+> All code preserves **GNGL v6 with the `gno.land` Strong Attribution clause** (`NewTendermint, LLC`, with `packages/tm2/` under Apache-2.0 matching upstream `gnolang/gno/tm2/LICENSE`).
 
 ---
 
-## Track 1 — Live Differential Oracle for Upstream `gnolang/gno` *(Active Now)*
+## Track A — Industry-Grade Standalone `aion.land` Chain (`M0–M6`)
 
-Use `gnoland-aion` + [`gnoprove`](https://github.com/ltzmaxwell/gnoprove) to find real bugs in upstream `gnolang/gno` before mainnet impact:
+Every milestone requires a pre-code architecture review and a post-code diff/log review, with strict pass/fail gates before advancing:
 
-- **Continuous Go ↔ Aion Differential Execution (`scripts/diff_testbed.sh`):** Run unmodified upstream `examples/gno.land/{p,r}` packages & realms and interrealm v3 (`#6495`, `#6580`) suites through both Go `gnoland` and `gnoland-aion`, flagging semantic or edge-case drift.
-- **Wire & BFT2 Chaos Interop (`scripts/mixed_4node_consensus_test.sh`, `apps/tm2-chaos`):** Exercise live 2-Go + 2-Aion BFT2 clusters under packet drops, delays, partitions, and WAL restarts to expose consensus/P2P corner cases early.
-- **Upstream-First Output:** Every discrepancy or security finding turns into a minimal repro, regression test, or PR against `gnolang/gno`.
-
----
-
-## Track 2 — Native `gno.land` Testnet Client *(Drop `--allow-foreign-app-hash`)*
-
-Today, `gnoland-aion` already speaks Go's encrypted TM2 P2P and runs live 4-validator (`2 Go + 2 Aion`) vote-compatible BFT2 consensus, **but** mixed clusters require `--allow-foreign-app-hash` because `AppHash` diverges at `H >= 2`.
-
-The core engineering milestone is eliminating `--allow-foreign-app-hash` so `gnoland-aion` can join an official `gno.land` testnet (e.g. Onyx) as a drop-in non-Go full node and validator:
-
-| Milestone | Current Honest Baseline (`CONFORMANCE.md`) | Target for Testnet Parity |
+| Milestone | Scope | Strict Pass Gate |
 | :--- | :--- | :--- |
-| **1. `InitChain` Stdlib Root Parity** | Go writes 542 internal `gnolang.Object` AST stdlib hashes at `InitChain` | Match exact `InitChain` stdlib/store state hashing (`H = 1` `AppHash` match) |
-| **2. Consensus Gas Schedule (`// Gas:`)** | `0/47` exact consensus gas parity | `47/47` bit-exact gas accounting matching Go GnoVM |
-| **3. Amino Realm State Diffs (`// Realm:`)** | `0/66` exact Amino object persistence diffs | `66/66` byte-exact Amino realm persistence & storage-deposit events |
-| **4. Persistent Store & Sync** | `bptree` + `RootMultiStore` unit vectors match Go bit-for-bit | Full fast-sync & state-root co-validation against live Go `gnoland` nodes with **zero** `--allow-foreign-app-hash` |
-| **5. Live Testnet Node** | Local 2-Go + 2-Aion cluster | Sync & validate natively alongside Go nodes on a `gno.land` testnet |
+| **M0: Pin & Truth** *(Active)* | Single-source [`AION_PIN`](../AION_PIN) + `scripts/check_aion_pin.sh` enforced locally & in CI (no `vars.AION_REF` override); strict CLI flag validation (`exit 1` on unknown flags or missing values); triple-locked `--allow-foreign-app-hash` (forbidden in production; requires `--unsafe-test-only`, test-only chain ID, and writes a permanent data-dir taint marker); unified docs truth | `scripts/verify_m0_cli_and_pin.sh` passes in CI; throwaway pin failures rejected; all existing gates green |
+| **M1: One Production Daemon** | Consolidate real keys, full genesis (txs + params + balances), snapshots, upgrade schedules, and full-node mode onto the `consensus-val` BFT2 protocol; mark `start` as dev-only | All existing snapshot, upgrade, full-node, soak, and fault CI gates pass on the unified daemon |
+| **M2: Real Multi-Machine Network** | Land bind-address support in `aion` compiler (`net.listen_addr`, bumping `AION_PIN` in its own PR); move P2P handshakes & uncached RPC queries out of the consensus loop; enable PEX discovery, per-IP connection limits, and live peer banning | 4 validators across non-loopback addresses; 100 stalled hostile connections cause 0 missed heights |
+| **M3: Scalable Storage & Fail-Closed Recovery** | Snapshot-backed restart & fast-sync past 10,000+ blocks; fail-closed startup on any corrupt block/commit/state | Restart time depends on snapshot age, not chain height; corrupt stored data always halts startup |
+| **M4: Validator Lifecycle & Double-Sign Slashing** *(Planned)* | PoA / governance-authorized validator set updates (add, remove, power change) wired end-to-end; equivocation evidence committed on-chain with immediate permanent tombstone & configurable slash (5%–100%) | Injected double-sign produces identical slashing & validator-set root across all nodes at exact height |
+| **M5: Production Operations** | Remote signer preventing double-signs across crashes; hardened RPC rate-limiting/TLS proxy config; validated alerting & key-management runbooks | Signer crash stress produces 0 double-signs; RPC overload does not degrade block times |
+| **M6: Launch Rehearsal** | Multi-day multi-machine fault soak + live halt-height upgrade rehearsal + external security audit checklist | 0 state divergences, 0 Perceus RC leaks |
 
 ---
 
-## Track 3 — Aion → Next-Generation Gno Convergence
+## Track B — Byte-Exact `gno.land` Mixed-Node Compatibility (`G0 → G1+`)
 
-Building a full `gno.land` client in [Aion](https://github.com/ltzmaxwell/aion) is the most demanding possible proving ground for bringing Aion's guarantees into Gno's future:
+Today, mixed 2-Go + 2-Aion clusters verify wire and vote compatibility using `--allow-foreign-app-hash --unsafe-test-only` on test chain IDs because state hashes diverge starting in block header `H = 2` (reflecting the state after `InitChain`/block 1).
 
-- **Zero-GC Native Execution:** Deterministic Perceus RC (`0 leaks` CI gate, ~7 MB `gnoland`, 0.068 s cold boot, zero stop-the-world GC pauses) with no Rust `'a` lifetime annotations.
-- **Capability Isolation (`caps strict`):** Static ban on ambient clock, RNG, disk, and network inside consensus/VM/state transitions (`37/42` modules enforced today).
-- **Gradual Built-In Proofs:** Inline `requires`/`ensures`/invariants (`1,719` proved safety-kernel obligations today) + `aionc emit-gno` preserving `// @` verification clauses for `gnoprove`.
-- **Convergence Path:** Align Aion's syntax, semantics, and verification model directly with Gno's evolution — whether as a native compilation tier for Gno, a formally verifiable realm/host language, or the foundation for next-generation Gno.
+| Milestone | Scope & Honest Baseline | Pass Gate |
+| :--- | :--- | :--- |
+| **G0: Bounded Parity Trial** *(Parallel after M0/M1)* | Evaluate carrying Go AST/object persistence metadata & gas accounting vs. a dedicated Go-compatible execution/store layer on **1 stateful contract + bank/accounts** | 100 consecutive blocks matching upstream Go `gnoland` `AppHash` and `LastResultsHash` byte-for-byte with **zero** `--allow-foreign-app-hash` |
+| **G1+: Full `gno.land` Parity** *(Gated on G0)* | Bank & account keyspace parity (`/a/<raw>`), `// Realm:` `66/66` Amino persistence + storage-deposit events, `// Gas:` `47/47` consensus gas schedule, live testnet full-node sync, then mixed Go+Aion validator co-validation | Mixed 2-Go + 2-Aion validators propose and validate each other's blocks with **zero** `--allow-foreign-app-hash` |

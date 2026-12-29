@@ -7,6 +7,7 @@ cd "$ROOT"
 AION_ROOT="${AION_ROOT:-../aion}"
 AIONC="${AIONC:-$AION_ROOT/bin/aionc}"
 STDLIB="${STDLIB:-$AION_ROOT/src/stdlib}"
+AION_ROOT="$AION_ROOT" AIONC="$AIONC" bash "$ROOT/scripts/check_aion_pin.sh"
 CERTS="./bin/.certs"
 mkdir -p "$CERTS"
 if [ ! -f "$CERTS/ci.key" ]; then

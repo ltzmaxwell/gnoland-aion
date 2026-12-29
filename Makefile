@@ -1,4 +1,4 @@
-.PHONY: build gnovm gnovm-test ledger tm2-verify aionland-verify gnosight-certs tm2-sim tm2-sim-bug clean
+.PHONY: build pin-check gnovm gnovm-test ledger tm2-verify aionland-verify gnosight-certs tm2-sim tm2-sim-bug clean
 
 AION_ROOT ?= ../aion
 AIONC ?= $(AION_ROOT)/bin/aionc
@@ -9,7 +9,10 @@ FILTER ?=
 
 build: gnovm
 
-gnovm:
+pin-check:
+	@AION_ROOT="$(AION_ROOT)" AIONC="$(AIONC)" bash scripts/check_aion_pin.sh
+
+gnovm: pin-check
 	@mkdir -p $(CERT_DIR)
 	@test -f $(CERT_DIR)/ci.key || $(AIONC) cert keygen -o $(CERT_DIR)/ci >/dev/null
 	@$(AIONC) check --sign-cert $(CERT_DIR)/ci.key --emit-cert $(CERT_DIR)/avl.cert.json $(STDLIB)/avl
@@ -29,13 +32,13 @@ tm2-verify: gnovm
 aionland-verify: gnovm tm2-verify
 	@AION_ROOT="$(AION_ROOT)" AIONC="$(AIONC)" STDLIB="$(STDLIB)" bash scripts/verify_aionland.sh
 
-gnosight-certs:
+gnosight-certs: pin-check
 	@AION_ROOT="$(AION_ROOT)" AIONC="$(AIONC)" STDLIB="$(STDLIB)" bash scripts/export_gnosight_certs.sh
 
-tm2-sim:
+tm2-sim: pin-check
 	@$(AIONC) sim --seeds 1..200 --drop-bps 1500 --delay-ms 5..40 --partition --crash-wal apps/tm2-sim/main.ao
 
-tm2-sim-bug:
+tm2-sim-bug: pin-check
 	@$(AIONC) sim --seeds 1..100 --drop-bps 1500 --delay-ms 5..40 --partition --shrink apps/tm2-sim/main.ao -- --inject-bug=skip-quorum
 
 clean:
