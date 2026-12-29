@@ -1016,6 +1016,8 @@ func encode_abci_response_deliver_tx_proto(rb abci.ResponseBase, gas_wanted i64,
     return out
 }
 
+const MAX_SIMULATE_GAS i64 = 10000000
+
 // Executes a throwaway dry-run simulation for ABCI `.app/simulate` (never mutates committed state).
 func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (abci.ResponseBase, i64, i64) {
     tx0, derr := GnolandDecodeTx(tx_bytes)
@@ -1027,7 +1029,7 @@ func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (abci.ResponseB
         return abci.ResponseErr(2, "tx signer decode failed: " + herr), 0, 0
     }
     var gw i64 = tx.Fee.GasWanted
-    if gw <= 0 { gw = 10000000 }
+    if gw <= 0 || gw > MAX_SIMULATE_GAS { gw = MAX_SIMULATE_GAS }
     var gm Ref[store.GasMeter] = store.NewGasMeter(gw)
     var sim_branch Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     var sim_ctx Ref[sdk.Context] = new(sdk.Context{
@@ -1177,6 +1179,52 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
     var resp_ok abci.ResponseBase = abci.ResponseOK(str_to_bytes(out))
     resp_ok.Events = msg_ctx.Events
     return resp_ok, gw, store.GasConsumedToLimit(gm)
+}
+
+// Pure stateless transaction pre-validation safe to run concurrently on RPC worker
+// threads before touching the main consensus loop (drops malformed/oversized/unsigned floods).
+func GnolandPrecheckTxStateless(tx_bytes []u8, max_tx_bytes i64) str {
+    if len(tx_bytes) == 0 {
+        return "empty tx"
+    }
+    var eff_max i64 = max_tx_bytes
+    if eff_max <= 0 { eff_max = 1048576 }
+    if len(tx_bytes) > eff_max {
+        return "tx exceeds max size"
+    }
+    tx0, derr := GnolandDecodeTx(tx_bytes)
+    if derr != "" {
+        return "tx decode failed: " + derr
+    }
+    tx, herr := GnolandHydrateTxSigners(tx0)
+    if herr != "" {
+        return "tx signer decode failed: " + herr
+    }
+    if !std.GasWantedValid(tx.Fee.GasWanted) {
+        return "invalid gas_wanted"
+    }
+    if len(tx.Msgs) == 0 {
+        return "tx must contain at least one message"
+    }
+    mverr := gnoland_validate_msgs_basic(tx.Msgs)
+    if mverr != "" {
+        return mverr
+    }
+    if len(tx.Signatures) == 0 {
+        return "missing tx signatures"
+    }
+    var si i64 = 0
+    for si < len(tx.Signatures) {
+        sig := tx.Signatures[si]
+        if len(sig.Signature) == 0 {
+            return "empty tx signature"
+        }
+        if len(sig.PubKey.Data) == 32 && crypto.Ed25519IsSmallOrder(sig.PubKey.Data) {
+            return "small-order Ed25519 signer pubkey"
+        }
+        si++
+    }
+    return ""
 }
 
 func GnolandCheckTx(mut app Ref[GnoLandApp], req abci.RequestCheckTx) abci.ResponseCheckTx {

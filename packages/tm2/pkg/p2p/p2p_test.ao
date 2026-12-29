@@ -267,4 +267,15 @@ func test_malformed_mconn_and_sts_frames() {
     assert(sbe == "")
     _, _, _, re_empty := MconnRecvFrame(mut mc2, sealed_bad)
     assert(re_empty != "")
+
+    // 4. SecretConnectionClone produces completely independent RX/TX halves (zero shared nonces/keys)
+    var sc1_tx Ref[SecretConnection] = SecretConnectionClone(sc1)
+    var sc2_rx Ref[SecretConnection] = SecretConnectionClone(sc2)
+    f_clone, fce := SecretSealChunk(mut sc1_tx, str_to_bytes("split-half-ok"))
+    assert(fce == "")
+    assert(sc1_tx.SendNonce == sc1.SendNonce + 1)
+    out_clone, oce := SecretOpenChunk(mut sc2_rx, f_clone)
+    assert(oce == "")
+    assert(bytes_to_str(out_clone) == "split-half-ok")
+    assert(sc2_rx.RecvNonce == sc2.RecvNonce + 1)
 }

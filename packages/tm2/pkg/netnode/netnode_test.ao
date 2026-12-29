@@ -368,4 +368,23 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
     var zbuf []u8 = make([]u8, 0)
     _, err_rd0 := TCPSecretReadChunkBufferedDeadline(0, mut sc, mut zbuf, time_ms() + 500)
     assert(err_rd0 != "")
+
+    // 5. Multi-machine listen address parsing, loopback/wildcard classification & peer IP extraction
+    h1, p1, e1 := ParseListenAddr("tcp://0.0.0.0:26656", "127.0.0.1")
+    assert(e1 == "" && h1 == "0.0.0.0" && p1 == 26656 && IsWildcardHost(h1) && !IsLoopbackHost(h1))
+    h2, p2, e2 := ParseListenAddr("http://127.0.0.1:26657", "127.0.0.1")
+    assert(e2 == "" && h2 == "127.0.0.1" && p2 == 26657 && IsLoopbackHost(h2) && !IsWildcardHost(h2))
+    h3, p3, e3 := ParseListenAddr("[::1]:26656", "127.0.0.1")
+    assert(e3 == "" && h3 == "::1" && p3 == 26656 && IsLoopbackHost(h3))
+    h4, p4, e4 := ParseListenAddr(":26658", "127.0.0.1")
+    assert(e4 == "" && h4 == "127.0.0.1" && p4 == 26658)
+    _, _, e_bad1 := ParseListenAddr("127.0.0.1:99999", "127.0.0.1")
+    assert(e_bad1 != "")
+    _, _, e_bad2 := ParseListenAddr("https://127.0.0.1:26657", "127.0.0.1")
+    assert(e_bad2 != "")
+    _, _, e_bad3 := ParseListenAddr("10.0.0.5", "127.0.0.1")
+    assert(e_bad3 != "")
+    assert(IsLoopbackHost("127.0.0.2") && IsLoopbackHost("localhost") && !IsLoopbackHost("10.0.0.1"))
+    assert(ExtractPeerIP("127.0.0.1:54321") == "127.0.0.1")
+    assert(ExtractPeerIP("[::1]:54321") == "::1")
 }

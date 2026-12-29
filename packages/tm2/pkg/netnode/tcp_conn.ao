@@ -364,21 +364,30 @@ func TCPSecretReadChunk(fd i64, mut sc Ref[p2p.SecretConnection]) ([]u8, str) {
     return tcp_secret_read_chunk_deadline(fd, mut sc, DEFAULT_STS_DEADLINE_MS)
 }
 
-// Exchanges exact upstream Amino-sized NodeInfo over an established SecretConnection,
-// reading via the stream buffer so multi-chunk NodeInfo AND coalesced trailing MConnection
-// packets in the peer's initial TCP burst are preserved intact in `RxBuf`.
-func TCPExchangeNodeInfoStream(fd i64, mut sc Ref[p2p.SecretConnection], local_ni p2p.NodeInfo, mut rx_buf []u8) (p2p.NodeInfo, str) {
+// Exchanges exact upstream Amino-sized NodeInfo over an established SecretConnection
+// within a strict monotonic `timeout_ms` deadline, preserving trailing bytes in `rx_buf`.
+func TCPExchangeNodeInfoStreamDeadline(fd i64, mut sc Ref[p2p.SecretConnection], local_ni p2p.NodeInfo, mut rx_buf []u8, timeout_ms i64) (p2p.NodeInfo, str) {
     empty := p2p.NodeInfo{
         NetAddress: p2p.NetAddress{ID: "", IP: "", Port: 0},
         Network: "", Software: "", Version: "",
         Channels: make([]u8, 0), Moniker: "", RPCAddress: "",
     }
+    var eff_ms i64 = timeout_ms
+    if eff_ms <= 0 {
+        eff_ms = DEFAULT_STS_DEADLINE_MS
+    }
+    deadline := time_ms() + eff_ms
+    _ = tcp_set_timeout(fd, eff_ms)
     ni_wire := p2p.EncodeNodeInfoSized(local_ni)
     werr := TCPSecretWrite(fd, mut sc, ni_wire)
     if werr != "" {
         return empty, "send NodeInfo failed: " + werr
     }
-    rem_wire, rerr := tcp_mconn_read_raw_packet(fd, mut sc, mut rx_buf)
+    rem_ms := deadline - time_ms()
+    if rem_ms <= 0 {
+        return empty, "recv NodeInfo failed: handshake deadline exceeded"
+    }
+    rem_wire, rerr := tcp_mconn_read_raw_packet_deadline(fd, mut sc, mut rx_buf, rem_ms)
     if rerr != "" {
         return empty, "recv NodeInfo failed: " + rerr
     }
@@ -394,6 +403,13 @@ func TCPExchangeNodeInfoStream(fd i64, mut sc Ref[p2p.SecretConnection], local_n
         return empty, "invalid remote NodeInfo: " + verr
     }
     return rem_ni, ""
+}
+
+// Exchanges exact upstream Amino-sized NodeInfo over an established SecretConnection,
+// reading via the stream buffer so multi-chunk NodeInfo AND coalesced trailing MConnection
+// packets in the peer's initial TCP burst are preserved intact in `RxBuf`.
+func TCPExchangeNodeInfoStream(fd i64, mut sc Ref[p2p.SecretConnection], local_ni p2p.NodeInfo, mut rx_buf []u8) (p2p.NodeInfo, str) {
+    return TCPExchangeNodeInfoStreamDeadline(fd, mut sc, local_ni, mut rx_buf, DEFAULT_STS_DEADLINE_MS)
 }
 
 // Exchanges exact upstream Amino-sized NodeInfo over an established SecretConnection!
@@ -584,13 +600,12 @@ func tcp_mconn_read_raw_packet(fd i64, mut sc Ref[p2p.SecretConnection], mut rx_
     return tcp_mconn_read_raw_packet_deadline(fd, mut sc, mut rx_buf, DEFAULT_STS_DEADLINE_MS)
 }
 
-func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState]) ([]u8, str) {
+func tcp_mconn_read_raw_packet_stateful_deadline(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState], deadline i64) ([]u8, str) {
     var pkt_len i64 = 0
     var hdr_n i64 = 0
     var rx_buf []u8 = st.RxBuf
     var raw_buf []u8 = st.RawBuf
     var empty_chunks i64 = 0
-    deadline := time_ms() + DEFAULT_STS_DEADLINE_MS
     for true {
         if len(rx_buf) > 0 {
             u, n, err := amino.DecodeUvarintAt(rx_buf, 0)
@@ -685,13 +700,24 @@ func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[p2p.SecretConnection]
     return pkt, ""
 }
 
-// Lossless per-channel MConnection packet receiver: preserves partial STS frames, coalesced packets,
-// and interleaved per-channel chunks across poll timeouts, while rejecting 0-byte non-EOF DoS chunks.
-func TCPMconnRecvPacketStateful(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState]) (i64, u8, []u8, str) {
+func tcp_mconn_read_raw_packet_stateful(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState]) ([]u8, str) {
+    return tcp_mconn_read_raw_packet_stateful_deadline(fd, mut sc, mut st, time_ms() + DEFAULT_STS_DEADLINE_MS)
+}
+
+func MConnStreamHasPartial(st Ref[MConnStreamState]) bool {
+    if is_nil(st) { return false }
+    return len(st.RawBuf) > 0 || len(st.RxBuf) > 0 || len(map_keys(st.ChBufs)) > 0
+}
+
+// Lossless per-channel MConnection packet receiver with explicit monotonic deadline.
+func TCPMconnRecvPacketStatefulDeadline(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState], timeout_ms i64) (i64, u8, []u8, str) {
+    var eff_ms i64 = timeout_ms
+    if eff_ms <= 0 { eff_ms = DEFAULT_STS_DEADLINE_MS }
+    deadline := time_ms() + eff_ms
     var steps i64 = 0
     for steps < 64 {
         steps++
-        pkt, rerr := tcp_mconn_read_raw_packet_stateful(fd, mut sc, mut st)
+        pkt, rerr := tcp_mconn_read_raw_packet_stateful_deadline(fd, mut sc, mut st, deadline)
         if rerr != "" {
             return 0, 0, make([]u8, 0), rerr
         }
@@ -740,6 +766,12 @@ func TCPMconnRecvPacketStateful(fd i64, mut sc Ref[p2p.SecretConnection], mut st
         map_set(mut st.ChBufs, ch_key, acc)
     }
     return 0, 0, make([]u8, 0), "tcp eof or timeout"
+}
+
+// Lossless per-channel MConnection packet receiver: preserves partial STS frames, coalesced packets,
+// and interleaved per-channel chunks across poll timeouts, while rejecting 0-byte non-EOF DoS chunks.
+func TCPMconnRecvPacketStateful(fd i64, mut sc Ref[p2p.SecretConnection], mut st Ref[MConnStreamState]) (i64, u8, []u8, str) {
+    return TCPMconnRecvPacketStatefulDeadline(fd, mut sc, mut st, DEFAULT_STS_DEADLINE_MS)
 }
 
 // Reads and reassembles one complete MConnection message (or Ping/Pong) within timeout_ms.
@@ -951,4 +983,150 @@ func DecodeProposalAndBlock(buf []u8) (types.Proposal, types.Block, str) {
         }
     }
     return p, blk, ""
+}
+
+// =========================================================================
+// 4. Multi-Machine Address Parsing, Loopback/Wildcard Guards & Peer IP
+// =========================================================================
+
+func IsWildcardHost(host str) bool {
+    return host == "0.0.0.0" || host == "::" || host == "*"
+}
+
+func IsLoopbackHost(host str) bool {
+    if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+        return true
+    }
+    if len(host) >= 4 && str_slice(host, 0, 4) == "127." {
+        // Verify valid dotted IPv4 in 127.0.0.0/8
+        var dots i64 = 0
+        var oct i64 = 0
+        var oct_digs i64 = 0
+        var i i64 = 0
+        for i < len(host) {
+            b := str_byte(host, i)
+            if b == 46 {
+                if oct_digs == 0 || oct > 255 { return false }
+                dots++
+                oct = 0
+                oct_digs = 0
+            } else if b >= 48 && b <= 57 {
+                oct = oct * 10 + (b - 48)
+                oct_digs++
+                if oct > 255 || oct_digs > 3 { return false }
+            } else {
+                return false
+            }
+            i++
+        }
+        return dots == 3 && oct_digs > 0 && oct <= 255
+    }
+    return false
+}
+
+func ExtractPeerIP(peer_addr str) str {
+    if len(peer_addr) == 0 {
+        return ""
+    }
+    if str_byte(peer_addr, 0) == 91 { // '[' IPv6
+        rb := str_find(peer_addr, "]")
+        if rb > 1 {
+            return str_slice(peer_addr, 1, rb)
+        }
+        return peer_addr
+    }
+    // Find last ':'
+    var last_col i64 = -1
+    var i i64 = 0
+    for i < len(peer_addr) {
+        if str_byte(peer_addr, i) == 58 {
+            last_col = i
+        }
+        i++
+    }
+    if last_col > 0 {
+        return str_slice(peer_addr, 0, last_col)
+    }
+    return peer_addr
+}
+
+func parse_strict_port(s str) (i64, bool) {
+    if len(s) == 0 || len(s) > 5 {
+        return 0, false
+    }
+    var val i64 = 0
+    var i i64 = 0
+    for i < len(s) {
+        b := str_byte(s, i)
+        if b < 48 || b > 57 {
+            return 0, false
+        }
+        val = val * 10 + (b - 48)
+        i++
+    }
+    if val < 1 || val > 65535 {
+        return 0, false
+    }
+    return val, true
+}
+
+// Parses `[tcp://|http://](host:port|[ipv6]:port|:port)` into `(host, port, err)`.
+func ParseListenAddr(raw str, default_host str) (str, i64, str) {
+    if len(raw) == 0 {
+        return "", 0, "empty listen address"
+    }
+    var s str = raw
+    if len(s) > 6 && str_slice(s, 0, 6) == "tcp://" {
+        s = str_slice(s, 6, len(s))
+    } else if len(s) > 7 && str_slice(s, 0, 7) == "http://" {
+        s = str_slice(s, 7, len(s))
+    } else if str_find(s, "://") >= 0 {
+        return "", 0, "unsupported address scheme in " + raw
+    }
+    // Reject whitespace or control characters
+    var ci i64 = 0
+    for ci < len(s) {
+        b := str_byte(s, ci)
+        if b <= 32 || b == 127 || b == 47 {
+            return "", 0, "invalid character in address: " + raw
+        }
+        ci++
+    }
+    var host str = ""
+    var port_s str = ""
+    if len(s) > 0 && str_byte(s, 0) == 91 {
+        rb := str_find(s, "]")
+        if rb <= 1 || rb + 2 > len(s) || str_byte(s, rb + 1) != 58 {
+            return "", 0, "invalid bracketed IPv6 address: " + raw
+        }
+        host = str_slice(s, 1, rb)
+        port_s = str_slice(s, rb + 2, len(s))
+    } else {
+        var col i64 = -1
+        var col_cnt i64 = 0
+        var i i64 = 0
+        for i < len(s) {
+            if str_byte(s, i) == 58 {
+                col = i
+                col_cnt++
+            }
+            i++
+        }
+        if col < 0 || col_cnt != 1 {
+            return "", 0, "expected host:port in address: " + raw
+        }
+        host = str_slice(s, 0, col)
+        port_s = str_slice(s, col + 1, len(s))
+    }
+    if len(host) == 0 {
+        if len(default_host) == 0 {
+            return "", 0, "missing host in address: " + raw
+        }
+        host = default_host
+    }
+    port, pok := parse_strict_port(port_s)
+    if !pok {
+        return "", 0, "invalid port in address: " + raw
+    }
+    return host, port, ""
 }

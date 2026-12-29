@@ -87,6 +87,43 @@ func concat_bytes(a []u8, b []u8) []u8 {
     return sts_concat(a, b)
 }
 
+func clone_u8_slice(b []u8) []u8 {
+    var out []u8 = make([]u8, len(b))
+    var i i64 = 0
+    for i < len(b) {
+        out[i] = b[i]
+        i++
+    }
+    return out
+}
+
+// Deep-copies a SecretConnection into an independent Send value so post-handshake
+// reader and writer threads own completely disjoint keys, slices, and nonce counters.
+func SecretConnectionCloneVal(sc Ref[SecretConnection]) SecretConnection {
+    if is_nil(sc) {
+        return SecretConnection{
+            RecvKey: make([]u8, 0),
+            SendKey: make([]u8, 0),
+            Challenge: make([]u8, 0),
+            RemPubkey: crypto.PubKeyEd25519{Data: make([]u8, 0)},
+            RecvNonce: 0,
+            SendNonce: 0,
+        }
+    }
+    return SecretConnection{
+        RecvKey: clone_u8_slice(sc.RecvKey),
+        SendKey: clone_u8_slice(sc.SendKey),
+        Challenge: clone_u8_slice(sc.Challenge),
+        RemPubkey: crypto.PubKeyEd25519{Data: clone_u8_slice(sc.RemPubkey.Data)},
+        RecvNonce: sc.RecvNonce,
+        SendNonce: sc.SendNonce,
+    }
+}
+
+func SecretConnectionClone(sc Ref[SecretConnection]) Ref[SecretConnection] {
+    return new(SecretConnectionCloneVal(sc))
+}
+
 // Initializes an unauthenticated SecretConnection from local ephemeral private key and remote ephemeral public key.
 // Used by live TCP SecretConnection handshake BEFORE exchanging AuthSigMessage over frame 0.
 func SecretConnectionInitDh(loc_eph_priv []u8, loc_eph_pub []u8, rem_eph_pub []u8) (Ref[SecretConnection], str) {
