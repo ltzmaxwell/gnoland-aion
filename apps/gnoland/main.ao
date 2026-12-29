@@ -4755,6 +4755,27 @@ func run_consensus_validator(
     }
     gen_raw := file_read_text(genesis_path)
     chain_id := json_extract_str(gen_raw, "chain_id")
+    if allow_foreign_app_hash && !is_unsafe_test_chain_id(chain_id) {
+        print_str("CRITICAL consensus-val error: --allow-foreign-app-hash is refused for non-test chain_id=" + chain_id + "\n")
+        return 1
+    }
+    if !allow_foreign_app_hash && data_dir != "" && file_exists(data_dir + "/UNSAFE_FOREIGN_APP_HASH.marker") {
+        print_str("CRITICAL consensus-val error: data-dir " + data_dir + " was previously tainted by --allow-foreign-app-hash; refusing normal start\n")
+        return 1
+    }
+    if allow_foreign_app_hash {
+        if data_dir == "" {
+            print_str("CRITICAL consensus-val error: --allow-foreign-app-hash requires --data-dir so taint marker is recorded\n")
+            return 1
+        }
+        print_str("[UNSAFE TEST-ONLY] consensus-val running with --allow-foreign-app-hash on test chain_id=" + chain_id + "\n")
+        _ = dir_mkdir_all(data_dir)
+        merr := storage.WriteFileAtomic(data_dir + "/UNSAFE_FOREIGN_APP_HASH.marker", str_to_bytes("unsafe_foreign_app_hash chain_id=" + chain_id + "\n"))
+        if merr != "" {
+            print_str("CRITICAL consensus-val error: failed to write unsafe data-dir marker: " + merr + "\n")
+            return 1
+        }
+    }
     gen_time_str := json_extract_str(gen_raw, "genesis_time")
     gen_sec, gen_nsec := parse_rfc3339_utc(gen_time_str)
     cp := parse_genesis_consensus_params(gen_raw)
@@ -6385,13 +6406,73 @@ func build_node_rpc_snapshot(mut nd Ref[GnoLandNode], val_count i64, peer_count 
     }
 }
 
+func is_unsafe_test_chain_id(chain_id str) bool {
+    if chain_id == "dev" || chain_id == "tendermint_test" || chain_id == "testchain" {
+        return true
+    }
+    if vm.HasPrefixStr(chain_id, "test-") || vm.HasPrefixStr(chain_id, "dev-") {
+        return true
+    }
+    return false
+}
+
+func require_flag_value(cmd str, flag str, idx i64) (str, bool) {
+    if idx + 1 >= args_len() {
+        print_str("gnoland " + cmd + " error: missing value for " + flag + "\n")
+        return "", false
+    }
+    v := args_get(idx + 1)
+    if len(v) == 0 {
+        print_str("gnoland " + cmd + " error: empty value for " + flag + "\n")
+        return "", false
+    }
+    if str_slice(v, 0, 1) == "-" {
+        print_str("gnoland " + cmd + " error: missing value for " + flag + " (got flag " + v + ")\n")
+        return "", false
+    }
+    return v, true
+}
+
+func require_flag_u64_i64(cmd str, flag str, idx i64) (i64, bool) {
+    v, ok := require_flag_value(cmd, flag, idx)
+    if !ok {
+        return 0, false
+    }
+    var i i64 = 0
+    for i < len(v) {
+        c := str_byte(v, i)
+        if c < 48 || c > 57 {
+            print_str("gnoland " + cmd + " error: invalid non-negative integer for " + flag + ": " + v + "\n")
+            return 0, false
+        }
+        i++
+    }
+    if len(v) > 18 {
+        print_str("gnoland " + cmd + " error: integer out of range for " + flag + ": " + v + "\n")
+        return 0, false
+    }
+    return str_to_i64(v), true
+}
+
+func print_gnoland_usage() {
+    print_str("usage:\n  gnoland version\n  gnoland config <init|get|set> [--data-dir <dir>]\n  gnoland secrets <init|get|verify> [--data-dir <dir>] [--force] [seed]\n  gnoland snapshot <list|verify> ...\n  gnoland consensus-val --genesis <path> --priv-val-key <path> --peer <host:port> [--rpc-port <port>] [--data-dir <dir>] [--moniker <name>]\n  gnoland start [--chain-id <id>] [--val-index <0..3>] [--val-count <4>] [--rpc-port <26657>] [--p2p-port <26656>] [--peers <p0,p1,p2,p3>] [--data-dir <dir>] [--block-ms <2000>] [--rpc-workers <4>] [--smoke]\n")
+}
+
 func main() i64 {
     if args_len() < 2 {
-        print_str("usage:\n  gnoland version\n  gnoland config <init|get|set>\n  gnoland secrets <init|get|verify> [--data-dir <dir>] [--force] [seed]\n  gnoland snapshot <list|verify> ...\n  gnoland consensus-val --genesis <path> --priv-val-key <path> --peer <host:port> [--rpc-port <port>] [--data-dir <dir>] [--moniker <name>]\n  gnoland start [--chain-id <id>] [--val-index <0..3>] [--val-count <4>] [--rpc-port <26657>] [--p2p-port <26656>] [--peers <p0,p1,p2,p3>] [--data-dir <dir>] [--block-ms <2000>] [--rpc-workers <4>] [--smoke]\n")
+        print_gnoland_usage()
         return 0
     }
     cmd := args_get(1)
+    if cmd == "--help" || cmd == "-h" || cmd == "help" {
+        print_gnoland_usage()
+        return 0
+    }
     if cmd == "version" {
+        if args_len() > 2 {
+            print_str("gnoland version error: unexpected argument: " + args_get(2) + "\n")
+            return 1
+        }
         print_str(GNOLAND_VERSION + "\n")
         return 0
     }
@@ -6402,17 +6483,27 @@ func main() i64 {
         var bi i64 = 2
         for bi < args_len() {
             ba := args_get(bi)
-            if ba == "--dir" && bi + 1 < args_len() {
-                b_dir = args_get(bi + 1)
+            if ba == "--help" || ba == "-h" {
+                print_str("usage: gnoland bench-storage [--dir <path>] [--accounts <N>] [--blocks <N>]\n")
+                return 0
+            } else if ba == "--dir" {
+                bv, ok := require_flag_value("bench-storage", ba, bi)
+                if !ok { return 1 }
+                b_dir = bv
                 bi = bi + 2
-            } else if ba == "--accounts" && bi + 1 < args_len() {
-                b_accs = str_to_i64(args_get(bi + 1))
+            } else if ba == "--accounts" {
+                bv, ok := require_flag_u64_i64("bench-storage", ba, bi)
+                if !ok { return 1 }
+                b_accs = bv
                 bi = bi + 2
-            } else if ba == "--blocks" && bi + 1 < args_len() {
-                b_blks = str_to_i64(args_get(bi + 1))
+            } else if ba == "--blocks" {
+                bv, ok := require_flag_u64_i64("bench-storage", ba, bi)
+                if !ok { return 1 }
+                b_blks = bv
                 bi = bi + 2
             } else {
-                bi++
+                print_str("gnoland bench-storage error: unknown option: " + ba + "\n")
+                return 1
             }
         }
         _ = dir_mkdir_all(b_dir)
@@ -6581,44 +6672,82 @@ func main() i64 {
         var c_data_dir str = ""
         var c_moniker str = "aion-val"
         var c_allow_foreign_ah bool = false
+        var c_unsafe_test_only bool = false
         var c_allow_shutdown bool = false
         var ci i64 = 2
         for ci < args_len() {
             ca := args_get(ci)
-            if ca == "--genesis" && ci + 1 < args_len() {
-                c_genesis = args_get(ci + 1)
+            if ca == "--help" || ca == "-h" {
+                print_str("usage: gnoland consensus-val --genesis <path> --priv-val-key <path> [--peer <host:port>] [--p2p-port <port>] [--rpc-port <port>] [--data-dir <dir>] [--moniker <name>] [--allow-shutdown]\n")
+                return 0
+            } else if ca == "--genesis" {
+                cv, ok := require_flag_value("consensus-val", ca, ci)
+                if !ok { return 1 }
+                c_genesis = cv
                 ci = ci + 2
-            } else if ca == "--priv-val-key" && ci + 1 < args_len() {
-                c_pvkey = args_get(ci + 1)
+            } else if ca == "--priv-val-key" {
+                cv, ok := require_flag_value("consensus-val", ca, ci)
+                if !ok { return 1 }
+                c_pvkey = cv
                 ci = ci + 2
-            } else if (ca == "--peer" || ca == "--peers") && ci + 1 < args_len() {
+            } else if ca == "--peer" || ca == "--peers" {
+                cv, ok := require_flag_value("consensus-val", ca, ci)
+                if !ok { return 1 }
                 if len(c_peers) > 0 {
-                    c_peers = c_peers + "," + args_get(ci + 1)
+                    c_peers = c_peers + "," + cv
                 } else {
-                    c_peers = args_get(ci + 1)
+                    c_peers = cv
                 }
                 ci = ci + 2
-            } else if ca == "--p2p-port" && ci + 1 < args_len() {
-                c_p2p_port = str_to_i64(args_get(ci + 1))
+            } else if ca == "--p2p-port" {
+                cv, ok := require_flag_u64_i64("consensus-val", ca, ci)
+                if !ok { return 1 }
+                if cv < 1 || cv > 65535 {
+                    print_str("gnoland consensus-val error: --p2p-port out of range [1, 65535]: " + i64_to_str(cv) + "\n")
+                    return 1
+                }
+                c_p2p_port = cv
                 ci = ci + 2
-            } else if ca == "--rpc-port" && ci + 1 < args_len() {
-                c_rpc_port = str_to_i64(args_get(ci + 1))
+            } else if ca == "--rpc-port" {
+                cv, ok := require_flag_u64_i64("consensus-val", ca, ci)
+                if !ok { return 1 }
+                if cv < 1 || cv > 65535 {
+                    print_str("gnoland consensus-val error: --rpc-port out of range [1, 65535]: " + i64_to_str(cv) + "\n")
+                    return 1
+                }
+                c_rpc_port = cv
                 ci = ci + 2
-            } else if ca == "--data-dir" && ci + 1 < args_len() {
-                c_data_dir = args_get(ci + 1)
+            } else if ca == "--data-dir" {
+                cv, ok := require_flag_value("consensus-val", ca, ci)
+                if !ok { return 1 }
+                c_data_dir = cv
                 ci = ci + 2
-            } else if ca == "--moniker" && ci + 1 < args_len() {
-                c_moniker = args_get(ci + 1)
+            } else if ca == "--moniker" {
+                cv, ok := require_flag_value("consensus-val", ca, ci)
+                if !ok { return 1 }
+                c_moniker = cv
                 ci = ci + 2
             } else if ca == "--allow-foreign-app-hash" {
                 c_allow_foreign_ah = true
+                ci = ci + 1
+            } else if ca == "--unsafe-test-only" {
+                c_unsafe_test_only = true
                 ci = ci + 1
             } else if ca == "--allow-shutdown" {
                 c_allow_shutdown = true
                 ci = ci + 1
             } else {
-                ci++
+                print_str("gnoland consensus-val error: unknown option: " + ca + "\n")
+                return 1
             }
+        }
+        if c_allow_foreign_ah && !c_unsafe_test_only {
+            print_str("gnoland consensus-val error: --allow-foreign-app-hash is forbidden in production (requires explicit --unsafe-test-only on an allowed test chain ID)\n")
+            return 1
+        }
+        if c_unsafe_test_only && !c_allow_foreign_ah {
+            print_str("gnoland consensus-val error: --unsafe-test-only is only valid together with --allow-foreign-app-hash\n")
+            return 1
         }
         if len(c_peers) == 0 && c_p2p_port == 0 {
             c_peers = "127.0.0.1:26656"
@@ -6635,26 +6764,42 @@ func main() i64 {
         var bi i64 = 2
         for bi < args_len() {
             ba := args_get(bi)
-            if ba == "--peer" && bi + 1 < args_len() {
-                peer_addr = args_get(bi + 1)
+            if ba == "--help" || ba == "-h" {
+                print_str("usage: gnoland p2p-bridge [--peer <host:port>] [--chain-id <id>] [--fetch-height <h>] [--tx-b64 <b64>] [--hold-ms <ms>] [--seed <str>]\n")
+                return 0
+            } else if ba == "--peer" {
+                bv, ok := require_flag_value("p2p-bridge", ba, bi)
+                if !ok { return 1 }
+                peer_addr = bv
                 bi = bi + 2
-            } else if ba == "--chain-id" && bi + 1 < args_len() {
-                chain_id = args_get(bi + 1)
+            } else if ba == "--chain-id" {
+                bv, ok := require_flag_value("p2p-bridge", ba, bi)
+                if !ok { return 1 }
+                chain_id = bv
                 bi = bi + 2
-            } else if ba == "--fetch-height" && bi + 1 < args_len() {
-                fetch_h = str_to_i64(args_get(bi + 1))
+            } else if ba == "--fetch-height" {
+                bv, ok := require_flag_u64_i64("p2p-bridge", ba, bi)
+                if !ok { return 1 }
+                fetch_h = bv
                 bi = bi + 2
-            } else if ba == "--tx-b64" && bi + 1 < args_len() {
-                tx_b64 = args_get(bi + 1)
+            } else if ba == "--tx-b64" {
+                bv, ok := require_flag_value("p2p-bridge", ba, bi)
+                if !ok { return 1 }
+                tx_b64 = bv
                 bi = bi + 2
-            } else if ba == "--hold-ms" && bi + 1 < args_len() {
-                hold_ms = str_to_i64(args_get(bi + 1))
+            } else if ba == "--hold-ms" {
+                bv, ok := require_flag_u64_i64("p2p-bridge", ba, bi)
+                if !ok { return 1 }
+                hold_ms = bv
                 bi = bi + 2
-            } else if ba == "--seed" && bi + 1 < args_len() {
-                seed_s = args_get(bi + 1)
+            } else if ba == "--seed" {
+                bv, ok := require_flag_value("p2p-bridge", ba, bi)
+                if !ok { return 1 }
+                seed_s = bv
                 bi = bi + 2
             } else {
-                bi++
+                print_str("gnoland p2p-bridge error: unknown option: " + ba + "\n")
+                return 1
             }
         }
         col := str_find(peer_addr, ":")
@@ -6811,11 +6956,17 @@ func main() i64 {
         var pos_c []str = make([]str, 0)
         var ci i64 = 3
         for ci < args_len() {
-            if args_get(ci) == "--data-dir" && ci + 1 < args_len() {
-                cfg_dir = args_get(ci + 1)
+            ca := args_get(ci)
+            if ca == "--data-dir" {
+                cv, ok := require_flag_value("config", ca, ci)
+                if !ok { return 1 }
+                cfg_dir = cv
                 ci = ci + 2
+            } else if len(ca) >= 2 && str_slice(ca, 0, 2) == "--" {
+                print_str("gnoland config error: unknown option: " + ca + "\n")
+                return 1
             } else {
-                push(mut pos_c, args_get(ci))
+                push(mut pos_c, ca)
                 ci++
             }
         }
@@ -7178,7 +7329,8 @@ func main() i64 {
             var s_dir str = ""
             var si i64 = 3
             for si < args_len() {
-                if args_get(si) == "--data-dir" {
+                sa := args_get(si)
+                if sa == "--data-dir" {
                     if si + 1 >= args_len() {
                         print_str("error: --data-dir requires a directory argument\n")
                         return 1
@@ -7190,11 +7342,16 @@ func main() i64 {
                     }
                     si = si + 2
                 } else {
-                    si++
+                    print_str("gnoland snapshot list error: unknown option: " + sa + "\n")
+                    return 1
                 }
             }
             if s_dir == "" {
                 print_str("error: --data-dir <dir> is required for snapshot list\n")
+                return 1
+            }
+            if file_exists(s_dir + "/UNSAFE_FOREIGN_APP_HASH.marker") {
+                print_str("CRITICAL snapshot list error: data-dir " + s_dir + " was previously tainted by --allow-foreign-app-hash; refusing to list snapshots\n")
                 return 1
             }
             snap_dir := s_dir + "/snapshots"
@@ -7226,11 +7383,19 @@ func main() i64 {
             return 0
         }
         if sub == "verify" {
-            if args_len() < 4 {
+            if args_len() == 4 && (args_get(3) == "--help" || args_get(3) == "-h") {
                 print_str("usage: gnoland snapshot verify <snap-file>\n")
+                return 0
+            }
+            if args_len() != 4 {
+                print_str("gnoland snapshot verify error: expected exactly 1 <snap-file> argument\n")
                 return 1
             }
             sp := args_get(3)
+            if len(sp) == 0 || str_slice(sp, 0, 1) == "-" {
+                print_str("gnoland snapshot verify error: invalid snap-file path: " + sp + "\n")
+                return 1
+            }
             raw, rerr := storage.ReadFileAll(sp)
             if rerr != "" || len(raw) == 0 {
                 print_str("snapshot_invalid: cannot read " + sp + ": " + rerr + "\n")
@@ -7264,6 +7429,7 @@ func main() i64 {
     if cmd == "start" {
         _ = sig_trap_shutdown()
         var chain_id str = "aion-testchain-1"
+        var moniker_opt str = ""
         var val_idx i64 = 0
         var val_cnt i64 = 1
         var rpc_port i64 = 26657
@@ -7289,52 +7455,98 @@ func main() i64 {
         var ai i64 = 2
         for ai < args_len() {
             a := args_get(ai)
-            if a == "--chain-id" && ai + 1 < args_len() {
-                chain_id = args_get(ai + 1)
+            if a == "--help" || a == "-h" {
+                print_gnoland_usage()
+                return 0
+            } else if a == "--chain-id" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                chain_id = av
                 ai = ai + 2
-            } else if a == "--val-index" && ai + 1 < args_len() {
-                val_idx = str_to_i64(args_get(ai + 1))
+            } else if a == "--moniker" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                moniker_opt = av
                 ai = ai + 2
-            } else if a == "--val-count" && ai + 1 < args_len() {
-                val_cnt = str_to_i64(args_get(ai + 1))
+            } else if a == "--val-index" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                val_idx = av
                 ai = ai + 2
-            } else if a == "--rpc-port" && ai + 1 < args_len() {
-                rpc_port = str_to_i64(args_get(ai + 1))
+            } else if a == "--val-count" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                val_cnt = av
                 ai = ai + 2
-            } else if a == "--rpc-workers" && ai + 1 < args_len() {
-                rpc_workers = str_to_i64(args_get(ai + 1))
+            } else if a == "--rpc-port" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                if av < 1 || av > 65535 {
+                    print_str("gnoland start error: --rpc-port out of range [1, 65535]: " + i64_to_str(av) + "\n")
+                    return 1
+                }
+                rpc_port = av
+                ai = ai + 2
+            } else if a == "--rpc-workers" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                rpc_workers = av
                 if rpc_workers < 1 { rpc_workers = 1 }
                 if rpc_workers > 32 { rpc_workers = 32 }
                 ai = ai + 2
-            } else if a == "--p2p-port" && ai + 1 < args_len() {
-                p2p_port = str_to_i64(args_get(ai + 1))
+            } else if a == "--p2p-port" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                if av < 1 || av > 65535 {
+                    print_str("gnoland start error: --p2p-port out of range [1, 65535]: " + i64_to_str(av) + "\n")
+                    return 1
+                }
+                p2p_port = av
                 ai = ai + 2
-            } else if a == "--p2p-transport" && ai + 1 < args_len() {
-                p2p_transport = args_get(ai + 1)
+            } else if a == "--p2p-transport" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                p2p_transport = av
                 ai = ai + 2
-            } else if a == "--peers" && ai + 1 < args_len() {
-                peers_csv = args_get(ai + 1)
+            } else if a == "--peers" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                peers_csv = av
                 ai = ai + 2
-            } else if a == "--data-dir" && ai + 1 < args_len() {
-                data_dir = args_get(ai + 1)
+            } else if a == "--data-dir" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                data_dir = av
                 ai = ai + 2
-            } else if a == "--genesis-dir" && ai + 1 < args_len() {
-                genesis_dir = args_get(ai + 1)
+            } else if a == "--genesis-dir" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                genesis_dir = av
                 ai = ai + 2
-            } else if (a == "--genesis" || a == "-genesis") && ai + 1 < args_len() {
-                genesis_json_file = args_get(ai + 1)
+            } else if a == "--genesis" || a == "-genesis" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                genesis_json_file = av
                 ai = ai + 2
-            } else if (a == "--genesis-txs" || a == "-genesis-txs-file") && ai + 1 < args_len() {
-                genesis_txs_file = args_get(ai + 1)
+            } else if a == "--genesis-txs" || a == "-genesis-txs-file" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                genesis_txs_file = av
                 ai = ai + 2
-            } else if a == "--genesis-balances" && ai + 1 < args_len() {
-                genesis_bals_file = args_get(ai + 1)
+            } else if a == "--genesis-balances" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                genesis_bals_file = av
                 ai = ai + 2
-            } else if a == "--genesis-params" && ai + 1 < args_len() {
-                genesis_params_file = args_get(ai + 1)
+            } else if a == "--genesis-params" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                genesis_params_file = av
                 ai = ai + 2
-            } else if a == "--block-ms" && ai + 1 < args_len() {
-                block_ms = str_to_i64(args_get(ai + 1))
+            } else if a == "--block-ms" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                block_ms = av
                 ai = ai + 2
             } else if a == "--smoke" {
                 smoke = true
@@ -7345,11 +7557,15 @@ func main() i64 {
             } else if a == "--allow-shutdown" {
                 allow_shutdown = true
                 ai = ai + 1
-            } else if a == "--snapshot-interval" && ai + 1 < args_len() {
-                snap_interval = str_to_i64(args_get(ai + 1))
+            } else if a == "--snapshot-interval" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                snap_interval = av
                 ai = ai + 2
-            } else if a == "--halt-height" && ai + 1 < args_len() {
-                halt_height = str_to_i64(args_get(ai + 1))
+            } else if a == "--halt-height" {
+                av, ok := require_flag_u64_i64("start", a, ai)
+                if !ok { return 1 }
+                halt_height = av
                 ai = ai + 2
             } else if a == "--full-node" {
                 full_node = true
@@ -7357,12 +7573,19 @@ func main() i64 {
             } else if a == "--snapshot-sync" {
                 snapshot_sync = true
                 ai = ai + 1
-            } else if a == "--trust-snapshot-sha256" && ai + 1 < args_len() {
-                trust_snap_sha = args_get(ai + 1)
+            } else if a == "--trust-snapshot-sha256" {
+                av, ok := require_flag_value("start", a, ai)
+                if !ok { return 1 }
+                trust_snap_sha = av
                 ai = ai + 2
             } else {
-                ai = ai + 1
+                print_str("gnoland start error: unknown option: " + a + "\n")
+                return 1
             }
+        }
+        if data_dir != "" && file_exists(data_dir + "/UNSAFE_FOREIGN_APP_HASH.marker") {
+            print_str("CRITICAL gnoland start error: data-dir " + data_dir + " was previously tainted by --allow-foreign-app-hash; refusing start\n")
+            return 1
         }
         if genesis_dir != "" {
             if genesis_json_file == "" && file_exists(genesis_dir + "/genesis.json") {
@@ -7410,6 +7633,12 @@ func main() i64 {
         if err != "" {
             print_str("node init failed: " + err + "\n")
             return 1
+        }
+        if moniker_opt != "" {
+            var app_m Ref[GnoLandApp] = nd.App
+            var o_m AppOptions = app_m.Opts
+            o_m.Moniker = moniker_opt
+            app_m.Opts = o_m
         }
 
         var genesis_updated bool = false

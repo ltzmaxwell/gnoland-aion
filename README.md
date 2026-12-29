@@ -1,10 +1,13 @@
-# gnoland-aion
+# aion.land (`gnoland-aion`)
 
-**The Reth to `gno.land`'s Geth — an experimental, zero-GC, capability-isolated second client & differential testbed for [`gno.land`](https://gno.land) (GnoVM + Tendermint2 BFT2 + `gnoland` / `gnoweb` / `gnokey`), written in [Aion](https://github.com/ltzmaxwell/aion).**
+**A zero-GC, capability-isolated, formally verified L1 blockchain node & GnoVM client written in [Aion](https://github.com/ltzmaxwell/aion) — built on a dual track: running our own industry-grade `aion.land` multi-node chain (`M0–M6`) AND pursuing byte-exact `gno.land` mixed-node compatibility (`G0 → G1+`).**
 
-> **Not a separate chain. No separate token.** `gnoland-aion` exists solely to strengthen [`gno.land`](https://gno.land) (`gnolang/gno`) — providing client diversity, catching Go host/VM/consensus discrepancies via live differential testing, and proving [Aion](https://github.com/ltzmaxwell/aion) at full L1 scale on its path toward next-generation Gno. See [`docs/ROADMAP_SECOND_CLIENT.md`](docs/ROADMAP_SECOND_CLIENT.md) for the concrete roadmap to drop `--allow-foreign-app-hash` and sync/validate on `gno.land` testnets.
+> **Dual-Track Positioning & Roadmap:**
+> - **Track A — Standalone `aion.land` Chain (`M0–M6`):** An independent, zero-GC, capability-isolated Tendermint2 BFT2 + GnoVM chain (PoA governance-authorized validator set with immediate double-sign tombstone slashing planned for M4).
+> - **Track B — `gno.land` Second Client (`G0 → G1+`):** Wire- and vote-compatible with upstream [`gno.land`](https://gno.land) (`gnolang/gno`) today in test clusters; byte-exact `AppHash` co-validation (dropping `--allow-foreign-app-hash`) is an active goal gated on the bounded `G0` 100-block parity trial. Until `G1+` passes, `--allow-foreign-app-hash` is **strictly forbidden in production** (hard-gated behind `--unsafe-test-only`, test-only chain IDs, and a persistent data-dir taint marker).
+> - See [`docs/ROADMAP_SECOND_CLIENT.md`](docs/ROADMAP_SECOND_CLIENT.md) for the complete `M0–M6` + `G0/G1+` roadmap and [`AION_PIN`](AION_PIN) for the exact pinned `aionc` compiler commit.
 >
-> **Attribution & License:** Built on and derived from [**gno.land**](https://gno.land) (`gnolang/gno`) under the **GNO Network General Public License (GNGL v6)** with Strong Attribution — see [`LICENSE.md`](LICENSE.md).
+> **Attribution & License:** Built on and derived from [**gno.land**](https://gno.land) (`gnolang/gno`) under the **GNO Network General Public License (GNGL v6)** with Strong Attribution — see [`LICENSE.md`](LICENSE.md). `packages/tm2/` is licensed under Apache-2.0 matching upstream `gnolang/gno/tm2/LICENSE`.
 
 ## Why `gnoland-aion`?
 
@@ -50,7 +53,7 @@
 
 ### 4. Honest Limits (What Aion Does *Not* Solve Automatically)
 
-- **Not state-root (`AppHash`) interchangeable with Go `gnoland`, and not meant to be:** While `tm2/pkg/bptree` + `RootMultiStore` hashing match Go bit-for-bit on unit vectors, unmodified Go `gnoland` writes 542 internal Go `gnolang.Object` AST stdlib hashes at `InitChain`, AND `packages/gnovm` does not match Go's **exact consensus gas schedule (`// Gas:` `0/47`)** or **Amino realm state object diffs (`// Realm:` `0/66`)** (see [`CONFORMANCE.md`](CONFORMANCE.md)). Together, those rule out Go's `AppHash`: default `gnoland consensus-val` strictly checks `AppHash` & `LastResultsHash` (for pure-Aion clusters), while mixed Go+Aion tests pass explicit `--allow-foreign-app-hash` to verify wire- and vote-compatibility rather than state-root co-validation.
+- **Not yet state-root (`AppHash`) interchangeable with Go `gnoland` (active goal gated on `G0`):** While `tm2/pkg/bptree` + `RootMultiStore` hashing match Go bit-for-bit on unit vectors, unmodified Go `gnoland` writes 542 internal Go `gnolang.Object` AST stdlib hashes at `InitChain` (diverging in header `H >= 2`), AND `packages/gnovm` does not yet match Go's **exact consensus gas schedule (`// Gas:` `0/47`)** or **Amino realm state object diffs (`// Realm:` `0/66`)** (see [`CONFORMANCE.md`](CONFORMANCE.md)). Production nodes strictly enforce `AppHash` and `LastResultsHash` and refuse `--allow-foreign-app-hash`; mixed Go+Aion wire/vote test scripts explicitly pass `--allow-foreign-app-hash --unsafe-test-only` on test chain IDs only.
 - **Protocol & Byzantine state-machine logic** (e.g. equivocating `PartSetHeader`, validator power-bound rules, simultaneous-open P2P) still requires protocol engineering and chaos simulation, not just a host type system.
 - **Cryptographic/wire details & guest-VM semantics** (e.g. Ed25519 small-order keys, canonical Amino, [PR `#6580`](https://github.com/gnolang/gno/pull/6580) interrealm v3) still require disciplined differential testing against upstream (`scripts/diff_testbed.sh` checks tx/sig/query/balance parity, not gas, `AppHash`, or storage-deposit events).
 - **Other remaining 1:1 gaps:** No PebbleDB LSM backend, hardware Ledger USB HID, or pairing/BLS natives (`crypto/bn254`, `crypto/cometbls`) yet.

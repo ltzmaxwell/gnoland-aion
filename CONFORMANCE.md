@@ -7,7 +7,7 @@ Every number below is measured directly against the **FULL** upstream test suite
 
 - **Engine:** the ledger runs the bytecode engine (`bc_vm.ao`, the runner's default). On-chain deploys (package variables and `init`), `MsgCall`, `MsgRun` and `vm/qeval` / `vm/qrender` run on the same engine. The older tree-walking engine (`gnovm --engine=ast`) is kept for comparison only: it is not scored and not used on chain.
 - **Error positions are not compared:** for `// Error:` and `// Stacktrace:` the ledger removes a leading `path.gno:line:col:` from the expected text before comparing (`normalize_go_ast_debug` in `eval/ledger.py`). `658` of the `1187` filetests with an `// Error:` section carry such a position; `547` of the `1003` that count as Clean do, so for those `547` the message is checked but the line and column are not. `// TypeCheckError:` compares the line, not the column.
-- **Not a replacement for the Go node:** state hashes and gas amounts differ from Go by design, and matching them is not a goal. The `// Realm:` and `// Gas:` files stay in the count below as failures, so the totals are not flattered.
+- **State-root (`AppHash`) and gas parity with Go `gnoland`:** `aion.land` runs its own zero-GC chain natively today, while byte-exact Go `AppHash` / `// Gas:` / `// Realm:` parity (to mix nodes with `gno.land` without `--allow-foreign-app-hash`) is a separate goal gated on the `G0` spike trial (see [`docs/ROADMAP_SECOND_CLIENT.md`](docs/ROADMAP_SECOND_CLIENT.md)). The `// Realm:` and `// Gas:` files stay in the count below as failures, so the totals are never flattered.
 
 ## 1. Full-Denominator Upstream GnoVM / Go Conformance Ledger (`4,480` Files)
 
@@ -71,7 +71,7 @@ Rather than relying on legacy pre-extraction scripts, live CI directly verifies 
 
 ## 4. Honest Current Limitations (`v0.8.0-dev`)
 
-The first two are permanent differences, not planned work.
+The first two are current gaps on the `G0 → G1+` `gno.land` state-root parity track (not yet solved; tracked transparently below):
 
 - **Consensus gas (`// Gas:`) is `0 / 47`:** `packages/gnovm` uses rough opcode/native step metering, not upstream GnoVM's exact OpCode + allocator + store gas schedule (`op_exec.go`).
 - **Amino realm state diffs (`// Realm:`) are `0 / 66`:** `packages/gnovm` does not emit Go's Amino JSON `ObjectID` / `ObjectHash` / `finalizerealm` object diffs.

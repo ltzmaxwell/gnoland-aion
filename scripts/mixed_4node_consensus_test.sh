@@ -240,7 +240,7 @@ done
     --rpc-port "$AO2_RPC" \
     --data-dir "$AO2_DATA" \
     --moniker "aion-val2" \
-    --allow-foreign-app-hash \
+    --allow-foreign-app-hash --unsafe-test-only \
     >"$TMP_DIR/ao2.log" 2>&1 &
 AO2_PID=$!
 
@@ -252,7 +252,7 @@ AO2_PID=$!
     --rpc-port "$AO3_RPC" \
     --data-dir "$AO3_DATA" \
     --moniker "aion-val3" \
-    --allow-foreign-app-hash \
+    --allow-foreign-app-hash --unsafe-test-only \
     >"$TMP_DIR/ao3.log" 2>&1 &
 AO3_PID=$!
 
@@ -391,7 +391,7 @@ echo "[6/6] Restarting Pure-Aion val2 & val3 -> verifying 4/4 resumption & block
     --rpc-port "$AO2_RPC" \
     --data-dir "$AO2_DATA" \
     --moniker "aion-val2" \
-    --allow-foreign-app-hash \
+    --allow-foreign-app-hash --unsafe-test-only \
     >>"$TMP_DIR/ao2.log" 2>&1 &
 AO2_PID=$!
 
@@ -403,7 +403,7 @@ AO2_PID=$!
     --rpc-port "$AO3_RPC" \
     --data-dir "$AO3_DATA" \
     --moniker "aion-val3" \
-    --allow-foreign-app-hash \
+    --allow-foreign-app-hash --unsafe-test-only \
     >>"$TMP_DIR/ao3.log" 2>&1 &
 AO3_PID=$!
 

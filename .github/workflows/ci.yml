@@ -13,10 +13,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # Compiler commit this tree is tested with; bump it on purpose, with a green run.
-  AION_PIN: f4a2382781ad560ddd45a25cfed8a83d872bd892
-
 jobs:
   core-verify:
     name: Pure-Aion Full Verification (${{ matrix.os }})
@@ -32,12 +28,25 @@ jobs:
         with:
           path: aion.land
 
-      - name: Checkout aion compiler
+      - name: Read single-source AION_PIN
+        id: pin
+        run: |
+          PIN="$(tr -d ' \t\r\n' < aion.land/AION_PIN)"
+          printf '%s' "$PIN" | grep -Eq '^[0-9a-f]{40}$'
+          echo "sha=$PIN" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout aion compiler (exact AION_PIN, full main history)
         uses: actions/checkout@v4
         with:
-          repository: ${{ vars.AION_REPO || 'ltzmaxwell/aion' }}
-          ref: ${{ vars.AION_REF || env.AION_PIN }}
+          repository: ltzmaxwell/aion
+          ref: ${{ steps.pin.outputs.sha }}
+          fetch-depth: 0
           path: aion
+
+      - name: Verify AION_PIN matches committed AION_PIN file & main ancestry
+        run: |
+          git -C aion fetch --no-tags origin main:refs/remotes/origin/main
+          AION_ROOT="$PWD/aion" bash aion.land/scripts/check_aion_pin.sh --source-only --check-main-ancestor
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -55,6 +64,11 @@ jobs:
       - name: Build aionc
         working-directory: aion
         run: make aionc
+
+      - name: "[0/5] M0 Pin & Strict CLI Gate"
+        working-directory: aion.land
+        run: |
+          AION_ROOT="$PWD/../aion" AIONC="$PWD/../aion/bin/aionc" bash scripts/check_aion_pin.sh --check-main-ancestor
 
       - name: "[1/5] GnoVM Certification (Z3) + Interrealm (226/226) + Core (19/19) + Natives + Hardening"
         working-directory: aion.land
@@ -127,7 +141,10 @@ jobs:
 
       - name: "[3/5] Aion.land 1:1 Verification Gate (14 packages + packages/llm + CLIs)"
         working-directory: aion.land
-        run: bash scripts/verify_aionland.sh
+        run: |
+          bash scripts/verify_aionland.sh
+          bash scripts/verify_m0_cli_and_pin.sh | tee /tmp/aionland-m0-gate.log
+          grep -q M0_CLI_AND_PIN_PASS /tmp/aionland-m0-gate.log
 
       - name: "[3a/5] Snapshot Restart Gate (4 validators + full node, SIGTERM only)"
         working-directory: aion.land
@@ -217,12 +234,25 @@ jobs:
         with:
           path: aion.land
 
-      - name: Checkout aion compiler
+      - name: Read single-source AION_PIN
+        id: pin
+        run: |
+          PIN="$(tr -d ' \t\r\n' < aion.land/AION_PIN)"
+          printf '%s' "$PIN" | grep -Eq '^[0-9a-f]{40}$'
+          echo "sha=$PIN" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout aion compiler (exact AION_PIN, full main history)
         uses: actions/checkout@v4
         with:
-          repository: ${{ vars.AION_REPO || 'ltzmaxwell/aion' }}
-          ref: ${{ vars.AION_REF || env.AION_PIN }}
+          repository: ltzmaxwell/aion
+          ref: ${{ steps.pin.outputs.sha }}
+          fetch-depth: 0
           path: aion
+
+      - name: Verify AION_PIN matches committed AION_PIN file & main ancestry
+        run: |
+          git -C aion fetch --no-tags origin main:refs/remotes/origin/main
+          AION_ROOT="$PWD/aion" bash aion.land/scripts/check_aion_pin.sh --source-only --check-main-ancestor
 
       - name: Checkout upstream gnolang/gno
         uses: actions/checkout@v4
