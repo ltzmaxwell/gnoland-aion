@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 GNOLAND="${AION_GNOLAND:-$ROOT/bin/gnoland}"
 GNOKEY="${AION_GNOKEY:-$ROOT/bin/gnokey}"
-BASE="${SNAP_PORT_BASE:-41300}"   # p2p = BASE+10*i, rpc = BASE+10*i+1, i = 0..4
+BASE="${SNAP_PORT_BASE:-24300}"   # p2p = BASE+10*i, rpc = BASE+10*i+1, i = 0..4 (outside Linux 32768..60999 ephemeral range)
 CHAIN=snap-restart
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/snap_restart.XXXXXX")"
 PIDS=("" "" "" "" "")
