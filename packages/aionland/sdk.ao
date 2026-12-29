@@ -35,16 +35,16 @@ type SdkTxResult struct {
 
 type AionLandApp struct {
     chain_id  str
-    valset    ValidatorSet
-    store     Ref[IavlStore]
-    vm        Ref[GnoMachine]
+    valset    tm2.ValidatorSet
+    store     Ref[tm2.IavlStore]
+    vm        Ref[gnovm.GnoMachine]
     height    i64
     last_hash str
-    commits   []BftCommit
+    commits   []tm2.BftCommit
     packages  []str
 }
 
-func AppNew(chain_id str, vs ValidatorSet, wal_path str, truncate i64) Ref[AionLandApp] {
+func AppNew(chain_id str, vs tm2.ValidatorSet, wal_path str, truncate i64) Ref[AionLandApp] {
     st := tm2.IavlOpen(wal_path, truncate)
     vm := gnovm.NewMachine(2000000)
     return new(AionLandApp{
@@ -54,7 +54,7 @@ func AppNew(chain_id str, vs ValidatorSet, wal_path str, truncate i64) Ref[AionL
         vm: vm,
         height: st.Version,
         last_hash: "0000000000000000000000000000000000000000000000000000000000000000",
-        commits: make([]BftCommit, 0),
+        commits: make([]tm2.BftCommit, 0),
         packages: make([]str, 0),
     })
 }
@@ -400,7 +400,7 @@ func SdkDeliverTx(mut app Ref[AionLandApp], tx SdkTx) SdkTxResult {
         return SdkTxResult{ok: 1, output: out, err: "", tx_hash: txh}
 
     case "MsgRun":
-        var vm Ref[GnoMachine] = app.vm
+        var vm Ref[gnovm.GnoMachine] = app.vm
         vm.Stdout = ""
         rerr := gnovm.RunFile(mut vm, tx.Payload)
         if len(rerr) > 0 {
@@ -417,7 +417,7 @@ func SdkDeliverTx(mut app Ref[AionLandApp], tx SdkTx) SdkTxResult {
 func AppCommitBftBlock(mut app Ref[AionLandApp], val_seeds []str) i64 {
     ver, ah := tm2.IavlSaveVersion(mut app.store)
     bh := tm2.BftBlockHash(app.chain_id, ver, app.last_hash, "aionland-block-" + i64_to_str(ver), ah)
-    var precommits []BftVote = make([]BftVote, 0)
+    var precommits []tm2.BftVote = make([]tm2.BftVote, 0)
     var i i64 = 0
     for i < len(val_seeds) && i < len(app.valset.Vals) {
         vid := app.valset.Vals[i].ID
@@ -425,7 +425,7 @@ func AppCommitBftBlock(mut app Ref[AionLandApp], val_seeds []str) i64 {
         push(mut precommits, v)
         i++
     }
-    var p BftProposal = BftProposal{
+    var p tm2.BftProposal = tm2.BftProposal{
         Height: ver, Round: 0, PrevHash: app.last_hash,
         TxsPayload: "aionland-block-" + i64_to_str(ver),
         AppHash: ah, BlockHash: bh,

@@ -77,6 +77,29 @@ echo " TM2 1:1 Pure-Aion Full Verification Gate (Phases 1-5 + Legacy Facade)"
 echo "========================================================================="
 
 # -------------------------------------------------------------------------
+verify_shell_pkg() {
+    local pkg_dir="$1"
+    local cert_out="$2"
+    shift 2
+    local dep_flags=("$@")
+
+    echo "--- Verifying $pkg_dir (production daemon shell) ---"
+    local check_out
+    check_out="$("$AIONC" check --report "${PUB_FLAGS[@]}" "${SIGN_FLAGS[@]}" "${dep_flags[@]}" --emit-cert "$cert_out" "$pkg_dir")"
+    echo "  check: $check_out"
+    if [[ "$check_out" != *"status=proven"* ]] || [[ "$check_out" != *"unknown=0"* ]]; then
+        echo "FAIL: $pkg_dir did not achieve status=proven unknown=0!" >&2
+        exit 1
+    fi
+    local test_out
+    test_out="$("$AIONC" test "${PUB_FLAGS[@]}" "${dep_flags[@]}" "$pkg_dir")"
+    echo "  test:  $test_out"
+    if [[ "$test_out" != *"0 leaks"* ]]; then
+        echo "FAIL: $pkg_dir reported memory leaks!" >&2
+        exit 1
+    fi
+}
+
 # Phase 1: Foundation, Wire & Crypto (9 packages)
 # -------------------------------------------------------------------------
 verify_pkg packages/tm2/pkg/overflow "$CERTS/tm2_overflow.cert.json" yes
@@ -158,7 +181,7 @@ verify_pkg packages/tm2/pkg/bft/abci "$CERTS/tm2_abci.cert.json" yes \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_crypto.cert.json"
 
-verify_pkg packages/tm2/pkg/bft/types "$CERTS/tm2_bft_types.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/bft/types "$CERTS/tm2_bft_types.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
     --dep-cert "$CERTS/tm2_bitarray.cert.json" \
@@ -169,7 +192,7 @@ verify_pkg packages/tm2/pkg/bft/types "$CERTS/tm2_bft_types.cert.json" yes \
     --dep-cert "$CERTS/tm2_crypto.cert.json" \
     --dep-cert "$CERTS/tm2_abci.cert.json"
 
-verify_pkg packages/tm2/pkg/bft/privval "$CERTS/tm2_privval.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/bft/privval "$CERTS/tm2_privval.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
     --dep-cert "$CERTS/tm2_bitarray.cert.json" \
@@ -200,7 +223,7 @@ verify_pkg packages/tm2/pkg/bft/mempool "$CERTS/tm2_mempool.cert.json" yes \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_merkle.cert.json"
 
-verify_pkg packages/tm2/pkg/bft/state "$CERTS/tm2_bft_state.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/bft/state "$CERTS/tm2_bft_state.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
     --dep-cert "$CERTS/tm2_bitarray.cert.json" \
@@ -212,7 +235,7 @@ verify_pkg packages/tm2/pkg/bft/state "$CERTS/tm2_bft_state.cert.json" yes \
     --dep-cert "$CERTS/tm2_abci.cert.json" \
     --dep-cert "$CERTS/tm2_bft_types.cert.json"
 
-verify_pkg packages/tm2/pkg/bft/consensus "$CERTS/tm2_consensus.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/bft/consensus "$CERTS/tm2_consensus.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
     --dep-cert "$CERTS/tm2_bitarray.cert.json" \
@@ -231,7 +254,7 @@ verify_pkg packages/tm2/pkg/bft/consensus "$CERTS/tm2_consensus.cert.json" yes \
 # -------------------------------------------------------------------------
 # Phase 4: TM2 SDK + GnoVM Keeper (BaseApp, Auth, Bank, Params, GnoVM)
 # -------------------------------------------------------------------------
-verify_pkg packages/tm2/pkg/sdk "$CERTS/tm2_sdk.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/sdk "$CERTS/tm2_sdk.cert.json" \
     --dep-cert "$CERTS/avl.cert.json" \
     --dep-cert "$CERTS/gnovm.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
@@ -252,7 +275,7 @@ verify_pkg packages/tm2/pkg/sdk "$CERTS/tm2_sdk.cert.json" yes \
 # -------------------------------------------------------------------------
 # Phase 5: P2P, Fast-Sync Blockchain, JSON-RPC 2.0 & Full TM2 Node (4 packages)
 # -------------------------------------------------------------------------
-verify_pkg packages/tm2/pkg/p2p "$CERTS/tm2_p2p.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/p2p "$CERTS/tm2_p2p.cert.json" \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
     --dep-cert "$CERTS/tm2_bitarray.cert.json" \
     --dep-cert "$CERTS/tm2_bech32.cert.json" \
@@ -260,7 +283,7 @@ verify_pkg packages/tm2/pkg/p2p "$CERTS/tm2_p2p.cert.json" yes \
     --dep-cert "$CERTS/tm2_tmhash.cert.json" \
     --dep-cert "$CERTS/tm2_crypto.cert.json"
 
-verify_pkg packages/tm2/pkg/bft/blockchain "$CERTS/tm2_blockchain.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/bft/blockchain "$CERTS/tm2_blockchain.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
     --dep-cert "$CERTS/tm2_overflow.cert.json" \
     --dep-cert "$CERTS/tm2_bitarray.cert.json" \
@@ -275,7 +298,7 @@ verify_pkg packages/tm2/pkg/bft/blockchain "$CERTS/tm2_blockchain.cert.json" yes
     --dep-cert "$CERTS/tm2_blockstore.cert.json" \
     --dep-cert "$CERTS/tm2_bft_state.cert.json"
 
-verify_pkg packages/tm2/pkg/bft/rpc "$CERTS/tm2_rpc.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/bft/rpc "$CERTS/tm2_rpc.cert.json" \
     --dep-cert "$CERTS/avl.cert.json" \
     --dep-cert "$CERTS/gnovm.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
@@ -299,7 +322,7 @@ verify_pkg packages/tm2/pkg/bft/rpc "$CERTS/tm2_rpc.cert.json" yes \
     --dep-cert "$CERTS/tm2_mempool.cert.json" \
     --dep-cert "$CERTS/tm2_bft_state.cert.json"
 
-verify_pkg packages/tm2/pkg/bft/node "$CERTS/tm2_node.cert.json" yes \
+verify_shell_pkg packages/tm2/pkg/bft/node "$CERTS/tm2_node.cert.json" \
     --dep-cert "$CERTS/avl.cert.json" \
     --dep-cert "$CERTS/gnovm.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \
@@ -331,28 +354,6 @@ verify_pkg packages/tm2/pkg/bft/node "$CERTS/tm2_node.cert.json" yes \
 # -------------------------------------------------------------------------
 # Production Daemon Shell: Persistent Storage, Live TCP/HTTP NetNode & tm2d CLI
 # -------------------------------------------------------------------------
-verify_shell_pkg() {
-    local pkg_dir="$1"
-    local cert_out="$2"
-    shift 2
-    local dep_flags=("$@")
-
-    echo "--- Verifying $pkg_dir (production daemon shell) ---"
-    local check_out
-    check_out="$("$AIONC" check --report "${PUB_FLAGS[@]}" "${SIGN_FLAGS[@]}" "${dep_flags[@]}" --emit-cert "$cert_out" "$pkg_dir")"
-    echo "  check: $check_out"
-    if [[ "$check_out" != *"status=proven"* ]] || [[ "$check_out" != *"unknown=0"* ]]; then
-        echo "FAIL: $pkg_dir did not achieve status=proven unknown=0!" >&2
-        exit 1
-    fi
-    local test_out
-    test_out="$("$AIONC" test "${PUB_FLAGS[@]}" "${dep_flags[@]}" "$pkg_dir")"
-    echo "  test:  $test_out"
-    if [[ "$test_out" != *"0 leaks"* ]]; then
-        echo "FAIL: $pkg_dir reported memory leaks!" >&2
-        exit 1
-    fi
-}
 
 verify_shell_pkg packages/tm2/pkg/storage "$CERTS/tm2_storage.cert.json" \
     --dep-cert "$CERTS/binary.cert.json" \

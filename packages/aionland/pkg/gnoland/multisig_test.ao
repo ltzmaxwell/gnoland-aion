@@ -10,7 +10,7 @@ import "../../../tm2/pkg/store"
 import "../sdk/vm"
 import "./ugnot"
 
-func ms_test_encode_upstream_tx(msgs []MsgData, fee Fee, pk_any []u8, sig_bytes []u8, memo str) []u8 {
+func ms_test_encode_upstream_tx(msgs []std.MsgData, fee std.Fee, pk_any []u8, sig_bytes []u8, memo str) []u8 {
     var buf []u8 = make([]u8, 0)
     var i i64 = 0
     for i < len(msgs) {
@@ -42,20 +42,20 @@ func ms_test_encode_upstream_tx(msgs []MsgData, fee Fee, pk_any []u8, sig_bytes 
     return buf
 }
 
-func ms_test_send_msg(from Address, to Address, amt i64) MsgData {
-    var cs []Coin = make([]Coin, 0)
-    push(mut cs, Coin{Denom: ugnot.DENOM, Amount: amt})
-    var signers []Address = make([]Address, 0)
+func ms_test_send_msg(from crypto.Address, to crypto.Address, amt i64) std.MsgData {
+    var cs []std.Coin = make([]std.Coin, 0)
+    push(mut cs, std.Coin{Denom: ugnot.DENOM, Amount: amt})
+    var signers []crypto.Address = make([]crypto.Address, 0)
     push(mut signers, from)
-    return MsgData{
+    return std.MsgData{
         TypeURL: sdk.TYPE_URL_MSG_SEND,
         Signers: signers,
-        Payload: sdk.EncodeMsgSend(MsgSend{FromAddress: from, ToAddress: to, Amount: cs}),
+        Payload: sdk.EncodeMsgSend(sdk.MsgSend{FromAddress: from, ToAddress: to, Amount: cs}),
     }
 }
 
-func ms_test_balance(app Ref[GnoLandApp], addr Address) i64 {
-    var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+func ms_test_balance(app Ref[GnoLandApp], addr crypto.Address) i64 {
+    var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     acc, ok := sdk.CmsAuthGetAccount(cms, addr)
     if !ok { return 0 }
     return std.CoinsAmountOf(acc.Coins, ugnot.DENOM)
@@ -71,7 +71,7 @@ func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
     pv2 := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("ms-e2e-k2"))
     pk2 := crypto.Ed25519PrivkeyPubkey(pv2)
 
-    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    var subs []crypto.MultisigSubKey = make([]crypto.MultisigSubKey, 0)
     push(mut subs, crypto.MultisigSubKeyEd25519(pk0))
     push(mut subs, crypto.MultisigSubKeySecp256k1(pk1))
     push(mut subs, crypto.MultisigSubKeyEd25519(pk2))
@@ -91,26 +91,26 @@ func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
     nd0, _, nerr := NewInmemoryNode("ms-e2e-1", gs, DefaultAppOptions("local-1"))
     assert(nerr == "", nerr)
     var app Ref[GnoLandApp] = nd0.App
-    fee := Fee{GasWanted: 2000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    fee := std.Fee{GasWanted: 2000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
 
     // Deploy a counter realm via dep_addr
     pp := "gno.land/r/demo/msctr"
-    var files []MemFile = make([]MemFile, 0)
-    push(mut files, MemFile{Name: "ctr.gno", Body: "package msctr\nvar n int\nfunc Bump(d int) int { n += d; return n }\nfunc Get() int { return n }\n"})
-    var dep_msgs []MsgData = make([]MsgData, 0)
-    push(mut dep_msgs, vm.MakeMsgAddPackageData(VMMsgAddPackage{
-        Creator: dep_addr, Pkg: MemPackage{Name: "msctr", Path: pp, Files: files},
-        Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(5000000),
+    var files []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut files, vm.MemFile{Name: "ctr.gno", Body: "package msctr\nvar n int\nfunc Bump(d int) int { n += d; return n }\nfunc Get() int { return n }\n"})
+    var dep_msgs []std.MsgData = make([]std.MsgData, 0)
+    push(mut dep_msgs, vm.MakeMsgAddPackageData(vm.VMMsgAddPackage{
+        Creator: dep_addr, Pkg: vm.MemPackage{Name: "msctr", Path: pp, Files: files},
+        Send: make([]std.Coin, 0), MaxDeposit: vm.UgnotCoins(5000000),
     }))
-    var cms0 Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var cms0 Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     dep_acc, _ := sdk.CmsAuthGetAccount(cms0, dep_addr)
     ms_acc, _ := sdk.CmsAuthGetAccount(cms0, ms_addr)
-    _ = GnolandBeginBlock(mut app, RequestBeginBlock{Header: ABCIHeader{ChainID: "ms-e2e-1", Height: 1, TimeSec: 1700000001, NumTxs: 2, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}})
-    dr0 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: BuildSignedTx(pv_dep, "ms-e2e-1", dep_acc.AccountNumber, dep_acc.Sequence, dep_msgs, fee, "")})
+    _ = GnolandBeginBlock(mut app, abci.RequestBeginBlock{Header: abci.ABCIHeader{ChainID: "ms-e2e-1", Height: 1, TimeSec: 1700000001, NumTxs: 2, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}})
+    dr0 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: BuildSignedTx(pv_dep, "ms-e2e-1", dep_acc.AccountNumber, dep_acc.Sequence, dep_msgs, fee, "")})
     assert(dr0.Base.Code == 0, "deploy: " + dr0.Base.Log)
 
     // 1. First multisig tx (seq 0): MsgSend via upstream std.Tx wire format (Ed25519 #0 + secp256k1 #1)
-    var m1 []MsgData = make([]MsgData, 0)
+    var m1 []std.MsgData = make([]std.MsgData, 0)
     push(mut m1, ms_test_send_msg(ms_addr, bob, 2500))
     sdoc1 := sdk.TxSignDocBytes("ms-e2e-1", ms_acc.AccountNumber, 0, fee, m1, "ms-send-1")
     sig0, _ := crypto.Ed25519PrivkeySign(pv0, sdoc1)
@@ -119,20 +119,20 @@ func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
     var idx1 []i64 = make([]i64, 0)
     push(mut idx1, 0)
     push(mut idx1, 1)
-    var ents1 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut ents1, MultisigSigEntry{Data: sig0})
-    push(mut ents1, MultisigSigEntry{Data: sig1})
+    var ents1 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut ents1, crypto.MultisigSigEntry{Data: sig0})
+    push(mut ents1, crypto.MultisigSigEntry{Data: sig1})
     ms1, ms1e := crypto.MultisigBuildSignature(3, idx1, ents1)
     assert(ms1e == "", ms1e)
     tx1_up := ms_test_encode_upstream_tx(m1, fee, crypto.MultisigPubkeyAminoBytes(mpk), crypto.EncodeMultisignature(ms1), "ms-send-1")
-    d1 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx1_up})
+    d1 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx1_up})
     assert(d1.Base.Code == 0, "multisig MsgSend failed: " + d1.Base.Log)
-    _ = GnolandEndBlock(mut app, RequestEndBlock{Height: 1})
+    _ = GnolandEndBlock(mut app, abci.RequestEndBlock{Height: 1})
     _ = GnolandCommit(mut app)
     assert(ms_test_balance(app, bob) == 2500, "bob got 2500")
 
     // Check auth/accounts/<ms_addr> query formats stored multisig pubkey cleanly (not null!)
-    qa := GnolandQuery(mut app, RequestQuery{Path: "auth/accounts/" + crypto.AddressToBech32(ms_addr), Data: make([]u8, 0), Height: 1, Prove: false})
+    qa := GnolandQuery(mut app, abci.RequestQuery{Path: "auth/accounts/" + crypto.AddressToBech32(ms_addr), Data: make([]u8, 0), Height: 1, Prove: false})
     qas := bytes_to_str(qa.Value)
     assert(qa.Base.Code == 0, qa.Base.Log)
     assert(str_find(qas, "/tm.PubKeyMultisig") >= 0 && str_find(qas, "PubKeyMultisigThreshold") < 0, "account query shows /tm.PubKeyMultisig: " + qas)
@@ -141,9 +141,9 @@ func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
     // 2. Second multisig tx (seq 1): MsgCall OMITTING pub_key, signed by secp256k1 #1 + Ed25519 #2
     var cargs []str = make([]str, 0)
     push(mut cargs, "17")
-    var m2 []MsgData = make([]MsgData, 0)
-    push(mut m2, vm.MakeMsgCallData(VMMsgCall{
-        Caller: ms_addr, Send: make([]Coin, 0), MaxDeposit: make([]Coin, 0),
+    var m2 []std.MsgData = make([]std.MsgData, 0)
+    push(mut m2, vm.MakeMsgCallData(vm.VMMsgCall{
+        Caller: ms_addr, Send: make([]std.Coin, 0), MaxDeposit: make([]std.Coin, 0),
         PkgPath: pp, FuncName: "Bump", Args: cargs,
     }))
     sdoc2 := sdk.TxSignDocBytes("ms-e2e-1", ms_acc.AccountNumber, 1, fee, m2, "ms-call-2")
@@ -152,15 +152,15 @@ func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
     var idx2 []i64 = make([]i64, 0)
     push(mut idx2, 2)
     push(mut idx2, 1)
-    var ents2 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut ents2, MultisigSigEntry{Data: sig2_2})
-    push(mut ents2, MultisigSigEntry{Data: sig1_2})
+    var ents2 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut ents2, crypto.MultisigSigEntry{Data: sig2_2})
+    push(mut ents2, crypto.MultisigSigEntry{Data: sig1_2})
     tx2, t2e := BuildMultisigSignedTx(mpk, idx2, ents2, false, m2, fee, "ms-call-2")
     assert(t2e == "", t2e)
-    _ = GnolandBeginBlock(mut app, RequestBeginBlock{Header: ABCIHeader{ChainID: "ms-e2e-1", Height: 2, TimeSec: 1700000002, NumTxs: 1, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}})
-    d2 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx2})
+    _ = GnolandBeginBlock(mut app, abci.RequestBeginBlock{Header: abci.ABCIHeader{ChainID: "ms-e2e-1", Height: 2, TimeSec: 1700000002, NumTxs: 1, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}})
+    d2 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx2})
     assert(d2.Base.Code == 0 && bytes_to_str(d2.Base.Data) == "17", "multisig MsgCall omitted pk: " + d2.Base.Log)
-    _ = GnolandEndBlock(mut app, RequestEndBlock{Height: 2})
+    _ = GnolandEndBlock(mut app, abci.RequestEndBlock{Height: 2})
     _ = GnolandCommit(mut app)
 
     // 3. Snapshot round-trip preserves stored multisig pub_key, and seq 2 omitting pub_key succeeds!
@@ -172,7 +172,7 @@ func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
     derr := DecodeNonVM(snap_bz, DefaultAppOptions("local-1"), mut app2)
     assert(derr == "", derr)
 
-    var m3 []MsgData = make([]MsgData, 0)
+    var m3 []std.MsgData = make([]std.MsgData, 0)
     push(mut m3, ms_test_send_msg(ms_addr, bob, 500))
     sdoc3 := sdk.TxSignDocBytes("ms-e2e-1", ms_acc.AccountNumber, 2, fee, m3, "after-snap")
     s0_3, _ := crypto.Ed25519PrivkeySign(pv0, sdoc3)
@@ -180,15 +180,15 @@ func test_multisig_mixed_e2e_query_omitted_pk_and_snapshot() {
     var idx3 []i64 = make([]i64, 0)
     push(mut idx3, 0)
     push(mut idx3, 2)
-    var ents3 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut ents3, MultisigSigEntry{Data: s0_3})
-    push(mut ents3, MultisigSigEntry{Data: s2_3})
+    var ents3 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut ents3, crypto.MultisigSigEntry{Data: s0_3})
+    push(mut ents3, crypto.MultisigSigEntry{Data: s2_3})
     tx3, t3e := BuildMultisigSignedTx(mpk, idx3, ents3, false, m3, fee, "after-snap")
     assert(t3e == "", t3e)
-    _ = GnolandBeginBlock(mut app2, RequestBeginBlock{Header: ABCIHeader{ChainID: "ms-e2e-1", Height: 3, TimeSec: 1700000003, NumTxs: 1, TotalTxs: 0, AppHash: app2.AppHash, ProposerAddress: crypto.ZeroAddress()}})
-    d3 := GnolandDeliverTx(mut app2, RequestDeliverTx{Tx: tx3})
+    _ = GnolandBeginBlock(mut app2, abci.RequestBeginBlock{Header: abci.ABCIHeader{ChainID: "ms-e2e-1", Height: 3, TimeSec: 1700000003, NumTxs: 1, TotalTxs: 0, AppHash: app2.AppHash, ProposerAddress: crypto.ZeroAddress()}})
+    d3 := GnolandDeliverTx(mut app2, abci.RequestDeliverTx{Tx: tx3})
     assert(d3.Base.Code == 0, "post-snapshot omitted-pk tx failed: " + d3.Base.Log)
-    _ = GnolandEndBlock(mut app2, RequestEndBlock{Height: 3})
+    _ = GnolandEndBlock(mut app2, abci.RequestEndBlock{Height: 3})
     _ = GnolandCommit(mut app2)
     assert(ms_test_balance(app2, bob) == 3000, "bob got 3000 after snapshot")
 }
@@ -201,7 +201,7 @@ func test_multisig_negative_refusals() {
     pk1 := crypto.Ed25519PrivkeyPubkey(pv1)
     pk2 := crypto.Ed25519PrivkeyPubkey(pv2)
 
-    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+    var subs []crypto.MultisigSubKey = make([]crypto.MultisigSubKey, 0)
     push(mut subs, crypto.MultisigSubKeyEd25519(pk0))
     push(mut subs, crypto.MultisigSubKeyEd25519(pk1))
     push(mut subs, crypto.MultisigSubKeyEd25519(pk2))
@@ -210,8 +210,8 @@ func test_multisig_negative_refusals() {
     bob := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("ms-neg-bob"))))
 
     // Also build a 2-of-8 multisig (exceeds TX_SIG_LIMIT = 7!)
-    var subs8 []MultisigSubKey = make([]MultisigSubKey, 0)
-    var pvs8 []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
+    var subs8 []crypto.MultisigSubKey = make([]crypto.MultisigSubKey, 0)
+    var pvs8 []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
     var k i64 = 0
     for k < 8 {
         pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("ms-neg-8-" + i64_to_str(k)))
@@ -229,13 +229,13 @@ func test_multisig_negative_refusals() {
     nd0, _, err := NewInmemoryNode("ms-neg-1", gs, DefaultAppOptions("local-1"))
     assert(err == "", err)
     var app Ref[GnoLandApp] = nd0.App
-    fee := Fee{GasWanted: 2000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    fee := std.Fee{GasWanted: 2000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
 
-    var cms0 Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var cms0 Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     acc_ms, _ := sdk.CmsAuthGetAccount(cms0, ms_addr)
     acc_ms8, _ := sdk.CmsAuthGetAccount(cms0, ms8_addr)
 
-    var msgs []MsgData = make([]MsgData, 0)
+    var msgs []std.MsgData = make([]std.MsgData, 0)
     push(mut msgs, ms_test_send_msg(ms_addr, bob, 100))
     sdoc := sdk.TxSignDocBytes("ms-neg-1", acc_ms.AccountNumber, 0, fee, msgs, "")
     s0, _ := crypto.Ed25519PrivkeySign(pv0, sdoc)
@@ -246,20 +246,20 @@ func test_multisig_negative_refusals() {
     var i01 []i64 = make([]i64, 0)
     push(mut i01, 0)
     push(mut i01, 1)
-    var e01 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e01, MultisigSigEntry{Data: s0})
-    push(mut e01, MultisigSigEntry{Data: s1})
+    var e01 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e01, crypto.MultisigSigEntry{Data: s0})
+    push(mut e01, crypto.MultisigSigEntry{Data: s1})
     tx_omit, _ := BuildMultisigSignedTx(mpk, i01, e01, false, msgs, fee, "")
-    r_omit := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_omit})
+    r_omit := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_omit})
     assert(r_omit.Base.Code != 0 && str_find(r_omit.Base.Log, "missing signature pubkey") >= 0, r_omit.Base.Log)
 
     // 2. 1-of-3 below threshold -> refused
     var i_one []i64 = make([]i64, 0)
     push(mut i_one, 0)
-    var e_one []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e_one, MultisigSigEntry{Data: s0})
+    var e_one []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e_one, crypto.MultisigSigEntry{Data: s0})
     tx_below, _ := BuildMultisigSignedTx(mpk, i_one, e_one, true, msgs, fee, "")
-    r_below := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_below})
+    r_below := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_below})
     assert(r_below.Base.Code != 0 && str_find(r_below.Base.Log, "not enough signatures") >= 0, r_below.Base.Log)
 
     // 3. Fail-closed: 3 sigs with 2 valid + 1 invalid -> refused!
@@ -267,96 +267,96 @@ func test_multisig_negative_refusals() {
     push(mut i_all, 0)
     push(mut i_all, 1)
     push(mut i_all, 2)
-    var e_bad3 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e_bad3, MultisigSigEntry{Data: s0})
-    push(mut e_bad3, MultisigSigEntry{Data: s1})
-    push(mut e_bad3, MultisigSigEntry{Data: s2_bad})
+    var e_bad3 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e_bad3, crypto.MultisigSigEntry{Data: s0})
+    push(mut e_bad3, crypto.MultisigSigEntry{Data: s1})
+    push(mut e_bad3, crypto.MultisigSigEntry{Data: s2_bad})
     tx_bad3, _ := BuildMultisigSignedTx(mpk, i_all, e_bad3, true, msgs, fee, "")
-    r_bad3 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_bad3})
+    r_bad3 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_bad3})
     assert(r_bad3.Base.Code != 0 && str_find(r_bad3.Base.Log, "invalid multisig sub-signature") >= 0, r_bad3.Base.Log)
 
     // 4. Wrong CompactBitArray size (size 4 for 3-key multisig) -> refused
     cba4_0, _ := bitarray.NewCompactBitArray(4)
-    var cba4 CompactBitArray = cba4_0
+    var cba4 bitarray.CompactBitArray = cba4_0
     _ = bitarray.CbaSetIndex(mut cba4, 0, true)
     _ = bitarray.CbaSetIndex(mut cba4, 1, true)
-    ms_sz := Multisignature{BitArray: cba4, Sigs: e01}
+    ms_sz := crypto.Multisignature{BitArray: cba4, Sigs: e01}
     tx_sz := ms_test_encode_upstream_tx(msgs, fee, crypto.MultisigPubkeyAminoBytes(mpk), crypto.EncodeMultisignature(ms_sz), "")
-    r_sz := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_sz})
+    r_sz := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_sz})
     assert(r_sz.Base.Code != 0 && str_find(r_sz.Base.Log, "bit array size mismatch") >= 0, r_sz.Base.Log)
 
     // 5. Non-zero trailing padding bits in CompactBitArray -> refused
     var bad_el []u8 = make([]u8, 0)
     push(mut bad_el, u8(193)) // 0b11000001 for 3-bit array: trailing pad bit set
-    ms_pad := Multisignature{BitArray: CompactBitArray{ExtraBitsStored: 3, Elems: bad_el}, Sigs: e01}
+    ms_pad := crypto.Multisignature{BitArray: bitarray.CompactBitArray{ExtraBitsStored: 3, Elems: bad_el}, Sigs: e01}
     tx_pad := ms_test_encode_upstream_tx(msgs, fee, crypto.MultisigPubkeyAminoBytes(mpk), crypto.EncodeMultisignature(ms_pad), "")
-    r_pad := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_pad})
+    r_pad := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_pad})
     assert(r_pad.Base.Code != 0 && str_find(r_pad.Base.Log, "padding") >= 0, r_pad.Base.Log)
 
     // 6. popcount != len(sigs) (2 bits set, only 1 sig) -> refused
     cba3_0, _ := bitarray.NewCompactBitArray(3)
-    var cba3 CompactBitArray = cba3_0
+    var cba3 bitarray.CompactBitArray = cba3_0
     _ = bitarray.CbaSetIndex(mut cba3, 0, true)
     _ = bitarray.CbaSetIndex(mut cba3, 1, true)
-    ms_pop := Multisignature{BitArray: cba3, Sigs: e_one}
+    ms_pop := crypto.Multisignature{BitArray: cba3, Sigs: e_one}
     tx_pop := ms_test_encode_upstream_tx(msgs, fee, crypto.MultisigPubkeyAminoBytes(mpk), crypto.EncodeMultisignature(ms_pop), "")
-    r_pop := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_pop})
+    r_pop := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_pop})
     assert(r_pop.Base.Code != 0 && str_find(r_pop.Base.Log, "count does not match") >= 0, r_pop.Base.Log)
 
     // 7. Subkeys exceeding TX_SIG_LIMIT (2-of-8 multisig = 8 > 7) -> refused
-    var msgs8 []MsgData = make([]MsgData, 0)
+    var msgs8 []std.MsgData = make([]std.MsgData, 0)
     push(mut msgs8, ms_test_send_msg(ms8_addr, bob, 100))
     sdoc8 := sdk.TxSignDocBytes("ms-neg-1", acc_ms8.AccountNumber, 0, fee, msgs8, "")
     s8_0, _ := crypto.Ed25519PrivkeySign(pvs8[0], sdoc8)
     s8_1, _ := crypto.Ed25519PrivkeySign(pvs8[1], sdoc8)
-    var e8 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e8, MultisigSigEntry{Data: s8_0})
-    push(mut e8, MultisigSigEntry{Data: s8_1})
+    var e8 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e8, crypto.MultisigSigEntry{Data: s8_0})
+    push(mut e8, crypto.MultisigSigEntry{Data: s8_1})
     tx8, _ := BuildMultisigSignedTx(mpk8, i01, e8, true, msgs8, fee, "")
-    r8 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx8})
+    r8 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx8})
     assert(r8.Base.Code != 0 && str_find(r8.Base.Log, "too many signatures") >= 0, r8.Base.Log)
 
     // 8. Wrong signer address (valid multisig pubkey for different address) -> refused
-    var subs_other []MultisigSubKey = make([]MultisigSubKey, 0)
+    var subs_other []crypto.MultisigSubKey = make([]crypto.MultisigSubKey, 0)
     push(mut subs_other, crypto.MultisigSubKeyEd25519(pk0))
     push(mut subs_other, crypto.MultisigSubKeyEd25519(pk1))
     mpk_other, _ := crypto.NewMultisigPubkey(2, subs_other)
     tx_wrong, _ := BuildMultisigSignedTx(mpk_other, i01, e01, true, msgs, fee, "")
-    r_wrong := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_wrong})
+    r_wrong := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_wrong})
     assert(r_wrong.Base.Code != 0 && str_find(r_wrong.Base.Log, "does not match signer address") >= 0, r_wrong.Base.Log)
 
     // 9. Valid tx succeeds, then replay of same sequence -> refused!
     tx_ok, _ := BuildMultisigSignedTx(mpk, i01, e01, true, msgs, fee, "")
-    r_ok := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_ok})
+    r_ok := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_ok})
     assert(r_ok.Base.Code == 0, "valid multisig tx: " + r_ok.Base.Log)
-    r_rep := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_ok})
+    r_rep := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_ok})
     assert(r_rep.Base.Code != 0, "replayed sequence must be refused")
 
     // 10. Swapped stored pubkey -> refused
     _ = GnolandCommit(mut app)
-    var cms_sw2 Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var cms_sw2 Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     acc_now, _ := sdk.CmsAuthGetAccount(cms_sw2, ms_addr)
-    var acc_tamper BaseAccount = acc_now
-    acc_tamper.PubKey = PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk_other)}
+    var acc_tamper std.BaseAccount = acc_now
+    acc_tamper.PubKey = crypto.PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk_other)}
     acc_tamper.HasPubKey = true
-    var ak Ref[CacheKVStore] = store.CmsGetKvStore(cms_sw2, "auth")
+    var ak Ref[store.CacheKVStore] = store.CmsGetKvStore(cms_sw2, "auth")
     store.CacheKvSet(mut ak, sdk.AuthAcctKey(ms_addr), sdk.EncodeAccount(acc_tamper))
     store.CmsWrite(mut cms_sw2)
-    _ = GnolandBeginBlock(mut app, RequestBeginBlock{Header: ABCIHeader{ChainID: "ms-neg-1", Height: 2, TimeSec: 1700000002, NumTxs: 1, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}})
+    _ = GnolandBeginBlock(mut app, abci.RequestBeginBlock{Header: abci.ABCIHeader{ChainID: "ms-neg-1", Height: 2, TimeSec: 1700000002, NumTxs: 1, TotalTxs: 0, AppHash: app.AppHash, ProposerAddress: crypto.ZeroAddress()}})
     sdoc_s1 := sdk.TxSignDocBytes("ms-neg-1", acc_now.AccountNumber, acc_now.Sequence, fee, msgs, "")
     s0_1, _ := crypto.Ed25519PrivkeySign(pv0, sdoc_s1)
     s1_1, _ := crypto.Ed25519PrivkeySign(pv1, sdoc_s1)
-    var e_s1 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e_s1, MultisigSigEntry{Data: s0_1})
-    push(mut e_s1, MultisigSigEntry{Data: s1_1})
+    var e_s1 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e_s1, crypto.MultisigSigEntry{Data: s0_1})
+    push(mut e_s1, crypto.MultisigSigEntry{Data: s1_1})
     tx_sw, _ := BuildMultisigSignedTx(mpk, i01, e_s1, true, msgs, fee, "")
-    r_sw := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_sw})
+    r_sw := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_sw})
     assert(r_sw.Base.Code != 0 && str_find(r_sw.Base.Log, "does not match stored account pubkey") >= 0, r_sw.Base.Log)
 }
 
-func ms_make_ed_group(prefix str, n i64, k i64) (PubKeyMultisigThreshold, []PrivKeyEd25519) {
-    var pvs []PrivKeyEd25519 = make([]PrivKeyEd25519, 0)
-    var subs []MultisigSubKey = make([]MultisigSubKey, 0)
+func ms_make_ed_group(prefix str, n i64, k i64) (crypto.PubKeyMultisigThreshold, []crypto.PrivKeyEd25519) {
+    var pvs []crypto.PrivKeyEd25519 = make([]crypto.PrivKeyEd25519, 0)
+    var subs []crypto.MultisigSubKey = make([]crypto.MultisigSubKey, 0)
     var i i64 = 0
     for i < n {
         pv := crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes(prefix + "-" + i64_to_str(i)))
@@ -385,39 +385,39 @@ func test_multisig_gas_subkey_limit_json_signdoc_and_canonical() {
     nd0, _, err := NewInmemoryNode("ms-guards-1", gs, DefaultAppOptions("local-1"))
     assert(err == "", err)
     var app Ref[GnoLandApp] = nd0.App
-    fee := Fee{GasWanted: 2000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 1000}}
+    fee := std.Fee{GasWanted: 2000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 1000}}
 
-    var cms0 Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var cms0 Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
     acc3, _ := sdk.CmsAuthGetAccount(cms0, a3)
     acc4a, _ := sdk.CmsAuthGetAccount(cms0, a4a)
     acc4b, _ := sdk.CmsAuthGetAccount(cms0, a4b)
 
     // 1. Canonical JSON SignDoc (upstream Ledger/Legacy) works with multisig!
-    var m_js []MsgData = make([]MsgData, 0)
+    var m_js []std.MsgData = make([]std.MsgData, 0)
     push(mut m_js, ms_test_send_msg(a3, bob, 111))
-    sdoc_j1, _ := GnolandBuildAminoSignDocs("ms-guards-1", acc3.AccountNumber, 0, Tx{Msgs: m_js, Fee: fee, Signatures: make([]Signature, 0), Memo: "json-doc"})
+    sdoc_j1, _ := GnolandBuildAminoSignDocs("ms-guards-1", acc3.AccountNumber, 0, std.Tx{Msgs: m_js, Fee: fee, Signatures: make([]std.Signature, 0), Memo: "json-doc"})
     assert(len(sdoc_j1) > 0, "amino json sign doc")
     sj0, _ := crypto.Ed25519PrivkeySign(pvs3[0], sdoc_j1)
     sj1, _ := crypto.Ed25519PrivkeySign(pvs3[1], sdoc_j1)
     var i01 []i64 = make([]i64, 0)
     push(mut i01, 0)
     push(mut i01, 1)
-    var ej []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut ej, MultisigSigEntry{Data: sj0})
-    push(mut ej, MultisigSigEntry{Data: sj1})
+    var ej []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut ej, crypto.MultisigSigEntry{Data: sj0})
+    push(mut ej, crypto.MultisigSigEntry{Data: sj1})
     tx_js, _ := BuildMultisigSignedTx(mpk3, i01, ej, true, m_js, fee, "json-doc")
-    r_js := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_js})
+    r_js := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_js})
     assert(r_js.Base.Code == 0, "canonical JSON SignDoc multisig failed: " + r_js.Base.Log)
 
     // 2. Per-sub-sig sigVerify gas metering: 3 sigs costs ED25519_SIG_GAS (1000) more than 2 sigs (excluding txSize delta)
     sdoc_s1 := sdk.TxSignDocBytes("ms-guards-1", acc3.AccountNumber, 1, fee, m_js, "gas2")
     g2_0, _ := crypto.Ed25519PrivkeySign(pvs3[0], sdoc_s1)
     g2_1, _ := crypto.Ed25519PrivkeySign(pvs3[1], sdoc_s1)
-    var e_g2 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e_g2, MultisigSigEntry{Data: g2_0})
-    push(mut e_g2, MultisigSigEntry{Data: g2_1})
+    var e_g2 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e_g2, crypto.MultisigSigEntry{Data: g2_0})
+    push(mut e_g2, crypto.MultisigSigEntry{Data: g2_1})
     tx_g2, _ := BuildMultisigSignedTx(mpk3, i01, e_g2, false, m_js, fee, "gas2")
-    r_g2 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_g2})
+    r_g2 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_g2})
     assert(r_g2.Base.Code == 0, r_g2.Base.Log)
     sig_gas_2 := r_g2.GasUsed - len(tx_g2) * sdk.TX_SIZE_GAS_COST
 
@@ -429,12 +429,12 @@ func test_multisig_gas_subkey_limit_json_signdoc_and_canonical() {
     push(mut i012, 0)
     push(mut i012, 1)
     push(mut i012, 2)
-    var e_g3 []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e_g3, MultisigSigEntry{Data: g3_0})
-    push(mut e_g3, MultisigSigEntry{Data: g3_1})
-    push(mut e_g3, MultisigSigEntry{Data: g3_2})
+    var e_g3 []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e_g3, crypto.MultisigSigEntry{Data: g3_0})
+    push(mut e_g3, crypto.MultisigSigEntry{Data: g3_1})
+    push(mut e_g3, crypto.MultisigSigEntry{Data: g3_2})
     tx_g3, _ := BuildMultisigSignedTx(mpk3, i012, e_g3, false, m_js, fee, "gas3")
-    r_g3 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_g3})
+    r_g3 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_g3})
     assert(r_g3.Base.Code == 0, r_g3.Base.Log)
     sig_gas_3 := r_g3.GasUsed - len(tx_g3) * sdk.TX_SIZE_GAS_COST
     assert(sig_gas_3 - sig_gas_2 == sdk.ED25519_SIG_GAS, "3rd sub-sig must charge ED25519_SIG_GAS: " + i64_to_str(sig_gas_3 - sig_gas_2))
@@ -443,9 +443,9 @@ func test_multisig_gas_subkey_limit_json_signdoc_and_canonical() {
     sdoc_s3 := sdk.TxSignDocBytes("ms-guards-1", acc3.AccountNumber, 3, fee, m_js, "mal")
     m0, _ := crypto.Ed25519PrivkeySign(pvs3[0], sdoc_s3)
     m1, _ := crypto.Ed25519PrivkeySign(pvs3[1], sdoc_s3)
-    var e_m []MultisigSigEntry = make([]MultisigSigEntry, 0)
-    push(mut e_m, MultisigSigEntry{Data: m0})
-    push(mut e_m, MultisigSigEntry{Data: m1})
+    var e_m []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+    push(mut e_m, crypto.MultisigSigEntry{Data: m0})
+    push(mut e_m, crypto.MultisigSigEntry{Data: m1})
     ms_c, _ := crypto.MultisigBuildSignature(3, i01, e_m)
     var mal_sig []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut mal_sig, 2, amino.TYP3_BYTE_LENGTH)
@@ -455,53 +455,53 @@ func test_multisig_gas_subkey_limit_json_signdoc_and_canonical() {
     _ = amino.EncodeFieldKey(mut mal_sig, 2, amino.TYP3_BYTE_LENGTH)
     amino.EncodeByteSlice(mut mal_sig, m1)
     tx_mal := ms_test_encode_upstream_tx(m_js, fee, make([]u8, 0), mal_sig, "mal")
-    r_mal := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: tx_mal})
+    r_mal := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: tx_mal})
     assert(r_mal.Base.Code != 0 && str_find(r_mal.Base.Log, "non-canonical") >= 0, "malleated Multisignature must fail: " + r_mal.Base.Log)
 
     // 4. Cumulative multi-signer TX_SIG_LIMIT: 2-of-4 + 2-of-4 = 8 > 7 refused; 2-of-3 + 2-of-4 = 7 accepted!
-    var msgs_8 []MsgData = make([]MsgData, 0)
+    var msgs_8 []std.MsgData = make([]std.MsgData, 0)
     push(mut msgs_8, ms_test_send_msg(a4a, bob, 10))
     push(mut msgs_8, ms_test_send_msg(a4b, bob, 10))
     sd_4a := sdk.TxSignDocBytes("ms-guards-1", acc4a.AccountNumber, 0, fee, msgs_8, "cum8")
     sd_4b := sdk.TxSignDocBytes("ms-guards-1", acc4b.AccountNumber, 0, fee, msgs_8, "cum8")
-    var e4a []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    var e4a []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
     s4a0, _ := crypto.Ed25519PrivkeySign(pvs4a[0], sd_4a)
     s4a1, _ := crypto.Ed25519PrivkeySign(pvs4a[1], sd_4a)
-    push(mut e4a, MultisigSigEntry{Data: s4a0})
-    push(mut e4a, MultisigSigEntry{Data: s4a1})
+    push(mut e4a, crypto.MultisigSigEntry{Data: s4a0})
+    push(mut e4a, crypto.MultisigSigEntry{Data: s4a1})
     ms_4a, _ := crypto.MultisigBuildSignature(4, i01, e4a)
-    var e4b []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    var e4b []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
     s4b0, _ := crypto.Ed25519PrivkeySign(pvs4b[0], sd_4b)
     s4b1, _ := crypto.Ed25519PrivkeySign(pvs4b[1], sd_4b)
-    push(mut e4b, MultisigSigEntry{Data: s4b0})
-    push(mut e4b, MultisigSigEntry{Data: s4b1})
+    push(mut e4b, crypto.MultisigSigEntry{Data: s4b0})
+    push(mut e4b, crypto.MultisigSigEntry{Data: s4b1})
     ms_4b, _ := crypto.MultisigBuildSignature(4, i01, e4b)
-    var sigs_8 []Signature = make([]Signature, 0)
-    push(mut sigs_8, Signature{PubKey: PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk4a)}, Signature: crypto.EncodeMultisignature(ms_4a)})
-    push(mut sigs_8, Signature{PubKey: PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk4b)}, Signature: crypto.EncodeMultisignature(ms_4b)})
-    r_cum8 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: sdk.EncodeTx(Tx{Msgs: msgs_8, Fee: fee, Signatures: sigs_8, Memo: "cum8"})})
+    var sigs_8 []std.Signature = make([]std.Signature, 0)
+    push(mut sigs_8, std.Signature{PubKey: crypto.PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk4a)}, Signature: crypto.EncodeMultisignature(ms_4a)})
+    push(mut sigs_8, std.Signature{PubKey: crypto.PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk4b)}, Signature: crypto.EncodeMultisignature(ms_4b)})
+    r_cum8 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: sdk.EncodeTx(std.Tx{Msgs: msgs_8, Fee: fee, Signatures: sigs_8, Memo: "cum8"})})
     assert(r_cum8.Base.Code != 0 && str_find(r_cum8.Base.Log, "too many signatures") >= 0, "4+4=8 must fail TX_SIG_LIMIT: " + r_cum8.Base.Log)
 
-    var msgs_7 []MsgData = make([]MsgData, 0)
+    var msgs_7 []std.MsgData = make([]std.MsgData, 0)
     push(mut msgs_7, ms_test_send_msg(a3, bob, 10))
     push(mut msgs_7, ms_test_send_msg(a4a, bob, 10))
     sd_7a := sdk.TxSignDocBytes("ms-guards-1", acc3.AccountNumber, 3, fee, msgs_7, "cum7")
     sd_7b := sdk.TxSignDocBytes("ms-guards-1", acc4a.AccountNumber, 0, fee, msgs_7, "cum7")
-    var e7a []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    var e7a []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
     s7a0, _ := crypto.Ed25519PrivkeySign(pvs3[0], sd_7a)
     s7a1, _ := crypto.Ed25519PrivkeySign(pvs3[1], sd_7a)
-    push(mut e7a, MultisigSigEntry{Data: s7a0})
-    push(mut e7a, MultisigSigEntry{Data: s7a1})
+    push(mut e7a, crypto.MultisigSigEntry{Data: s7a0})
+    push(mut e7a, crypto.MultisigSigEntry{Data: s7a1})
     ms_7a, _ := crypto.MultisigBuildSignature(3, i01, e7a)
-    var e7b []MultisigSigEntry = make([]MultisigSigEntry, 0)
+    var e7b []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
     s7b0, _ := crypto.Ed25519PrivkeySign(pvs4a[0], sd_7b)
     s7b1, _ := crypto.Ed25519PrivkeySign(pvs4a[1], sd_7b)
-    push(mut e7b, MultisigSigEntry{Data: s7b0})
-    push(mut e7b, MultisigSigEntry{Data: s7b1})
+    push(mut e7b, crypto.MultisigSigEntry{Data: s7b0})
+    push(mut e7b, crypto.MultisigSigEntry{Data: s7b1})
     ms_7b, _ := crypto.MultisigBuildSignature(4, i01, e7b)
-    var sigs_7 []Signature = make([]Signature, 0)
-    push(mut sigs_7, Signature{PubKey: PubKeyEd25519{Data: make([]u8, 0)}, Signature: crypto.EncodeMultisignature(ms_7a)})
-    push(mut sigs_7, Signature{PubKey: PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk4a)}, Signature: crypto.EncodeMultisignature(ms_7b)})
-    r_cum7 := GnolandDeliverTx(mut app, RequestDeliverTx{Tx: sdk.EncodeTx(Tx{Msgs: msgs_7, Fee: fee, Signatures: sigs_7, Memo: "cum7"})})
+    var sigs_7 []std.Signature = make([]std.Signature, 0)
+    push(mut sigs_7, std.Signature{PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)}, Signature: crypto.EncodeMultisignature(ms_7a)})
+    push(mut sigs_7, std.Signature{PubKey: crypto.PubKeyEd25519{Data: crypto.MultisigPubkeyAminoBytes(mpk4a)}, Signature: crypto.EncodeMultisignature(ms_7b)})
+    r_cum7 := GnolandDeliverTx(mut app, abci.RequestDeliverTx{Tx: sdk.EncodeTx(std.Tx{Msgs: msgs_7, Fee: fee, Signatures: sigs_7, Memo: "cum7"})})
     assert(r_cum7.Base.Code == 0, "3+4=7 subkeys must pass TX_SIG_LIMIT: " + r_cum7.Base.Log)
 }

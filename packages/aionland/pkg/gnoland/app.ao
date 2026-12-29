@@ -11,6 +11,7 @@ import "../log"
 import "../sdk/vm"
 import "../upgrades"
 import "./ugnot"
+import "../../../tm2/pkg/crypto/merkle"
 
 // 1:1 pure-Aion implementation of gnolang/gno/gno.land/pkg/gnoland/app.go:
 // Full GnoLand ABCI Application unifying TM2 BaseApp (Auth, Bank, Params, IAVL+ RootMultiStore),
@@ -19,17 +20,17 @@ import "./ugnot"
 
 type AppOptions struct {
     Moniker                 str
-    MinGasPrice             GasPrice
+    MinGasPrice             std.GasPrice
     HasMinGp                bool
     SkipGenesisSigVerify    bool
     HaltHeight              i64
-    VMParams                VMParams
+    VMParams                vm.VMParams
 }
 
 type GnoLandApp struct {
-    Base              Ref[BaseApp]
-    Vmk               Ref[VMKeeper]
-    Logger            Ref[Logger]
+    Base              Ref[sdk.BaseApp]
+    Vmk               Ref[vm.VMKeeper]
+    Logger            Ref[log.Logger]
     Opts              AppOptions
     Genesis           GnoGenesisState
     Height            i64
@@ -37,7 +38,7 @@ type GnoLandApp struct {
     BlockGasUsed      i64
     MinGasPriceAmt    i64
     MinGasPriceGas    i64
-    PendingValUpdates []ValidatorUpdate
+    PendingValUpdates []abci.ValidatorUpdate
     UpgradeHaltHeight i64
     EvidenceSlashed   i64
     RulesVersion      i64 // copy of the params store value, refilled at BeginBlock and snapshot load
@@ -47,7 +48,7 @@ type GnoLandApp struct {
 func DefaultAppOptions(moniker str) AppOptions {
     return AppOptions{
         Moniker: moniker,
-        MinGasPrice: GasPrice{Gas: 1, Price: Coin{Denom: ugnot.DENOM, Amount: 0}},
+        MinGasPrice: std.GasPrice{Gas: 1, Price: std.Coin{Denom: ugnot.DENOM, Amount: 0}},
         HasMinGp: false,
         SkipGenesisSigVerify: false,
         HaltHeight: 0,
@@ -56,13 +57,13 @@ func DefaultAppOptions(moniker str) AppOptions {
 }
 
 func NewGnoLandApp(opts AppOptions) Ref[GnoLandApp] {
-    var base Ref[BaseApp] = sdk.NewBaseApp(opts.Moniker)
+    var base Ref[sdk.BaseApp] = sdk.NewBaseApp(opts.Moniker)
     _ = store.RmsMountStore(mut base.Rms, vm.STORE_KEY)
     if opts.HasMinGp {
         sdk.BaseAppSetMinGasPrice(mut base, opts.MinGasPrice)
     }
-    var vmk Ref[VMKeeper] = vm.NewVMKeeper(opts.VMParams)
-    var lg Ref[Logger] = log.NewLogger(log.LEVEL_INFO, log.FORMAT_CONSOLE, "gnoland")
+    var vmk Ref[vm.VMKeeper] = vm.NewVMKeeper(opts.VMParams)
+    var lg Ref[log.Logger] = log.NewLogger(log.LEVEL_INFO, log.FORMAT_CONSOLE, "gnoland")
     return new(GnoLandApp{
         Base: base,
         Vmk: vmk,
@@ -74,7 +75,7 @@ func NewGnoLandApp(opts AppOptions) Ref[GnoLandApp] {
         BlockGasUsed: 0,
         MinGasPriceAmt: 1,
         MinGasPriceGas: 1000,
-        PendingValUpdates: make([]ValidatorUpdate, 0),
+        PendingValUpdates: make([]abci.ValidatorUpdate, 0),
         UpgradeHaltHeight: opts.HaltHeight,
         EvidenceSlashed: 0,
         RulesVersion: 1,
@@ -94,12 +95,12 @@ func GnolandInitChain(mut app Ref[GnoLandApp], gs GnoGenesisState) (ReplayReport
         return empty_rep, verr
     }
     app.Genesis = gs
-    var base_app Ref[BaseApp] = app.Base
+    var base_app Ref[sdk.BaseApp] = app.Base
     base_app.ChainID = gs.ChainID
 
     // Seed params & genesis balances on a CacheMultiStore branch
-    var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
-    var ctx Ref[Context] = new(Context{
+    var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var ctx Ref[sdk.Context] = new(sdk.Context{
         ChainID: gs.ChainID,
         BlockHeight: 0,
         BlockTimeSec: 0,
@@ -107,7 +108,7 @@ func GnolandInitChain(mut app Ref[GnoLandApp], gs GnoGenesisState) (ReplayReport
         GasMeter: store.NewInfiniteGasMeter(),
         IsCheckTx: false,
         RulesVersion: sdk.CmsRulesVersion(cms),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
     sdk.ParamsSet(mut ctx, "auth/max_memo_chars", i64_to_str(sdk.MAX_MEMO_CHARS))
     sdk.ParamsSet(mut ctx, "bank/send_enabled", "true")
@@ -149,9 +150,9 @@ func GnolandInitChain(mut app Ref[GnoLandApp], gs GnoGenesisState) (ReplayReport
     app.AppHash = cid.Hash
 
     rep := ReplayReport{TxsTotal: total, TxsOK: ok_cnt, TxsFailed: fail_cnt, FirstErr: first_err}
-    var fields []LogField = make([]LogField, 0)
-    push(mut fields, LogField{Key: "chain_id", Val: gs.ChainID})
-    push(mut fields, LogField{Key: "genesis_txs", Val: i64_to_str(total)})
+    var fields []log.LogField = make([]log.LogField, 0)
+    push(mut fields, log.LogField{Key: "chain_id", Val: gs.ChainID})
+    push(mut fields, log.LogField{Key: "genesis_txs", Val: i64_to_str(total)})
     _ = log.LoggerInfo(mut app.Logger, 0, "InitChain complete", fields)
     return rep, ""
 }
@@ -161,8 +162,8 @@ func GnolandCreditGenesisBalances(mut app Ref[GnoLandApp], sheet str) (i64, str)
     if is_nil(app) { return 0, "nil GnoLandApp" }
     bals, perr := ParseBalanceSheet(sheet)
     if perr != "" { return 0, perr }
-    var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
-    var ctx Ref[Context] = new(Context{
+    var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var ctx Ref[sdk.Context] = new(sdk.Context{
         ChainID: app.Base.ChainID,
         BlockHeight: app.Height,
         BlockTimeSec: 0,
@@ -170,7 +171,7 @@ func GnolandCreditGenesisBalances(mut app Ref[GnoLandApp], sheet str) (i64, str)
         GasMeter: store.NewInfiniteGasMeter(),
         IsCheckTx: false,
         RulesVersion: sdk.CmsRulesVersion(cms),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
     var i i64 = 0
     for i < len(bals) {
@@ -201,13 +202,13 @@ func GnolandBlockRefusal(app Ref[GnoLandApp], h i64) str {
     return ""
 }
 
-func GnolandBeginBlock(mut app Ref[GnoLandApp], req RequestBeginBlock) ResponseBeginBlock {
+func GnolandBeginBlock(mut app Ref[GnoLandApp], req abci.RequestBeginBlock) abci.ResponseBeginBlock {
     if is_nil(app) {
-        return ResponseBeginBlock{Base: abci.ResponseErr(1, "nil GnoLandApp")}
+        return abci.ResponseBeginBlock{Base: abci.ResponseErr(1, "nil GnoLandApp")}
     }
     refusal := GnolandBlockRefusal(app, req.Header.Height)
     if refusal != "" {
-        return ResponseBeginBlock{Base: abci.ResponseErr(99, refusal)}
+        return abci.ResponseBeginBlock{Base: abci.ResponseErr(99, refusal)}
     }
     app.Height = req.Header.Height
     app.BlockGasUsed = 0
@@ -217,7 +218,7 @@ func GnolandBeginBlock(mut app Ref[GnoLandApp], req RequestBeginBlock) ResponseB
 }
 
 // Unified Msg Router: handles both TM2 Bank MsgSend and all 5 GnoVM messages!
-func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[Context], msgs []MsgData) (str, str) {
+func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[sdk.Context], msgs []std.MsgData) (str, str) {
     var last_out str = ""
     var i i64 = 0
     for i < len(msgs) {
@@ -231,7 +232,7 @@ func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[Context], msgs []MsgD
             if derr != "" {
                 return "", derr
             }
-            var gm Ref[GasMeter] = ctx.GasMeter
+            var gm Ref[store.GasMeter] = ctx.GasMeter
             gerr := store.GasConsume(mut gm, 2000, "bankSend")
             if gerr != "" {
                 return "", gerr
@@ -246,7 +247,7 @@ func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[Context], msgs []MsgD
                   m.TypeURL == vm.TYPE_URL_MSG_RUN ||
                   m.TypeURL == vm.TYPE_URL_MSG_ENABLEPKG ||
                   m.TypeURL == vm.TYPE_URL_MSG_REJECTPKG {
-            var vmk Ref[VMKeeper] = app.Vmk
+            var vmk Ref[vm.VMKeeper] = app.Vmk
             out, verr := vm.VMProcessMsg(mut vmk, mut ctx, m)
             if verr != "" {
                 return "", verr
@@ -271,12 +272,12 @@ func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[Context], msgs []MsgD
 }
 
 // Populates MsgData.signers for all 5 GnoVM messages decoded from Amino Any envelopes.
-func GnolandHydrateTxSigners(tx_in Tx) (Tx, str) {
-    var tx Tx = tx_in
-    var msgs []MsgData = make([]MsgData, 0)
+func GnolandHydrateTxSigners(tx_in std.Tx) (std.Tx, str) {
+    var tx std.Tx = tx_in
+    var msgs []std.MsgData = make([]std.MsgData, 0)
     var i i64 = 0
     for i < len(tx.Msgs) {
-        var m MsgData = tx.Msgs[i]
+        var m std.MsgData = tx.Msgs[i]
         if len(m.Signers) == 0 {
             if m.TypeURL == vm.TYPE_URL_MSG_ADDPKG {
                 dm, err := vm.DecodeMsgAddPackage(m.Payload)
@@ -427,7 +428,7 @@ func extract_mempkg_type_json(msg_payload []u8, pkg_field_num i64) str {
     return ""
 }
 
-func gnoland_mempkg_amino_json(mp MemPackage, type_json str) str {
+func gnoland_mempkg_amino_json(mp vm.MemPackage, type_json str) str {
     var fs str = "["
     var i i64 = 0
     for i < len(mp.Files) {
@@ -444,7 +445,7 @@ func gnoland_mempkg_amino_json(mp MemPackage, type_json str) str {
     return out + "}"
 }
 
-func gnoland_msg_amino_json(m MsgData) (str, bool) {
+func gnoland_msg_amino_json(m std.MsgData) (str, bool) {
     if m.TypeURL == sdk.TYPE_URL_MSG_SEND {
         ms, err := sdk.DecodeMsgSend(m.Payload)
         if err != "" { return "", false }
@@ -517,7 +518,7 @@ func gnoland_msg_amino_json(m MsgData) (str, bool) {
 // Builds upstream canonical sorted Amino JSON SignDoc bytes for BOTH:
 //   (1) SIGN_LEDGER (fee: {amount:[{amount,denom}], gas})
 //   (2) SIGN_LEGACY (fee: {gas_fee, gas_wanted})
-func GnolandBuildAminoSignDocs(chain_id str, acc_num i64, seq i64, tx Tx) ([]u8, []u8) {
+func GnolandBuildAminoSignDocs(chain_id str, acc_num i64, seq i64, tx std.Tx) ([]u8, []u8) {
     var msgs_js str = "["
     var i i64 = 0
     for i < len(tx.Msgs) {
@@ -584,7 +585,7 @@ func GnolandDecodeBase64(s str) []u8 {
 }
 
 // Encodes bank.MsgSend with upstream Bech32 string addresses (1:1 gnolang/gno/tm2/pkg/sdk/bank/msgs.go).
-func EncodeUpstreamMsgSend(m MsgSend) []u8 {
+func EncodeUpstreamMsgSend(m sdk.MsgSend) []u8 {
     var buf []u8 = make([]u8, 0)
     _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
     amino.EncodeString(mut buf, crypto.AddressToBech32(m.FromAddress))
@@ -602,15 +603,15 @@ func BuildUpstreamSecp256k1Tx(
     chain_id str,
     acc_num i64,
     seq i64,
-    msgs []MsgData,
-    fee Fee,
+    msgs []std.MsgData,
+    fee std.Fee,
     memo str
 ) ([]u8, str) {
     pub, perr := crypto.Secp256k1PrivkeyPubkey(priv32)
     if perr != "" {
         return make([]u8, 0), perr
     }
-    unsigned_tx := Tx{Msgs: msgs, Fee: fee, Signatures: make([]Signature, 0), Memo: memo}
+    unsigned_tx := std.Tx{Msgs: msgs, Fee: fee, Signatures: make([]std.Signature, 0), Memo: memo}
     sdoc_ledger, _ := GnolandBuildAminoSignDocs(chain_id, acc_num, seq, unsigned_tx)
     if len(sdoc_ledger) == 0 {
         return make([]u8, 0), "failed to build Amino SignDoc"
@@ -665,8 +666,8 @@ func BuildUpstreamSecp256k1Tx(
 // Parses upstream `genesis_params.toml` (key = "val" or key = 123, ignoring # comments & [sections]).
 func GnolandApplyGenesisParams(mut app Ref[GnoLandApp], toml_raw str) (i64, str) {
     if is_nil(app) { return 0, "nil GnoLandApp" }
-    var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
-    var ctx Ref[Context] = new(Context{
+    var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var ctx Ref[sdk.Context] = new(sdk.Context{
         ChainID: app.Base.ChainID,
         BlockHeight: app.Height,
         BlockTimeSec: 0,
@@ -674,7 +675,7 @@ func GnolandApplyGenesisParams(mut app Ref[GnoLandApp], toml_raw str) (i64, str)
         GasMeter: store.NewInfiniteGasMeter(),
         IsCheckTx: false,
         RulesVersion: sdk.CmsRulesVersion(cms),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
     lines := SplitChar(toml_raw, 10)
     var applied i64 = 0
@@ -718,8 +719,8 @@ func GnolandApplyGenesisParams(mut app Ref[GnoLandApp], toml_raw str) (i64, str)
     return applied, ""
 }
 
-func DecodeUpstreamSigBytes(sbz []u8) (Signature, str) {
-    empty := Signature{PubKey: PubKeyEd25519{Data: make([]u8, 0)}, Signature: make([]u8, 0)}
+func DecodeUpstreamSigBytes(sbz []u8) (std.Signature, str) {
+    empty := std.Signature{PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)}, Signature: make([]u8, 0)}
     var pk []u8 = make([]u8, 0)
     var sig []u8 = make([]u8, 0)
     var soff i64 = 0
@@ -778,22 +779,22 @@ func DecodeUpstreamSigBytes(sbz []u8) (Signature, str) {
             return empty, "unexpected field in Signature"
         }
     }
-    return Signature{PubKey: PubKeyEd25519{Data: pk}, Signature: sig}, ""
+    return std.Signature{PubKey: crypto.PubKeyEd25519{Data: pk}, Signature: sig}, ""
 }
 
 // Decodes BOTH upstream Go Amino `std.Tx` (nested field 2 Fee, field 3 Signature w/ Any PubKey,
 // field 4 memo) AND legacy Aion `Tx` (field 2 varint gas_wanted, field 3 fee str, field 4 sig, field 5 memo).
-func GnolandDecodeTx(buf []u8) (Tx, str) {
-    empty := Tx{
-        Msgs: make([]MsgData, 0),
-        Fee: Fee{GasWanted: 0, GasFee: Coin{Denom: "", Amount: 0}},
-        Signatures: make([]Signature, 0),
+func GnolandDecodeTx(buf []u8) (std.Tx, str) {
+    empty := std.Tx{
+        Msgs: make([]std.MsgData, 0),
+        Fee: std.Fee{GasWanted: 0, GasFee: std.Coin{Denom: "", Amount: 0}},
+        Signatures: make([]std.Signature, 0),
         Memo: "",
     }
-    var msgs []MsgData = make([]MsgData, 0)
+    var msgs []std.MsgData = make([]std.MsgData, 0)
     var gw i64 = 0
-    var gf Coin = Coin{Denom: "", Amount: 0}
-    var sigs []Signature = make([]Signature, 0)
+    var gf std.Coin = std.Coin{Denom: "", Amount: 0}
+    var sigs []std.Signature = make([]std.Signature, 0)
     var memo str = ""
     var is_upstream bool = false
     var off i64 = 0
@@ -806,13 +807,13 @@ func GnolandDecodeTx(buf []u8) (Tx, str) {
             if e != "" { return empty, e }
             env, ae := amino.UnmarshalAny(abz, 0)
             if ae != "" { return empty, ae }
-            var signers []Address = make([]Address, 0)
+            var signers []crypto.Address = make([]crypto.Address, 0)
             if env.TypeURL == sdk.TYPE_URL_MSG_SEND {
                 ms, me := sdk.DecodeMsgSend(env.Value)
                 if me != "" { return empty, me }
                 push(mut signers, ms.FromAddress)
             }
-            push(mut msgs, MsgData{TypeURL: env.TypeURL, Signers: signers, Payload: env.Value})
+            push(mut msgs, std.MsgData{TypeURL: env.TypeURL, Signers: signers, Payload: env.Value})
             off = off + n
         } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
             // Upstream std.Tx nested Fee { 1: sint64 gas_wanted, 2: string gas_fee }
@@ -893,24 +894,24 @@ func GnolandDecodeTx(buf []u8) (Tx, str) {
             return empty, "unexpected field in Tx"
         }
     }
-    return Tx{Msgs: msgs, Fee: Fee{GasWanted: gw, GasFee: gf}, Signatures: sigs, Memo: memo}, ""
+    return std.Tx{Msgs: msgs, Fee: std.Fee{GasWanted: gw, GasFee: gf}, Signatures: sigs, Memo: memo}, ""
 }
 
 // Helper: resolves EVERY signer's own (account_number, sequence) to construct per-signer upstream Amino SignDocs.
-func gnoland_amino_sign_docs_multi_for_cms(cms Ref[CacheMultiStore], chain_id str, tx Tx) ([]Bytes, []Bytes) {
-    var out1 []Bytes = make([]Bytes, 0)
-    var out2 []Bytes = make([]Bytes, 0)
+func gnoland_amino_sign_docs_multi_for_cms(cms Ref[store.CacheMultiStore], chain_id str, tx std.Tx) ([]merkle.Bytes, []merkle.Bytes) {
+    var out1 []merkle.Bytes = make([]merkle.Bytes, 0)
+    var out2 []merkle.Bytes = make([]merkle.Bytes, 0)
     signers := std.TxGetSigners(tx)
     var i i64 = 0
     for i < len(signers) {
         acc, ok := sdk.CmsAuthGetAccount(cms, signers[i])
         if !ok {
-            push(mut out1, Bytes{Data: make([]u8, 0)})
-            push(mut out2, Bytes{Data: make([]u8, 0)})
+            push(mut out1, merkle.Bytes{Data: make([]u8, 0)})
+            push(mut out2, merkle.Bytes{Data: make([]u8, 0)})
         } else {
             s1, s2 := GnolandBuildAminoSignDocs(chain_id, acc.AccountNumber, acc.Sequence, tx)
-            push(mut out1, Bytes{Data: s1})
-            push(mut out2, Bytes{Data: s2})
+            push(mut out1, merkle.Bytes{Data: s1})
+            push(mut out2, merkle.Bytes{Data: s2})
         }
         i++
     }
@@ -918,7 +919,7 @@ func gnoland_amino_sign_docs_multi_for_cms(cms Ref[CacheMultiStore], chain_id st
 }
 
 // Stateless basic validation of every message, before any fee or sequence change (as Go's runTx).
-func gnoland_validate_msgs_basic(msgs []MsgData) str {
+func gnoland_validate_msgs_basic(msgs []std.MsgData) str {
     var i i64 = 0
     for i < len(msgs) {
         m := msgs[i]
@@ -981,7 +982,7 @@ func gnoland_validate_msgs_basic(msgs []MsgData) str {
 
 // Encodes ResponseDeliverTx as exact upstream Amino protobuf for `.app/simulate`:
 //   message ResponseDeliverTx { 1: ResponseBase, 2: sint64 gas_wanted, 3: sint64 gas_used }
-func encode_abci_response_deliver_tx_proto(rb ResponseBase, gas_wanted i64, gas_used i64) []u8 {
+func encode_abci_response_deliver_tx_proto(rb abci.ResponseBase, gas_wanted i64, gas_used i64) []u8 {
     var base_buf []u8 = make([]u8, 0)
     if rb.Code != 0 {
         var se_val []u8 = make([]u8, 0)
@@ -1016,7 +1017,7 @@ func encode_abci_response_deliver_tx_proto(rb ResponseBase, gas_wanted i64, gas_
 }
 
 // Executes a throwaway dry-run simulation for ABCI `.app/simulate` (never mutates committed state).
-func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (ResponseBase, i64, i64) {
+func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (abci.ResponseBase, i64, i64) {
     tx0, derr := GnolandDecodeTx(tx_bytes)
     if derr != "" {
         return abci.ResponseErr(2, "tx decode failed: " + derr), 0, 0
@@ -1027,9 +1028,9 @@ func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (ResponseBase, 
     }
     var gw i64 = tx.Fee.GasWanted
     if gw <= 0 { gw = 10000000 }
-    var gm Ref[GasMeter] = store.NewGasMeter(gw)
-    var sim_branch Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
-    var sim_ctx Ref[Context] = new(Context{
+    var gm Ref[store.GasMeter] = store.NewGasMeter(gw)
+    var sim_branch Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var sim_ctx Ref[sdk.Context] = new(sdk.Context{
         ChainID: app.Base.ChainID,
         BlockHeight: app.Base.DeliverHeight,
         BlockTimeSec: app.Base.DeliverTime,
@@ -1037,13 +1038,13 @@ func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (ResponseBase, 
         GasMeter: gm,
         IsCheckTx: false,
         RulesVersion: sdk.CmsRulesVersion(sim_branch),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
     // Charge txSize + sigVerify baseline gas to mirror real AnteHandler
     sz_gas, _ := sdk.AnteTxSizeGasSafe(len(tx_bytes))
     _ = store.GasConsume(mut gm, sz_gas + sdk.ED25519_SIG_GAS, "simulateAnte")
 
-    var m Ref[GnoMachine] = app.Vmk.Machine
+    var m Ref[gnovm.GnoMachine] = app.Vmk.Machine
     snap_avl := gnovm.StoreSnapshot(m.Store)
     snap_bc := gnovm.BcTxBegin(mut m)
     snap_metas := vm.VMSnapshotMetas(app.Vmk)
@@ -1051,10 +1052,10 @@ func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (ResponseBase, 
     out, msg_err := gnoland_run_msgs(mut app, mut sim_ctx, tx.Msgs)
 
     // ALWAYS roll back VM & metadata on simulate; sim_branch is never written!
-    var rstats Ref[BcRunStats] = vm.EmptyBcStats()
+    var rstats Ref[gnovm.BcRunStats] = vm.EmptyBcStats()
     _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
     _ = gnovm.StoreRollback(mut m.Store, snap_avl)
-    var vmk_rb Ref[VMKeeper] = app.Vmk
+    var vmk_rb Ref[vm.VMKeeper] = app.Vmk
     vm.VMRollbackMetas(mut vmk_rb, snap_metas)
 
     gu := store.GasConsumedToLimit(gm)
@@ -1067,7 +1068,7 @@ func gnoland_simulate_tx(mut app Ref[GnoLandApp], tx_bytes []u8) (ResponseBase, 
 // Executes a raw Tx in CheckTx (persistent checkState nonce pipelining) or DeliverTx
 // (AnteHandler checkpointed so failed msgs still pay fee -> fee_collector and bump sequence,
 //  while CacheMultiStore msg_branch, GnoMachine, and VMKeeper.pkg_metas roll back atomically!).
-func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_sig bool) (ResponseBase, i64, i64) {
+func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_sig bool) (abci.ResponseBase, i64, i64) {
     if is_nil(app) {
         return abci.ResponseErr(1, "nil GnoLandApp"), 0, 0
     }
@@ -1083,19 +1084,19 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
     if !std.GasWantedValid(gw) {
         return abci.ResponseErr(3, "invalid gas_wanted"), 0, 0
     }
-    var gm Ref[GasMeter] = store.NewGasMeter(gw)
+    var gm Ref[store.GasMeter] = store.NewGasMeter(gw)
     mverr := gnoland_validate_msgs_basic(tx.Msgs)
     if mverr != "" {
         return abci.ResponseErr(3, mverr), gw, 0
     }
 
     if is_check {
-        var ba Ref[BaseApp] = app.Base
+        var ba Ref[sdk.BaseApp] = app.Base
         if is_nil(ba.CheckCms) {
             ba.CheckCms = store.RmsCacheMultiStore(ba.Rms)
         }
-        var chk_branch Ref[CacheMultiStore] = store.CmsClone(ba.CheckCms)
-        var chk_ctx Ref[Context] = new(Context{
+        var chk_branch Ref[store.CacheMultiStore] = store.CmsClone(ba.CheckCms)
+        var chk_ctx Ref[sdk.Context] = new(sdk.Context{
             ChainID: ba.ChainID,
             BlockHeight: ba.DeliverHeight,
             BlockTimeSec: ba.DeliverTime,
@@ -1103,7 +1104,7 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
             GasMeter: gm,
             IsCheckTx: true,
             RulesVersion: sdk.CmsRulesVersion(chk_branch),
-            Events: make([]Event, 0),
+            Events: make([]abci.Event, 0),
         })
         if !skip_sig {
             sdocs1, sdocs2 := gnoland_amino_sign_docs_multi_for_cms(chk_branch, ba.ChainID, tx)
@@ -1117,13 +1118,13 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
     }
 
     // DeliverTx Phase 1: AnteHandler on isolated branch over deliver_cms (never mutates live rms before Commit!).
-    var ba_del Ref[BaseApp] = app.Base
+    var ba_del Ref[sdk.BaseApp] = app.Base
     if is_nil(ba_del.DeliverCms) {
         ba_del.DeliverCms = store.RmsCacheMultiStore(ba_del.Rms)
     }
     if !skip_sig {
-        var ante_branch Ref[CacheMultiStore] = store.CmsBranch(ba_del.DeliverCms)
-        var ante_ctx Ref[Context] = new(Context{
+        var ante_branch Ref[store.CacheMultiStore] = store.CmsBranch(ba_del.DeliverCms)
+        var ante_ctx Ref[sdk.Context] = new(sdk.Context{
             ChainID: ba_del.ChainID,
             BlockHeight: ba_del.DeliverHeight,
             BlockTimeSec: ba_del.DeliverTime,
@@ -1131,7 +1132,7 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
             GasMeter: gm,
             IsCheckTx: false,
             RulesVersion: sdk.CmsRulesVersion(ante_branch),
-            Events: make([]Event, 0),
+            Events: make([]abci.Event, 0),
         })
         sdocs1, sdocs2 := gnoland_amino_sign_docs_multi_for_cms(ante_branch, ba_del.ChainID, tx)
         ante_err := sdk.RunAnteHandlerMultiEx(mut ante_ctx, tx, len(tx_bytes), ba_del.HasMinGp, ba_del.MinGasPrice, sdocs1, sdocs2)
@@ -1143,8 +1144,8 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
     }
 
     // DeliverTx Phase 2: Message execution on isolated msg_branch over deliver_cms + GnoMachine + VMKeeper.pkg_metas snapshot!
-    var msg_branch Ref[CacheMultiStore] = store.CmsBranch(ba_del.DeliverCms)
-    var msg_ctx Ref[Context] = new(Context{
+    var msg_branch Ref[store.CacheMultiStore] = store.CmsBranch(ba_del.DeliverCms)
+    var msg_ctx Ref[sdk.Context] = new(sdk.Context{
         ChainID: ba_del.ChainID,
         BlockHeight: ba_del.DeliverHeight,
         BlockTimeSec: ba_del.DeliverTime,
@@ -1152,20 +1153,20 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
         GasMeter: gm,
         IsCheckTx: false,
         RulesVersion: sdk.CmsRulesVersion(msg_branch),
-        Events: make([]Event, 0),
+        Events: make([]abci.Event, 0),
     })
 
-    var m Ref[GnoMachine] = app.Vmk.Machine
+    var m Ref[gnovm.GnoMachine] = app.Vmk.Machine
     snap_avl := gnovm.StoreSnapshot(m.Store)
     snap_bc := gnovm.BcTxBegin(mut m)
     snap_metas := vm.VMSnapshotMetas(app.Vmk)
 
     out, msg_err := gnoland_run_msgs(mut app, mut msg_ctx, tx.Msgs)
     if msg_err != "" {
-        var rstats Ref[BcRunStats] = vm.EmptyBcStats()
+        var rstats Ref[gnovm.BcRunStats] = vm.EmptyBcStats()
         _ = gnovm.BcTxRollback(mut m, snap_bc, mut rstats)
         _ = gnovm.StoreRollback(mut m.Store, snap_avl)
-        var vmk_rb Ref[VMKeeper] = app.Vmk
+        var vmk_rb Ref[vm.VMKeeper] = app.Vmk
         vm.VMRollbackMetas(mut vmk_rb, snap_metas)
         // msg_branch dropped WITHOUT cms_write (AnteHandler fee + sequence stay committed!).
         return abci.ResponseErr(5, msg_err), gw, store.GasConsumedToLimit(gm)
@@ -1173,29 +1174,29 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
     gnovm.BcTxFinish(mut m, snap_bc)
     store.CmsWrite(mut msg_branch)
     _ = gnovm.BcCollect(mut m)
-    var resp_ok ResponseBase = abci.ResponseOK(str_to_bytes(out))
+    var resp_ok abci.ResponseBase = abci.ResponseOK(str_to_bytes(out))
     resp_ok.Events = msg_ctx.Events
     return resp_ok, gw, store.GasConsumedToLimit(gm)
 }
 
-func GnolandCheckTx(mut app Ref[GnoLandApp], req RequestCheckTx) ResponseCheckTx {
+func GnolandCheckTx(mut app Ref[GnoLandApp], req abci.RequestCheckTx) abci.ResponseCheckTx {
     base, gw, gu := gnoland_run_tx(mut app, req.Tx, true, false)
-    return ResponseCheckTx{Base: base, GasWanted: gw, GasUsed: gu}
+    return abci.ResponseCheckTx{Base: base, GasWanted: gw, GasUsed: gu}
 }
 
-func GnolandDeliverTxEx(mut app Ref[GnoLandApp], tx_bytes []u8, skip_sig bool) ResponseDeliverTx {
+func GnolandDeliverTxEx(mut app Ref[GnoLandApp], tx_bytes []u8, skip_sig bool) abci.ResponseDeliverTx {
     base, gw, gu := gnoland_run_tx(mut app, tx_bytes, false, skip_sig)
     if !is_nil(app) && gu > 0 {
         app.BlockGasUsed = app.BlockGasUsed + gu
     }
-    return ResponseDeliverTx{Base: base, GasWanted: gw, GasUsed: gu}
+    return abci.ResponseDeliverTx{Base: base, GasWanted: gw, GasUsed: gu}
 }
 
-func GnolandDeliverTx(mut app Ref[GnoLandApp], req RequestDeliverTx) ResponseDeliverTx {
+func GnolandDeliverTx(mut app Ref[GnoLandApp], req abci.RequestDeliverTx) abci.ResponseDeliverTx {
     return GnolandDeliverTxEx(mut app, req.Tx, false)
 }
 
-func GnolandQueueValidatorUpdate(mut app Ref[GnoLandApp], vu ValidatorUpdate) {
+func GnolandQueueValidatorUpdate(mut app Ref[GnoLandApp], vu abci.ValidatorUpdate) {
     if !is_nil(app) {
         push(mut app.PendingValUpdates, vu)
     }
@@ -1214,8 +1215,8 @@ func GnolandRecordEvidenceSlash(mut app Ref[GnoLandApp], count i64) {
 }
 
 // EndBlock output that does not depend on the block's txs; the disk restore runs it for empty blocks.
-func gnoland_end_block_tail(mut app Ref[GnoLandApp], h i64, resp ResponseEndBlock) ResponseEndBlock {
-    var r ResponseEndBlock = resp
+func gnoland_end_block_tail(mut app Ref[GnoLandApp], h i64, resp abci.ResponseEndBlock) abci.ResponseEndBlock {
+    var r abci.ResponseEndBlock = resp
     if is_nil(app) {
         return r
     }
@@ -1225,17 +1226,17 @@ func gnoland_end_block_tail(mut app Ref[GnoLandApp], h i64, resp ResponseEndBloc
             push(mut r.ValidatorUpdates, app.PendingValUpdates[vi])
             vi++
         }
-        app.PendingValUpdates = make([]ValidatorUpdate, 0)
+        app.PendingValUpdates = make([]abci.ValidatorUpdate, 0)
     }
     nv, ncheck := gnoland_apply_due_upgrade(mut app, h)
     if nv > 0 {
-        var uattrs []EventAttribute = make([]EventAttribute, 0)
-        push(mut uattrs, EventAttribute{Key: "rules_version", Value: i64_to_str(nv)})
+        var uattrs []abci.EventAttribute = make([]abci.EventAttribute, 0)
+        push(mut uattrs, abci.EventAttribute{Key: "rules_version", Value: i64_to_str(nv)})
         if ncheck != "" {
-            push(mut uattrs, EventAttribute{Key: "needs_binary", Value: ncheck})
+            push(mut uattrs, abci.EventAttribute{Key: "needs_binary", Value: ncheck})
             app.NeedsBinary = ncheck
         }
-        push(mut r.Base.Events, Event{Kind: "upgrade_applied", Attrs: uattrs})
+        push(mut r.Base.Events, abci.Event{Kind: "upgrade_applied", Attrs: uattrs})
     }
     // The halt height is an operator setting (D8): the node layer acts on it, never a response.
     return r
@@ -1243,8 +1244,8 @@ func gnoland_end_block_tail(mut app Ref[GnoLandApp], h i64, resp ResponseEndBloc
 
 // EndBlocker: runs GasPriceKeeper dynamic fee floor update, governance ValidatorUpdates,
 // pkg/upgrades scheduled halt check, and structured pkg/log block summary.
-func GnolandEndBlock(mut app Ref[GnoLandApp], req RequestEndBlock) ResponseEndBlock {
-    var resp ResponseEndBlock = sdk.BaseAppEndBlock(mut app.Base, req)
+func GnolandEndBlock(mut app Ref[GnoLandApp], req abci.RequestEndBlock) abci.ResponseEndBlock {
+    var resp abci.ResponseEndBlock = sdk.BaseAppEndBlock(mut app.Base, req)
     if is_nil(app) {
         return resp
     }
@@ -1257,21 +1258,21 @@ func GnolandEndBlock(mut app Ref[GnoLandApp], req RequestEndBlock) ResponseEndBl
     // 2-3. Governance ValidatorUpdates and upgrade ledger halt check (pkg/upgrades)
     resp = gnoland_end_block_tail(mut app, req.Height, resp)
     // 4. Structured pkg/log EndBlock entry
-    var fields []LogField = make([]LogField, 0)
-    push(mut fields, LogField{Key: "height", Val: i64_to_str(req.Height)})
-    push(mut fields, LogField{Key: "block_gas", Val: i64_to_str(app.BlockGasUsed)})
-    push(mut fields, LogField{Key: "gas_price", Val: i64_to_str(app.MinGasPriceAmt) + ugnot.DENOM + "/" + i64_to_str(app.MinGasPriceGas) + "gas"})
+    var fields []log.LogField = make([]log.LogField, 0)
+    push(mut fields, log.LogField{Key: "height", Val: i64_to_str(req.Height)})
+    push(mut fields, log.LogField{Key: "block_gas", Val: i64_to_str(app.BlockGasUsed)})
+    push(mut fields, log.LogField{Key: "gas_price", Val: i64_to_str(app.MinGasPriceAmt) + ugnot.DENOM + "/" + i64_to_str(app.MinGasPriceGas) + "gas"})
     _ = log.LoggerInfo(mut app.Logger, req.Height, "EndBlock", fields)
     return resp
 }
 
 const IAVL_KEEP_VERSIONS i64 = 256
 
-func GnolandCommit(mut app Ref[GnoLandApp]) ResponseCommit {
+func GnolandCommit(mut app Ref[GnoLandApp]) abci.ResponseCommit {
     resp := sdk.BaseAppCommit(mut app.Base)
     if resp.Base.Code == 0 {
         app.AppHash = resp.Data
-        var rms Ref[RootMultiStore] = app.Base.Rms
+        var rms Ref[store.RootMultiStore] = app.Base.Rms
         ver := store.RmsLastCommitID(rms).Version
         if ver > IAVL_KEEP_VERSIONS {
             store.RmsPruneBelow(mut rms, ver - IAVL_KEEP_VERSIONS)
@@ -1284,18 +1285,18 @@ func GnolandCommit(mut app Ref[GnoLandApp]) ResponseCommit {
 // Unified ABCI Query Router (vm/*, auth/accounts/*, bank/balances/*, .app/*, store/*)
 // =========================================================================
 
-func GnolandQuery(mut app Ref[GnoLandApp], req RequestQuery) ResponseQuery {
+func GnolandQuery(mut app Ref[GnoLandApp], req abci.RequestQuery) abci.ResponseQuery {
     if is_nil(app) {
-        return ResponseQuery{Base: abci.ResponseErr(1, "nil GnoLandApp"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseErr(1, "nil GnoLandApp"), Key: req.Data, Value: make([]u8, 0), Height: req.Height, ProofOK: false}
     }
     if req.Path == ".app/version" {
         ver := "v1.0.0"
-        return ResponseQuery{Base: abci.ResponseOK(str_to_bytes(ver)), Key: str_to_bytes(req.Path), Value: str_to_bytes(ver), Height: app.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(ver)), Key: str_to_bytes(req.Path), Value: str_to_bytes(ver), Height: app.Height, ProofOK: false}
     }
     if req.Path == ".app/simulate" {
         rb, gw, gu := gnoland_simulate_tx(mut app, req.Data)
         pb := encode_abci_response_deliver_tx_proto(rb, gw, gu)
-        return ResponseQuery{Base: abci.ResponseOK(pb), Key: str_to_bytes(req.Path), Value: pb, Height: app.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseOK(pb), Key: str_to_bytes(req.Path), Value: pb, Height: app.Height, ProofOK: false}
     }
     if req.Path == "auth/gasprice" {
         var gp_gas i64 = app.MinGasPriceGas
@@ -1309,23 +1310,23 @@ func GnolandQuery(mut app Ref[GnoLandApp], req RequestQuery) ResponseQuery {
             gp_denom = app.Base.MinGasPrice.Price.Denom
         }
         js := "{\"gas\":\"" + i64_to_str(gp_gas) + "\",\"price\":\"" + i64_to_str(gp_amt) + gp_denom + "\"}"
-        return ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
     }
     if vm.HasPrefixStr(req.Path, "vm/") {
-        var vmk Ref[VMKeeper] = app.Vmk
-        var qcms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+        var vmk Ref[vm.VMKeeper] = app.Vmk
+        var qcms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
         return vm.VMQueryWithCms(mut vmk, qcms, req)
     }
     if vm.HasPrefixStr(req.Path, "auth/accounts/") {
         addr_s := str_slice(req.Path, 14, len(req.Path))
         addr, aerr := crypto.AddressFromBech32(addr_s)
         if aerr != "" {
-            return ResponseQuery{Base: abci.ResponseErr(2, "invalid address: " + aerr), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(2, "invalid address: " + aerr), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
         }
-        var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+        var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
         acc, ok := sdk.CmsAuthGetAccount(cms, addr)
         if !ok {
-            return ResponseQuery{Base: abci.ResponseErr(6, "account not found: " + addr_s), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(6, "account not found: " + addr_s), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
         }
         var pk_json str = "null"
         if acc.HasPubKey && len(acc.PubKey.Data) == 33 {
@@ -1352,22 +1353,22 @@ func GnolandQuery(mut app Ref[GnoLandApp], req RequestQuery) ResponseQuery {
             }
         }
         js := "{\"BaseAccount\":{\"address\":\"" + addr_s + "\",\"coins\":\"" + std.CoinsToString(acc.Coins) + "\",\"public_key\":" + pk_json + ",\"account_number\":\"" + i64_to_str(acc.AccountNumber) + "\",\"sequence\":\"" + i64_to_str(acc.Sequence) + "\"},\"attributes\":\"0\"}"
-        return ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
     }
     if vm.HasPrefixStr(req.Path, "bank/balances/") {
         addr_s := str_slice(req.Path, 14, len(req.Path))
         addr, aerr := crypto.AddressFromBech32(addr_s)
         if aerr != "" {
-            return ResponseQuery{Base: abci.ResponseErr(2, "invalid address: " + aerr), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
+            return abci.ResponseQuery{Base: abci.ResponseErr(2, "invalid address: " + aerr), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
         }
-        var cms Ref[CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+        var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
         acc, ok := sdk.CmsAuthGetAccount(cms, addr)
         var cs_str str = ""
         if ok {
             cs_str = std.CoinsToString(acc.Coins)
         }
         js := "\"" + cs_str + "\""
-        return ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
+        return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
     }
     if vm.HasPrefixStr(req.Path, "store/") {
         rest := str_slice(req.Path, 6, len(req.Path))
@@ -1378,5 +1379,5 @@ func GnolandQuery(mut app Ref[GnoLandApp], req RequestQuery) ResponseQuery {
             return sdk.BaseAppQueryStore(app.Base, sname, str_to_bytes(key_s), req.Height)
         }
     }
-    return ResponseQuery{Base: abci.ResponseErr(3, "unknown query path: " + req.Path), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
+    return abci.ResponseQuery{Base: abci.ResponseErr(3, "unknown query path: " + req.Path), Key: req.Data, Value: make([]u8, 0), Height: app.Height, ProofOK: false}
 }

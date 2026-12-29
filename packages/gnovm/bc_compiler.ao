@@ -96,7 +96,7 @@ func bcc_new_fn(
 }
 
 func bcc_emit(mut env Ref[BcCompileEnv], ci i64, ins BcInstr) i64 {
-    var c Ref[BcFnCompiler] = env.comps[ci]
+    _ = ci
     var p Ref[BcProgram] = env.prog
     idx := len(p.Code)
     push(mut p.Code, ins)
@@ -104,12 +104,11 @@ func bcc_emit(mut env Ref[BcCompileEnv], ci i64, ins BcInstr) i64 {
 }
 
 func bcc_emit_op(mut env Ref[BcCompileEnv], ci i64, op i64, a i64, b i64, line i64) i64 {
-    var c Ref[BcFnCompiler] = env.comps[ci]
     return bcc_emit(mut env, ci, BcInstr{Op: op, A: a, B: b, Line: line})
 }
 
 func bcc_patch(mut env Ref[BcCompileEnv], ci i64, ip i64, target i64) i64 {
-    var c Ref[BcFnCompiler] = env.comps[ci]
+    _ = ci
     var p Ref[BcProgram] = env.prog
     with mut code := p.Code {
         clen := len(code)
@@ -124,6 +123,7 @@ func bcc_patch(mut env Ref[BcCompileEnv], ci i64, ip i64, target i64) i64 {
 
 func bcc_cur_ip(env Ref[BcCompileEnv], ci i64) i64 {
     c := env.comps[ci]
+    _ = c
     return len(env.prog.Code)
 }
 
@@ -147,7 +147,7 @@ func bcc_define_local(mut env Ref[BcCompileEnv], ci i64, name str) i64 {
     top_idx := len(c.scopes) - 1
     if top_idx >= 0 {
         top0 := c.scopes[top_idx]
-        if map_has(top0.vars, name) == 1 {
+        if map_has(top0.vars, name) {
             return map_get(top0.vars, name)
         }
     }
@@ -165,7 +165,7 @@ func bcc_lookup_local(env Ref[BcCompileEnv], ci i64, name str) i64 {
     var i i64 = len(c.scopes) - 1
     for i >= 0 {
         sc := c.scopes[i]
-        if map_has(sc.vars, name) == 1 {
+        if map_has(sc.vars, name) {
             return map_get(sc.vars, name)
         }
         i--
@@ -181,10 +181,10 @@ func bcc_lookup_var_type(env Ref[BcCompileEnv], ci i64, name str) Ref[GnoType] {
         var i i64 = len(cur.scopes) - 1
         for i >= 0 {
             sc := cur.scopes[i]
-            if map_has(sc.var_types, name) == 1 {
+            if map_has(sc.var_types, name) {
                 return map_get(sc.var_types, name)
             }
-            if map_has(sc.vars, name) == 1 {
+            if map_has(sc.vars, name) {
                 return nil
             }
             i--
@@ -206,7 +206,7 @@ func bcc_lookup_var_type(env Ref[BcCompileEnv], ci i64, name str) Ref[GnoType] {
 func bcc_resolve_named_ty(env Ref[BcCompileEnv], ci i64, t Ref[GnoType], depth i64) Ref[GnoType] {
     c := env.comps[ci]
     if is_nil(t) || depth > 8 { return t }
-    if t.Kind == 0 && len(t.Pkg) == 0 && !is_nil(c.pkg) && map_has(c.pkg.Types, t.Name) == 1 {
+    if t.Kind == 0 && len(t.Pkg) == 0 && !is_nil(c.pkg) && map_has(c.pkg.Types, t.Name) {
         return bcc_resolve_named_ty(env, ci, map_get(c.pkg.Types, t.Name), depth + 1)
     }
     return t
@@ -232,7 +232,7 @@ func bcc_infer_static_ty(env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], depth i6
         return nil
     }
     if e.Kind == 9 && len(e.Args) == 1 && !is_nil(e.X) {
-        if e.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Types, e.X.Name) == 1 {
+        if e.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Types, e.X.Name) {
             return map_get(c.pkg.Types, e.X.Name)
         }
         if e.X.Kind == 16 && !is_nil(e.X.Ty) {
@@ -269,7 +269,7 @@ func bcc_resolve_upval(mut env Ref[BcCompileEnv], ci i64, name str) i64 {
     if c.parent_idx < 0 {
         return -1
     }
-    if map_has(c.upval_by_nm, name) == 1 {
+    if map_has(c.upval_by_nm, name) {
         return map_get(c.upval_by_nm, name)
     }
     par_i := c.parent_idx
@@ -345,13 +345,13 @@ func stdlib_import_path_to_canon(ipath str) str {
 }
 
 func stdlib_canon_alias(pkg Ref[GnoPkg], alias str) str {
-    if !is_nil(pkg) && map_has(pkg.Imports, alias) == 1 {
+    if !is_nil(pkg) && map_has(pkg.Imports, alias) {
         return stdlib_import_path_to_canon(map_get(pkg.Imports, alias))
     }
     if !is_nil(pkg) {
-        if map_has(pkg.Funcs, alias) == 1 || map_has(pkg.Types, alias) == 1 ||
-           map_has(pkg.Structs, alias) == 1 || map_has(pkg.Ifaces, alias) == 1 ||
-           map_has(pkg.ConstVals, alias) == 1 {
+        if map_has(pkg.Funcs, alias) || map_has(pkg.Types, alias) ||
+           map_has(pkg.Structs, alias) || map_has(pkg.Ifaces, alias) ||
+           map_has(pkg.ConstVals, alias) {
             return ""
         }
         var vi i64 = 0
@@ -381,6 +381,7 @@ func bcc_resolve_stdlib_pkg_alias(env Ref[BcCompileEnv], ci i64, alias str) str 
 
 func BccIsStdlibPkgAlias(env Ref[BcCompileEnv], ci i64, alias str) i64 {
     c := env.comps[ci]
+    _ = c
     if len(bcc_resolve_stdlib_pkg_alias(env, ci, alias)) > 0 {
         return 1
     }
@@ -403,7 +404,7 @@ func bcc_expr_has_nonconst_ident(env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) 
         return 0
     case 1:
         if e.Name == "iota" || e.Name == "true" || e.Name == "false" { return 0 }
-        if map_has(c.local_const_vals, e.Name) == 1 { return 0 }
+        if map_has(c.local_const_vals, e.Name) { return 0 }
         if bcc_lookup_local(env, ci, e.Name) >= 0 { return 1 }
         if bcc_has_enclosing_local(env, ci, e.Name) == 1 { return 1 }
         return 0
@@ -433,6 +434,7 @@ func bcc_is_builtin_num_ty(tn str) i64 {
 
 func bcc_emit_folded_cval(mut env Ref[BcCompileEnv], ci i64, ex Ref[GnoConstVal], raw_text str, line i64) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
+    _ = c
     if is_nil(ex) || ex.kind == 0 || len(ex.err) > 0 { return 0 }
     if ex.is_typed == 1 && bcc_is_builtin_num_ty(ex.type_name) == 0 {
         return 0
@@ -523,7 +525,7 @@ func bcc_eval_const_i64(env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) (i64, i64
     if e.Kind == 2 || e.Kind == 4 { return e.Ival, 1 }
     if e.Kind == 1 {
         if e.Name == "iota" { return c.iota_val, 1 }
-        if map_has(c.local_consts, e.Name) == 1 { return map_get(c.local_consts, e.Name), 1 }
+        if map_has(c.local_consts, e.Name) { return map_get(c.local_consts, e.Name), 1 }
         return 0, 0
     }
     if e.Kind == 7 {
@@ -563,9 +565,9 @@ func bcc_lookup_local_type(env Ref[BcCompileEnv], ci i64, name str) (Ref[GnoType
         var i i64 = len(cur.scopes) - 1
         for i >= 0 {
             sc := cur.scopes[i]
-            if map_has(sc.types, name) == 1 {
+            if map_has(sc.types, name) {
                 var is_al i64 = 0
-                if map_has(sc.type_aliases, name) == 1 { is_al = map_get(sc.type_aliases, name) }
+                if map_has(sc.type_aliases, name) { is_al = map_get(sc.type_aliases, name) }
                 return map_get(sc.types, name), is_al
             }
             i--
@@ -577,6 +579,7 @@ func bcc_lookup_local_type(env Ref[BcCompileEnv], ci i64, name str) (Ref[GnoType
 
 func bcc_resolve_type_d(env Ref[BcCompileEnv], ci i64, ty Ref[GnoType], depth i64) Ref[GnoType] {
     c := env.comps[ci]
+    _ = c
     if is_nil(ty) || depth > 8 { return ty }
     if ty.Kind == 0 && len(ty.Pkg) == 0 && len(ty.Name) > 0 {
         lt, is_al := bcc_lookup_local_type(env, ci, ty.Name)
@@ -655,6 +658,7 @@ func bcc_resolve_type_d(env Ref[BcCompileEnv], ci i64, ty Ref[GnoType], depth i6
 
 func bcc_resolve_type(env Ref[BcCompileEnv], ci i64, ty Ref[GnoType]) Ref[GnoType] {
     c := env.comps[ci]
+    _ = c
     return bcc_resolve_type_d(env, ci, ty, 0)
 }
 
@@ -663,14 +667,14 @@ func bcc_is_type_ident(env Ref[BcCompileEnv], ci i64, name str) i64 {
     if bcc_has_enclosing_local(env, ci, name) == 1 {
         return 0
     }
-    if map_has(c.local_types, name) == 1 {
+    if map_has(c.local_types, name) {
         return 1
     }
     if is_builtin_type_name(name) == 1 {
         return 1
     }
     if !is_nil(c.pkg) {
-        if map_has(c.pkg.Types, name) == 1 || map_has(c.pkg.Structs, name) == 1 || map_has(c.pkg.Ifaces, name) == 1 {
+        if map_has(c.pkg.Types, name) || map_has(c.pkg.Structs, name) || map_has(c.pkg.Ifaces, name) {
             return 1
         }
     }
@@ -682,7 +686,7 @@ func bcc_is_builtin_fn(env Ref[BcCompileEnv], ci i64, name str) i64 {
     if bcc_has_enclosing_local(env, ci, name) == 1 {
         return 0
     }
-    if !is_nil(c.pkg) && map_has(c.pkg.Funcs, name) == 1 {
+    if !is_nil(c.pkg) && map_has(c.pkg.Funcs, name) {
         return 0
     }
     switch name {
@@ -777,7 +781,7 @@ func bcc_compile_lvalue_addr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) 
     }
     if e.Kind == 10 {
         // pkg.Var (foreign package global write — still emit ADDR_GLOBAL so write guard catches it!)
-        if !is_nil(e.X) && e.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.Name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.Name) == 1 {
+        if !is_nil(e.X) && e.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.Name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.Name) {
             ipath := map_get(c.pkg.Imports, e.X.Name)
             bcc_emit(mut env, ci, BcInstr{Op: BC_ADDR_GLOBAL, Sval: e.Name, Sval2: ipath, Line: e.Line})
             return 1
@@ -914,7 +918,7 @@ func bcc_compile_call_common(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], 
             bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_CONV, Ty: new(GnoType{Kind: 1, Elem: e.X.X.Ty}), Line: e.Line})
             return 0
         }
-        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.X.Name) == 1 {
+        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.X.Name) {
             bcc_compile_expr(mut env, ci, e.Args[0])
             bcc_emit(mut env, ci, BcInstr{Op: BC_TYPE_CONV, Ty: new(GnoType{Kind: 1, Elem: new_type_named(e.X.X.X.Name, e.X.X.Name)}), Line: e.Line})
             return 0
@@ -935,7 +939,7 @@ func bcc_compile_call_common(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], 
     }
     // 4. Imported named type conversion: `pkg.T(x)`
     if is_defer == 0 && !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && len(e.Args) == 1 &&
-       bcc_lookup_local(env, ci, e.X.X.Name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.Name) == 1 {
+       bcc_lookup_local(env, ci, e.X.X.Name) < 0 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.Name) {
         // Check if `e.x.name` is a type in the imported package (handled at runtime via BC_TYPE_CONV if type, else normal call)
         // We check `e.x.x.name` against `c.pkg.imports` in compiler only if we know; let's check via `BC_LOAD_PKG_SYM` + call unless clearly type
     }
@@ -1050,30 +1054,30 @@ func bcc_compile_selector(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr], for
     }
     // 2. Imported package symbol: `pkg.Fn` / `pkg.Var`
     if !is_nil(e.X) && e.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.Name) < 0 && bcc_resolve_upval(mut env, ci, e.X.Name) < 0 {
-        if !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.Name) == 1 {
+        if !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.Name) {
             ipath := map_get(c.pkg.Imports, e.X.Name)
             bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_PKG_SYM, A: 0, Sval: ipath, Sval2: e.Name, Line: e.Line})
             return 0
         }
         // Local type method expression `T.M` or interface method expression `error.Error` / `I.M`
-        if (!is_nil(c.pkg) && (map_has(c.pkg.Methods, e.X.Name + "." + e.Name) == 1 || map_has(c.pkg.Ifaces, e.X.Name) == 1 || map_has(c.pkg.Structs, e.X.Name) == 1 || map_has(c.pkg.Types, e.X.Name) == 1)) || (e.X.Name == "error" && e.Name == "Error") {
+        if (!is_nil(c.pkg) && (map_has(c.pkg.Methods, e.X.Name + "." + e.Name) || map_has(c.pkg.Ifaces, e.X.Name) || map_has(c.pkg.Structs, e.X.Name) || map_has(c.pkg.Types, e.X.Name))) || (e.X.Name == "error" && e.Name == "Error") {
             bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: 0, Sval: c.pkg_path, Sval2: e.X.Name + "." + e.Name, Line: e.Line})
             return 0
         }
     }
     // 3. Imported type method expression or package variable method: `pkg.T.M` / `pkg.V.M`
-    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.Name) == 1 && bcc_lookup_local(env, ci, e.X.X.Name) < 0 && len(bcc_resolve_stdlib_pkg_alias(env, ci, e.X.X.Name)) == 0 {
+    if !is_nil(e.X) && e.X.Kind == 10 && !is_nil(e.X.X) && e.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.Name) && bcc_lookup_local(env, ci, e.X.X.Name) < 0 && len(bcc_resolve_stdlib_pkg_alias(env, ci, e.X.X.Name)) == 0 {
         ipath := map_get(c.pkg.Imports, e.X.X.Name)
         bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: for_direct_call, Sval: ipath, Sval2: e.X.Name + "." + e.Name, Line: e.Line})
         return 0
     }
     // 4. Pointer type method expression: `(*T).M` or `(*pkg.T).M`
     if !is_nil(e.X) && e.X.Kind == 7 && e.X.Op == "*" && !is_nil(e.X.X) {
-        if e.X.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.X.Name) < 0 && !is_nil(c.pkg) && (map_has(c.pkg.Methods, e.X.X.Name + "." + e.Name) == 1 || map_has(c.pkg.Structs, e.X.X.Name) == 1 || map_has(c.pkg.Types, e.X.X.Name) == 1) {
+        if e.X.X.Kind == 1 && bcc_lookup_local(env, ci, e.X.X.Name) < 0 && !is_nil(c.pkg) && (map_has(c.pkg.Methods, e.X.X.Name + "." + e.Name) || map_has(c.pkg.Structs, e.X.X.Name) || map_has(c.pkg.Types, e.X.X.Name)) {
             bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: 0, Sval: c.pkg_path, Sval2: e.X.X.Name + "." + e.Name, Line: e.Line})
             return 0
         }
-        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.X.Name) == 1 {
+        if e.X.X.Kind == 10 && !is_nil(e.X.X.X) && e.X.X.X.Kind == 1 && !is_nil(c.pkg) && map_has(c.pkg.Imports, e.X.X.X.Name) {
             ipath := map_get(c.pkg.Imports, e.X.X.X.Name)
             bcc_emit(mut env, ci, BcInstr{Op: BC_LOAD_METHOD_EXPR, A: 1, Sval: ipath, Sval2: e.X.X.Name + "." + e.Name, Line: e.Line})
             return 0
@@ -1114,7 +1118,7 @@ func bcc_compile_comp_lit(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64
             lt_cl, _ := bcc_lookup_local_type(env, ci, ut_ty.Name)
             if !is_nil(lt_cl) {
                 ut_ty = lt_cl
-            } else if !is_nil(c.pkg) && map_has(c.pkg.Types, ut_ty.Name) == 1 {
+            } else if !is_nil(c.pkg) && map_has(c.pkg.Types, ut_ty.Name) {
                 ut_ty = map_get(c.pkg.Types, ut_ty.Name)
             } else {
                 break
@@ -1392,6 +1396,7 @@ func bcc_compile_expr(mut env Ref[BcCompileEnv], ci i64, e Ref[GnoExpr]) i64 {
 
 func bcc_compile_rhs_multi(mut env Ref[BcCompileEnv], ci i64, rhs []Ref[GnoExpr], want_n i64, line i64) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
+    _ = c
     // Comma-ok map lookup: `v, ok := m[k]`
     if len(rhs) == 1 && want_n == 2 && !is_nil(rhs[0]) && rhs[0].Kind == 11 {
         bcc_compile_expr(mut env, ci, rhs[0].X)
@@ -1480,6 +1485,7 @@ func bcc_stmts_may_escape(stmts []Ref[GnoStmt]) i64 {
 
 func bcc_compile_stmt_list(mut env Ref[BcCompileEnv], ci i64, stmts []Ref[GnoStmt]) i64 {
     var c Ref[BcFnCompiler] = env.comps[ci]
+    _ = c
     var i i64 = 0
     for i < len(stmts) {
         bcc_compile_stmt(mut env, ci, stmts[i])
@@ -1625,7 +1631,7 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
                 lh := st.Lhs[li]
                 if !is_nil(lh) && lh.Kind == 1 && lh.Name != "_" {
                     var existed i64 = 0
-                    if top_sc_idx >= 0 && map_has(c.scopes[top_sc_idx].vars, lh.Name) == 1 {
+                    if top_sc_idx >= 0 && map_has(c.scopes[top_sc_idx].vars, lh.Name) {
                         existed = 1
                     }
                     push(mut slots, bcc_define_local(mut env, ci, lh.Name))
@@ -2094,7 +2100,7 @@ func bcc_compile_stmt(mut env Ref[BcCompileEnv], ci i64, st Ref[GnoStmt]) i64 {
             }
             var shadows_pkg i64 = 0
             if !is_nil(c.pkg) {
-                if map_has(c.pkg.Structs, st.Name) == 1 || map_has(c.pkg.Types, st.Name) == 1 || map_has(c.pkg.Ifaces, st.Name) == 1 {
+                if map_has(c.pkg.Structs, st.Name) || map_has(c.pkg.Types, st.Name) || map_has(c.pkg.Ifaces, st.Name) {
                     shadows_pkg = 1
                 }
             }
@@ -2121,7 +2127,7 @@ func bcc_resolve_gotos(mut env Ref[BcCompileEnv], ci i64) i64 {
     var i i64 = 0
     for i < len(c.goto_patches) {
         gp := c.goto_patches[i]
-        if map_has(c.label_ips, gp.label) == 1 {
+        if map_has(c.label_ips, gp.label) {
             bcc_patch(mut env, ci, gp.ip, map_get(c.label_ips, gp.label))
         }
         i++
@@ -2288,7 +2294,7 @@ func bc_add_package_files(
     fks := map_keys(pkg.Funcs)
     var fi i64 = 0
     for fi < len(fks) {
-        if map_has(fn_file, fks[fi]) == 1 {
+        if map_has(fn_file, fks[fi]) {
             fidx := map_get(fn_file, fks[fi])
             if fidx >= 0 && fidx < len(file_imps) { pkg.Imports = file_imps[fidx] }
         }
@@ -2299,7 +2305,7 @@ func bc_add_package_files(
     mks := map_keys(pkg.Methods)
     var mi i64 = 0
     for mi < len(mks) {
-        if map_has(meth_file, mks[mi]) == 1 {
+        if map_has(meth_file, mks[mi]) {
             midx := map_get(meth_file, mks[mi])
             if midx >= 0 && midx < len(file_imps) { pkg.Imports = file_imps[midx] }
         }
@@ -2348,7 +2354,7 @@ func bc_drop_package_keys(mut prog Ref[BcProgram], ppath str) {
 // Calls a compiled entry of `ppath` (an init() func or a var initializer) on the bytecode engine.
 func bc_call_init(mut m Ref[GnoMachine], ppath str, key str, args []Ref[GnoVal]) Ref[GnoVal] {
     prog := m.BcProg
-    if is_nil(prog) || map_has(prog.FuncByKey, ppath + "::" + key) == 0 {
+    if is_nil(prog) || !map_has(prog.FuncByKey, ppath + "::" + key) {
         m_panic(mut m, val_str("bytecode vm: unresolved function " + ppath + "." + key))
         return ValNil()
     }

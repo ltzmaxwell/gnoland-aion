@@ -33,9 +33,9 @@ type CommitInfo struct {
 // Uncommitted writes live only in `dirty`/`deleted` until `cache_kv_write` flushes them atomically into parent.
 type CacheKVStore struct {
     kind         i64
-    parent       Ref[Tree]
-    bp_parent    Ref[BPTree]
-    plain_parent Ref[MemDB]
+    parent       Ref[iavl.Tree]
+    bp_parent    Ref[bptree.BPTree]
+    plain_parent Ref[db.MemDB]
     cache_parent Ref[CacheKVStore]
     dirty        Map[str, str]
     deleted      Map[str, i64]
@@ -44,9 +44,9 @@ type CacheKVStore struct {
 type NamedStore struct {
     Name    str
     Kind    i64
-    Tree    Ref[Tree]
-    BpTree  Ref[BPTree]
-    PlainDb Ref[MemDB]
+    Tree    Ref[iavl.Tree]
+    BpTree  Ref[bptree.BPTree]
+    PlainDb Ref[db.MemDB]
 }
 
 type RootMultiStore struct {
@@ -87,11 +87,11 @@ func CommitInfoHash(ci CommitInfo) []u8 {
     if len(ci.StoreInfos) == 0 {
         return make([]u8, 0)
     }
-    var kvs []KVPair = make([]KVPair, 0)
+    var kvs []merkle.KVPair = make([]merkle.KVPair, 0)
     var i i64 = 0
     for i < len(ci.StoreInfos) {
         si := ci.StoreInfos[i]
-        push(mut kvs, KVPair{
+        push(mut kvs, merkle.KVPair{
             Key: str_to_bytes(si.Name),
             Value: si.CommitID.Hash,
         })
@@ -104,7 +104,7 @@ func CommitInfoHash(ci CommitInfo) []u8 {
 // 2. CacheKVStore (Transactional Overlay with Write-Through & Rollback)
 // =========================================================================
 
-func new_cache_kv_store(parent Ref[Tree]) Ref[CacheKVStore] {
+func new_cache_kv_store(parent Ref[iavl.Tree]) Ref[CacheKVStore] {
     return new(CacheKVStore{
         kind: STORE_KIND_IAVL,
         parent: parent,
@@ -116,7 +116,7 @@ func new_cache_kv_store(parent Ref[Tree]) Ref[CacheKVStore] {
     })
 }
 
-func new_cache_kv_store_bptree(parent Ref[BPTree]) Ref[CacheKVStore] {
+func new_cache_kv_store_bptree(parent Ref[bptree.BPTree]) Ref[CacheKVStore] {
     return new(CacheKVStore{
         kind: STORE_KIND_BPTREE,
         parent: nil,
@@ -128,7 +128,7 @@ func new_cache_kv_store_bptree(parent Ref[BPTree]) Ref[CacheKVStore] {
     })
 }
 
-func new_cache_kv_store_plain(parent Ref[MemDB]) Ref[CacheKVStore] {
+func new_cache_kv_store_plain(parent Ref[db.MemDB]) Ref[CacheKVStore] {
     return new(CacheKVStore{
         kind: STORE_KIND_PLAIN,
         parent: nil,
@@ -276,7 +276,7 @@ func cache_kv_write(mut c Ref[CacheKVStore]) {
         return
     }
     if c.kind == STORE_KIND_PLAIN && !is_nil(c.plain_parent) {
-        var pdb Ref[MemDB] = c.plain_parent
+        var pdb Ref[db.MemDB] = c.plain_parent
         dkeys := sort_str_keys(map_keys(c.deleted))
         var i i64 = 0
         for i < len(dkeys) {
@@ -296,7 +296,7 @@ func cache_kv_write(mut c Ref[CacheKVStore]) {
         return
     }
     if c.kind == STORE_KIND_BPTREE && !is_nil(c.bp_parent) {
-        var bpp Ref[BPTree] = c.bp_parent
+        var bpp Ref[bptree.BPTree] = c.bp_parent
         dkeys := sort_str_keys(map_keys(c.deleted))
         var i i64 = 0
         for i < len(dkeys) {
@@ -316,7 +316,7 @@ func cache_kv_write(mut c Ref[CacheKVStore]) {
         return
     }
     if !is_nil(c.parent) {
-        var parent Ref[Tree] = c.parent
+        var parent Ref[iavl.Tree] = c.parent
         dkeys := sort_str_keys(map_keys(c.deleted))
         var i i64 = 0
         for i < len(dkeys) {
@@ -375,7 +375,7 @@ func cache_kv_collect_prefix(c Ref[CacheKVStore], pfx str, start []u8, end []u8,
     } else if c.kind == STORE_KIND_PLAIN && !is_nil(c.plain_parent) {
         it0, err := db.MemDBIterator(c.plain_parent, start, end, has_end, false)
         if err == "" && !is_nil(it0) {
-            var it Ref[MemIterator] = it0
+            var it Ref[db.MemIterator] = it0
             for db.IterValid(it) {
                 ks := bytes_to_str(db.IterKey(it))
                 if store_has_prefix(ks, pfx) { map_set(mut acc, ks, bytes_to_str(db.IterValue(it))) }
@@ -483,7 +483,7 @@ func RmsMountPlainStore(mut rms Ref[RootMultiStore], name str) str {
     return ""
 }
 
-func RmsGetStore(rms Ref[RootMultiStore], name str) Ref[Tree] {
+func RmsGetStore(rms Ref[RootMultiStore], name str) Ref[iavl.Tree] {
     if is_nil(rms) {
         return nil
     }
@@ -497,7 +497,7 @@ func RmsGetStore(rms Ref[RootMultiStore], name str) Ref[Tree] {
     return nil
 }
 
-func RmsGetBptreeStore(rms Ref[RootMultiStore], name str) Ref[BPTree] {
+func RmsGetBptreeStore(rms Ref[RootMultiStore], name str) Ref[bptree.BPTree] {
     if is_nil(rms) {
         return nil
     }
@@ -633,10 +633,10 @@ func RmsRollback(mut rms Ref[RootMultiStore]) {
     for i < len(rms.Stores) {
         ns := rms.Stores[i]
         if ns.Kind == STORE_KIND_BPTREE && !is_nil(ns.BpTree) {
-            var bpt Ref[BPTree] = ns.BpTree
+            var bpt Ref[bptree.BPTree] = ns.BpTree
             bptree.BpRollback(mut bpt)
         } else if ns.Kind == STORE_KIND_IAVL && !is_nil(ns.Tree) {
-            var tr Ref[Tree] = ns.Tree
+            var tr Ref[iavl.Tree] = ns.Tree
             iavl.TreeRollback(mut tr)
         }
         i++
@@ -687,7 +687,7 @@ func RmsCommit(mut rms Ref[RootMultiStore]) (CommitID, CommitInfo, str) {
     for i < len(rms.Stores) {
         ns := rms.Stores[i]
         if ns.Kind == STORE_KIND_BPTREE {
-            var bpt Ref[BPTree] = ns.BpTree
+            var bpt Ref[bptree.BPTree] = ns.BpTree
             h, v, berr := bptree.BpSaveVersionChecked(mut bpt)
             if berr != "" {
                 return empty_id, empty_ci, berr
@@ -702,7 +702,7 @@ func RmsCommit(mut rms Ref[RootMultiStore]) (CommitID, CommitInfo, str) {
                 CommitID: CommitID{Version: 0, Hash: make([]u8, 0)},
             })
         } else {
-            var tr Ref[Tree] = ns.Tree
+            var tr Ref[iavl.Tree] = ns.Tree
             h, v, err := iavl.TreeSaveVersion(mut tr)
             if err != "" {
                 return empty_id, empty_ci, err
@@ -730,17 +730,17 @@ func RmsPruneBelow(mut rms Ref[RootMultiStore], min_ver i64) {
     for i < len(rms.Stores) {
         ns := rms.Stores[i]
         if ns.Kind != STORE_KIND_BPTREE && !is_nil(ns.Tree) {
-            var tr Ref[Tree] = ns.Tree
+            var tr Ref[iavl.Tree] = ns.Tree
             iavl.TreePruneBelow(mut tr, min_ver)
         }
         i++
     }
 }
 
-func RmsQueryWithProof(rms Ref[RootMultiStore], store_name str, key []u8, ver i64) ([]u8, ExistenceProof, []u8, bool) {
-    empty_ep := ExistenceProof{
-        Leaf: ProofLeafNode{Key: make([]u8, 0), ValueHash: make([]u8, 0), Version: 0},
-        Path: make([]ProofInnerNode, 0),
+func RmsQueryWithProof(rms Ref[RootMultiStore], store_name str, key []u8, ver i64) ([]u8, iavl.ExistenceProof, []u8, bool) {
+    empty_ep := iavl.ExistenceProof{
+        Leaf: iavl.ProofLeafNode{Key: make([]u8, 0), ValueHash: make([]u8, 0), Version: 0},
+        Path: make([]iavl.ProofInnerNode, 0),
     }
     tr := RmsGetStore(rms, store_name)
     if is_nil(tr) {
@@ -757,8 +757,8 @@ func RmsQueryWithProof(rms Ref[RootMultiStore], store_name str, key []u8, ver i6
     return val, ep, sh, true
 }
 
-func RmsQueryBptreeWithProof(rms Ref[RootMultiStore], store_name str, key []u8, ver i64) ([]u8, BPExistenceProof, []u8, bool) {
-    empty_bp := BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]BPInnerOp, 0)}
+func RmsQueryBptreeWithProof(rms Ref[RootMultiStore], store_name str, key []u8, ver i64) ([]u8, bptree.BPExistenceProof, []u8, bool) {
+    empty_bp := bptree.BPExistenceProof{Key: make([]u8, 0), Value: make([]u8, 0), Ops: make([]bptree.BPInnerOp, 0)}
     bpt := RmsGetBptreeStore(rms, store_name)
     if is_nil(bpt) {
         return make([]u8, 0), empty_bp, make([]u8, 0), false

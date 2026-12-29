@@ -8,6 +8,7 @@ import "./components"
 import "./indexer"
 import "./markdown"
 import "./weburl"
+import "../../../tm2/pkg/bft/abci"
 
 // 1:1 pure-Aion implementation of gnolang/gno/gno.land/pkg/gnoweb:
 // Full HTTP/1.1 Web App for gno.land / aion.land:
@@ -65,7 +66,7 @@ type GnoWebResponse struct {
 
 type GnoWebApp struct {
     Cfg         WebConfig
-    Node        Ref[GnoLandNode]
+    Node        Ref[gnoland.GnoLandNode]
     Aliases     []WebAlias
     StaticList  []StaticAsset
     StaticIdx   Map[str, i64]
@@ -179,7 +180,7 @@ func GnowebApplyConditionalEtag(resp GnoWebResponse, if_none_match str) GnoWebRe
     return resp
 }
 
-func NewGnoWebApp(cfg WebConfig, nd Ref[GnoLandNode]) Ref[GnoWebApp] {
+func NewGnoWebApp(cfg WebConfig, nd Ref[gnoland.GnoLandNode]) Ref[GnoWebApp] {
     var c WebConfig = cfg
     if !gnoweb_cache_cap_valid(c.cache_cap) {
         c.cache_cap = 256
@@ -493,7 +494,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
 
     u := weburl.ParseURL(raw_target, app.Cfg.domain)
     if !u.IsValid {
-        meta := PageMeta{Title: "Bad Request", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: raw_target, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        meta := components.PageMeta{Title: "Bad Request", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: raw_target, CertHash: "", HasStatic: app.Cfg.static_enabled}
         return MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(meta, 400, "Bad Request", "Malformed or unsafe URL path"), false)
     }
 
@@ -518,7 +519,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
             asset := app.StaticList[map_get(app.StaticIdx, rel)]
             return GnowebApplyConditionalEtag(MakeWebResponse(200, asset.ContentType, csp, "", asset.Body, false), if_none_match)
         }
-        meta := PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        meta := components.PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
         return MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(meta, 404, "Asset Not Found", rel), false)
     }
 
@@ -533,13 +534,13 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
 
     // Helper client bound to live GnoLandNode
     dummy_signer := gnoclient.NewSignerFromSecret("gnoweb-ro", app.Cfg.chain_id, "gnoweb-readonly")
-    var cli Ref[GnoClient] = gnoclient.NewInmemoryClient(dummy_signer, app.Node)
+    var cli Ref[gnoclient.GnoClient] = gnoclient.NewInmemoryClient(dummy_signer, app.Node)
 
     // Home page: "/" -> list deployed realms & packages
     if u.Kind == weburl.KIND_HOME {
         paths_raw, _ := gnoclient.ClientQpaths(mut cli, "")
         paths := SplitLinesNonempty(paths_raw)
-        meta := PageMeta{Title: "Home", Description: "aion.land / gno.land portal", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        meta := components.PageMeta{Title: "Home", Description: "aion.land / gno.land portal", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/", CertHash: "", HasStatic: app.Cfg.static_enabled}
         html := components.RenderViewDirectory(meta, "Welcome to " + app.Cfg.domain + " (height " + i64_to_str(h_now) + ")", paths)
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
         return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
@@ -553,7 +554,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
             cache_put(mut app, cache_key, 200, "application/json; charset=utf-8", st_js)
             return GnowebApplyConditionalEtag(MakeWebResponse(200, "application/json; charset=utf-8", csp, "", st_js, false), if_none_match)
         }
-        meta := PageMeta{Title: "Status", Description: "Chain status", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/status", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        meta := components.PageMeta{Title: "Status", Description: "Chain status", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/status", CertHash: "", HasStatic: app.Cfg.static_enabled}
         html := components.RenderViewStatus(meta, h_now, st_js, agg.TotalPackages)
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
         return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
@@ -568,7 +569,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
             push(mut paths, pkgs[i].PkgPath)
             i++
         }
-        meta := PageMeta{Title: "Chain Map", Description: "All deployed packages", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/map", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        meta := components.PageMeta{Title: "Chain Map", Description: "All deployed packages", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/map", CertHash: "", HasStatic: app.Cfg.static_enabled}
         svg := components.RenderDepGraphSvg(app.Cfg.domain + " (" + i64_to_str(agg.RealmCount) + " realms, " + i64_to_str(agg.PureCount) + " pure)", paths)
         html := components.RenderLayout(meta, "<div class=\"card\"><h1>Chain Map</h1><p>Realms: " + i64_to_str(agg.RealmCount) + " &middot; Pure packages: " + i64_to_str(agg.PureCount) + " &middot; Storage: " + i64_to_str(agg.TotalStorage) + " bytes</p>" + svg + "</div>")
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
@@ -586,7 +587,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
             push(mut paths, hits[i].Path)
             i++
         }
-        meta := PageMeta{Title: "Search: " + q, Description: "OmniSearch results", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/search", CertHash: "", HasStatic: app.Cfg.static_enabled}
+        meta := components.PageMeta{Title: "Search: " + q, Description: "OmniSearch results", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: "/search", CertHash: "", HasStatic: app.Cfg.static_enabled}
         html := components.RenderViewDirectory(meta, "Search Results for \"" + q + "\" (" + i64_to_str(len(hits)) + ")", paths)
         cache_put(mut app, cache_key, 200, "text/html; charset=utf-8", html)
         return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
@@ -594,7 +595,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
 
     // Playground & Run views
     if u.Kind == weburl.KIND_PLAYGROUND || u.Kind == weburl.KIND_RUN {
-        meta := PageMeta{Title: "Playground", Description: "Gno interactive playground", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        meta := components.PageMeta{Title: "Playground", Description: "Gno interactive playground", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
         html := components.RenderLayout(meta, "<div class=\"card\"><h1>Gno Playground / MsgRun</h1><p>Execute ephemeral <code>package main</code> scripts against live chain state via <code>gnokey maketx run</code>.</p></div>")
         return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
@@ -603,7 +604,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
     if u.Kind == weburl.KIND_USER {
         raw_u := str_slice(u.Path, 3, len(u.Path))
         if !IsSafeUsernameIdent(raw_u) {
-            em := PageMeta{Title: "Bad Request", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+            em := components.PageMeta{Title: "Bad Request", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
             return MakeWebResponse(400, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 400, "Invalid User Identifier", "Username or address contains invalid characters"), false)
         }
         var addr_s str = raw_u
@@ -621,10 +622,10 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
                 }
             }
         }
-        var gapp Ref[GnoLandApp] = app.Node.App
-        qa := gnoland.GnolandQuery(mut gapp, RequestQuery{Path: "auth/accounts/" + addr_s, Data: make([]u8, 0), Height: 0, Prove: false})
-        qb := gnoland.GnolandQuery(mut gapp, RequestQuery{Path: "bank/balances/" + addr_s, Data: make([]u8, 0), Height: 0, Prove: false})
-        meta := PageMeta{Title: raw_u, Description: "Account profile", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+        var gapp Ref[gnoland.GnoLandApp] = app.Node.App
+        qa := gnoland.GnolandQuery(mut gapp, abci.RequestQuery{Path: "auth/accounts/" + addr_s, Data: make([]u8, 0), Height: 0, Prove: false})
+        qb := gnoland.GnolandQuery(mut gapp, abci.RequestQuery{Path: "bank/balances/" + addr_s, Data: make([]u8, 0), Height: 0, Prove: false})
+        meta := components.PageMeta{Title: raw_u, Description: "Account profile", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
         html := components.RenderViewUser(meta, addr_s, bytes_to_str(qb.Value), bytes_to_str(qa.Value))
         return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
@@ -633,21 +634,21 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
     if u.Kind == weburl.KIND_REALM || u.Kind == weburl.KIND_PURE {
         meta_js, merr := gnoclient.ClientQpkgmeta(mut cli, u.PkgPath)
         if merr != "" {
-            em := PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+            em := components.PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
             return MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 404, "Package Not Found", u.PkgPath), false)
         }
         cert_h := gnoclient.ParseJSONStrField(meta_js, "cert_hash")
-        pm := PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: cert_h, HasStatic: app.Cfg.static_enabled}
+        pm := components.PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: cert_h, HasStatic: app.Cfg.static_enabled}
 
         // $source / $file (or default view for /p/ pure packages)
         if weburl.URLIsSource(u) || (u.Kind == weburl.KIND_PURE && u.Mode == "") {
             flist_raw, _ := gnoclient.ClientQfile(mut cli, u.PkgPath)
             fnames := SplitLinesNonempty(flist_raw)
-            var views []SourceFileView = make([]SourceFileView, 0)
+            var views []components.SourceFileView = make([]components.SourceFileView, 0)
             var fi i64 = 0
             for fi < len(fnames) {
                 body, _ := gnoclient.ClientQfile(mut cli, u.PkgPath + "/" + fnames[fi])
-                push(mut views, SourceFileView{Name: fnames[fi], Body: body})
+                push(mut views, components.SourceFileView{Name: fnames[fi], Body: body})
                 fi++
             }
             if u.Mode == weburl.MODE_RAW && len(views) > 0 {
@@ -691,7 +692,7 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
         return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
     }
 
-    meta404 := PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
+    meta404 := components.PageMeta{Title: "Not Found", Description: "", ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: "", HasStatic: app.Cfg.static_enabled}
     return MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(meta404, 404, "Page Not Found", u.Path), false)
 }
 

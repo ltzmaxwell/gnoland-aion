@@ -22,23 +22,23 @@ const VM_MAX_SOURCE_LEN    i64 = 524288 // 512 KiB
 const VM_MAX_CALL_ARGS     i64 = 64
 
 type MsgAddPackage struct {
-    creator  Address
+    creator  crypto.Address
     pkg_path str
     source   str
-    deposit  []Coin
+    deposit  []std.Coin
 }
 
 type MsgCall struct {
-    caller    Address
-    send      []Coin
+    caller    crypto.Address
+    send      []std.Coin
     pkg_path  str
     func_name str
     args      []str
 }
 
 type MsgRun struct {
-    caller Address
-    send   []Coin
+    caller crypto.Address
+    send   []std.Coin
     body   str
 }
 
@@ -83,7 +83,7 @@ func vm_call_args_valid(n i64) bool
 // 2. Canonical Amino Wire Codecs for MsgAddPackage, MsgCall & MsgRun
 // =========================================================================
 
-func derive_pkg_address(pkg_path str) Address {
+func derive_pkg_address(pkg_path str) crypto.Address {
     return crypto.AddressFromPreimage(str_to_bytes("pkgPath:" + pkg_path))
 }
 
@@ -103,7 +103,7 @@ func encode_msg_add_pkg(m MsgAddPackage) []u8 {
 }
 
 func decode_msg_add_pkg(buf []u8) (MsgAddPackage, str) {
-    empty := MsgAddPackage{creator: crypto.ZeroAddress(), pkg_path: "", source: "", deposit: make([]Coin, 0)}
+    empty := MsgAddPackage{creator: crypto.ZeroAddress(), pkg_path: "", source: "", deposit: make([]std.Coin, 0)}
     var m MsgAddPackage = empty
     var off i64 = 0
     for off < len(buf) {
@@ -165,7 +165,7 @@ func encode_msg_call(m MsgCall) []u8 {
 }
 
 func decode_msg_call(buf []u8) (MsgCall, str) {
-    empty := MsgCall{caller: crypto.ZeroAddress(), send: make([]Coin, 0), pkg_path: "", func_name: "", args: make([]str, 0)}
+    empty := MsgCall{caller: crypto.ZeroAddress(), send: make([]std.Coin, 0), pkg_path: "", func_name: "", args: make([]str, 0)}
     var m MsgCall = empty
     var args []str = make([]str, 0)
     var off i64 = 0
@@ -226,7 +226,7 @@ func encode_msg_run(m MsgRun) []u8 {
 }
 
 func decode_msg_run(buf []u8) (MsgRun, str) {
-    empty := MsgRun{caller: crypto.ZeroAddress(), send: make([]Coin, 0), body: ""}
+    empty := MsgRun{caller: crypto.ZeroAddress(), send: make([]std.Coin, 0), body: ""}
     var m MsgRun = empty
     var off i64 = 0
     for off < len(buf) {
@@ -261,22 +261,22 @@ func decode_msg_run(buf []u8) (MsgRun, str) {
     return m, ""
 }
 
-func make_msg_add_pkg_data(m MsgAddPackage) MsgData {
-    var signers []Address = make([]Address, 0)
+func make_msg_add_pkg_data(m MsgAddPackage) std.MsgData {
+    var signers []crypto.Address = make([]crypto.Address, 0)
     push(mut signers, m.creator)
-    return MsgData{TypeURL: TYPE_URL_MSG_ADD_PKG, Signers: signers, Payload: encode_msg_add_pkg(m)}
+    return std.MsgData{TypeURL: TYPE_URL_MSG_ADD_PKG, Signers: signers, Payload: encode_msg_add_pkg(m)}
 }
 
-func make_msg_call_data(m MsgCall) MsgData {
-    var signers []Address = make([]Address, 0)
+func make_msg_call_data(m MsgCall) std.MsgData {
+    var signers []crypto.Address = make([]crypto.Address, 0)
     push(mut signers, m.caller)
-    return MsgData{TypeURL: TYPE_URL_MSG_CALL, Signers: signers, Payload: encode_msg_call(m)}
+    return std.MsgData{TypeURL: TYPE_URL_MSG_CALL, Signers: signers, Payload: encode_msg_call(m)}
 }
 
-func MakeMsgRunData(m MsgRun) MsgData {
-    var signers []Address = make([]Address, 0)
+func MakeMsgRunData(m MsgRun) std.MsgData {
+    var signers []crypto.Address = make([]crypto.Address, 0)
     push(mut signers, m.caller)
-    return MsgData{TypeURL: TYPE_URL_MSG_RUN, Signers: signers, Payload: encode_msg_run(m)}
+    return std.MsgData{TypeURL: TYPE_URL_MSG_RUN, Signers: signers, Payload: encode_msg_run(m)}
 }
 
 // =========================================================================
@@ -295,14 +295,14 @@ func vm_store_key_last_out(pkg_path str) []u8 {
     return str_to_bytes("vm/out/" + pkg_path)
 }
 
-func vm_handle_add_pkg(mut ctx Ref[Context], mut vm Ref[GnoMachine], m MsgAddPackage, gas_limit i64) (str, str) {
+func vm_handle_add_pkg(mut ctx Ref[Context], mut vm Ref[gnovm.GnoMachine], m MsgAddPackage, gas_limit i64) (str, str) {
     if !vm_pkg_path_len_valid(len(m.pkg_path)) {
         return "", "invalid pkg_path length"
     }
     if !vm_source_len_valid(len(m.source)) {
         return "", "invalid Gno source length"
     }
-    var vk Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "vm")
+    var vk Ref[store.CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "vm")
     _, exists := store.CacheKvGet(vk, VMStoreKeySrc(m.pkg_path))
     if exists {
         return "", "package already exists: " + m.pkg_path
@@ -331,7 +331,7 @@ func vm_handle_add_pkg(mut ctx Ref[Context], mut vm Ref[GnoMachine], m MsgAddPac
     return "deployed:" + m.pkg_path, ""
 }
 
-func vm_handle_call(mut ctx Ref[Context], mut vm Ref[GnoMachine], m MsgCall, gas_limit i64) (str, str) {
+func vm_handle_call(mut ctx Ref[Context], mut vm Ref[gnovm.GnoMachine], m MsgCall, gas_limit i64) (str, str) {
     if !vm_pkg_path_len_valid(len(m.pkg_path)) {
         return "", "invalid pkg_path length"
     }
@@ -350,13 +350,13 @@ func vm_handle_call(mut ctx Ref[Context], mut vm Ref[GnoMachine], m MsgCall, gas
         return "", cerr
     }
     root_hex := gnovm.StoreRootHash(vm.Store)
-    var vk Ref[CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "vm")
+    var vk Ref[store.CacheKVStore] = store.CmsGetKvStore(ctx.Cms, "vm")
     store.CacheKvSet(mut vk, VMStoreKeyRoot(m.pkg_path), str_to_bytes(root_hex))
     store.CacheKvSet(mut vk, vm_store_key_last_out(m.pkg_path), str_to_bytes(out))
     return out, ""
 }
 
-func vm_handle_run(mut ctx Ref[Context], mut vm Ref[GnoMachine], m MsgRun, gas_limit i64) (str, str) {
+func vm_handle_run(mut ctx Ref[Context], mut vm Ref[gnovm.GnoMachine], m MsgRun, gas_limit i64) (str, str) {
     if !vm_source_len_valid(len(m.body)) {
         return "", "invalid MsgRun body length"
     }
@@ -396,7 +396,7 @@ func split_pipe(s str) []str {
 }
 
 // Read-only / query evaluation helper (`vm/qeval`: data = "pkg_path|func_name|arg0|arg1...").
-func vm_qeval(mut vm Ref[GnoMachine], query_str str) (str, str) {
+func vm_qeval(mut vm Ref[gnovm.GnoMachine], query_str str) (str, str) {
     parts := split_pipe(query_str)
     if len(parts) < 2 {
         return "", "qeval expects pkg_path|func_name[|args...]"
@@ -415,45 +415,45 @@ func vm_qeval(mut vm Ref[GnoMachine], query_str str) (str, str) {
 
 // Convenience builders for Ed25519-signed MsgAddPackage & MsgCall transactions.
 func BuildSignedAddpkgTx(
-    pv PrivKeyEd25519,
+    pv crypto.PrivKeyEd25519,
     chain_id str,
     acc_num i64,
     seq i64,
     pkg_path str,
     source str,
-    fee Fee,
+    fee std.Fee,
     memo str
 ) []u8 {
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     creator := crypto.Ed25519PubkeyAddress(pk)
-    var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, make_msg_add_pkg_data(MsgAddPackage{creator: creator, pkg_path: pkg_path, source: source, deposit: make([]Coin, 0)}))
+    var msgs []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs, make_msg_add_pkg_data(MsgAddPackage{creator: creator, pkg_path: pkg_path, source: source, deposit: make([]std.Coin, 0)}))
     sdoc := TxSignDocBytes(chain_id, acc_num, seq, fee, msgs, memo)
     sig, _ := crypto.Ed25519PrivkeySign(pv, sdoc)
-    var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{PubKey: pk, Signature: sig})
-    return EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
+    var sigs []std.Signature = make([]std.Signature, 0)
+    push(mut sigs, std.Signature{PubKey: pk, Signature: sig})
+    return EncodeTx(std.Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
 }
 
 func BuildSignedCallTx(
-    pv PrivKeyEd25519,
+    pv crypto.PrivKeyEd25519,
     chain_id str,
     acc_num i64,
     seq i64,
     pkg_path str,
     func_name str,
     args []str,
-    send []Coin,
-    fee Fee,
+    send []std.Coin,
+    fee std.Fee,
     memo str
 ) []u8 {
     pk := crypto.Ed25519PrivkeyPubkey(pv)
     caller := crypto.Ed25519PubkeyAddress(pk)
-    var msgs []MsgData = make([]MsgData, 0)
+    var msgs []std.MsgData = make([]std.MsgData, 0)
     push(mut msgs, make_msg_call_data(MsgCall{caller: caller, send: send, pkg_path: pkg_path, func_name: func_name, args: args}))
     sdoc := TxSignDocBytes(chain_id, acc_num, seq, fee, msgs, memo)
     sig, _ := crypto.Ed25519PrivkeySign(pv, sdoc)
-    var sigs []Signature = make([]Signature, 0)
-    push(mut sigs, Signature{PubKey: pk, Signature: sig})
-    return EncodeTx(Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
+    var sigs []std.Signature = make([]std.Signature, 0)
+    push(mut sigs, std.Signature{PubKey: pk, Signature: sig})
+    return EncodeTx(std.Tx{Msgs: msgs, Fee: fee, Signatures: sigs, Memo: memo})
 }

@@ -18,6 +18,7 @@ import "../../../tm2/pkg/std"
 import "../../../tm2/pkg/store"
 import "../gnoland/ugnot"
 import "../sdk/vm"
+import "../../../tm2/pkg/crypto/merkle"
 
 // Multi-Validator 4-Node Testchain Bootstrap, Core Genesis Realms, Round-1+ Proposer Failover,
 // Persistent WAL Sync Codec & Fast-Sync Catchup Protocol.
@@ -140,26 +141,26 @@ func unescape_wire_nl(s str) str {
 // 2. Canonical N-Validator Testchain Genesis & Core Realms (8 Packages!)
 // =========================================================================
 
-func testchain_val_privkey(chain_id str, idx i64) PrivKeyEd25519 {
+func testchain_val_privkey(chain_id str, idx i64) crypto.PrivKeyEd25519 {
     return crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("aion-testchain-val-" + chain_id + "-" + i64_to_str(idx)))
 }
 
-func TestchainDevPrivkey(name str) PrivKeyEd25519 {
+func TestchainDevPrivkey(name str) crypto.PrivKeyEd25519 {
     return crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("aion-dev-" + name))
 }
 
-func make_genesis_addpkg_tx(creator PrivKeyEd25519, chain_id str, seq i64, mp MemPackage) Bytes {
+func make_genesis_addpkg_tx(creator crypto.PrivKeyEd25519, chain_id str, seq i64, mp vm.MemPackage) merkle.Bytes {
     addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(creator))
-    var msgs []MsgData = make([]MsgData, 0)
-    push(mut msgs, vm.MakeMsgAddPackageData(VMMsgAddPackage{
-        Creator: addr, Pkg: mp, Send: make([]Coin, 0), MaxDeposit: vm.UgnotCoins(10000000),
+    var msgs []std.MsgData = make([]std.MsgData, 0)
+    push(mut msgs, vm.MakeMsgAddPackageData(vm.VMMsgAddPackage{
+        Creator: addr, Pkg: mp, Send: make([]std.Coin, 0), MaxDeposit: vm.UgnotCoins(10000000),
     }))
-    fee := Fee{GasWanted: 5000000, GasFee: Coin{Denom: ugnot.DENOM, Amount: 0}}
-    return Bytes{Data: BuildSignedTx(creator, chain_id, 0, seq, msgs, fee, "genesis:" + mp.Path)}
+    fee := std.Fee{GasWanted: 5000000, GasFee: std.Coin{Denom: ugnot.DENOM, Amount: 0}}
+    return merkle.Bytes{Data: BuildSignedTx(creator, chain_id, 0, seq, msgs, fee, "genesis:" + mp.Path)}
 }
 
-func build_testchain_genesis(chain_id str, val_count i64) (GenesisDoc, GnoGenesisState) {
-    var vals []Validator = make([]Validator, 0)
+func build_testchain_genesis(chain_id str, val_count i64) (types.GenesisDoc, GnoGenesisState) {
+    var vals []types.Validator = make([]types.Validator, 0)
     var i i64 = 0
     for i < val_count {
         pv := testchain_val_privkey(chain_id, i)
@@ -167,7 +168,7 @@ func build_testchain_genesis(chain_id str, val_count i64) (GenesisDoc, GnoGenesi
         push(mut vals, types.NewValidator(pk, 10))
         i++
     }
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: chain_id,
         InitialHeight: 1,
@@ -200,61 +201,61 @@ func build_testchain_genesis(chain_id str, val_count i64) (GenesisDoc, GnoGenesi
 
     // 1. gno.land/r/gnoland/home
     home_src := "package home\nfunc Render(p string) string {\n\treturn \"# gnoland-aion Local 4-Node BFT2 Testnet\\n\\nWelcome to **gnoland-aion** — zero-GC second-client testbed for **gno.land** written in Aion.\\n\\n## Demo Apps\\n- [AI Prediction Market & Verifiable AI Judge Console](/predict) *(Zero-ZK 1-Layer Fraud Proofs + gnoprove Escrow)*\\n- [Verifiable AI Judge Court (`/r/aion/ai_judge`)](/r/aion/ai_judge)\\n- [AI Prediction Market Realm (`/r/aion/predict`)](/r/aion/predict)\\n\\n## Live Core Realms\\n- [Live Block Explorer & 4-Node Quorum](/explorer)\\n- [Interactive Playground & gnoprove Verifier](/playground)\\n- [Verified Vault (gnoprove certified)](/r/demo/vault)\\n- [Counter Realm](/r/demo/counter)\\n- [Message Boards](/r/demo/boards)\\n- [GRC20 Demo Token](/r/demo/grc20)\\n- [GovDAO Governance](/r/gov/dao)\\n- [User Registry](/r/sys/users)\\n- [AVL Pure Library](/p/demo/avl)\\n\"\n}\n"
-    var f_home []MemFile = make([]MemFile, 0)
-    push(mut f_home, MemFile{Name: "home.gno", Body: home_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 0, MemPackage{Name: "home", Path: "gno.land/r/gnoland/home", Files: f_home}))
+    var f_home []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_home, vm.MemFile{Name: "home.gno", Body: home_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 0, vm.MemPackage{Name: "home", Path: "gno.land/r/gnoland/home", Files: f_home}))
 
     // 2. gno.land/r/demo/counter
     cnt_src := "package counter\nvar count int = 0\nfunc Inc(step int) int {\n\tcount = count + step\n\treturn count\n}\nfunc Get() int {\n\treturn count\n}\nfunc Render(path string) string {\n\treturn \"# On-Chain Counter\\n\\nClick **Actions ($help)** above or run `gnokey maketx call` to invoke `Inc(step)`!\\n\\nPath arg: `\" + path + \"`\\n\"\n}\n"
-    var f_cnt []MemFile = make([]MemFile, 0)
-    push(mut f_cnt, MemFile{Name: "counter.gno", Body: cnt_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 1, MemPackage{Name: "counter", Path: "gno.land/r/demo/counter", Files: f_cnt}))
+    var f_cnt []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_cnt, vm.MemFile{Name: "counter.gno", Body: cnt_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 1, vm.MemPackage{Name: "counter", Path: "gno.land/r/demo/counter", Files: f_cnt}))
 
     // 3. gno.land/r/demo/boards
     brd_src := "package boards\nvar entries string = \"- **genesis**: Welcome to the 4-node gnoland-aion BFT2 local testnet!\\n\"\nvar total int = 1\nfunc Post(author string, msg string) int {\n\ttotal = total + 1\n\tentries = entries + \"- **\" + author + \"**: \" + msg + \"\\n\"\n\treturn total\n}\nfunc Count() int {\n\treturn total\n}\nfunc Render(path string) string {\n\treturn \"# gno.land Demo Boards (gnoland-aion)\\n\\n\" + entries\n}\n"
-    var f_brd []MemFile = make([]MemFile, 0)
-    push(mut f_brd, MemFile{Name: "boards.gno", Body: brd_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 2, MemPackage{Name: "boards", Path: "gno.land/r/demo/boards", Files: f_brd}))
+    var f_brd []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_brd, vm.MemFile{Name: "boards.gno", Body: brd_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 2, vm.MemPackage{Name: "boards", Path: "gno.land/r/demo/boards", Files: f_brd}))
 
     // 4. gno.land/p/demo/avl
     avl_src := "package avl\nfunc Version() string {\n\treturn \"aion-avl-v1\"\n}\n"
-    var f_avl []MemFile = make([]MemFile, 0)
-    push(mut f_avl, MemFile{Name: "avl.gno", Body: avl_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 3, MemPackage{Name: "avl", Path: "gno.land/p/demo/avl", Files: f_avl}))
+    var f_avl []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_avl, vm.MemFile{Name: "avl.gno", Body: avl_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 3, vm.MemPackage{Name: "avl", Path: "gno.land/p/demo/avl", Files: f_avl}))
 
     // 5. gno.land/r/sys/users (Username Registry)
     usr_src := "package users\nvar aliceAddr string = \"" + crypto.AddressToBech32(alice) + "\"\nvar bobAddr string = \"" + crypto.AddressToBech32(bob) + "\"\nvar charlieAddr string = \"" + crypto.AddressToBech32(charlie) + "\"\nvar lastUser string = \"\"\nvar lastAddr string = \"\"\nvar listing string = \"- `@alice` -> `" + crypto.AddressToBech32(alice) + "`\\n- `@bob` -> `" + crypto.AddressToBech32(bob) + "`\\n- `@charlie` -> `" + crypto.AddressToBech32(charlie) + "`\\n\"\nfunc Register(name string, addr string) string {\n\tlastUser = name\n\tlastAddr = addr\n\tlisting = listing + \"- `@\" + name + \"` -> `\" + addr + \"`\\n\"\n\treturn \"registered:\" + name\n}\nfunc Resolve(name string) string {\n\tif name == \"alice\" { return aliceAddr }\n\tif name == \"bob\" { return bobAddr }\n\tif name == \"charlie\" { return charlieAddr }\n\tif name == lastUser { return lastAddr }\n\treturn \"\"\n}\nfunc Render(path string) string {\n\treturn \"# System User Registry (`/r/sys/users`)\\n\\n\" + listing\n}\n"
-    var f_usr []MemFile = make([]MemFile, 0)
-    push(mut f_usr, MemFile{Name: "users.gno", Body: usr_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 4, MemPackage{Name: "users", Path: "gno.land/r/sys/users", Files: f_usr}))
+    var f_usr []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_usr, vm.MemFile{Name: "users.gno", Body: usr_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 4, vm.MemPackage{Name: "users", Path: "gno.land/r/sys/users", Files: f_usr}))
 
     // 6. gno.land/r/demo/grc20 (GRC20 Demo Fungible Token)
     grc_src := "package grc20\nvar totalSupply int = 1000000\nvar balAlice int = 600000\nvar balBob int = 300000\nvar balCharlie int = 100000\nvar balFaucet int = 0\nfunc TotalSupply() int { return totalSupply }\nfunc BalanceOf(owner string) int {\n\tif owner == \"alice\" { return balAlice }\n\tif owner == \"bob\" { return balBob }\n\tif owner == \"charlie\" { return balCharlie }\n\tif owner == \"faucet\" { return balFaucet }\n\treturn 0\n}\nfunc Transfer(from string, to string, amt int) int {\n\tif amt <= 0 { panic(\"amount must be positive\") }\n\tif BalanceOf(from) < amt { panic(\"insufficient grc20 balance\") }\n\tif from == \"alice\" { balAlice = balAlice - amt }\n\tif from == \"bob\" { balBob = balBob - amt }\n\tif from == \"charlie\" { balCharlie = balCharlie - amt }\n\tif from == \"faucet\" { balFaucet = balFaucet - amt }\n\tif to == \"alice\" { balAlice = balAlice + amt }\n\tif to == \"bob\" { balBob = balBob + amt }\n\tif to == \"charlie\" { balCharlie = balCharlie + amt }\n\tif to == \"faucet\" { balFaucet = balFaucet + amt }\n\treturn BalanceOf(to)\n}\nfunc Mint(to string, amt int) int {\n\tif amt <= 0 { panic(\"amount must be positive\") }\n\ttotalSupply = totalSupply + amt\n\tif to == \"alice\" { balAlice = balAlice + amt }\n\tif to == \"bob\" { balBob = balBob + amt }\n\tif to == \"charlie\" { balCharlie = balCharlie + amt }\n\tif to == \"faucet\" { balFaucet = balFaucet + amt }\n\treturn totalSupply\n}\nfunc Render(path string) string {\n\treturn \"# GRC20 Demo Token\\n\\nInitial supply: `1,000,000 DEMO` (`alice`: 600k, `bob`: 300k, `charlie`: 100k).\\n\\nUse **Actions ($help)** to `Transfer(from, to, amt)` or `Mint(to, amt)`.\\n\"\n}\n"
-    var f_grc []MemFile = make([]MemFile, 0)
-    push(mut f_grc, MemFile{Name: "grc20.gno", Body: grc_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 5, MemPackage{Name: "grc20", Path: "gno.land/r/demo/grc20", Files: f_grc}))
+    var f_grc []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_grc, vm.MemFile{Name: "grc20.gno", Body: grc_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 5, vm.MemPackage{Name: "grc20", Path: "gno.land/r/demo/grc20", Files: f_grc}))
 
     // 7. gno.land/r/gov/dao (On-Chain Governance DAO)
     dao_src := "package dao\nvar propCount int = 1\nvar yesVotes int = 3\nvar log string = \"- **Proposal #1**: Activate gnoland-aion Local 4-Node BFT2 Testnet (PASSED)\\n\"\nfunc Propose(title string, desc string) int {\n\tpropCount = propCount + 1\n\tlog = log + \"- **Proposal #\" + title + \"**: \" + desc + \"\\n\"\n\treturn propCount\n}\nfunc VoteYes(voter string) int {\n\tyesVotes = yesVotes + 1\n\tlog = log + \"  - Vote YES by **\" + voter + \"**\\n\"\n\treturn yesVotes\n}\nfunc Render(path string) string {\n\treturn \"# gno.land Local GovDAO (`/r/gov/dao`)\\n\\n\" + log\n}\n"
-    var f_dao []MemFile = make([]MemFile, 0)
-    push(mut f_dao, MemFile{Name: "dao.gno", Body: dao_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 6, MemPackage{Name: "dao", Path: "gno.land/r/gov/dao", Files: f_dao}))
+    var f_dao []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_dao, vm.MemFile{Name: "dao.gno", Body: dao_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 6, vm.MemPackage{Name: "dao", Path: "gno.land/r/gov/dao", Files: f_dao}))
 
     // 8. gno.land/r/demo/vault (Formally Verified via gnoprove @requires/@ensures!)
     vault_src := "package vault\nvar balance int = 1000\n\n// @ensures result >= 0\n// @ensures result == bal - amt\nfunc SafeWithdraw(bal int, amt int) int {\n\tif amt < 0 || amt > bal {\n\t\tpanic(\"amount exceeds balance\")\n\t}\n\treturn bal - amt\n}\n\n// @ensures result >= bal\n// @ensures result == bal + amt\nfunc SafeDeposit(bal int, amt int) int {\n\tif bal < 0 || amt < 0 || bal > 9223372036854775807-amt {\n\t\tpanic(\"invalid deposit amount\")\n\t}\n\treturn bal + amt\n}\n\nfunc Deposit(amt int) int {\n\tif amt < 0 { panic(\"negative deposit\") }\n\tbalance = SafeDeposit(balance, amt)\n\treturn balance\n}\n\nfunc Withdraw(amt int) int {\n\tif amt < 0 || amt > balance { panic(\"invalid withdraw\") }\n\tbalance = SafeWithdraw(balance, amt)\n\treturn balance\n}\n\nfunc Balance() int { return balance }\n\nfunc Render(path string) string {\n\treturn \"# Formally Verified Vault (`/r/demo/vault`)\\n\\n> [!NOTE]\\n> Statically certified at deploy time by **gnoprove** (`SafeWithdraw` & `SafeDeposit` conservation proofs).\\n\\nUse **Actions ($help)** to call `Deposit(amt)` or `Withdraw(amt)`.\\n\"\n}\n"
-    var f_vault []MemFile = make([]MemFile, 0)
-    push(mut f_vault, MemFile{Name: "vault.gno", Body: vault_src})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 7, MemPackage{Name: "vault", Path: "gno.land/r/demo/vault", Files: f_vault}))
+    var f_vault []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_vault, vm.MemFile{Name: "vault.gno", Body: vault_src})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 7, vm.MemPackage{Name: "vault", Path: "gno.land/r/demo/vault", Files: f_vault}))
 
     // 9. gno.land/r/aion/ai_judge (Verifiable AI Judge Court — gnoprove certified!)
-    var f_judge []MemFile = make([]MemFile, 0)
-    push(mut f_judge, MemFile{Name: "ai_judge.gno", Body: genesis_ai_judge_src()})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 8, MemPackage{Name: "ai_judge", Path: "gno.land/r/aion/ai_judge", Files: f_judge}))
+    var f_judge []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_judge, vm.MemFile{Name: "ai_judge.gno", Body: genesis_ai_judge_src()})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 8, vm.MemPackage{Name: "ai_judge", Path: "gno.land/r/aion/ai_judge", Files: f_judge}))
 
     // 10. gno.land/r/aion/predict (Natural-Language Prediction Market — gnoprove certified!)
-    var f_pred []MemFile = make([]MemFile, 0)
-    push(mut f_pred, MemFile{Name: "predict.gno", Body: genesis_predict_src()})
-    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 9, MemPackage{Name: "predict", Path: "gno.land/r/aion/predict", Files: f_pred}))
+    var f_pred []vm.MemFile = make([]vm.MemFile, 0)
+    push(mut f_pred, vm.MemFile{Name: "predict.gno", Body: genesis_predict_src()})
+    push(mut gs.GenesisTxs, make_genesis_addpkg_tx(pv_alice, chain_id, 9, vm.MemPackage{Name: "predict", Path: "gno.land/r/aion/predict", Files: f_pred}))
 
     return gen, gs
 }
@@ -298,7 +299,7 @@ func NewMinimalNode(chain_id str, val_index i64, val_count i64, p2p_port i64) (R
     if !testchain_val_index_valid(val_index, val_count) {
         return nil, empty_rep, "invalid val_index or val_count"
     }
-    var vals []Validator = make([]Validator, 0)
+    var vals []types.Validator = make([]types.Validator, 0)
     var i i64 = 0
     for i < val_count {
         pv := testchain_val_privkey(chain_id, i)
@@ -306,7 +307,7 @@ func NewMinimalNode(chain_id str, val_index i64, val_count i64, p2p_port i64) (R
         push(mut vals, types.NewValidator(pk, 10))
         i++
     }
-    gen := GenesisDoc{
+    gen := types.GenesisDoc{
         GenesisTimeSec: 1700000000,
         ChainID: chain_id,
         InitialHeight: 1,
@@ -333,7 +334,7 @@ func NewMinimalNode(chain_id str, val_index i64, val_count i64, p2p_port i64) (R
 // Wire format for Proposal + Txs:
 //   Line 0: "<height>|<round>|<pol_round>|<TsSec>|<prop_sig_hex>"
 //   Line 1..k: "<tx_hex>"
-func encode_proposal_wire_blk(height i64, round i64, pol_round i64, ts_sec i64, prop_sig []u8, blk_ts_sec i64, blk_prop Address, txs []Bytes) str {
+func encode_proposal_wire_blk(height i64, round i64, pol_round i64, ts_sec i64, prop_sig []u8, blk_ts_sec i64, blk_prop crypto.Address, txs []merkle.Bytes) str {
     var out str = i64_to_str(height) + "|" + i64_to_str(round) + "|" + i64_to_str(pol_round) + "|" + i64_to_str(ts_sec) + "|" + BytesToHex(prop_sig)
     if pol_round >= 0 {
         out = out + "|" + i64_to_str(blk_ts_sec) + "|" + BytesToHex(blk_prop.Data)
@@ -346,11 +347,11 @@ func encode_proposal_wire_blk(height i64, round i64, pol_round i64, ts_sec i64, 
     return out
 }
 
-func encode_proposal_wire(height i64, round i64, pol_round i64, ts_sec i64, prop_sig []u8, txs []Bytes) str {
+func encode_proposal_wire(height i64, round i64, pol_round i64, ts_sec i64, prop_sig []u8, txs []merkle.Bytes) str {
     return encode_proposal_wire_blk(height, round, pol_round, ts_sec, prop_sig, ts_sec, crypto.ZeroAddress(), txs)
 }
 
-func resolve_proposal_blk_meta(hdr []str, p_pol i64, ts_sec i64, round_prop Address) (i64, Address, str) {
+func resolve_proposal_blk_meta(hdr []str, p_pol i64, ts_sec i64, round_prop crypto.Address) (i64, crypto.Address, str) {
     if len(hdr) == 5 {
         return ts_sec, round_prop, ""
     }
@@ -360,12 +361,12 @@ func resolve_proposal_blk_meta(hdr []str, p_pol i64, ts_sec i64, round_prop Addr
         if len(bp_bz) != 20 {
             return 0, crypto.ZeroAddress(), "invalid pol block proposer address"
         }
-        return blk_ts, Address{Data: bp_bz}, ""
+        return blk_ts, crypto.Address{Data: bp_bz}, ""
     }
     return 0, crypto.ZeroAddress(), "malformed proposal header"
 }
 
-func EncodeVoteWire(v Vote) str {
+func EncodeVoteWire(v types.Vote) str {
     return i64_to_str(v.VoteType) + "|" +
         i64_to_str(v.Height) + "|" +
         i64_to_str(v.Round) + "|" +
@@ -378,8 +379,8 @@ func EncodeVoteWire(v Vote) str {
         BytesToHex(v.Signature)
 }
 
-func decode_vote_wire(line str) (Vote, str) {
-    empty := Vote{
+func decode_vote_wire(line str) (types.Vote, str) {
+    empty := types.Vote{
         VoteType: 0, Height: 0, Round: 0,
         BlockID: types.ZeroBlockID(), TimestampSec: 0,
         ValidatorAddress: crypto.ZeroAddress(), ValidatorIndex: 0, Signature: make([]u8, 0),
@@ -392,11 +393,11 @@ func decode_vote_wire(line str) (Vote, str) {
     if aerr != "" {
         return empty, "invalid vote validator address: " + aerr
     }
-    bid := BlockID{
+    bid := types.BlockID{
         Hash: HexToBytes(fs[6]),
-        PartsHeader: PartSetHeader{Total: str_to_i64(fs[7]), Hash: HexToBytes(fs[8])},
+        PartsHeader: types.PartSetHeader{Total: str_to_i64(fs[7]), Hash: HexToBytes(fs[8])},
     }
-    return Vote{
+    return types.Vote{
         VoteType: str_to_i64(fs[0]),
         Height: str_to_i64(fs[1]),
         Round: str_to_i64(fs[2]),
@@ -408,7 +409,7 @@ func decode_vote_wire(line str) (Vote, str) {
     }, ""
 }
 
-func EncodeVotesBundle(vs []Vote) str {
+func EncodeVotesBundle(vs []types.Vote) str {
     var out str = ""
     var i i64 = 0
     for i < len(vs) {
@@ -419,8 +420,8 @@ func EncodeVotesBundle(vs []Vote) str {
     return out
 }
 
-func decode_votes_bundle_tolerant(raw str) []Vote {
-    var out []Vote = make([]Vote, 0)
+func decode_votes_bundle_tolerant(raw str) []types.Vote {
+    var out []types.Vote = make([]types.Vote, 0)
     if raw == "" {
         return out
     }
@@ -439,7 +440,7 @@ func decode_votes_bundle_tolerant(raw str) []Vote {
 }
 
 // Verifies a single wire vote line against current validator set, Ed25519 signature, height, round, and vote_type.
-func GnolandBftVerifySingleVote(nd Ref[GnoLandNode], vote_line str, expect_type i64, expect_round i64) (Vote, bool) {
+func GnolandBftVerifySingleVote(nd Ref[GnoLandNode], vote_line str, expect_type i64, expect_round i64) (types.Vote, bool) {
     empty_v := types.EmptyVote()
     if is_nil(nd) || is_nil(nd.Cs) || len(vote_line) == 0 {
         return empty_v, false
@@ -472,8 +473,8 @@ func GnolandBftVerifySingleVote(nd Ref[GnoLandNode], vote_line str, expect_type 
     return v, true
 }
 
-func decode_votes_bundle(raw str) ([]Vote, str) {
-    var out []Vote = make([]Vote, 0)
+func decode_votes_bundle(raw str) ([]types.Vote, str) {
+    var out []types.Vote = make([]types.Vote, 0)
     if raw == "" {
         return out, ""
     }
@@ -483,7 +484,7 @@ func decode_votes_bundle(raw str) ([]Vote, str) {
         if len(lines[i]) > 0 {
             v, err := decode_vote_wire(lines[i])
             if err != "" {
-                return make([]Vote, 0), err
+                return make([]types.Vote, 0), err
             }
             push(mut out, v)
         }
@@ -511,14 +512,14 @@ func GnolandBftIsProposer(nd Ref[GnoLandNode]) bool {
 
 type BftProposeOut struct {
     PropWire    str
-    SelfPrevote Vote
-    Blk         Block
+    SelfPrevote types.Vote
+    Blk         types.Block
     Err         str
 }
 
 // Step 1 (Proposer for any round >= 0): Enters round, reaps mempool, proposes block, signs Proposal + Prevote.
 func GnolandBftProposeRound(mut nd Ref[GnoLandNode], round i64, ts_sec i64) BftProposeOut {
-    empty_v := Vote{
+    empty_v := types.Vote{
         VoteType: 0, Height: 0, Round: 0,
         BlockID: types.ZeroBlockID(), TimestampSec: 0,
         ValidatorAddress: crypto.ZeroAddress(), ValidatorIndex: 0, Signature: make([]u8, 0),
@@ -527,14 +528,14 @@ func GnolandBftProposeRound(mut nd Ref[GnoLandNode], round i64, ts_sec i64) BftP
     if is_nil(nd) || !testchain_round_valid(round) {
         return empty_out
     }
-    var cs Ref[ConsensusState] = nd.Cs
-    var mp Ref[CListMempool] = nd.Mempool
+    var cs Ref[consensus.ConsensusState] = nd.Cs
+    var mp Ref[mempool.CListMempool] = nd.Mempool
     if !consensus.CsIsProposer(cs, round) {
         return BftProposeOut{PropWire: "", SelfPrevote: empty_v, Blk: consensus.EmptyBlockVal(), Err: "not proposer for round"}
     }
     // Same-round proposer retry: rebroadcast cached already-signed proposal & prevote without HRS regression!
     if cs.Round == round && cs.HasProposal && cs.HasProposalBlock && len(nd.LastPropWire) > 0 && cs.Proposal.Height == cs.Height && cs.Proposal.Round == round {
-        var hvs Ref[HeightVoteSet] = cs.Votes
+        var hvs Ref[consensus.HeightVoteSet] = cs.Votes
         pvs := consensus.HvsPrevotes(mut hvs, round)
         if !is_nil(pvs) {
             my_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(nd.ValPv))
@@ -590,16 +591,16 @@ func gnoland_bft_verify_proposal_only_ex(mut nd Ref[GnoLandNode], prop_wire str,
     if !testchain_round_valid(p_r) {
         return 0, 0, "invalid proposal round"
     }
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     var i i64 = 1
     for i < len(lines) {
         if len(lines[i]) > 0 {
-            push(mut txs, Bytes{Data: HexToBytes(lines[i])})
+            push(mut txs, merkle.Bytes{Data: HexToBytes(lines[i])})
         }
         i++
     }
 
-    var cs Ref[ConsensusState] = nd.Cs
+    var cs Ref[consensus.ConsensusState] = nd.Cs
     if cs.Height != p_h {
         return 0, 0, "height mismatch: local=" + i64_to_str(cs.Height) + " proposal=" + i64_to_str(p_h)
     }
@@ -623,8 +624,8 @@ func gnoland_bft_verify_proposal_only_ex(mut nd Ref[GnoLandNode], prop_wire str,
     }
     blk := state.StateMakeBlock(cs.State, cs.Height, txs, cs.LastCommit, blk_prop, blk_ts)
     ps := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
-    prop := Proposal{
+    bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+    prop := types.Proposal{
         Height: p_h, Round: p_r, PolRound: p_pol,
         BlockID: bid, TimestampSec: ts_sec, Signature: prop_sig,
     }
@@ -662,8 +663,8 @@ func gnoland_bft_verify_proposal_only(mut nd Ref[GnoLandNode], prop_wire str) (i
 // - while any conflicting proposal in the same round is still strictly rejected by cs_receive_proposal!
 func GnolandBftHandleProposeEx(mut nd Ref[GnoLandNode], prop_wire str) (str, bool, str) {
     if !is_nil(nd) && !is_nil(nd.Cs) && nd.Cs.HasProposal && nd.Cs.HasProposalBlock && len(nd.LastPropWire) > 0 && prop_wire == nd.LastPropWire {
-        var cs0 Ref[ConsensusState] = nd.Cs
-        var hvs0 Ref[HeightVoteSet] = cs0.Votes
+        var cs0 Ref[consensus.ConsensusState] = nd.Cs
+        var hvs0 Ref[consensus.HeightVoteSet] = cs0.Votes
         pvs0 := consensus.HvsPrevotes(mut hvs0, cs0.Round)
         if !is_nil(pvs0) {
             my_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(nd.ValPv))
@@ -677,7 +678,7 @@ func GnolandBftHandleProposeEx(mut nd Ref[GnoLandNode], prop_wire str) (str, boo
     if verr != "" {
         return "", false, verr
     }
-    var cs Ref[ConsensusState] = nd.Cs
+    var cs Ref[consensus.ConsensusState] = nd.Cs
     pv, did_pv, pverr := consensus.CsEnterPrevote(mut cs, p_r, ts_sec)
     if pverr != "" || !did_pv {
         return "", false, "peer prevote failed: " + pverr
@@ -821,7 +822,7 @@ func GnolandBftHandlePrecommitEx(mut nd Ref[GnoLandNode], prevotes_wire str, ts_
     if len(pvs) == 0 {
         return "", false, "empty prevotes bundle"
     }
-    var cs Ref[ConsensusState] = nd.Cs
+    var cs Ref[consensus.ConsensusState] = nd.Cs
     var i i64 = 0
     for i < len(pvs) {
         // Byzantine fault isolation: ignore an individual invalid/forged vote rather than aborting honest quorum!
@@ -829,7 +830,7 @@ func GnolandBftHandlePrecommitEx(mut nd Ref[GnoLandNode], prevotes_wire str, ts_
         i++
     }
     cur_r := cs.Round
-    var hvs_pc Ref[HeightVoteSet] = cs.Votes
+    var hvs_pc Ref[consensus.HeightVoteSet] = cs.Votes
     pcs0 := consensus.HvsPrecommits(mut hvs_pc, cur_r)
     if !is_nil(pcs0) {
         my_addr := crypto.Ed25519PubkeyAddress(crypto.Ed25519PrivkeyPubkey(nd.ValPv))
@@ -860,7 +861,7 @@ func GnolandBftHandleCommit(mut nd Ref[GnoLandNode], precommits_wire str) (str, 
     if is_nil(nd) {
         return "", "nil node"
     }
-    var cs Ref[ConsensusState] = nd.Cs
+    var cs Ref[consensus.ConsensusState] = nd.Cs
     if !cs.HasProposalBlock {
         return "", "missing proposal block for commit"
     }
@@ -869,10 +870,10 @@ func GnolandBftHandleCommit(mut nd Ref[GnoLandNode], precommits_wire str) (str, 
         return "", "empty precommits bundle"
     }
     blk := cs.ProposalBlock
-    pbid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
+    pbid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(cs.ProposalParts)}
 
     // Verify +2/3 Ed25519 precommit quorum in a TEMPORARY HeightVoteSet BEFORE mutating cs.votes or nd.app!
-    var tmp_hvs Ref[HeightVoteSet] = consensus.NewHeightVoteSet(cs.State.ChainID, cs.Height, cs.State.Validators)
+    var tmp_hvs Ref[consensus.HeightVoteSet] = consensus.NewHeightVoteSet(cs.State.ChainID, cs.Height, cs.State.Validators)
     var com_round i64 = -1
     var i i64 = 0
     for i < len(pcs) {
@@ -904,11 +905,11 @@ func GnolandBftHandleCommit(mut nd Ref[GnoLandNode], precommits_wire str) (str, 
     if ferr != "" {
         return "", ferr
     }
-    var mp Ref[CListMempool] = nd.Mempool
+    var mp Ref[mempool.CListMempool] = nd.Mempool
     mempool.MpUpdate(mut mp, blk.Header.Height, blk.Txs)
     gnoland_recheck_mempool(mut nd)
 
-    var env Ref[Environment] = nd.RPCEnv
+    var env Ref[rpc.Environment] = nd.RPCEnv
     env.State = cs.State
     rpc.EnvIndexBlockResults(mut env, blk.Header.Height, blk.Txs, d_res, e_resp)
 
@@ -942,7 +943,7 @@ func GnolandWalLineHeight(line str) i64 {
 }
 
 // Cryptographically verifies a peer-supplied sync_line for snapshot height H against blk and ns.LastVals.
-func GnolandVerifySnapshotSyncLine(sync_line str, blk Block, ns NodeSnapshot, chain_id str) str {
+func GnolandVerifySnapshotSyncLine(sync_line str, blk types.Block, ns NodeSnapshot, chain_id str) str {
     if len(sync_line) == 0 || str_find(sync_line, "\n") >= 0 || str_find(sync_line, "\r") >= 0 {
         return "snapshot sync_line empty or multiline"
     }
@@ -971,11 +972,11 @@ func GnolandVerifySnapshotSyncLine(sync_line str, blk Block, ns NodeSnapshot, ch
     if !testchain_round_valid(p_r) || p_pol < -1 || p_pol >= p_r {
         return "snapshot sync_line invalid round or pol_round"
     }
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     var ti i64 = 1
     for ti < len(lines) {
         if len(lines[ti]) > 0 {
-            push(mut txs, Bytes{Data: HexToBytes(lines[ti])})
+            push(mut txs, merkle.Bytes{Data: HexToBytes(lines[ti])})
         }
         ti++
     }
@@ -992,7 +993,7 @@ func GnolandVerifySnapshotSyncLine(sync_line str, blk Block, ns NodeSnapshot, ch
     if is_nil(ns.LastVals) || len(ns.LastVals.Validators) == 0 || ns.LastVals.TotalVotingPower <= 0 {
         return "snapshot sync_line missing last_vals"
     }
-    var vs_p Ref[ValidatorSet] = types.ValsetCopy(ns.LastVals)
+    var vs_p Ref[types.ValidatorSet] = types.ValsetCopy(ns.LastVals)
     if p_r > 0 {
         types.ValsetIncrementProposerPriority(mut vs_p, p_r)
     }
@@ -1013,7 +1014,7 @@ func GnolandVerifySnapshotSyncLine(sync_line str, blk Block, ns NodeSnapshot, ch
     if !crypto.BytesEqCt(types.BlockHash(blk), ns.LastBid.Hash) {
         return "snapshot sync_line block hash mismatch"
     }
-    prop := Proposal{
+    prop := types.Proposal{
         Height: p_h, Round: p_r, PolRound: p_pol,
         BlockID: ns.LastBid, TimestampSec: ts_sec, Signature: prop_sig,
     }
@@ -1126,15 +1127,15 @@ func GnolandBftApplySyncBlock(mut nd Ref[GnoLandNode], sync_line str) (str, str)
     if !testchain_round_valid(p_r) || p_pol < -1 || p_pol >= p_r {
         return "", "sync propose verify failed: invalid round or pol_round"
     }
-    var cs Ref[ConsensusState] = nd.Cs
+    var cs Ref[consensus.ConsensusState] = nd.Cs
     if cs.Height != p_h {
         return "", "sync propose verify failed: height mismatch"
     }
-    var txs []Bytes = make([]Bytes, 0)
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     var ti i64 = 1
     for ti < len(lines) {
         if len(lines[ti]) > 0 {
-            push(mut txs, Bytes{Data: HexToBytes(lines[ti])})
+            push(mut txs, merkle.Bytes{Data: HexToBytes(lines[ti])})
         }
         ti++
     }
@@ -1148,8 +1149,8 @@ func GnolandBftApplySyncBlock(mut nd Ref[GnoLandNode], sync_line str) (str, str)
     }
     blk := state.StateMakeBlock(cs.State, cs.Height, txs, cs.LastCommit, blk_prop, blk_ts)
     ps := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
-    prop := Proposal{
+    bid := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(ps)}
+    prop := types.Proposal{
         Height: p_h, Round: p_r, PolRound: p_pol,
         BlockID: bid, TimestampSec: ts_sec, Signature: prop_sig,
     }
@@ -1162,7 +1163,7 @@ func GnolandBftApplySyncBlock(mut nd Ref[GnoLandNode], sync_line str) (str, str)
         return "", "sync propose verify failed: " + bverr
     }
     pcs := decode_votes_bundle_tolerant(precommits_wire)
-    var tmp_hvs Ref[HeightVoteSet] = consensus.NewHeightVoteSet(cs.State.ChainID, cs.Height, cs.State.Validators)
+    var tmp_hvs Ref[consensus.HeightVoteSet] = consensus.NewHeightVoteSet(cs.State.ChainID, cs.Height, cs.State.Validators)
     var com_round i64 = -1
     var vi i64 = 0
     for vi < len(pcs) {
@@ -1198,7 +1199,7 @@ func GnolandBftApplySyncBlock(mut nd Ref[GnoLandNode], sync_line str) (str, str)
 }
 
 // Returns the latest committed (Block, SeenCommit) from `nd.BlockStore` for DiskBlockStore persistence.
-func GnolandBftTipBlockCommit(nd Ref[GnoLandNode]) (Block, Commit, bool) {
+func GnolandBftTipBlockCommit(nd Ref[GnoLandNode]) (types.Block, types.Commit, bool) {
     eb := consensus.EmptyBlockVal()
     ec := types.EmptyCommit()
     if is_nil(nd) || is_nil(nd.BlockStore) {
@@ -1218,17 +1219,17 @@ func GnolandBftTipBlockCommit(nd Ref[GnoLandNode]) (Block, Commit, bool) {
 
 // Saves each unchanged tree once per skipped empty block, so its version roots
 // match a node that ran those blocks (an empty block leaves every root as is).
-func FastForwardRmsVersion(mut rms Ref[RootMultiStore], target_v i64, app_hash []u8) {
+func FastForwardRmsVersion(mut rms Ref[store.RootMultiStore], target_v i64, app_hash []u8) {
     if !is_nil(rms) {
-        rms.LastCommitID = CommitID{Version: target_v, Hash: app_hash}
+        rms.LastCommitID = store.CommitID{Version: target_v, Hash: app_hash}
         var si i64 = 0
         for si < len(rms.Stores) {
-            var tr Ref[Tree] = rms.Stores[si].Tree
+            var tr Ref[iavl.Tree] = rms.Stores[si].Tree
             var terr str = ""
             for !is_nil(tr) && terr == "" && tr.Version < target_v {
                 _, _, terr = iavl.TreeSaveVersion(mut tr)
             }
-            var bpt Ref[BPTree] = rms.Stores[si].BpTree
+            var bpt Ref[bptree.BPTree] = rms.Stores[si].BpTree
             var berr str = ""
             for !is_nil(bpt) && berr == "" && bpt.Version < target_v {
                 _, _, berr = bptree.BpSaveVersionChecked(mut bpt)
@@ -1247,10 +1248,10 @@ func RestoreAppAtTip(mut app Ref[GnoLandApp], target_v i64, tip_h i64, tip_time 
     if is_nil(app) {
         return
     }
-    var rms Ref[RootMultiStore] = app.Base.Rms
+    var rms Ref[store.RootMultiStore] = app.Base.Rms
     FastForwardRmsVersion(mut rms, target_v, app.AppHash)
     app.Height = tip_h
-    var ba Ref[BaseApp] = app.Base
+    var ba Ref[sdk.BaseApp] = app.Base
     ba.DeliverHeight = tip_h
     ba.DeliverTime = tip_time
     if tip_empty {
@@ -1261,13 +1262,13 @@ func RestoreAppAtTip(mut app Ref[GnoLandApp], target_v i64, tip_h i64, tip_time 
 // Streaming state for verified DiskBlockStore recovery (supports O(1)-RAM indexed boot!).
 type BftRestoreState struct {
     BaseVer    i64
-    CurLast    Ref[ValidatorSet]
-    CurVals    Ref[ValidatorSet]
-    CurNext    Ref[ValidatorSet]
-    PrevBid    BlockID
-    TipBlk     Block
-    TipCm      Commit
-    TipDRes   []ResponseDeliverTx
+    CurLast    Ref[types.ValidatorSet]
+    CurVals    Ref[types.ValidatorSet]
+    CurNext    Ref[types.ValidatorSet]
+    PrevBid    types.BlockID
+    TipBlk     types.Block
+    TipCm      types.Commit
+    TipDRes   []abci.ResponseDeliverTx
     TxReplayed i64
     RestoredH  i64
     Halted      str
@@ -1286,7 +1287,7 @@ func GnolandBftRestoreInit(nd Ref[GnoLandNode]) Ref[BftRestoreState] {
         PrevBid: types.ZeroBlockID(),
         TipBlk: consensus.EmptyBlockVal(),
         TipCm: types.EmptyCommit(),
-        TipDRes: make([]ResponseDeliverTx, 0),
+        TipDRes: make([]abci.ResponseDeliverTx, 0),
         TxReplayed: 0,
         RestoredH: 0,
         Halted: "",
@@ -1295,7 +1296,7 @@ func GnolandBftRestoreInit(nd Ref[GnoLandNode]) Ref[BftRestoreState] {
     })
 }
 
-func GnolandBftRestoreApply(mut nd Ref[GnoLandNode], mut rs Ref[BftRestoreState], blk Block, cm_h Commit, sync_line str, store_in_mem bool) str {
+func GnolandBftRestoreApply(mut nd Ref[GnoLandNode], mut rs Ref[BftRestoreState], blk types.Block, cm_h types.Commit, sync_line str, store_in_mem bool) str {
     if is_nil(nd) || is_nil(rs) {
         return "nil node or restore state"
     }
@@ -1319,7 +1320,7 @@ func GnolandBftRestoreApply(mut nd Ref[GnoLandNode], mut rs Ref[BftRestoreState]
         return "disk restore last_block_id mismatch at height " + i64_to_str(h)
     }
     parts_h := types.BlockMakePartSet(blk, types.BLOCK_PART_SIZE_BYTES)
-    bid_h := BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts_h)}
+    bid_h := types.BlockID{Hash: types.BlockHash(blk), PartsHeader: types.PartSetHeaderOf(parts_h)}
     // Verify stored commit +2/3 Ed25519 signatures against active validator set at height h!
     if len(cm_h.Precommits) == 0 {
         return "disk restore missing commit signatures at height " + i64_to_str(h)
@@ -1332,23 +1333,23 @@ func GnolandBftRestoreApply(mut nd Ref[GnoLandNode], mut rs Ref[BftRestoreState]
         return "disk restore app_hash mismatch at height " + i64_to_str(h)
     }
     if store_in_mem {
-        var bs_nd Ref[BlockStore] = nd.BlockStore
+        var bs_nd Ref[blockstore.BlockStore] = nd.BlockStore
         bserr := blockstore.BsSaveBlock(mut bs_nd, blk, parts_h, cm_h)
         if bserr != "" {
             return "blockstore restore error at height " + i64_to_str(h) + ": " + bserr
         }
     }
-    var val_updates []ValidatorUpdate = make([]ValidatorUpdate, 0)
-    var cur_d_res []ResponseDeliverTx = make([]ResponseDeliverTx, 0)
+    var val_updates []abci.ValidatorUpdate = make([]abci.ValidatorUpdate, 0)
+    var cur_d_res []abci.ResponseDeliverTx = make([]abci.ResponseDeliverTx, 0)
     // A block whose EndBlock applies an upgrade writes state, so it runs in full even when empty.
     if len(blk.Txs) > 0 || gnoland_upgrade_due_at(nd.App, h) {
-        var rms_pre Ref[RootMultiStore] = nd.App.Base.Rms
+        var rms_pre Ref[store.RootMultiStore] = nd.App.Base.Rms
         FastForwardRmsVersion(mut rms_pre, rs.BaseVer + h - 1, nd.App.AppHash)
         d_res, e_resp, _, eerr := gnoland_execute_block_app(mut nd, blk)
         if eerr != "" {
             return "tx replay error at height " + i64_to_str(h) + ": " + eerr
         }
-        var env Ref[Environment] = nd.RPCEnv
+        var env Ref[rpc.Environment] = nd.RPCEnv
         rpc.EnvIndexBlockResults(mut env, blk.Header.Height, blk.Txs, d_res, e_resp)
         cur_d_res = d_res
         val_updates = e_resp.ValidatorUpdates
@@ -1361,13 +1362,13 @@ func GnolandBftRestoreApply(mut nd Ref[GnoLandNode], mut rs Ref[BftRestoreState]
         if app_r.MinGasPriceAmt > 1 {
             app_r.MinGasPriceAmt = app_r.MinGasPriceAmt - 1
         }
-        e_base := sdk.BaseAppEndBlock(mut app_r.Base, RequestEndBlock{Height: h})
+        e_base := sdk.BaseAppEndBlock(mut app_r.Base, abci.RequestEndBlock{Height: h})
         e_resp := gnoland_end_block_tail(mut app_r, h, e_base)
-        var env_e Ref[Environment] = nd.RPCEnv
+        var env_e Ref[rpc.Environment] = nd.RPCEnv
         rpc.EnvIndexBlockResults(mut env_e, h, blk.Txs, cur_d_res, e_resp)
         val_updates = e_resp.ValidatorUpdates
     }
-    var next_vals Ref[ValidatorSet] = types.ValsetCopy(rs.CurNext)
+    var next_vals Ref[types.ValidatorSet] = types.ValsetCopy(rs.CurNext)
     if len(val_updates) > 0 {
         nv_u, uerr := types.ValsetUpdateWithChanges(next_vals, val_updates)
         if uerr != "" {
@@ -1419,7 +1420,7 @@ func GnolandBftRestoreFinish(mut nd Ref[GnoLandNode], rs Ref[BftRestoreState]) (
     var app_tip Ref[GnoLandApp] = nd.App
     RestoreAppAtTip(mut app_tip, rs.BaseVer + tip_h, tip_h, rs.TipBlk.Header.TimeSec, len(rs.TipBlk.Txs) == 0)
     // Ensure nd.BlockStore has at least the tip block if streaming skipped intermediate in-memory saves
-    var bs_nd Ref[BlockStore] = nd.BlockStore
+    var bs_nd Ref[blockstore.BlockStore] = nd.BlockStore
     if blockstore.BsHeight(bs_nd) < tip_h {
         ps_tip := types.BlockMakePartSet(rs.TipBlk, types.BLOCK_PART_SIZE_BYTES)
         bserr := blockstore.BsSaveBlock(mut bs_nd, rs.TipBlk, ps_tip, rs.TipCm)
@@ -1427,8 +1428,8 @@ func GnolandBftRestoreFinish(mut nd Ref[GnoLandNode], rs Ref[BftRestoreState]) (
             return 0, 0, "tip blockstore save error: " + bserr
         }
     }
-    var cs Ref[ConsensusState] = nd.Cs
-    var st State = cs.State
+    var cs Ref[consensus.ConsensusState] = nd.Cs
+    var st state.State = cs.State
     st.LastBlockHeight = tip_h
     st.LastBlockTotalTxs = rs.TipBlk.Header.TotalTxs
     st.LastBlockID = rs.PrevBid
@@ -1449,7 +1450,7 @@ func GnolandBftRestoreFinish(mut nd Ref[GnoLandNode], rs Ref[BftRestoreState]) (
     cs.Votes = consensus.NewHeightVoteSet(st.ChainID, cs.Height, st.Validators)
     var app_ref Ref[GnoLandApp] = nd.App
     app_ref.Height = tip_h
-    var env_ref Ref[Environment] = nd.RPCEnv
+    var env_ref Ref[rpc.Environment] = nd.RPCEnv
     env_ref.State = st
     return tip_h, rs.TxReplayed, ""
 }
@@ -1457,7 +1458,7 @@ func GnolandBftRestoreFinish(mut nd Ref[GnoLandNode], rs Ref[BftRestoreState]) (
 // O(1)-height DiskBlockStore + Tx-Only Fast Recovery:
 // Restores full chain history from a persisted CRC32C DiskBlockStore verifying every block's commit
 // signatures and applying validator updates without re-executing empty blocks.
-func GnolandBftRestoreFromDiskStore(mut nd Ref[GnoLandNode], dbs_bs Ref[BlockStore], sync_lines []str) (i64, i64, str) {
+func GnolandBftRestoreFromDiskStore(mut nd Ref[GnoLandNode], dbs_bs Ref[blockstore.BlockStore], sync_lines []str) (i64, i64, str) {
     if is_nil(nd) || is_nil(dbs_bs) {
         return 0, 0, "nil node or disk blockstore"
     }
@@ -1495,7 +1496,7 @@ func GnolandBftRestoreFromDiskStore(mut nd Ref[GnoLandNode], dbs_bs Ref[BlockSto
 
 // Records an Ed25519-verified vote in the node's EvidencePool and detects equivocation
 // (two conflicting BlockIDs signed by the same validator at identical Height/Round/Type).
-func gnoland_bft_record_vote_evidence(mut nd Ref[GnoLandNode], v Vote) (bool, GnoEvidenceRecord) {
+func gnoland_bft_record_vote_evidence(mut nd Ref[GnoLandNode], v types.Vote) (bool, GnoEvidenceRecord) {
     empty := GnoEvidenceRecord{
         height: 0, round: 0, vote_type: 0, validator_addr: "",
         block_hash_a: "", block_hash_b: "", ts_sec: 0,
@@ -1562,8 +1563,8 @@ func GnolandBftDrainEvidence(mut nd Ref[GnoLandNode]) []GnoEvidenceRecord {
 // via FilePV (enforcing monotonic anti-double-sign H/R/S state).
 func GnolandBftSignNilVote(mut nd Ref[GnoLandNode], round i64, vote_type i64, ts_sec i64) (str, str) {
     if is_nil(nd) { return "", "nil node" }
-    var cs Ref[ConsensusState] = nd.Cs
-    var v Vote = Vote{
+    var cs Ref[consensus.ConsensusState] = nd.Cs
+    var v types.Vote = types.Vote{
         VoteType: vote_type,
         Height: cs.Height,
         Round: round,
@@ -1583,7 +1584,7 @@ func GnolandBftSignNilVote(mut nd Ref[GnoLandNode], round i64, vote_type i64, ts
         }
         vi++
     }
-    var fpv Ref[FilePV] = cs.PrivVal
+    var fpv Ref[privval.FilePV] = cs.PrivVal
     signed_v, serr := privval.PrivvalSignVote(mut fpv, cs.State.ChainID, v)
     if serr != "" {
         return "", "sign nil vote failed: " + serr
@@ -1599,7 +1600,7 @@ func GnolandBftSignNilVote(mut nd Ref[GnoLandNode], round i64, vote_type i64, ts
 func GnolandBftPolkaUnlock(mut nd Ref[GnoLandNode], pol_round i64, prevotes_wire str) (bool, str) {
     if is_nil(nd) || is_nil(nd.Cs) { return false, "nil node" }
     pvs := decode_votes_bundle_tolerant(prevotes_wire)
-    var cs Ref[ConsensusState] = nd.Cs
+    var cs Ref[consensus.ConsensusState] = nd.Cs
     var i i64 = 0
     for i < len(pvs) {
         added, conf, _ := consensus.CsAddVote(mut cs, pvs[i])
@@ -1609,7 +1610,7 @@ func GnolandBftPolkaUnlock(mut nd Ref[GnoLandNode], pol_round i64, prevotes_wire
         i++
     }
     if pol_round < 0 || pol_round > cs.Round { return false, "pol_round out of bounds" }
-    var hvs Ref[HeightVoteSet] = cs.Votes
+    var hvs Ref[consensus.HeightVoteSet] = cs.Votes
     pvs_set := consensus.HvsPrevotes(mut hvs, pol_round)
     _, has_maj := types.VoteSetTwoThirdsMajority(pvs_set)
     if !has_maj {

@@ -30,7 +30,7 @@ func test_live_tcp_secret_connection_and_http_rpc() {
             _ = chan_send(srv_res, "srv handshake: " + herr)
             return 0
         }
-        var sc Ref[SecretConnection] = sc0
+        var sc Ref[p2p.SecretConnection] = sc0
         rem_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc.RemPubkey))
         if rem_id != id_cli {
             _ = tcp_close(cfd)
@@ -58,7 +58,7 @@ func test_live_tcp_secret_connection_and_http_rpc() {
     _ = tcp_set_timeout(cfd, 3000)
     sc_cli0, cherr := TCPMakeSecretConnection(cfd, nk_cli)
     assert(cherr == "")
-    var sc_cli Ref[SecretConnection] = sc_cli0
+    var sc_cli Ref[p2p.SecretConnection] = sc_cli0
     assert(crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc_cli.RemPubkey)) == id_srv)
 
     var payload []u8 = make([]u8, 2500)
@@ -288,7 +288,7 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
     assert(cfd > 0)
     sc0, cerr := TCPMakeSecretConnection(cfd, cli_nk)
     assert(cerr == "")
-    var sc Ref[SecretConnection] = sc0
+    var sc Ref[p2p.SecretConnection] = sc0
     assert(thread_join(t_srv) == 0)
 
     pc := NewPeerConn(cfd)
@@ -315,11 +315,11 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
         assert(c2 > 0)
         sc2_0, e2 := TCPMakeSecretConnection(c2, cli_nk)
         assert(e2 == "")
-        sc_rx_v := SecretConnection{
+        sc_rx_v := p2p.SecretConnection{
             RecvKey: sc2_0.RecvKey, SendKey: make([]u8, 0), Challenge: sc2_0.Challenge,
             RemPubkey: sc2_0.RemPubkey, RecvNonce: sc2_0.RecvNonce, SendNonce: 0,
         }
-        sc_tx_v := SecretConnection{
+        sc_tx_v := p2p.SecretConnection{
             RecvKey: make([]u8, 0), SendKey: sc2_0.SendKey, Challenge: sc2_0.Challenge,
             RemPubkey: sc2_0.RemPubkey, RecvNonce: 0, SendNonce: sc2_0.SendNonce,
         }
@@ -331,7 +331,7 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
             k++
         }
         tx_tid := thread_spawn(func() i64 {
-            var sc_t Ref[SecretConnection] = new(sc_tx_v)
+            var sc_t Ref[p2p.SecretConnection] = new(sc_tx_v)
             for true {
                 if PeerConnIsClosed(pc2) { break }
                 m, ok := chan_recv(send_ch)
@@ -344,7 +344,7 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
             return 0
         })
         rx_tid := thread_spawn(func() i64 {
-            var sc_r Ref[SecretConnection] = new(sc_rx_v)
+            var sc_r Ref[p2p.SecretConnection] = new(sc_rx_v)
             var rx_buf []u8 = make([]u8, 0)
             for true {
                 if PeerConnIsClosed(pc2) { break }

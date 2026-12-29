@@ -413,7 +413,7 @@ func stdlib_parse_url_values(mut m Ref[GnoMachine], raw_q str) Ref[GnoVal] {
             }
             k, _ := stdlib_url_unescape(k_raw, 1)
             v, _ := stdlib_url_unescape(v_raw, 1)
-            if map_has(mv.MapEntries, k) == 1 {
+            if map_has(mv.MapEntries, k) {
                 sc := map_get(mv.MapEntries, k)
                 var sl Ref[GnoVal] = HeapGet(m, sc)
                 if sl.Kind == 5 && sl.ArrCell >= 0 {
@@ -1335,7 +1335,7 @@ func stdlib_json_struct_append_fields(
     for i < len(v.FieldNames) {
         fnm := v.FieldNames[i]
         var is_emb i64 = 0
-        if map_has(v.FieldEmbedded, fnm) == 1 { is_emb = 1 }
+        if map_has(v.FieldEmbedded, fnm) { is_emb = 1 }
         if is_emb == 1 || (len(fnm) > 0 && str_byte(fnm, 0) >= 65 && str_byte(fnm, 0) <= 90) {
             raw_tag := stdlib_lookup_struct_field_tag(m, v, fnm)
             jname, omitempty, skip, as_str, has_explicit := stdlib_parse_json_tag(raw_tag, fnm)
@@ -1352,7 +1352,7 @@ func stdlib_json_struct_append_fields(
                             continue
                         }
                         deref_cell = inner.TargetCell
-                        if map_has(visited, deref_cell) == 1 {
+                        if map_has(visited, deref_cell) {
                             return "json: unsupported value: encountered a cycle"
                         }
                         map_set(mut visited, deref_cell, 1)
@@ -1405,7 +1405,7 @@ func stdlib_json_marshal_ex(
     if is_nil(v) || v.Kind == 0 { return "null", "" }
     if v.Kind == 7 {
         if v.TargetCell < 0 { return "null", "" }
-        if map_has(visited, v.TargetCell) == 1 {
+        if map_has(visited, v.TargetCell) {
             return "", "json: unsupported value: encountered a cycle"
         }
         map_set(mut visited, v.TargetCell, 1)
@@ -1681,12 +1681,12 @@ func stdlib_json_zero_val_from_type(mut m Ref[GnoMachine], tname str, def_pkg st
     if last_dot > 0 && last_dot + 1 < len(tname) {
         short_t = str_slice(tname, last_dot + 1, len(tname))
         pp := str_slice(tname, 0, last_dot)
-        if map_has(m.Pkgs, pp) == 1 { pkg_path = pp }
+        if map_has(m.Pkgs, pp) { pkg_path = pp }
     }
     if len(pkg_path) == 0 { pkg_path = m.CurPkg }
-    if map_has(m.Pkgs, pkg_path) == 1 {
+    if map_has(m.Pkgs, pkg_path) {
         tpkg := map_get(m.Pkgs, pkg_path)
-        if !is_nil(tpkg) && map_has(tpkg.Structs, short_t) == 1 {
+        if !is_nil(tpkg) && map_has(tpkg.Structs, short_t) {
             return zero_val_for_type(mut m, tpkg, new_type_named("", short_t))
         }
     }
@@ -1698,7 +1698,7 @@ func stdlib_json_find_struct_field(m Ref[GnoMachine], obj Ref[GnoVal], k str, pa
     for fi < len(obj.FieldNames) {
         fnm := obj.FieldNames[fi]
         var is_emb i64 = 0
-        if map_has(obj.FieldEmbedded, fnm) == 1 { is_emb = 1 }
+        if map_has(obj.FieldEmbedded, fnm) { is_emb = 1 }
         raw_tag := stdlib_lookup_struct_field_tag(m, obj, fnm)
         jname, _, skip, as_str, has_explicit := stdlib_parse_json_tag(raw_tag, fnm)
         if skip == 0 {
@@ -2065,14 +2065,14 @@ func stdlib_json_parse_val(mut m Ref[GnoMachine], s str, pos_in i64, mut dst Ref
                     vm_e.OwnerPkg = dst.OwnerPkg
                 }
                 bc_tx_touch_ref(mut m, dst)
-                if map_has(dst.MapEntries, k) == 0 {
+                if !map_has(dst.MapEntries, k) {
                     map_order_add(mut m, mut dst, k)
                 }
                 map_set(mut dst.MapEntries, k, heap_alloc(mut m, vm_e))
                 map_set(mut dst.MapKeyCells, k, heap_alloc(mut m, val_str(k)))
             } else {
                 var vm_e Ref[GnoVal] = v
-                if map_has(obj.MapEntries, k) == 0 {
+                if !map_has(obj.MapEntries, k) {
                     map_order_add(mut m, mut obj, k)
                 }
                 map_set(mut obj.MapEntries, k, heap_alloc(mut m, vm_e))
@@ -2696,7 +2696,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
     if prefix == "urlval_method:" {
         if mn == "Get" && len(args) >= 1 {
             k := args[0].Sval
-            if map_has(rv.MapEntries, k) == 1 {
+            if map_has(rv.MapEntries, k) {
                 sl := HeapGet(m, map_get(rv.MapEntries, k))
                 if sl.Kind == 5 && sl.ArrCell >= 0 && sl.Length > 0 {
                     arr := arr_get(mut m, sl.ArrCell)
@@ -2706,13 +2706,13 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
             return val_str("")
         }
         if mn == "Has" && len(args) >= 1 {
-            if map_has(rv.MapEntries, args[0].Sval) == 1 { return val_bool(1) }
+            if map_has(rv.MapEntries, args[0].Sval) { return val_bool(1) }
             return val_bool(0)
         }
         if mn == "Del" && len(args) >= 1 {
             if check_val_write_guard(mut m, mut rv, "url.Values.Del") == 1 { return ValNil() }
             k := args[0].Sval
-            if map_has(rv.MapEntries, k) == 1 {
+            if map_has(rv.MapEntries, k) {
                 bc_tx_touch_ref(mut m, rv)
                 map_del(mut rv.MapEntries, k)
                 map_del(mut rv.MapKeyCells, k)
@@ -2730,7 +2730,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
             sl.Length = 1
             sl.Capacity = 1
             bc_tx_touch_ref(mut m, rv)
-            if map_has(rv.MapEntries, k) == 0 {
+            if !map_has(rv.MapEntries, k) {
                 map_order_add(mut m, mut rv, k)
                 map_set(mut rv.MapKeyCells, k, heap_alloc(mut m, val_str(k)))
             }
@@ -2741,7 +2741,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
             if check_val_write_guard(mut m, mut rv, "url.Values.Add") == 1 { return ValNil() }
             k := args[0].Sval
             v := args[1].Sval
-            if map_has(rv.MapEntries, k) == 1 {
+            if map_has(rv.MapEntries, k) {
                 var sl Ref[GnoVal] = HeapGet(m, map_get(rv.MapEntries, k))
                 if sl.Kind == 5 && sl.ArrCell >= 0 {
                     var arr Ref[GnoVal] = arr_get(mut m, sl.ArrCell)
@@ -2773,7 +2773,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
             var i i64 = 0
             for i < len(ks_sorted) {
                 k := ks_sorted[i]
-                if map_has(rv.MapEntries, k) == 1 {
+                if map_has(rv.MapEntries, k) {
                     sl := HeapGet(m, map_get(rv.MapEntries, k))
                     if sl.Kind == 5 && sl.ArrCell >= 0 {
                         arr := arr_get(mut m, sl.ArrCell)
@@ -2794,7 +2794,7 @@ func eval_stdlib_extra_method(mut m Ref[GnoMachine], prefix str, mn str, recv_ce
     if prefix == "urlobj_method:" {
         if mn == "Query" {
             var rq str = ""
-            if map_has(rv.FieldCells, "RawQuery") == 1 {
+            if map_has(rv.FieldCells, "RawQuery") {
                 rq = HeapGet(m, map_get(rv.FieldCells, "RawQuery")).Sval
             }
             return stdlib_parse_url_values(mut m, rq)
@@ -3018,7 +3018,7 @@ func eval_time_method(mut m Ref[GnoMachine], bound_recv i64, tmn str, args []Ref
     }
     has_fields := map_has(tv.FieldCells, "_y")
     var unix_sec i64 = tv.Ival
-    if has_fields == 1 && unix_sec == 0 {
+    if has_fields && unix_sec == 0 {
         fy0 := HeapGet(m, map_get(tv.FieldCells, "_y")).Ival
         fmo0 := HeapGet(m, map_get(tv.FieldCells, "_mo")).Ival
         fd0 := HeapGet(m, map_get(tv.FieldCells, "_d")).Ival
@@ -3034,7 +3034,7 @@ func eval_time_method(mut m Ref[GnoMachine], bound_recv i64, tmn str, args []Ref
     if tmn == "UnixMicro" { return ValInt(unix_sec * 1000000, "int64") }
     if tmn == "UnixNano" { return ValInt(unix_sec * 1000000000, "int64") }
     if tmn == "IsZero" {
-        if has_fields == 1 {
+        if has_fields {
             fy := HeapGet(m, map_get(tv.FieldCells, "_y")).Ival
             fmo := HeapGet(m, map_get(tv.FieldCells, "_mo")).Ival
             fd := HeapGet(m, map_get(tv.FieldCells, "_d")).Ival
@@ -3052,7 +3052,7 @@ func eval_time_method(mut m Ref[GnoMachine], bound_recv i64, tmn str, args []Ref
     if tmn == "IsDST" { return val_bool(0) }
     if tmn == "UTC" || tmn == "Local" { return tv }
     if tmn == "String" {
-        if has_fields == 1 {
+        if has_fields {
             return val_str(val_format(m, tv))
         }
         return val_str(gno_format_time_layout(unix_sec, "2006-01-02 15:04:05 +0000 UTC"))
@@ -3093,7 +3093,7 @@ func eval_time_method(mut m Ref[GnoMachine], bound_recv i64, tmn str, args []Ref
         } else if args[0].Kind == 3 {
             txt = args[0].Sval
         }
-        if len(txt) >= 19 && has_fields == 1 {
+        if len(txt) >= 19 && has_fields {
             uy := str_to_i64(str_slice(txt, 0, 4))
             umo := str_to_i64(str_slice(txt, 5, 7))
             ud := str_to_i64(str_slice(txt, 8, 10))
@@ -3127,7 +3127,7 @@ func eval_time_method(mut m Ref[GnoMachine], bound_recv i64, tmn str, args []Ref
     var hh i64 = 0
     var mm i64 = 0
     var ss i64 = 0
-    if has_fields == 1 {
+    if has_fields {
         y = HeapGet(m, map_get(tv.FieldCells, "_y")).Ival
         mo = HeapGet(m, map_get(tv.FieldCells, "_mo")).Ival
         d = HeapGet(m, map_get(tv.FieldCells, "_d")).Ival
@@ -3470,7 +3470,7 @@ func stdlib_modexp(base_bs []u8, exp_bs []u8, mod_bs []u8) []u8 {
 
 func stdlib_find_field_tag_in_pkg(pkg Ref[GnoPkg], short_type str, field_name str) (str, i64) {
     if is_nil(pkg) { return "", 0 }
-    if map_has(pkg.Structs, short_type) == 1 {
+    if map_has(pkg.Structs, short_type) {
         sd := map_get(pkg.Structs, short_type)
         if !is_nil(sd) {
             var i i64 = 0
@@ -3490,7 +3490,7 @@ func stdlib_find_field_tag_in_pkg(pkg Ref[GnoPkg], short_type str, field_name st
 func stdlib_lookup_struct_field_tag(m Ref[GnoMachine], v Ref[GnoVal], field_name str) str {
     if is_nil(v) { return "" }
     // Direct per-instance struct tag map (handles both named and anonymous structs with zero cross-pkg collision)
-    if map_has(v.FieldTags, field_name) == 1 {
+    if map_has(v.FieldTags, field_name) {
         return map_get(v.FieldTags, field_name)
     }
     if is_nil(m) || len(v.TypeName) == 0 { return "" }
@@ -3508,18 +3508,18 @@ func stdlib_lookup_struct_field_tag(m Ref[GnoMachine], v Ref[GnoVal], field_name
         short_t = str_slice(v.TypeName, last_dot + 1, len(v.TypeName))
     }
     // Check defining package ONLY (never bleed tags from unrelated packages!)
-    if len(v.DefPkg) > 0 && map_has(m.Pkgs, v.DefPkg) == 1 {
+    if len(v.DefPkg) > 0 && map_has(m.Pkgs, v.DefPkg) {
         t, found := stdlib_find_field_tag_in_pkg(map_get(m.Pkgs, v.DefPkg), short_t, field_name)
         if found == 1 { return t }
     }
     if last_dot > 0 {
         ppref := str_slice(v.TypeName, 0, last_dot)
-        if map_has(m.Pkgs, ppref) == 1 {
+        if map_has(m.Pkgs, ppref) {
             t, found := stdlib_find_field_tag_in_pkg(map_get(m.Pkgs, ppref), short_t, field_name)
             if found == 1 { return t }
         }
     }
-    if len(v.DefPkg) == 0 && map_has(m.Pkgs, m.CurPkg) == 1 {
+    if len(v.DefPkg) == 0 && map_has(m.Pkgs, m.CurPkg) {
         t, found := stdlib_find_field_tag_in_pkg(map_get(m.Pkgs, m.CurPkg), short_t, field_name)
         if found == 1 { return t }
     }

@@ -115,7 +115,7 @@ func DecodeBlockIDAmino(buf []u8) (BlockID, str) {
     return bid, ""
 }
 
-func encode_simple_proof_amino(p SimpleProof) []u8 {
+func encode_simple_proof_amino(p merkle.SimpleProof) []u8 {
     var buf []u8 = make([]u8, 0)
     if p.Total != 0 {
         _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_VARINT)
@@ -138,10 +138,10 @@ func encode_simple_proof_amino(p SimpleProof) []u8 {
     return buf
 }
 
-func decode_simple_proof_amino(buf []u8) (SimpleProof, str) {
-    empty := SimpleProof{Total: 0, Index: 0, LeafHash: make([]u8, 0), Aunts: make([]Bytes, 0)}
-    var p SimpleProof = empty
-    var aunts []Bytes = make([]Bytes, 0)
+func decode_simple_proof_amino(buf []u8) (merkle.SimpleProof, str) {
+    empty := merkle.SimpleProof{Total: 0, Index: 0, LeafHash: make([]u8, 0), Aunts: make([]merkle.Bytes, 0)}
+    var p merkle.SimpleProof = empty
+    var aunts []merkle.Bytes = make([]merkle.Bytes, 0)
     var off i64 = 0
     for off < len(buf) {
         fn, tp, hl, err := amino.DecodeFieldKeyAt(buf, off)
@@ -232,7 +232,7 @@ func decode_part_amino(buf []u8) (Part, str) {
     return part, ""
 }
 
-func encode_bit_array_amino(ba Ref[BitArray]) []u8 {
+func encode_bit_array_amino(ba Ref[bitarray.BitArray]) []u8 {
     var buf []u8 = make([]u8, 0)
     if is_nil(ba) {
         return buf
@@ -254,7 +254,7 @@ func encode_bit_array_amino(ba Ref[BitArray]) []u8 {
     return buf
 }
 
-func decode_bit_array_amino(buf []u8) (Ref[BitArray], str) {
+func decode_bit_array_amino(buf []u8) (Ref[bitarray.BitArray], str) {
     var bits i64 = 0
     var elems []i64 = make([]i64, 0)
     var off i64 = 0
@@ -290,7 +290,7 @@ func decode_bit_array_amino(buf []u8) (Ref[BitArray], str) {
     if bits < 0 || !bitarray.ValidateElemCount(bits, len(elems)) {
         return nil, "invalid BitArray bits/elems count"
     }
-    return new(BitArray{Bits: bits, Elems: elems}), ""
+    return new(bitarray.BitArray{Bits: bits, Elems: elems}), ""
 }
 
 // =========================================================================
@@ -693,7 +693,7 @@ func DecodeHeaderAmino(buf []u8) (Header, str) {
     return h, ""
 }
 
-func encode_data_amino(txs []Bytes) []u8 {
+func encode_data_amino(txs []merkle.Bytes) []u8 {
     var buf []u8 = make([]u8, 0)
     var i i64 = 0
     for i < len(txs) {
@@ -704,20 +704,20 @@ func encode_data_amino(txs []Bytes) []u8 {
     return buf
 }
 
-func decode_data_amino(buf []u8) ([]Bytes, str) {
-    var txs []Bytes = make([]Bytes, 0)
+func decode_data_amino(buf []u8) ([]merkle.Bytes, str) {
+    var txs []merkle.Bytes = make([]merkle.Bytes, 0)
     var off i64 = 0
     for off < len(buf) {
         fn, tp, hl, err := amino.DecodeFieldKeyAt(buf, off)
-        if err != "" { return make([]Bytes, 0), err }
+        if err != "" { return make([]merkle.Bytes, 0), err }
         off = off + hl
         if fn == 1 && tp == amino.TYP3_BYTE_LENGTH {
             bs, n, e := amino.DecodeByteSliceAt(buf, off)
-            if e != "" { return make([]Bytes, 0), e }
+            if e != "" { return make([]merkle.Bytes, 0), e }
             push(mut txs, merkle.BytesOf(bs))
             off = off + n
         } else {
-            return make([]Bytes, 0), "unexpected field in Data"
+            return make([]merkle.Bytes, 0), "unexpected field in Data"
         }
     }
     return txs, ""
@@ -804,7 +804,7 @@ func EncodeBlockAmino(blk Block) []u8 {
 }
 
 func DecodeBlockAmino(buf []u8) (Block, str) {
-    empty := Block{Header: EmptyHeader(), Txs: make([]Bytes, 0), LastCommit: EmptyCommit()}
+    empty := Block{Header: EmptyHeader(), Txs: make([]merkle.Bytes, 0), LastCommit: EmptyCommit()}
     var blk Block = empty
     var off i64 = 0
     for off < len(buf) {
@@ -849,7 +849,7 @@ func BlockMakePartSet(blk Block, part_size i64) Ref[PartSet] {
 // Reassembles a complete PartSet produced by `BlockMakePartSet` (or upstream Go `block.MakePartSet`)
 // and decodes the exact `Block`.
 func BlockFromPartSet(ps Ref[PartSet]) (Block, str) {
-    empty := Block{Header: EmptyHeader(), Txs: make([]Bytes, 0), LastCommit: EmptyCommit()}
+    empty := Block{Header: EmptyHeader(), Txs: make([]merkle.Bytes, 0), LastCommit: EmptyCommit()}
     raw, err := PartSetReassemble(ps)
     if err != "" {
         return empty, err
@@ -1095,7 +1095,7 @@ func DecodeVoteSetMaj23Any(buf []u8) (i64, i64, i64, BlockID, str) {
 }
 
 // VoteSetBitsMessage (`/tm.VoteSetBitsMessage`)
-func EncodeVoteSetBitsAny(height i64, round i64, vote_type i64, bid BlockID, votes Ref[BitArray]) []u8 {
+func EncodeVoteSetBitsAny(height i64, round i64, vote_type i64, bid BlockID, votes Ref[bitarray.BitArray]) []u8 {
     var val []u8 = make([]u8, 0)
     if height != 0 {
         _ = amino.EncodeFieldKey(mut val, 1, amino.TYP3_VARINT)
@@ -1122,7 +1122,7 @@ func EncodeVoteSetBitsAny(height i64, round i64, vote_type i64, bid BlockID, vot
     return amino.MarshalAny(TYPE_URL_VOTE_SET_BITS, val)
 }
 
-func DecodeVoteSetBitsAny(buf []u8) (i64, i64, i64, BlockID, Ref[BitArray], str) {
+func DecodeVoteSetBitsAny(buf []u8) (i64, i64, i64, BlockID, Ref[bitarray.BitArray], str) {
     empty := ZeroBlockID()
     env, err := amino.UnmarshalAny(buf, 0)
     if err != "" { return 0, 0, 0, empty, nil, err }
@@ -1133,7 +1133,7 @@ func DecodeVoteSetBitsAny(buf []u8) (i64, i64, i64, BlockID, Ref[BitArray], str)
     var round i64 = 0
     var vtype i64 = 0
     var bid BlockID = empty
-    var votes Ref[BitArray] = nil
+    var votes Ref[bitarray.BitArray] = nil
     var off i64 = 0
     for off < len(env.Value) {
         fn, tp, hl, ferr := amino.DecodeFieldKeyAt(env.Value, off)
@@ -1258,7 +1258,7 @@ func DecodeHasVoteValue(val []u8) (i64, i64, i64, i64, str) {
 }
 
 // NewValidBlockMessage (`/tm.NewValidBlockMessage`) encoder & decoder
-func EncodeNewValidBlockAny(height i64, round i64, psh PartSetHeader, parts Ref[BitArray], is_commit bool) []u8 {
+func EncodeNewValidBlockAny(height i64, round i64, psh PartSetHeader, parts Ref[bitarray.BitArray], is_commit bool) []u8 {
     var val []u8 = make([]u8, 0)
     if height != 0 {
         _ = amino.EncodeFieldKey(mut val, 1, amino.TYP3_VARINT)
@@ -1285,12 +1285,12 @@ func EncodeNewValidBlockAny(height i64, round i64, psh PartSetHeader, parts Ref[
     return amino.MarshalAny(TYPE_URL_NEW_VALID_BLOCK, val)
 }
 
-func DecodeNewValidBlockValue(val []u8) (i64, i64, PartSetHeader, Ref[BitArray], bool, str) {
+func DecodeNewValidBlockValue(val []u8) (i64, i64, PartSetHeader, Ref[bitarray.BitArray], bool, str) {
     empty_psh := PartSetHeader{Total: 0, Hash: make([]u8, 0)}
     var height i64 = 0
     var round i64 = 0
     var psh PartSetHeader = empty_psh
-    var parts Ref[BitArray] = nil
+    var parts Ref[bitarray.BitArray] = nil
     var is_commit bool = false
     var off i64 = 0
     for off < len(val) {
