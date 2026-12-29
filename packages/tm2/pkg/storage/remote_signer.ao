@@ -1,0 +1,373 @@
+package storage
+
+import "../bft/privval"
+import "../bft/types"
+import "../crypto"
+import "../bft/wal"
+
+// M5 Out-of-Process Remote Signer State Machine & Binary Wire Protocol:
+// - Strictly monotonic (Height, Round, Step) persisted via WriteFileAtomic (file + dir fsync)
+//   BEFORE returning any signature.
+// - Missing or corrupt state file FAILS CLOSED (never auto-initializes from height 0; only
+//   explicit `InitRemoteSignerState` creates the initial state file).
+// - Exact idempotent same-block retry: if a validator retries (H, R, Step, BlockID[, PolRound])
+//   with a newer timestamp t2 (e.g. after a lost reply or crash), returns the saved signature
+//   AND restores the original saved timestamp t1; any conflicting BlockID is refused!
+// - Bounded max height jump prevents a compromised validator from jamming the signer to 10^15.
+
+const SIGNER_REQ_PUBKEY        i64 = 1
+const SIGNER_REQ_SIGN_VOTE     i64 = 2
+const SIGNER_REQ_SIGN_PROPOSAL i64 = 3
+const SIGNER_REQ_PING          i64 = 4
+
+const SIGNER_STATUS_OK         i64 = 0
+const SIGNER_STATUS_REFUSED    i64 = 1
+const SIGNER_STATUS_ERROR      i64 = 2
+
+const SIGNER_MAX_FRAME_BYTES   i64 = 16384
+const SIGNER_DEFAULT_MAX_JUMP  i64 = 10000
+
+type RemoteSignerState struct {
+    Height        i64
+    Round         i64
+    Step          i64
+    TsSec         i64
+    TsNsec        i64
+    BlockHashHex  str
+    PartsTotal    i64
+    PartsHashHex  str
+    PolRound      i64
+    SignatureHex  str
+    SignBytesHex  str
+    HasMeta       bool
+}
+
+type RemoteSigner struct {
+    ChainID       str
+    StatePath     str
+    MaxHeightJump i64
+    PrivKey       crypto.PrivKeyEd25519
+    PubKey        crypto.PubKeyEd25519
+    Address       crypto.Address
+    State         RemoteSignerState
+}
+
+// =========================================================================
+// 1. Formally Verified HRS & Height-Jump Kernels (nopanic)
+// =========================================================================
+
+// Returns: 0 = REJECT (regression or excessive jump), 1 = ADVANCE, 2 = SAME HRS.
+func RemoteSignerHRSCheck(last_h i64, last_r i64, last_s i64, new_h i64, new_r i64, new_s i64, max_jump i64) i64
+    nopanic
+    requires last_h >= 0 && last_r >= 0 && last_s >= 0 && last_s <= 3
+    requires new_h >= 1 && new_r >= 0 && new_s >= 1 && new_s <= 3 && max_jump >= 1
+    ensures result >= 0 && result <= 2
+    ensures result == 1 ==> (new_h >= last_h)
+    ensures (result == 1 && new_h == last_h) ==> (new_r >= last_r)
+    ensures (result == 1 && new_h == last_h && new_r == last_r) ==> (new_s > last_s)
+    ensures result == 2 ==> (new_h == last_h && new_r == last_r && new_s == last_s)
+{
+    if new_h < last_h { return 0 }
+    if new_h > last_h {
+        if last_h > 0 && new_h - last_h > max_jump {
+            return 0
+        }
+        return 1
+    }
+    if new_r < last_r { return 0 }
+    if new_r > last_r { return 1 }
+    if new_s < last_s { return 0 }
+    if new_s > last_s { return 1 }
+    return 2
+}
+
+// =========================================================================
+// 2. Atomic State Persistence (Fail-Closed on Missing or Corrupt State!)
+// =========================================================================
+
+func EncodeRemoteSignerStateJSON(st RemoteSignerState) str {
+    return "{\"height\":" + i64_to_str(st.Height) +
+        ",\"round\":" + i64_to_str(st.Round) +
+        ",\"step\":" + i64_to_str(st.Step) +
+        ",\"ts_sec\":" + i64_to_str(st.TsSec) +
+        ",\"ts_nsec\":" + i64_to_str(st.TsNsec) +
+        ",\"block_hash\":\"" + st.BlockHashHex +
+        "\",\"parts_total\":" + i64_to_str(st.PartsTotal) +
+        ",\"parts_hash\":\"" + st.PartsHashHex +
+        "\",\"pol_round\":" + i64_to_str(st.PolRound) +
+        ",\"signature\":\"" + st.SignatureHex +
+        "\",\"signbytes\":\"" + st.SignBytesHex + "\"}\n"
+}
+
+func SaveRemoteSignerState(path str, st RemoteSignerState) str {
+    return WriteFileAtomic(path, str_to_bytes(EncodeRemoteSignerStateJSON(st)))
+}
+
+// Explicit initialization ONLY: creates an initial HRS=(0,0,0) state file if it does not exist.
+func InitRemoteSignerState(path str) str {
+    if file_exists(path) {
+        return "signer state file already exists: " + path
+    }
+    st := RemoteSignerState{
+        Height: 0, Round: 0, Step: 0,
+        TsSec: 0, TsNsec: 0,
+        BlockHashHex: "", PartsTotal: 0, PartsHashHex: "", PolRound: -1,
+        SignatureHex: "", SignBytesHex: "", HasMeta: true,
+    }
+    return SaveRemoteSignerState(path, st)
+}
+
+// Loads an existing signer state file STRICTLY (refuses missing or corrupt files!).
+func OpenRemoteSignerStrict(chain_id str, state_path str, pv crypto.PrivKeyEd25519, max_jump i64) (Ref[RemoteSigner], str) {
+    if len(chain_id) == 0 {
+        return nil, "remote signer requires non-empty chain_id"
+    }
+    if !file_exists(state_path) {
+        return nil, "missing signer state file (run 'gnoland signer init' or migrate state; refusing to start from height 0): " + state_path
+    }
+    bz, rerr := ReadFileAll(state_path)
+    if rerr != "" || len(bz) == 0 {
+        return nil, "cannot read signer state file: " + rerr
+    }
+    doc := bytes_to_str(bz)
+    h, hok := json_find_i64(doc, "height")
+    r, rok := json_find_i64(doc, "round")
+    s, sok := json_find_i64(doc, "step")
+    if !hok || !rok || !sok || h < 0 || r < 0 || s < 0 || s > 3 {
+        return nil, "corrupt or out-of-bounds HRS in signer state file"
+    }
+    ts_s0, ok_ts := json_find_i64(doc, "ts_sec")
+    var ts_s i64 = ts_s0
+    if !ok_ts { ts_s = 0 }
+    ts_ns0, ok_tns := json_find_i64(doc, "ts_nsec")
+    var ts_ns i64 = ts_ns0
+    if !ok_tns { ts_ns = 0 }
+    bh_hex, has_bh := json_find_str(doc, "block_hash")
+    pt0, ok_pt := json_find_i64(doc, "parts_total")
+    var pt i64 = pt0
+    if !ok_pt { pt = 0 }
+    ph_hex, has_ph := json_find_str(doc, "parts_hash")
+    pr0, ok_pr := json_find_i64(doc, "pol_round")
+    var pr i64 = pr0
+    if !ok_pr { pr = -1 }
+    has_meta := has_bh && ok_pt && has_ph && ok_ts && ok_tns
+    sig_hex0, has_sig0 := json_find_str(doc, "signature")
+    var sig_hex str = sig_hex0
+    if !has_sig0 || len(sig_hex) == 0 {
+        sig_hex1, _ := json_find_str(doc, "sig_hex")
+        sig_hex = sig_hex1
+    }
+    sb_hex0, has_sb0 := json_find_str(doc, "signbytes")
+    var sb_hex str = sb_hex0
+    if !has_sb0 || len(sb_hex) == 0 {
+        sb_hex1, _ := json_find_str(doc, "signbytes_hex")
+        sb_hex = sb_hex1
+    }
+    if h > 0 && (len(sig_hex) != 128 || len(sb_hex) == 0) {
+        return nil, "corrupt signer state file: non-zero height missing signature or signbytes"
+    }
+    var mj i64 = max_jump
+    if mj < 1 { mj = SIGNER_DEFAULT_MAX_JUMP }
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
+    return new(RemoteSigner{
+        ChainID: chain_id,
+        StatePath: state_path,
+        MaxHeightJump: mj,
+        PrivKey: pv,
+        PubKey: pk,
+        Address: addr,
+        State: RemoteSignerState{
+            Height: h, Round: r, Step: s,
+            TsSec: ts_s, TsNsec: ts_ns,
+            BlockHashHex: bh_hex, PartsTotal: pt, PartsHashHex: ph_hex, PolRound: pr,
+            SignatureHex: sig_hex, SignBytesHex: sb_hex, HasMeta: has_meta,
+        },
+    }), ""
+}
+
+// =========================================================================
+// 3. Signing Operations (Always Uses Signer's Pinned ChainID + Idempotent Retry)
+// =========================================================================
+
+// Returns (signed_vote, status, err_msg) where status is SIGNER_STATUS_OK / REFUSED / ERROR.
+func RemoteSignerSignVote(mut rs Ref[RemoteSigner], v_in types.Vote) (types.Vote, i64, str) {
+    if is_nil(rs) {
+        return v_in, SIGNER_STATUS_ERROR, "nil RemoteSigner"
+    }
+    var step i64 = 0
+    if v_in.VoteType == types.PREVOTE_TYPE {
+        step = privval.STEP_PREVOTE
+    } else if v_in.VoteType == types.PRECOMMIT_TYPE {
+        step = privval.STEP_PRECOMMIT
+    } else {
+        return v_in, SIGNER_STATUS_REFUSED, "unknown vote type"
+    }
+    if v_in.Height < 1 || v_in.Round < 0 {
+        return v_in, SIGNER_STATUS_REFUSED, "invalid vote height or round"
+    }
+    if !crypto.AddressEquals(v_in.ValidatorAddress, rs.Address) {
+        return v_in, SIGNER_STATUS_REFUSED, "vote validator address mismatch"
+    }
+    st := rs.State
+    if st.Height < 0 || st.Round < 0 || st.Step < 0 || st.Step > 3 || rs.MaxHeightJump < 1 {
+        return v_in, SIGNER_STATUS_ERROR, "corrupted in-memory signer state"
+    }
+    tr := RemoteSignerHRSCheck(st.Height, st.Round, st.Step, v_in.Height, v_in.Round, step, rs.MaxHeightJump)
+    if tr == 0 {
+        if v_in.Height > st.Height && st.Height > 0 && v_in.Height - st.Height > rs.MaxHeightJump {
+            return v_in, SIGNER_STATUS_REFUSED, "refusing to sign: height jump exceeds max_height_jump"
+        }
+        return v_in, SIGNER_STATUS_REFUSED, "refusing to sign: HRS regression (double-sign prevented)"
+    }
+    bh_hex := crypto.BytesToHex(v_in.BlockID.Hash)
+    ph_hex := crypto.BytesToHex(v_in.BlockID.PartsHeader.Hash)
+    if tr == 2 {
+        // Exact same (H, R, Step): idempotent retry allowed ONLY when saved state has full BlockID/timestamp metadata
+        // (migrated legacy states without block_hash refuse BOTH real-block and nil votes at the same HRS!).
+        // Restores original saved timestamp (TsSec, TsNsec) so signature verifies even if client retried with t2!
+        if st.HasMeta && bh_hex == st.BlockHashHex && v_in.BlockID.PartsHeader.Total == st.PartsTotal && ph_hex == st.PartsHashHex && len(st.SignatureHex) == 128 {
+            var out types.Vote = v_in
+            out.TimestampSec = st.TsSec
+            out.TimestampNsec = st.TsNsec
+            out.Signature = crypto.HexToBytes(st.SignatureHex)
+            return out, SIGNER_STATUS_OK, ""
+        }
+        return v_in, SIGNER_STATUS_REFUSED, "refusing to sign: conflicting BlockID or missing metadata at same HRS (double-sign prevented)"
+    }
+    // Strictly advanced HRS: construct canonical SignBytes using signer's OWN pinned ChainID!
+    sb, sberr := types.VoteSignBytes(rs.ChainID, v_in)
+    if sberr != "" {
+        return v_in, SIGNER_STATUS_ERROR, "VoteSignBytes failed: " + sberr
+    }
+    sig, serr := crypto.Ed25519PrivkeySign(rs.PrivKey, sb)
+    if serr != "" || len(sig) != 64 {
+        return v_in, SIGNER_STATUS_ERROR, "Ed25519 sign failed: " + serr
+    }
+    next_st := RemoteSignerState{
+        Height: v_in.Height,
+        Round: v_in.Round,
+        Step: step,
+        TsSec: v_in.TimestampSec,
+        TsNsec: v_in.TimestampNsec,
+        BlockHashHex: bh_hex,
+        PartsTotal: v_in.BlockID.PartsHeader.Total,
+        PartsHashHex: ph_hex,
+        PolRound: -1,
+        SignatureHex: crypto.BytesToHex(sig),
+        SignBytesHex: crypto.BytesToHex(sb),
+        HasMeta: true,
+    }
+    // Persist atomically (file + parent dir fsync) BEFORE releasing the signature!
+    perr := SaveRemoteSignerState(rs.StatePath, next_st)
+    if perr != "" {
+        return v_in, SIGNER_STATUS_ERROR, "CRITICAL: failed to persist signer state: " + perr
+    }
+    rs.State = next_st
+    var out types.Vote = v_in
+    out.Signature = sig
+    return out, SIGNER_STATUS_OK, ""
+}
+
+func RemoteSignerSignProposal(mut rs Ref[RemoteSigner], p_in types.Proposal) (types.Proposal, i64, str) {
+    if is_nil(rs) {
+        return p_in, SIGNER_STATUS_ERROR, "nil RemoteSigner"
+    }
+    if p_in.Height < 1 || p_in.Round < 0 {
+        return p_in, SIGNER_STATUS_REFUSED, "invalid proposal height or round"
+    }
+    st := rs.State
+    if st.Height < 0 || st.Round < 0 || st.Step < 0 || st.Step > 3 || rs.MaxHeightJump < 1 {
+        return p_in, SIGNER_STATUS_ERROR, "corrupted in-memory signer state"
+    }
+    tr := RemoteSignerHRSCheck(st.Height, st.Round, st.Step, p_in.Height, p_in.Round, privval.STEP_PROPOSE, rs.MaxHeightJump)
+    if tr == 0 {
+        if p_in.Height > st.Height && st.Height > 0 && p_in.Height - st.Height > rs.MaxHeightJump {
+            return p_in, SIGNER_STATUS_REFUSED, "refusing to sign proposal: height jump exceeds max_height_jump"
+        }
+        return p_in, SIGNER_STATUS_REFUSED, "refusing to sign proposal: HRS regression (double-sign prevented)"
+    }
+    bh_hex := crypto.BytesToHex(p_in.BlockID.Hash)
+    ph_hex := crypto.BytesToHex(p_in.BlockID.PartsHeader.Hash)
+    if tr == 2 {
+        if st.HasMeta && bh_hex == st.BlockHashHex && p_in.BlockID.PartsHeader.Total == st.PartsTotal &&
+           ph_hex == st.PartsHashHex && p_in.PolRound == st.PolRound && len(st.SignatureHex) == 128 {
+            var out types.Proposal = p_in
+            out.TimestampSec = st.TsSec
+            out.TimestampNsec = st.TsNsec
+            out.Signature = crypto.HexToBytes(st.SignatureHex)
+            return out, SIGNER_STATUS_OK, ""
+        }
+        return p_in, SIGNER_STATUS_REFUSED, "refusing to sign proposal: conflicting BlockID/PolRound or missing metadata at same HRS (double-sign prevented)"
+    }
+    sb, sberr := types.ProposalSignBytes(rs.ChainID, p_in)
+    if sberr != "" {
+        return p_in, SIGNER_STATUS_ERROR, "ProposalSignBytes failed: " + sberr
+    }
+    sig, serr := crypto.Ed25519PrivkeySign(rs.PrivKey, sb)
+    if serr != "" || len(sig) != 64 {
+        return p_in, SIGNER_STATUS_ERROR, "Ed25519 sign failed: " + serr
+    }
+    next_st := RemoteSignerState{
+        Height: p_in.Height,
+        Round: p_in.Round,
+        Step: privval.STEP_PROPOSE,
+        TsSec: p_in.TimestampSec,
+        TsNsec: p_in.TimestampNsec,
+        BlockHashHex: bh_hex,
+        PartsTotal: p_in.BlockID.PartsHeader.Total,
+        PartsHashHex: ph_hex,
+        PolRound: p_in.PolRound,
+        SignatureHex: crypto.BytesToHex(sig),
+        SignBytesHex: crypto.BytesToHex(sb),
+        HasMeta: true,
+    }
+    perr := SaveRemoteSignerState(rs.StatePath, next_st)
+    if perr != "" {
+        return p_in, SIGNER_STATUS_ERROR, "CRITICAL: failed to persist signer state: " + perr
+    }
+    rs.State = next_st
+    var out types.Proposal = p_in
+    out.Signature = sig
+    return out, SIGNER_STATUS_OK, ""
+}
+
+// =========================================================================
+// 4. Compact Binary Wire Framing (Request / Response with Request ID)
+// =========================================================================
+// Frame layout: [u8 kind/status][be64 req_id][be32 payload_len][payload...]
+
+func EncodeSignerFrame(tag i64, req_id i64, payload []u8) ([]u8, str) {
+    if len(payload) > SIGNER_MAX_FRAME_BYTES || req_id < 0 {
+        return make([]u8, 0), "signer frame payload exceeds max size or negative req_id"
+    }
+    var out []u8 = make([]u8, 0)
+    push(mut out, u8(tag % 256))
+    push_be64(mut out, u64(req_id))
+    wal.PushBe32(mut out, u64(len(payload)))
+    var i i64 = 0
+    for i < len(payload) {
+        push(mut out, payload[i])
+        i++
+    }
+    return out, ""
+}
+
+func DecodeSignerFrame(buf []u8) (i64, i64, []u8, str) {
+    if len(buf) < 13 {
+        return 0, 0, make([]u8, 0), "truncated signer frame"
+    }
+    tag := i64(buf[0])
+    req_id := i64(read_be64(buf, 1))
+    plen := i64(wal.ReadBe32(buf, 9))
+    if plen < 0 || plen > SIGNER_MAX_FRAME_BYTES || 13 + plen != len(buf) {
+        return 0, 0, make([]u8, 0), "invalid signer frame length"
+    }
+    var pay []u8 = make([]u8, plen)
+    var i i64 = 0
+    for i < plen {
+        pay[i] = buf[13 + i]
+        i++
+    }
+    return tag, req_id, pay, ""
+}

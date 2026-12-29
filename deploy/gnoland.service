@@ -1,0 +1,36 @@
+[Unit]
+Description=gnoland-aion L1 Blockchain Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gnoland
+Group=gnoland
+WorkingDirectory=/var/lib/gnoland
+# Production validator configuration: uses --remote-signer so priv_validator_key.json
+# never lives under the gnoland OS user. Replace <SIGNER_NODE_ID> with the output of
+# `gnoland signer show` (or replace --remote-signer with --full-node on non-validators).
+ExecStart=/usr/local/bin/gnoland node \
+  --home /var/lib/gnoland \
+  --genesis /var/lib/gnoland/config/genesis.json \
+  --remote-signer <SIGNER_NODE_ID>@127.0.0.1:26659 \
+  --p2p-laddr 0.0.0.0:26656 \
+  --rpc-laddr 127.0.0.1:26657 \
+  --snapshot-interval 1000 \
+  --snapshot-keep-recent 3 \
+  --retain-blocks 50000
+Restart=on-failure
+RestartSec=5s
+# Exit code 75 = flock(2) home directory already locked: do NOT restart-loop!
+RestartPreventExitStatus=75
+TimeoutStopSec=30s
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/gnoland
+
+[Install]
+WantedBy=multi-user.target

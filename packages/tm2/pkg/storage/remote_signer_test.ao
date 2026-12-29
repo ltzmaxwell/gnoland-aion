@@ -1,0 +1,112 @@
+package storage
+
+import "../bft/types"
+import "../crypto"
+
+func test_m5_remote_signer_state_machine() {
+    dir := "/tmp/aion_m5_rs_test_" + i64_to_str(time_ms())
+    assert(dir_mkdir_all(dir) >= 0, "mkdir test dir")
+    st_path := dir + "/priv_validator_state.json"
+
+    seed := crypto.HexToBytes(sha256_hex("m5-remote-signer-unit-seed"))
+    pv, perr := crypto.Ed25519GenPrivkeyFromSeed(seed)
+    assert(perr == "", "gen pv")
+    pk := crypto.Ed25519PrivkeyPubkey(pv)
+    addr := crypto.Ed25519PubkeyAddress(pk)
+
+    // 1. Missing state file MUST fail closed (never auto-start from height 0!)
+    _, merr := OpenRemoteSignerStrict("aion-m5", st_path, pv, 1000)
+    assert(merr != "", "missing state file must fail closed")
+
+    // 2. Explicit InitRemoteSignerState creates state, duplicate init refuses
+    assert(InitRemoteSignerState(st_path) == "", "init state ok")
+    assert(InitRemoteSignerState(st_path) != "", "duplicate init refused")
+
+    rs0, oerr := OpenRemoteSignerStrict("aion-m5", st_path, pv, 1000)
+    assert(oerr == "", "open initialized signer: " + oerr)
+    var rs Ref[RemoteSigner] = rs0
+
+    bh_a := crypto.HexToBytes(sha256_hex("blk-a"))
+    ph_a := crypto.HexToBytes(sha256_hex("parts-a"))
+    bh_b := crypto.HexToBytes(sha256_hex("blk-b"))
+    ph_b := crypto.HexToBytes(sha256_hex("parts-b"))
+
+    v1 := types.Vote{
+        VoteType: types.PREVOTE_TYPE,
+        Height: 10, Round: 0,
+        BlockID: types.BlockID{Hash: bh_a, PartsHeader: types.PartSetHeader{Total: 1, Hash: ph_a}},
+        TimestampSec: 1700000100, TimestampNsec: 123,
+        ValidatorAddress: addr, ValidatorIndex: 0, Signature: make([]u8, 0),
+    }
+    sv1, s1, e1 := RemoteSignerSignVote(mut rs, v1)
+    assert(s1 == SIGNER_STATUS_OK && e1 == "" && len(sv1.Signature) == 64, "sign H=10 R=0 A ok")
+
+    // 3. Claude retry trap: same (H=10, R=0, Prevote, Block A) retried with NEWER timestamp t2
+    //    MUST return the EXACT SAME signature AND restore original timestamp t1!
+    var v1_retry types.Vote = v1
+    v1_retry.TimestampSec = 1700000999
+    v1_retry.TimestampNsec = 999
+    sv1_r, sr, er := RemoteSignerSignVote(mut rs, v1_retry)
+    assert(sr == SIGNER_STATUS_OK && er == "", "idempotent retry with t2 ok: " + er)
+    assert(sv1_r.TimestampSec == 1700000100 && sv1_r.TimestampNsec == 123, "retry restored original t1")
+    assert(crypto.BytesEqCt(sv1_r.Signature, sv1.Signature), "retry returned identical signature")
+    sb_r, _ := types.VoteSignBytes("aion-m5", sv1_r)
+    assert(crypto.Ed25519PubkeyVerify(pk, sb_r, sv1_r.Signature), "retried vote signature verifies")
+
+    // 4. Conflicting Block B at same (H=10, R=0, Prevote) MUST BE REFUSED!
+    var v1_bad types.Vote = v1
+    v1_bad.BlockID = types.BlockID{Hash: bh_b, PartsHeader: types.PartSetHeader{Total: 1, Hash: ph_b}}
+    _, sb_st, sb_err := RemoteSignerSignVote(mut rs, v1_bad)
+    assert(sb_st == SIGNER_STATUS_REFUSED && sb_err != "", "conflicting BlockID refused")
+
+    // 5. HRS regression (H=9) and excessive jump (H=5000 > 10 + 1000) MUST BE REFUSED!
+    var v_old types.Vote = v1
+    v_old.Height = 9
+    _, so_st, _ := RemoteSignerSignVote(mut rs, v_old)
+    assert(so_st == SIGNER_STATUS_REFUSED, "HRS regression refused")
+
+    var v_jump types.Vote = v1
+    v_jump.Height = 5000
+    _, sj_st, _ := RemoteSignerSignVote(mut rs, v_jump)
+    assert(sj_st == SIGNER_STATUS_REFUSED, "excessive height jump refused")
+
+    // 6. Crash/restart durability: reopen from disk -> retry t2 still works, conflict still refused!
+    rs20, oerr2 := OpenRemoteSignerStrict("aion-m5", st_path, pv, 1000)
+    assert(oerr2 == "", "reopen after restart ok: " + oerr2)
+    var rs2 Ref[RemoteSigner] = rs20
+    sv1_r2, sr2, er2 := RemoteSignerSignVote(mut rs2, v1_retry)
+    assert(sr2 == SIGNER_STATUS_OK && er2 == "" && sv1_r2.TimestampSec == 1700000100, "post-restart t2 retry restored t1")
+    _, sb_st2, _ := RemoteSignerSignVote(mut rs2, v1_bad)
+    assert(sb_st2 == SIGNER_STATUS_REFUSED, "post-restart conflict refused")
+
+    // 7. Corrupt state file fails closed!
+    assert(WriteFileAtomic(st_path, str_to_bytes("{\"height\":10,\"round\":0,\"step\":2}\n")) == "", "write corrupt state")
+    _, cerr := OpenRemoteSignerStrict("aion-m5", st_path, pv, 1000)
+    assert(cerr != "", "corrupt state missing sig/signbytes must fail closed")
+
+    // 7b. Migration from local `gnoland node` state format (`sig_hex`/`signbytes_hex`, no block_hash):
+    //     opens cleanly, refuses same-HRS (missing block_hash), and advances cleanly on H+1!
+    mig_js := "{\"height\":10,\"round\":0,\"step\":2,\"sig_hex\":\"" + crypto.BytesToHex(sv1.Signature) + "\",\"signbytes_hex\":\"aabbcc\"}\n"
+    assert(WriteFileAtomic(st_path, str_to_bytes(mig_js)) == "", "write legacy migrated state")
+    rs_mig0, merr_m := OpenRemoteSignerStrict("aion-m5", st_path, pv, 1000)
+    assert(merr_m == "", "migrated local-node state opens cleanly: " + merr_m)
+    var rs_mig Ref[RemoteSigner] = rs_mig0
+    _, sm_same, _ := RemoteSignerSignVote(mut rs_mig, v1)
+    assert(sm_same == SIGNER_STATUS_REFUSED, "migrated state without block_hash refuses same HRS safely")
+    var v_nil types.Vote = v1
+    v_nil.BlockID = types.BlockID{Hash: make([]u8, 0), PartsHeader: types.PartSetHeader{Total: 0, Hash: make([]u8, 0)}}
+    _, sm_nil, _ := RemoteSignerSignVote(mut rs_mig, v_nil)
+    assert(sm_nil == SIGNER_STATUS_REFUSED, "migrated state without metadata refuses nil vote at same HRS safely")
+    var v_next types.Vote = v1
+    v_next.Height = 11
+    sv_next, sm_next, em_next := RemoteSignerSignVote(mut rs_mig, v_next)
+    assert(sm_next == SIGNER_STATUS_OK && em_next == "" && len(sv_next.Signature) == 64, "migrated state advances cleanly on H+1")
+
+    // 8. Wire frame roundtrip & bounds check
+    fr, ferr := EncodeSignerFrame(SIGNER_REQ_SIGN_VOTE, 42, str_to_bytes("hello"))
+    assert(ferr == "", "encode frame")
+    ftag, fid, fpay, dferr := DecodeSignerFrame(fr)
+    assert(dferr == "" && ftag == SIGNER_REQ_SIGN_VOTE && fid == 42 && bytes_to_str(fpay) == "hello", "decode frame roundtrip")
+
+    _ = file_remove(st_path)
+}
