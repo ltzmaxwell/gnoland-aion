@@ -17,7 +17,7 @@ AIONC="${AIONC:-$AION_ROOT/bin/aionc}"
 GNOLAND="${AION_GNOLAND:-$ROOT/bin/gnoland}"
 ATTACKER="${M2_ATTACKER:-$ROOT/bin/m2-attacker}"
 
-BASE="${M2B_PORT_BASE:-44400}"
+BASE="${M2B_PORT_BASE:-24400}"
 P2P0=$((BASE + 0)); RPC0=$((BASE + 1))
 P2P1=$((BASE + 2)); RPC1=$((BASE + 3))
 P2P2=$((BASE + 4)); RPC2=$((BASE + 5))
