@@ -12,7 +12,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-AIONC="${AIONC:-$(command -v aionc || echo /tmp/aion/bin/aionc)}"
+AION_ROOT="${AION_ROOT:-../aion}"
+if [ -z "${AIONC:-}" ]; then
+    if [ -x "$AION_ROOT/bin/aionc" ]; then
+        AIONC="$AION_ROOT/bin/aionc"
+    elif command -v aionc >/dev/null 2>&1; then
+        AIONC="$(command -v aionc)"
+    else
+        AIONC="/tmp/aion/bin/aionc"
+    fi
+fi
 GNOLAND="${GNOLAND:-$ROOT/bin/gnoland}"
 
 if [ ! -x "$GNOLAND" ]; then
