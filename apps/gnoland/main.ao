@@ -9993,13 +9993,13 @@ func run_production_node(
                                             break
                                         }
                                         if nb_c != "" {
+                                            // Serve P2P/RPC for a brief grace window so lagging peers receive block U
+                                            // and its final commit before exiting with exit_status=1 (zero U+1 votes, zero U.snap).
                                             print_str("[upgrade] stopping at height " + i64_to_str(last_height) + " app_hash " + crypto.BytesToHex(last_app_hash) + ": " + nb_c + "\n")
                                             _ = flush_stdout()
                                             exit_status = 1
-                                            disk_err = nb_c
-                                            break
-                                        }
-                                        if halt_height > 0 && last_height >= halt_height {
+                                            halt_grace_until_ms = time_ms() + 3000
+                                        } else if halt_height > 0 && last_height >= halt_height {
                                             prod_snap_writer_drain(snap_writer)
                                             hserr_c := prod_write_halt_snapshot(
                                                 snap_dir, halt_height, allow_foreign_app_hash, last_height, last_bid, last_time_sec,
@@ -10633,12 +10633,13 @@ func run_production_node(
                     }
 
                     if nb_cm != "" {
+                        // Serve P2P/RPC for a brief grace window so lagging peers receive block U
+                        // and its final precommits before exiting with exit_status=1 (zero U+1 votes, zero U.snap).
                         print_str("[upgrade] stopping at height " + i64_to_str(last_height) + " app_hash " + crypto.BytesToHex(last_app_hash) + ": " + nb_cm + "\n")
                         _ = flush_stdout()
                         exit_status = 1
-                        break
-                    }
-                    if halt_height > 0 && last_height >= halt_height {
+                        halt_grace_until_ms = time_ms() + 3000
+                    } else if halt_height > 0 && last_height >= halt_height {
                         prod_snap_writer_drain(snap_writer)
                         hserr_l := prod_write_halt_snapshot(
                             snap_dir, halt_height, allow_foreign_app_hash, last_height, last_bid, last_time_sec,
