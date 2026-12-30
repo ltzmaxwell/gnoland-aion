@@ -1,0 +1,239 @@
+package storage
+
+import "../bft/wal"
+
+// Append-only O(1)-seek disk-backed transaction index (M3):
+//   Frame format: [MAGIC:4 "TXI1"][klen:4][vlen:4][key_bytes:klen][val_bytes:vlen][crc32c:4]
+//   - RAM holds ONLY `tx_hash_hex -> file_offset` & `ok` flag (no JSON payloads in RAM!).
+//   - Upgrade-only semantics: a successful tx (`"ok":true`) replaces an earlier failed attempt,
+//     while a later failed duplicate NEVER overwrites an earlier successful result.
+//   - Fail-closed corruption detection: truncates ONLY a genuine torn partial tail at EOF;
+//     refuses to start on any mid-file bad magic, bounds error, or complete-frame CRC32C mismatch.
+
+const DISK_TX_IDX_MAGIC u64 = 1415072049 // "TXI1"
+const DISK_TX_IDX_MAX_KEY i64 = 256
+const DISK_TX_IDX_MAX_VAL i64 = 1048576
+
+type DiskTxIndex struct {
+    Path     str
+    Fd       i64
+    WriteOff i64
+    Offsets  Map[str, i64]
+    OkFlags  Map[str, bool]
+}
+
+func tx_idx_val_is_ok(v str) bool {
+    return str_find(v, "\"ok\":true") >= 0
+}
+
+func tx_idx_has_magic_after(fd i64, start i64, fsz i64) bool {
+    var p i64 = start
+    for p + 4 <= fsz {
+        var want i64 = 65536
+        if fsz - p < want { want = fsz - p }
+        buf := file_pread(fd, p, want)
+        if len(buf) < 4 { break }
+        var i i64 = 0
+        lim := len(buf) - 4
+        for i <= lim {
+            if wal.ReadBe32(buf, i) == DISK_TX_IDX_MAGIC {
+                return true
+            }
+            i++
+        }
+        if want < 65536 { break }
+        p = p + (want - 3)
+    }
+    return false
+}
+
+func disk_tx_encode_frame(k []u8, v []u8) ([]u8, str) {
+    if len(k) < 1 || len(k) > DISK_TX_IDX_MAX_KEY {
+        return make([]u8, 0), "tx_index key length out of bounds"
+    }
+    if len(v) < 0 || len(v) > DISK_TX_IDX_MAX_VAL {
+        return make([]u8, 0), "tx_index value length out of bounds"
+    }
+    var buf []u8 = make([]u8, 0)
+    wal.PushBe32(mut buf, DISK_TX_IDX_MAGIC)
+    wal.PushBe32(mut buf, u64(len(k)))
+    wal.PushBe32(mut buf, u64(len(v)))
+    var ki i64 = 0
+    for ki < len(k) {
+        push(mut buf, k[ki])
+        ki++
+    }
+    var vi i64 = 0
+    for vi < len(v) {
+        push(mut buf, v[vi])
+        vi++
+    }
+    crc := wal.Crc32cBytes(buf)
+    wal.PushBe32(mut buf, u64(crc))
+    return buf, ""
+}
+
+func DiskTxIndexOpen(path str) (Ref[DiskTxIndex], str) {
+    var offsets Map[str, i64] = make(Map[str, i64])
+    var ok_flags Map[str, bool] = make(Map[str, bool])
+    var valid_off i64 = 0
+    if file_exists(path) {
+        fd_r := file_open(path, 0)
+        if fd_r < 0 {
+            return nil, "failed to open tx_index for scan: " + path
+        }
+        fsz := file_size(fd_r)
+        var pos i64 = 0
+        for pos < fsz {
+            if pos + 16 > fsz {
+                // Genuine torn partial header at EOF
+                break
+            }
+            hdr := file_pread(fd_r, pos, 12)
+            if len(hdr) != 12 {
+                _ = file_close(fd_r)
+                return nil, "short read scanning tx_index header at offset " + i64_to_str(pos)
+            }
+            if wal.ReadBe32(hdr, 0) != DISK_TX_IDX_MAGIC {
+                _ = file_close(fd_r)
+                return nil, "corrupt tx_index.dat magic at offset " + i64_to_str(pos)
+            }
+            klen := i64(wal.ReadBe32(hdr, 4))
+            vlen := i64(wal.ReadBe32(hdr, 8))
+            if klen < 1 || klen > DISK_TX_IDX_MAX_KEY || vlen < 0 || vlen > DISK_TX_IDX_MAX_VAL {
+                _ = file_close(fd_r)
+                return nil, "corrupt tx_index.dat record bounds at offset " + i64_to_str(pos)
+            }
+            flen := 12 + klen + vlen + 4
+            if pos + flen > fsz {
+                if tx_idx_has_magic_after(fd_r, pos + 4, fsz) {
+                    _ = file_close(fd_r)
+                    return nil, "corrupt tx_index.dat length points past EOF with subsequent frame magic at offset " + i64_to_str(pos)
+                }
+                // Genuine torn partial frame at EOF
+                break
+            }
+            frame := file_pread(fd_r, pos, flen)
+            if len(frame) != flen {
+                _ = file_close(fd_r)
+                return nil, "short read scanning tx_index frame at offset " + i64_to_str(pos)
+            }
+            body := SliceSub(frame, 0, flen - 4)
+            got_crc := wal.ReadBe32(frame, flen - 4)
+            if got_crc != u64(wal.Crc32cBytes(body)) {
+                _ = file_close(fd_r)
+                return nil, "corrupt tx_index.dat CRC32C at offset " + i64_to_str(pos)
+            }
+            key_s := bytes_to_str(SliceSub(frame, 12, 12 + klen))
+            val_s := bytes_to_str(SliceSub(frame, 12 + klen, 12 + klen + vlen))
+            is_ok := tx_idx_val_is_ok(val_s)
+            // First-write-wins, EXCEPT a later success replaces an earlier failure!
+            if !map_has(offsets, key_s) || (!map_get(ok_flags, key_s) && is_ok) {
+                map_set(mut offsets, key_s, pos)
+                map_set(mut ok_flags, key_s, is_ok)
+            }
+            pos = pos + flen
+        }
+        _ = file_close(fd_r)
+        valid_off = pos
+        if valid_off < fsz {
+            raw_all, rerr := ReadFileAll(path)
+            if rerr != "" {
+                return nil, "failed to read tx_index for tail truncation: " + rerr
+            }
+            terr := truncate_file_prefix_atomic(path, raw_all, valid_off)
+            if terr != "" {
+                return nil, "failed to truncate tx_index crash tail: " + terr
+            }
+        }
+    }
+    fd := file_open(path, 1)
+    if fd < 0 {
+        return nil, "failed to open tx_index: " + path
+    }
+    return new(DiskTxIndex{
+        Path: path,
+        Fd: fd,
+        WriteOff: valid_off,
+        Offsets: offsets,
+        OkFlags: ok_flags,
+    }), ""
+}
+
+func DiskTxIndexCount(idx Ref[DiskTxIndex]) i64 {
+    if is_nil(idx) { return 0 }
+    return len(idx.Offsets)
+}
+
+func DiskTxIndexPutBatch(mut idx Ref[DiskTxIndex], keys []str, vals []str, do_sync bool) str {
+    if is_nil(idx) || idx.Fd < 0 {
+        return "closed DiskTxIndex"
+    }
+    if len(keys) != len(vals) {
+        return "tx_index batch keys/vals length mismatch"
+    }
+    var wrote_any bool = false
+    var i i64 = 0
+    for i < len(keys) {
+        k := keys[i]
+        v := vals[i]
+        if len(k) > 0 {
+            is_ok := tx_idx_val_is_ok(v)
+            should_write := !map_has(idx.Offsets, k) || (!map_get(idx.OkFlags, k) && is_ok)
+            if should_write {
+                frame, ferr := disk_tx_encode_frame(str_to_bytes(k), str_to_bytes(v))
+                if ferr != "" { return ferr }
+                off := idx.WriteOff
+                w := file_pwrite(idx.Fd, off, frame)
+                if w != len(frame) {
+                    return "short write to tx_index"
+                }
+                map_set(mut idx.Offsets, k, off)
+                map_set(mut idx.OkFlags, k, is_ok)
+                idx.WriteOff = off + w
+                wrote_any = true
+            }
+        }
+        i++
+    }
+    if wrote_any && do_sync {
+        if file_fsync(idx.Fd) < 0 {
+            return "tx_index fsync failed"
+        }
+    }
+    return ""
+}
+
+func DiskTxIndexGet(idx Ref[DiskTxIndex], key str) (str, bool) {
+    if is_nil(idx) || idx.Fd < 0 || !map_has(idx.Offsets, key) {
+        return "", false
+    }
+    off := map_get(idx.Offsets, key)
+    hdr := file_pread(idx.Fd, off, 12)
+    if len(hdr) != 12 || wal.ReadBe32(hdr, 0) != DISK_TX_IDX_MAGIC {
+        return "", false
+    }
+    klen := i64(wal.ReadBe32(hdr, 4))
+    vlen := i64(wal.ReadBe32(hdr, 8))
+    if klen < 1 || klen > DISK_TX_IDX_MAX_KEY || vlen < 0 || vlen > DISK_TX_IDX_MAX_VAL {
+        return "", false
+    }
+    flen := 12 + klen + vlen + 4
+    frame := file_pread(idx.Fd, off, flen)
+    if len(frame) != flen { return "", false }
+    body := SliceSub(frame, 0, flen - 4)
+    if wal.ReadBe32(frame, flen - 4) != u64(wal.Crc32cBytes(body)) {
+        return "", false
+    }
+    got_k := bytes_to_str(SliceSub(frame, 12, 12 + klen))
+    if got_k != key { return "", false }
+    return bytes_to_str(SliceSub(frame, 12 + klen, 12 + klen + vlen)), true
+}
+
+func DiskTxIndexClose(mut idx Ref[DiskTxIndex]) {
+    if !is_nil(idx) && idx.Fd >= 0 {
+        _ = file_fsync(idx.Fd)
+        _ = file_close(idx.Fd)
+        idx.Fd = -1
+    }
+}
