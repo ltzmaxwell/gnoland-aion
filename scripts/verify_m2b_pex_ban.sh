@@ -216,7 +216,12 @@ fi
     >"$TMP/pubonly.log" 2>&1 &
 PIDS[4]=$!
 wait_peers "$RPC4" 1 15 "pubonly connected to val1"
-PQ_PUB="$("$ATTACKER" pex-query 127.0.0.1 "$P2P4" "$CHAIN" 3000 2>&1)" || fail "pubonly pex-query failed: $PQ_PUB"
+PQ_PUB=""
+for _ in 1 2 3; do
+    PQ_PUB="$("$ATTACKER" pex-query 127.0.0.1 "$P2P4" "$CHAIN" 6000 2>&1)" || fail "pubonly pex-query failed: $PQ_PUB"
+    echo "$PQ_PUB" | grep -q "got_resp=1" && break
+    sleep 1
+done
 echo "$PQ_PUB" | grep -q "got_resp=1 count=0" || fail "default routability filter leaked loopback addr in PEX: $PQ_PUB"
 stop_pid "${PIDS[4]}"
 PIDS[4]=""

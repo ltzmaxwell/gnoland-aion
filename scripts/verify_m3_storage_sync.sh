@@ -17,7 +17,7 @@ cd "$ROOT"
 
 GNOLAND="${AION_GNOLAND:-$ROOT/bin/gnoland}"
 GNOKEY="${AION_GNOKEY:-$ROOT/bin/gnokey}"
-BASE="${M3_PORT_BASE:-44600}"
+BASE="${M3_PORT_BASE:-24600}"
 P2P0=$((BASE + 0)); RPC0=$((BASE + 1))
 P2P1=$((BASE + 2)); RPC1=$((BASE + 3))
 P2P2=$((BASE + 4)); RPC2=$((BASE + 5))
