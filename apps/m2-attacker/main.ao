@@ -1,10 +1,12 @@
 package main
 
+import "../../packages/aionland/pkg/gnoland"
 import "../../packages/tm2/pkg/bft/blockchain"
 import "../../packages/tm2/pkg/bft/types"
 import "../../packages/tm2/pkg/crypto"
 import "../../packages/tm2/pkg/netnode"
 import "../../packages/tm2/pkg/p2p"
+import "../../packages/tm2/pkg/storage"
 
 // Authenticated hostile P2P peer harness for M2a anti-DoS verification gate
 // (`scripts/verify_m2_network_dos.sh`). Completes real X25519 + HKDF-SHA256 +
@@ -344,6 +346,138 @@ func main() i64 {
         var s2_s str = "0"
         if second_ok { s2_s = "1" }
         print_str("BAN_PROBE kind=" + i64_to_str(fault_kind) + " first_ok=1 second_ok=" + s2_s + " node_id=" + p2p.NodeKeyID(nk) + "\n")
+        return 0
+    }
+
+    if mode == "equivocate" {
+        if args_len() < 7 {
+            _ = tcp_close(fd)
+            print_str("usage: m2-attacker equivocate <host> <port> <chain_id> <height> <priv_val_key_path> [val_idx]\n")
+            return 2
+        }
+        ev_h := arg_n
+        pv_path := args_get(6)
+        var v_idx i64 = 0
+        if args_len() >= 8 { v_idx = str_to_i64(args_get(7)) }
+        raw_pv, rerr := storage.ReadFileAll(pv_path)
+        if rerr != "" {
+            _ = tcp_close(fd)
+            print_str("EQUIVOCATE_ERR read_pv=" + rerr + "\n")
+            return 1
+        }
+        doc := bytes_to_str(raw_pv)
+        // Parse TM2 priv_validator_key.json ("priv_key": { ..., "value": "<b64>" })
+        var ppos i64 = str_find(doc, "\"priv_key\"")
+        if ppos < 0 { ppos = 0 }
+        sub_doc := str_slice(doc, ppos, len(doc))
+        vpos := str_find(sub_doc, "\"value\"")
+        if vpos < 0 {
+            _ = tcp_close(fd)
+            print_str("EQUIVOCATE_ERR missing priv_key.value\n")
+            return 1
+        }
+        q1 := str_find(str_slice(sub_doc, vpos + 7, len(sub_doc)), "\"")
+        if q1 < 0 {
+            _ = tcp_close(fd)
+            print_str("EQUIVOCATE_ERR malformed priv_key.value\n")
+            return 1
+        }
+        rest_v := str_slice(sub_doc, vpos + 7 + q1 + 1, len(sub_doc))
+        q2 := str_find(rest_v, "\"")
+        if q2 <= 0 {
+            _ = tcp_close(fd)
+            print_str("EQUIVOCATE_ERR malformed priv_key.value end\n")
+            return 1
+        }
+        pbz := gnoland.GnolandDecodeBase64(str_slice(rest_v, 0, q2))
+        if len(pbz) < 32 {
+            _ = tcp_close(fd)
+            print_str("EQUIVOCATE_ERR short priv_key.value\n")
+            return 1
+        }
+        var seed32 []u8 = make([]u8, 32)
+        var si i64 = 0
+        for si < 32 {
+            seed32[si] = pbz[si]
+            si++
+        }
+        pv, perr := crypto.Ed25519GenPrivkeyFromSeed(seed32)
+        if perr != "" {
+            _ = tcp_close(fd)
+            print_str("EQUIVOCATE_ERR gen_pv=" + perr + "\n")
+            return 1
+        }
+        pk := crypto.Ed25519PrivkeyPubkey(pv)
+        addr := crypto.Ed25519PubkeyAddress(pk)
+        bh_a := crypto.HexToBytes(sha256_hex("equiv-a-" + i64_to_str(ev_h)))
+        ph_a := crypto.HexToBytes(sha256_hex("equiv-ap-" + i64_to_str(ev_h)))
+        bh_b := crypto.HexToBytes(sha256_hex("equiv-b-" + i64_to_str(ev_h)))
+        ph_b := crypto.HexToBytes(sha256_hex("equiv-bp-" + i64_to_str(ev_h)))
+        var va types.Vote = types.Vote{
+            VoteType: types.PREVOTE_TYPE,
+            Height: ev_h,
+            Round: 3,
+            BlockID: types.BlockID{Hash: bh_a, PartsHeader: types.PartSetHeader{Total: 1, Hash: ph_a}},
+            TimestampSec: time_ms() / 1000,
+            TimestampNsec: 0,
+            ValidatorAddress: addr,
+            ValidatorIndex: v_idx,
+            Signature: make([]u8, 0),
+        }
+        sba, _ := types.VoteSignBytes(chain_id, va)
+        siga, _ := crypto.Ed25519PrivkeySign(pv, sba)
+        va.Signature = siga
+        var vb types.Vote = types.Vote{
+            VoteType: types.PREVOTE_TYPE,
+            Height: ev_h,
+            Round: 3,
+            BlockID: types.BlockID{Hash: bh_b, PartsHeader: types.PartSetHeader{Total: 1, Hash: ph_b}},
+            TimestampSec: time_ms() / 1000,
+            TimestampNsec: 0,
+            ValidatorAddress: addr,
+            ValidatorIndex: v_idx,
+            Signature: make([]u8, 0),
+        }
+        sbb, _ := types.VoteSignBytes(chain_id, vb)
+        sigb, _ := crypto.Ed25519PrivkeySign(pv, sbb)
+        vb.Signature = sigb
+        // Self-flood attack at the EXACT SAME height `ev_h` across 40 high rounds (100..138 + 9999)
+        // BEFORE double-signing at round 3 on `ev_h`: verifies high-round self-flood cannot
+        // exhaust the low-round slot and hide a late double-sign!
+        var rf i64 = 0
+        for rf < 40 {
+            var r_num i64 = 100 + rf
+            if rf == 39 { r_num = 9999 }
+            bh_f := crypto.HexToBytes(sha256_hex("flood-" + i64_to_str(ev_h) + "-" + i64_to_str(r_num)))
+            ph_f := crypto.HexToBytes(sha256_hex("floodp-" + i64_to_str(ev_h) + "-" + i64_to_str(r_num)))
+            var vf types.Vote = types.Vote{
+                VoteType: types.PREVOTE_TYPE,
+                Height: ev_h,
+                Round: r_num,
+                BlockID: types.BlockID{Hash: bh_f, PartsHeader: types.PartSetHeader{Total: 1, Hash: ph_f}},
+                TimestampSec: time_ms() / 1000,
+                TimestampNsec: 0,
+                ValidatorAddress: addr,
+                ValidatorIndex: v_idx,
+                Signature: make([]u8, 0),
+            }
+            sbf, _ := types.VoteSignBytes(chain_id, vf)
+            sigf, _ := crypto.Ed25519PrivkeySign(pv, sbf)
+            vf.Signature = sigf
+            _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_CONS_VOTE, types.EncodeVoteMsgAny(vf))
+            rf++
+        }
+        _ = sleep_ms(120)
+        e1 := netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_CONS_VOTE, types.EncodeVoteMsgAny(va))
+        _ = sleep_ms(120)
+        e2 := netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_CONS_VOTE, types.EncodeVoteMsgAny(vb))
+        _ = sleep_ms(300)
+        _ = tcp_close(fd)
+        if e1 != "" || e2 != "" {
+            print_str("EQUIVOCATE_ERR send=" + e1 + ";" + e2 + "\n")
+            return 1
+        }
+        print_str("EQUIVOCATE_SENT addr=" + crypto.AddressToBech32(addr) + " height=" + i64_to_str(ev_h) + "\n")
         return 0
     }
 

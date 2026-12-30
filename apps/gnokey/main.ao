@@ -1233,7 +1233,65 @@ func main() i64 {
                 return 0
             }
 
-            print_str("usage: gnokey maketx <send|addpkg|call|run|enablepkg|rejectpkg|schedule-upgrade> --key <name> [--broadcast] ...\n")
+            if sub == "update-validator" {
+                var chain_id str = pos_args[1]
+                var acc_num i64 = 0
+                var seq i64 = 0
+                var pk_raw str = ""
+                var pwr i64 = -1
+                var dep i64 = 0
+                if broadcast && len(pos_args) >= 4 {
+                    an, sq, aerr := fetch_account_num_seq(rhost, rport, crypto.AddressToBech32(from_addr), true)
+                    if aerr != "" {
+                        print_str("error: " + aerr + "\n")
+                        return 1
+                    }
+                    acc_num = an
+                    seq = sq
+                    pk_raw = pos_args[2]
+                    pwr = str_to_i64(pos_args[3])
+                    if len(pos_args) >= 5 { dep = str_to_i64(pos_args[4]) }
+                } else if len(pos_args) >= 6 {
+                    acc_num = str_to_i64(pos_args[2])
+                    seq = str_to_i64(pos_args[3])
+                    pk_raw = pos_args[4]
+                    pwr = str_to_i64(pos_args[5])
+                    if len(pos_args) >= 7 { dep = str_to_i64(pos_args[6]) }
+                }
+                var pk_bz []u8 = make([]u8, 0)
+                if len(pk_raw) == 64 {
+                    pk_bz = crypto.HexToBytes(pk_raw)
+                } else if len(pk_raw) > 0 {
+                    pk_bz = gnoland.GnolandDecodeBase64(pk_raw)
+                }
+                if len(pk_bz) != 32 || pwr < 0 || dep < 0 {
+                    print_str("usage: gnokey maketx update-validator --key <name> [--broadcast] <chain_id> [<acc> <seq>] <pubkey_hex_or_b64> <power> [<deposit_ugnot>]\n")
+                    return 1
+                }
+                var gw i64 = 200000
+                if gas_wanted_flag > 0 { gw = gas_wanted_flag }
+                fc, fcerr := parse_fee_coin(gas_fee_flag)
+                if fcerr != "" {
+                    print_str("error: " + fcerr + "\n")
+                    return 1
+                }
+                var msgs []std.MsgData = make([]std.MsgData, 0)
+                push(mut msgs, gnoland.MakeMsgUpdateValidatorData(gnoland.MsgUpdateValidator{Authority: from_addr, PubKey: pk_bz, Power: pwr, Deposit: dep}))
+                raw, terr := gnoland.BuildUpstreamSecp256k1Tx(priv32, chain_id, acc_num, seq, msgs, std.Fee{GasWanted: gw, GasFee: fc}, memo_flag)
+                if terr != "" {
+                    print_str("error: " + terr + "\n")
+                    return 1
+                }
+                if broadcast {
+                    hcode, bresp := rpc_jsonrpc_broadcast_tx_commit(rhost, rport, raw)
+                    print_str(bresp + "\n")
+                    return jsonrpc_broadcast_exit_code(hcode, bresp)
+                }
+                print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_b64=" + gnoland.GnolandEncodeBase64(raw) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
+                return 0
+            }
+
+            print_str("usage: gnokey maketx <send|addpkg|call|run|enablepkg|rejectpkg|schedule-upgrade|update-validator> --key <name> [--broadcast] ...\n")
             return 1
         }
 
@@ -1486,7 +1544,63 @@ func main() i64 {
             return 0
         }
 
-        print_str("usage: gnokey maketx <send|addpkg|call|run|schedule-upgrade> [--key <name>] [--remote host:port] [--broadcast] ...\n")
+        // MsgUpdateValidator (M4): only valset/authority may sign it.
+        if sub == "update-validator" && len(pos_args) >= 5 {
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
+            if kerr != "" {
+                print_str("error: " + kerr + "\n")
+                return 1
+            }
+            chain_id := pos_args[2]
+            pk_raw := pos_args[3]
+            pwr := str_to_i64(pos_args[4])
+            var dep i64 = 0
+            if len(pos_args) >= 6 && broadcast {
+                dep = str_to_i64(pos_args[5])
+            }
+            var acc_num i64 = 0
+            var seq i64 = 0
+            if broadcast {
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
+                if aerr != "" {
+                    print_str("error: " + aerr + "\n")
+                    return 1
+                }
+                acc_num = an
+                seq = sq
+            } else if len(pos_args) >= 7 {
+                acc_num = str_to_i64(pos_args[5])
+                seq = str_to_i64(pos_args[6])
+                if len(pos_args) >= 8 { dep = str_to_i64(pos_args[7]) }
+            }
+            var pk_bz []u8 = make([]u8, 0)
+            if len(pk_raw) == 64 {
+                pk_bz = crypto.HexToBytes(pk_raw)
+            } else if len(pk_raw) > 0 {
+                pk_bz = gnoland.GnolandDecodeBase64(pk_raw)
+            }
+            if len(pk_bz) != 32 || pwr < 0 || dep < 0 {
+                print_str("usage: gnokey maketx update-validator [--broadcast] <secret> <chain_id> <pubkey_hex_or_b64> <power> [<deposit_ugnot> | <acc> <seq> [<deposit_ugnot>]]\n")
+                return 1
+            }
+            var msgs []std.MsgData = make([]std.MsgData, 0)
+            push(mut msgs, gnoland.MakeMsgUpdateValidatorData(gnoland.MsgUpdateValidator{Authority: rec.Address, PubKey: pk_bz, Power: pwr, Deposit: dep}))
+            raw, err := keyscli.KeyscliSignMsgs(kb, "signer", chain_id, acc_num, seq, 200000, 1000, memo_flag, msgs)
+            if err != "" {
+                print_str("error: " + err + "\n")
+                return 1
+            }
+            if broadcast {
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
+                print_str(bresp + "\n")
+                return broadcast_exit_code(hcode, bresp)
+            }
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
+            return 0
+        }
+
+        print_str("usage: gnokey maketx <send|addpkg|call|run|schedule-upgrade|update-validator> [--key <name>] [--remote host:port] [--broadcast] ...\n")
         return 1
     }
 

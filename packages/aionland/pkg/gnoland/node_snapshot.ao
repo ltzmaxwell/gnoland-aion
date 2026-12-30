@@ -311,6 +311,11 @@ func GnolandBftRestoreFromSnapshot(mut nd Ref[GnoLandNode], ns NodeSnapshot, blk
     opts := app.Opts
     derr := DecodeNonVM(ns.AppBz, opts, mut app)
     if derr != "" { return nil, derr }
+    vrerr := GnolandVerifyValsetAgainstRegistry(app, ns.NextVals)
+    if vrerr != "" { return nil, vrerr }
+    if len(blk.Header.NextValidatorsHash) == 32 && !crypto.BytesEqCt(types.ValsetHash(ns.Vals), blk.Header.NextValidatorsHash) {
+        return nil, "snapshot vals hash differs from stored block NextValidatorsHash"
+    }
     var idx Map[str, i64] = make(Map[str, i64])
     var t i64 = 0
     for t < len(ns.TxRes) {
