@@ -5485,6 +5485,116 @@ func peer_thread_done(fd i64, peer_uid i64, ref_cnt Mutex[i64], wd P2PWatchdog, 
     }
 }
 
+const MAX_BANNED_PEERS i64 = 1024
+const PEER_BAN_TTL_MS i64 = 600000
+const MAX_PEX_OUTBOUND i64 = 8
+const PEX_REQ_INTERVAL_MS i64 = 20000
+const PEX_RESP_MIN_INTERVAL_MS i64 = 15000
+
+type P2PBanTable struct {
+    mu Mutex[Map[str, i64]]
+}
+
+type P2PBanEvent struct {
+    peer_id str
+    reason  str
+}
+
+func new_p2p_ban_table() P2PBanTable {
+    return P2PBanTable{mu: make(Mutex[Map[str, i64]], make(Map[str, i64]))}
+}
+
+func p2p_ban_is_banned(bt P2PBanTable, pid str, now_ms i64) bool {
+    if len(pid) == 0 { return false }
+    var res bool = false
+    with mut m := bt.mu {
+        if map_has(m, pid) {
+            if map_get(m, pid) > now_ms {
+                res = true
+            } else {
+                map_del(mut m, pid)
+            }
+        }
+    }
+    return res
+}
+
+func p2p_ban_add(bt P2PBanTable, pid str, now_ms i64) {
+    if len(pid) == 0 { return }
+    with mut m := bt.mu {
+        if len(m) >= MAX_BANNED_PEERS && !map_has(m, pid) {
+            ks := map_keys(m)
+            var i i64 = 0
+            for i < len(ks) {
+                if map_get(m, ks[i]) <= now_ms {
+                    map_del(mut m, ks[i])
+                }
+                i++
+            }
+            if len(m) >= MAX_BANNED_PEERS {
+                ks2 := map_keys(m)
+                var oldest_k str = ""
+                var oldest_t i64 = 0
+                var j i64 = 0
+                for j < len(ks2) {
+                    t := map_get(m, ks2[j])
+                    if len(oldest_k) == 0 || t < oldest_t {
+                        oldest_k = ks2[j]
+                        oldest_t = t
+                    }
+                    j++
+                }
+                if len(oldest_k) > 0 {
+                    map_del(mut m, oldest_k)
+                }
+            }
+        }
+        map_set(mut m, pid, now_ms + PEER_BAN_TTL_MS)
+    }
+}
+
+func p2p_ban_snapshot_active(bt P2PBanTable, now_ms i64) Map[str, bool] {
+    var out Map[str, bool] = make(Map[str, bool])
+    with mut m := bt.mu {
+        ks := map_keys(m)
+        var i i64 = 0
+        for i < len(ks) {
+            if map_get(m, ks[i]) > now_ms {
+                map_set(mut out, ks[i], true)
+            } else {
+                map_del(mut m, ks[i])
+            }
+            i++
+        }
+    }
+    return out
+}
+
+func prod_write_text_atomic(path str, content str) str {
+    tmp := path + ".tmp"
+    _ = file_remove(tmp)
+    wfd := file_open(tmp, 1)
+    if wfd < 0 {
+        return "cannot open temp file: " + tmp
+    }
+    bz := str_to_bytes(content)
+    if len(bz) > 0 {
+        nw := file_pwrite(wfd, 0, bz)
+        if nw != len(bz) {
+            _ = file_close(wfd)
+            _ = file_remove(tmp)
+            return "short write: " + tmp
+        }
+    }
+    _ = file_fsync(wfd)
+    _ = file_close(wfd)
+    if file_rename(tmp, path) < 0 {
+        _ = file_remove(tmp)
+        return "rename failed: " + path
+    }
+    return ""
+}
+
 type P2PHandshakeJob struct {
     fd        i64
     remote_ip str
@@ -5495,16 +5605,20 @@ type P2PDialReq struct {
     host             str
     port             i64
     expected_peer_id str
+    is_pex_dial      bool
 }
 
 type P2PDialDone struct {
-    slot_idx i64
-    ok       bool
+    slot_idx         i64
+    expected_peer_id str
+    is_pex_dial      bool
+    ok               bool
 }
 
 type P2PReadyPeer struct {
     fd            i64
     is_outbound   bool
+    is_pex_dial   bool
     dial_slot_idx i64
     remote_ip     str
     host          str
@@ -5537,6 +5651,7 @@ func spawn_p2p_accept_and_hs_pool(
     stop_mu Mutex[i64],
     wd P2PWatchdog,
     guard P2PNetGuard,
+    ban_tbl P2PBanTable,
     ready_peers_ch Chan[P2PReadyPeer]
 ) ([]i64, Chan[P2PHandshakeJob]) {
     hs_ch := make(Chan[P2PHandshakeJob], 64)
@@ -5590,12 +5705,12 @@ func spawn_p2p_accept_and_hs_pool(
                         if rem_ms > 50 {
                             rem_ni, nerr := netnode.TCPExchangeNodeInfoStreamDeadline(job.fd, mut sc_in, local_ni, mut rx_in, rem_ms)
                             auth_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc_in.RemPubkey))
-                            if nerr == "" && rem_ni.Network == chain_id && rem_ni.NetAddress.ID == auth_id && auth_id != node_id {
+                            if nerr == "" && rem_ni.Network == chain_id && rem_ni.NetAddress.ID == auth_id && auth_id != node_id && !p2p_ban_is_banned(ban_tbl, auth_id, time_ms()) {
                                 p2p_wd_clear(wd, job.fd)
                                 sc_rx_v := p2p.SecretConnectionCloneVal(sc_in)
                                 sc_tx_v := p2p.SecretConnectionCloneVal(sc_in)
                                 rp := P2PReadyPeer{
-                                    fd: job.fd, is_outbound: false, dial_slot_idx: -1,
+                                    fd: job.fd, is_outbound: false, is_pex_dial: false, dial_slot_idx: -1,
                                     remote_ip: job.remote_ip,
                                     host: rem_ni.NetAddress.IP, port: rem_ni.NetAddress.Port,
                                     moniker: rem_ni.Moniker, peer_id: auth_id,
@@ -5629,6 +5744,7 @@ func spawn_p2p_dial_pool(
     stop_mu Mutex[i64],
     wd P2PWatchdog,
     guard P2PNetGuard,
+    ban_tbl P2PBanTable,
     ready_peers_ch Chan[P2PReadyPeer],
     dial_done_ch Chan[P2PDialDone]
 ) ([]i64, Chan[P2PDialReq]) {
@@ -5641,17 +5757,17 @@ func spawn_p2p_dial_pool(
                 req, ok := chan_recv(dial_req_ch)
                 if !ok { break }
                 if mutex_get(stop_mu) != 0 {
-                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, ok: false})
+                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, expected_peer_id: req.expected_peer_id, is_pex_dial: req.is_pex_dial, ok: false})
                     continue
                 }
                 if !p2p_fd_try_acquire(guard) {
-                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, ok: false})
+                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, expected_peer_id: req.expected_peer_id, is_pex_dial: req.is_pex_dial, ok: false})
                     continue
                 }
                 cfd := tcp_connect_timeout(req.host, req.port, P2P_DIAL_TIMEOUT_MS)
                 if cfd < 0 {
                     p2p_fd_release_only(guard)
-                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, ok: false})
+                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, expected_peer_id: req.expected_peer_id, is_pex_dial: req.is_pex_dial, ok: false})
                     continue
                 }
                 hs_deadline := time_ms() + P2P_HANDSHAKE_DEADLINE_MS
@@ -5672,12 +5788,12 @@ func spawn_p2p_dial_pool(
                         if len(req.expected_peer_id) > 0 && req.expected_peer_id != auth_id && req.expected_peer_id != auth_hex {
                             id_pin_ok = false
                         }
-                        if nerr == "" && id_pin_ok && rem_ni.Network == chain_id && rem_ni.NetAddress.ID == auth_id && auth_id != node_id {
+                        if nerr == "" && id_pin_ok && rem_ni.Network == chain_id && rem_ni.NetAddress.ID == auth_id && auth_id != node_id && !p2p_ban_is_banned(ban_tbl, auth_id, time_ms()) {
                             p2p_wd_clear(wd, cfd)
                             sc_rx_v := p2p.SecretConnectionCloneVal(sc_tmp)
                             sc_tx_v := p2p.SecretConnectionCloneVal(sc_tmp)
                             rp := P2PReadyPeer{
-                                fd: cfd, is_outbound: true, dial_slot_idx: req.slot_idx,
+                                fd: cfd, is_outbound: true, is_pex_dial: req.is_pex_dial, dial_slot_idx: req.slot_idx,
                                 remote_ip: netnode.ExtractPeerIP(tcp_peer_addr(cfd)),
                                 host: req.host, port: req.port,
                                 moniker: rem_ni.Moniker, peer_id: auth_id,
@@ -5691,7 +5807,7 @@ func spawn_p2p_dial_pool(
                 }
                 if !handed_off {
                     p2p_fd_release_and_close(guard, wd, cfd)
-                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, ok: false})
+                    _ = chan_try_send(dial_done_ch, P2PDialDone{slot_idx: req.slot_idx, expected_peer_id: req.expected_peer_id, is_pex_dial: req.is_pex_dial, ok: false})
                 }
             }
             return 0
@@ -5745,7 +5861,8 @@ func spawn_p2p_peer_io(
     peer_rx_cons_ch Chan[P2PInboundMsg],
     peer_rx_sync_ch Chan[P2PInboundMsg],
     rx_mempool_ch Chan[P2PInboundMsg],
-    closed_peers_ch Chan[i64]
+    closed_peers_ch Chan[i64],
+    ban_events_ch Chan[P2PBanEvent]
 ) P2PPeerThreads {
     // Configure socket timeout ONCE before spawning reader & writer (no cross-thread tcp_set_timeout race!).
     // Watchdog enforces hard P2P_WRITE_DEADLINE_MS (2500ms) via tcp_shutdown(fd).
@@ -5842,6 +5959,12 @@ func spawn_p2p_peer_io(
                 }
                 print_str("[AION_CONS] P2P stream error on " + moniker + ", closing: " + rerr + "\n")
                 _ = flush_stdout()
+                // Only signal ban on unambiguous MConnection oversized/framing faults (never on STS decrypt or unknown channel).
+                if str_find(rerr, "exceeds") >= 0 || str_find(rerr, "oversized") >= 0 || str_find(rerr, "malformed") >= 0 || str_find(rerr, "invalid packet") >= 0 {
+                    if str_find(rerr, "decrypt") < 0 && str_find(rerr, "open") < 0 && str_find(rerr, "unknown channel") < 0 {
+                        _ = chan_try_send(ban_events_ch, P2PBanEvent{peer_id: peer_id, reason: "mconn_framing: " + rerr})
+                    }
+                }
                 break
             }
             last_rx_ms = now_r
@@ -5935,37 +6058,46 @@ func spawn_p2p_peer_io(
 }
 
 type ConsPeerConn struct {
-    uid               i64
-    host              str
-    port              i64
-    remote_ip         str
-    expected_peer_id  str
-    last_auth_id      str
-    is_outbound       bool
-    dialing           bool
-    fd                i64
-    closed_mu         Mutex[i64]
-    tx_mu             Mutex[PeerTxQueueState]
-    tx_wake           Chan[i64]
-    rx_cons_ch        Chan[P2PInboundMsg]
-    rx_sync_ch        Chan[P2PInboundMsg]
-    moniker           str
-    peer_id           str
-    last_dial_ms      i64
-    last_ping_ms      i64
-    last_nrs_reply_ms i64
-    blk_req_tokens    i64
-    blk_req_refill_ms i64
+    uid                  i64
+    host                 str
+    port                 i64
+    remote_ip            str
+    claimed_listen_port  i64
+    expected_peer_id     str
+    last_auth_id         str
+    is_outbound          bool
+    is_persistent        bool
+    is_seed              bool
+    is_pex_outbound      bool
+    dialing              bool
+    fd                   i64
+    closed_mu            Mutex[i64]
+    tx_mu                Mutex[PeerTxQueueState]
+    tx_wake              Chan[i64]
+    rx_cons_ch           Chan[P2PInboundMsg]
+    rx_sync_ch           Chan[P2PInboundMsg]
+    moniker              str
+    peer_id              str
+    last_dial_ms         i64
+    last_ping_ms         i64
+    last_nrs_reply_ms    i64
+    blk_req_tokens       i64
+    blk_req_refill_ms    i64
+    pex_req_pending      bool
+    last_pex_req_sent_ms i64
+    last_pex_resp_sent_ms i64
 }
 
 type ConsPeerSlot struct {
     conn Ref[ConsPeerConn]
 }
 
-func new_disconnected_peer_conn(host str, port i64, exp_id str, is_out bool) Ref[ConsPeerConn] {
+func new_disconnected_peer_conn(host str, port i64, exp_id str, is_out bool, is_pers bool, is_sd bool) Ref[ConsPeerConn] {
     return new(ConsPeerConn{
-        uid: 0, host: host, port: port, remote_ip: "", expected_peer_id: exp_id, last_auth_id: "",
-        is_outbound: is_out, dialing: false, fd: -1,
+        uid: 0, host: host, port: port, remote_ip: "", claimed_listen_port: port,
+        expected_peer_id: exp_id, last_auth_id: "",
+        is_outbound: is_out, is_persistent: is_pers, is_seed: is_sd, is_pex_outbound: false,
+        dialing: false, fd: -1,
         closed_mu: make(Mutex[i64], 1),
         tx_mu: make(Mutex[PeerTxQueueState], new_peer_tx_queue_state()),
         tx_wake: make(Chan[i64], 1),
@@ -5973,6 +6105,7 @@ func new_disconnected_peer_conn(host str, port i64, exp_id str, is_out bool) Ref
         rx_sync_ch: make(Chan[P2PInboundMsg], 1),
         moniker: "", peer_id: "", last_dial_ms: 0, last_ping_ms: 0, last_nrs_reply_ms: 0,
         blk_req_tokens: PEER_BLK_REQ_BURST, blk_req_refill_ms: 0,
+        pex_req_pending: false, last_pex_req_sent_ms: 0, last_pex_resp_sent_ms: 0,
     })
 }
 
@@ -5991,7 +6124,7 @@ func cons_parse_peers_csv(peers_csv str) []ConsPeerSlot {
         h, p, perr := netnode.ParseListenAddr(entry, "")
         if perr == "" && len(h) > 0 && p > 0 {
             push(mut out, ConsPeerSlot{
-                conn: new_disconnected_peer_conn(h, p, exp_id, true),
+                conn: new_disconnected_peer_conn(h, p, exp_id, true, true, false),
             })
         }
         i++
@@ -5999,19 +6132,123 @@ func cons_parse_peers_csv(peers_csv str) []ConsPeerSlot {
     return out
 }
 
+func cons_append_seeds_csv(mut peers []ConsPeerSlot, seeds_csv str) str {
+    if len(seeds_csv) == 0 { return "" }
+    parts := gnoland.SplitChar(seeds_csv, 44)
+    var i i64 = 0
+    for i < len(parts) {
+        s := parts[i]
+        if len(s) > 0 {
+            sid, sh, sp, serr := netnode.ParseSeedSpec(s)
+            if serr != "" {
+                return serr
+            }
+            // If already listed in --peers, persistent peer config takes precedence (no duplicate slot).
+            var dup bool = false
+            var j i64 = 0
+            for j < len(peers) {
+                p := peers[j].conn
+                if !is_nil(p) && ((len(p.expected_peer_id) > 0 && p.expected_peer_id == sid) || (p.host == sh && p.port == sp)) {
+                    dup = true
+                    break
+                }
+                j++
+            }
+            if !dup {
+                push(mut peers, ConsPeerSlot{
+                    conn: new_disconnected_peer_conn(sh, sp, sid, true, false, true),
+                })
+            }
+        }
+        i++
+    }
+    return ""
+}
+
+func cons_parse_private_ids_csv(csv str) (Map[str, bool], str) {
+    var out Map[str, bool] = make(Map[str, bool])
+    if len(csv) == 0 { return out, "" }
+    parts := gnoland.SplitChar(csv, 44)
+    var i i64 = 0
+    for i < len(parts) {
+        if len(parts[i]) > 0 {
+            norm, ok := netnode.NormalizeNodeID(parts[i])
+            if !ok {
+                return out, "invalid node ID in --private-peer-ids (expected bech32 or 40-char hex): " + parts[i]
+            }
+            map_set(mut out, norm, true)
+        }
+        i++
+    }
+    return out, ""
+}
+
 const CATCHUP_PEER_COOLDOWN_MS i64 = 15000
 
+// Returns true ONLY for configured persistent --peers (NEVER for --seeds or PEX peers!).
 func cons_is_configured_peer_id(peers []ConsPeerSlot, pid str) bool {
     if len(pid) == 0 { return false }
     var i i64 = 0
     for i < len(peers) {
         p := peers[i].conn
-        if !is_nil(p) && p.is_outbound && (p.expected_peer_id == pid || p.last_auth_id == pid) {
+        if !is_nil(p) && p.is_persistent && (p.expected_peer_id == pid || p.last_auth_id == pid) {
             return true
         }
         i++
     }
     return false
+}
+
+func cons_count_pex_outbound(peers []ConsPeerSlot) i64 {
+    var cnt i64 = 0
+    var i i64 = 0
+    for i < len(peers) {
+        p := peers[i].conn
+        if !is_nil(p) && p.is_pex_outbound && p.fd >= 0 {
+            cnt++
+        }
+        i++
+    }
+    return cnt
+}
+
+func cons_maybe_ban_peer(bt P2PBanTable, peers []ConsPeerSlot, pid str, reason str, now_ms i64) {
+    if len(pid) == 0 { return }
+    if cons_is_configured_peer_id(peers, pid) {
+        print_str("[AION_CONS] PEER_FAULT_EXEMPT persistent_peer=" + pid + " reason=" + reason + "\n")
+        _ = flush_stdout()
+    } else {
+        p2p_ban_add(bt, pid, now_ms)
+        print_str("[AION_CONS] PEER_BANNED id=" + pid + " reason=" + reason + "\n")
+        _ = flush_stdout()
+    }
+    idx := cons_find_connected_peer_idx_by_id(peers, pid)
+    if idx >= 0 {
+        var pc Ref[ConsPeerConn] = peers[idx].conn
+        cons_peer_close(mut pc)
+    }
+}
+
+func cons_build_connected_share_addrs(peers []ConsPeerSlot) []p2p.NetAddress {
+    var out []p2p.NetAddress = make([]p2p.NetAddress, 0)
+    var i i64 = 0
+    for i < len(peers) {
+        p := peers[i].conn
+        if !is_nil(p) && p.fd >= 0 && len(p.peer_id) > 0 {
+            if p.is_outbound {
+                if len(p.host) > 0 && p.port > 0 {
+                    push(mut out, p2p.NetAddress{ID: p.peer_id, IP: p.host, Port: p.port})
+                }
+            } else {
+                // For inbound peers, share ONLY OS-observed remote_ip + claimed listen port!
+                if len(p.remote_ip) > 0 && p.claimed_listen_port > 0 {
+                    push(mut out, p2p.NetAddress{ID: p.peer_id, IP: p.remote_ip, Port: p.claimed_listen_port})
+                }
+            }
+        }
+        i++
+    }
+    return out
 }
 
 func cons_peer_on_catchup_cooldown(cd Map[str, i64], pid str, now_ms i64) bool {
@@ -6189,7 +6426,8 @@ func cons_compact_closed_inbound(peers []ConsPeerSlot) []ConsPeerSlot {
     var i i64 = 0
     for i < len(peers) {
         p := peers[i].conn
-        if !is_nil(p) && (p.is_outbound || p.fd >= 0) {
+        // Keep static slots (--peers and --seeds) at fixed prefix indices; compact closed inbound & PEX slots!
+        if !is_nil(p) && (p.is_persistent || p.is_seed || p.fd >= 0) {
             push(mut out, peers[i])
         }
         i++
@@ -6366,7 +6604,11 @@ func run_production_node(
     halt_height i64,
     block_ms i64,
     allow_foreign_app_hash bool,
-    allow_shutdown bool
+    allow_shutdown bool,
+    seeds_csv str,
+    pex_enabled bool,
+    private_peer_ids_csv str,
+    allow_private_addrs bool
 ) i64 {
     _ = sig_trap_shutdown()
     if !file_exists(genesis_path) {
@@ -6395,8 +6637,18 @@ func run_production_node(
         }
     }
     var peers []ConsPeerSlot = cons_parse_peers_csv(peers_csv)
+    seeds_err := cons_append_seeds_csv(mut peers, seeds_csv)
+    if seeds_err != "" {
+        print_str("gnoland node error: invalid --seeds: " + seeds_err + "\n")
+        return 1
+    }
+    private_ids, priv_err := cons_parse_private_ids_csv(private_peer_ids_csv)
+    if priv_err != "" {
+        print_str("gnoland node error: " + priv_err + "\n")
+        return 1
+    }
     if len(peers) == 0 && p2p_listen_port <= 0 {
-        print_str("gnoland node error: need --peer/--peers host:port or --p2p-port\n")
+        print_str("gnoland node error: need --peer/--peers, --seeds, or --p2p-port/--p2p-laddr\n")
         return 1
     }
 
@@ -6961,17 +7213,41 @@ func run_production_node(
         RPCAddress: "tcp://" + adv_rpc_host + ":" + i64_to_str(rpc_port),
     }
 
-    // M2a Async P2P Reactor infrastructure (accept + 16-worker handshake pool + 8-worker dial pool + deadline watchdog)
+    // M2a/M2b Async P2P Reactor + Eclipse-Resistant PEX AddrBook + Safe Peer-ID Ban Table
+    var addrbook Ref[netnode.PexAddrBook] = netnode.NewPexAddrBook(node_id, allow_private_addrs, private_ids)
+    var addrbook_path str = ""
+    if len(data_dir) > 0 {
+        addrbook_path = data_dir + "/addrbook.json"
+        if file_exists(addrbook_path) {
+            ab_raw := file_read_text(addrbook_path)
+            n_ab, ab_err := netnode.PexAddrBookLoadJSON(mut addrbook, ab_raw, time_ms())
+            if ab_err != "" {
+                print_str("[AION_CONS] WARN: corrupt addrbook.json (" + ab_err + "); starting with fresh AddrBook\n")
+                _ = flush_stdout()
+                addrbook = netnode.NewPexAddrBook(node_id, allow_private_addrs, private_ids)
+            } else {
+                print_str("[AION_CONS] LOADED_ADDRBOOK entries=" + i64_to_str(n_ab) + " tried=" + i64_to_str(netnode.PexAddrBookTriedCount(addrbook)) + "\n")
+                _ = flush_stdout()
+            }
+        }
+    }
+    var addrbook_dirty bool = false
+    var last_addrbook_save_ms i64 = time_ms()
+    var last_pex_dial_ms i64 = 0
+    var pex_dialing_ids Map[str, i64] = make(Map[str, i64])
+
     p2p_stop_mu := make(Mutex[i64], 0)
     p2p_wd := new_p2p_watchdog()
     p2p_wd_tid := spawn_p2p_watchdog(p2p_wd)
     p2p_guard := new_p2p_net_guard()
+    p2p_ban_tbl := new_p2p_ban_table()
     ready_peers_ch := make(Chan[P2PReadyPeer], 64)
     dial_done_ch := make(Chan[P2PDialDone], 64)
     closed_peers_ch := make(Chan[i64], 128)
+    ban_events_ch := make(Chan[P2PBanEvent], 64)
     rx_mempool_ch := make(Chan[P2PInboundMsg], 128)
-    hs_pool_tids, hs_job_ch := spawn_p2p_accept_and_hs_pool(p2p_lfd, nk, local_ni, chain_id, node_id, p2p_stop_mu, p2p_wd, p2p_guard, ready_peers_ch)
-    dial_pool_tids, dial_req_ch := spawn_p2p_dial_pool(nk, local_ni, chain_id, node_id, p2p_stop_mu, p2p_wd, p2p_guard, ready_peers_ch, dial_done_ch)
+    hs_pool_tids, hs_job_ch := spawn_p2p_accept_and_hs_pool(p2p_lfd, nk, local_ni, chain_id, node_id, p2p_stop_mu, p2p_wd, p2p_guard, p2p_ban_tbl, ready_peers_ch)
+    dial_pool_tids, dial_req_ch := spawn_p2p_dial_pool(nk, local_ni, chain_id, node_id, p2p_stop_mu, p2p_wd, p2p_guard, p2p_ban_tbl, ready_peers_ch, dial_done_ch)
     var next_peer_uid i64 = 1
     var rx_peer_cursor i64 = 0
     var peer_threads_map Map[i64, P2PPeerThreads] = make(Map[i64, P2PPeerThreads])
@@ -7159,15 +7435,28 @@ func run_production_node(
                 var pc_done Ref[ConsPeerConn] = peers[cidx].conn
                 pc_done.fd = -1
                 pc_done.uid = 0
+                pc_done.pex_req_pending = false
                 cons_snap_dirty = true
             }
+        }
+        now_conn_ms := time_ms()
+        var bev_i i64 = 0
+        for bev_i < 16 {
+            bev, has_bev := chan_try_recv(ban_events_ch)
+            if !has_bev { break }
+            bev_i++
+            cons_maybe_ban_peer(p2p_ban_tbl, peers, bev.peer_id, bev.reason, now_conn_ms)
         }
         var dd_i i64 = 0
         for dd_i < 32 {
             dd, has_dd := chan_try_recv(dial_done_ch)
             if !has_dd { break }
             dd_i++
-            if dd.slot_idx >= 0 && dd.slot_idx < len(peers) {
+            if dd.is_pex_dial {
+                if len(dd.expected_peer_id) > 0 {
+                    map_del(mut pex_dialing_ids, dd.expected_peer_id)
+                }
+            } else if dd.slot_idx >= 0 && dd.slot_idx < len(peers) {
                 var pd_done Ref[ConsPeerConn] = peers[dd.slot_idx].conn
                 if !is_nil(pd_done) {
                     pd_done.dialing = false
@@ -7175,7 +7464,6 @@ func run_production_node(
             }
         }
         peers = cons_compact_closed_inbound(peers)
-        now_conn_ms := time_ms()
 
         // Drain newly authenticated inbound & outbound peers from handshake/dial pools (strictly non-blocking!)
         var rp_i i64 = 0
@@ -7184,22 +7472,25 @@ func run_production_node(
             if !has_rp { break }
             tick_did_work = true
             rp_i++
-            if rp.is_outbound && rp.dial_slot_idx >= 0 && rp.dial_slot_idx < len(peers) {
+            if rp.is_pex_dial && len(rp.peer_id) > 0 {
+                map_del(mut pex_dialing_ids, rp.peer_id)
+            }
+            if rp.is_outbound && !rp.is_pex_dial && rp.dial_slot_idx >= 0 && rp.dial_slot_idx < len(peers) {
                 var pd_s Ref[ConsPeerConn] = peers[rp.dial_slot_idx].conn
                 if !is_nil(pd_s) {
                     pd_s.dialing = false
                     pd_s.last_auth_id = rp.peer_id
                 }
             }
-            var accept_new bool = true
+            var accept_new bool = !p2p_ban_is_banned(p2p_ban_tbl, rp.peer_id, now_conn_ms)
             var close_existing_idx i64 = -1
             ex_idx := cons_find_connected_peer_idx_by_id(peers, rp.peer_id)
-            if ex_idx >= 0 {
+            if accept_new && ex_idx >= 0 {
                 var ex_p Ref[ConsPeerConn] = peers[ex_idx].conn
                 if ex_p.is_outbound == rp.is_outbound {
                     accept_new = false
                 } else {
-                    // Deterministic lower-ID tie-break: smaller node_id owns the outbound connection.
+                    // Deterministic lower-ID tie-break: smaller node_id owns the outbound connection (config-independent!).
                     want_out := node_id < rp.peer_id
                     if rp.is_outbound == want_out {
                         close_existing_idx = ex_idx
@@ -7208,7 +7499,7 @@ func run_production_node(
                     }
                 }
             }
-            // Check ALL inbound/stranger/per-IP caps BEFORE closing any existing connection!
+            // Check ALL inbound/stranger/per-IP & PEX outbound caps BEFORE closing any existing connection!
             if accept_new && !rp.is_outbound {
                 if cons_count_inbound_open(peers) >= MAX_INBOUND_PEERS {
                     accept_new = false
@@ -7217,6 +7508,11 @@ func run_production_node(
                        cons_count_strangers_from_ip(peers, rp.remote_ip) >= MAX_ESTABLISHED_STRANGERS_IP {
                         accept_new = false
                     }
+                }
+            }
+            if accept_new && rp.is_pex_dial && close_existing_idx < 0 {
+                if cons_count_pex_outbound(peers) >= MAX_PEX_OUTBOUND {
+                    accept_new = false
                 }
             }
             if !accept_new {
@@ -7236,11 +7532,12 @@ func run_production_node(
             p_rx_cons := make(Chan[P2PInboundMsg], 64)
             p_rx_sync := make(Chan[P2PInboundMsg], 32)
             var p_act Ref[ConsPeerConn] = nil
-            if rp.is_outbound && rp.dial_slot_idx >= 0 && rp.dial_slot_idx < len(peers) && !is_nil(peers[rp.dial_slot_idx].conn) && peers[rp.dial_slot_idx].conn.fd < 0 {
+            if rp.is_outbound && !rp.is_pex_dial && rp.dial_slot_idx >= 0 && rp.dial_slot_idx < len(peers) && !is_nil(peers[rp.dial_slot_idx].conn) && peers[rp.dial_slot_idx].conn.fd < 0 {
                 p_act = peers[rp.dial_slot_idx].conn
                 p_act.uid = p_uid
                 p_act.fd = rp.fd
                 p_act.remote_ip = rp.remote_ip
+                p_act.claimed_listen_port = rp.port
                 p_act.closed_mu = c_mu
                 p_act.tx_mu = t_mu
                 p_act.tx_wake = t_wake
@@ -7253,35 +7550,59 @@ func run_production_node(
                 p_act.last_nrs_reply_ms = 0
                 p_act.blk_req_tokens = PEER_BLK_REQ_BURST
                 p_act.blk_req_refill_ms = now_conn_ms
+                p_act.pex_req_pending = false
+                p_act.last_pex_req_sent_ms = 0
+                p_act.last_pex_resp_sent_ms = 0
                 print_str("[AION_CONS] PEER_CONNECTED remote=" + p_act.moniker + " id=" + p_act.peer_id + " at H=" + i64_to_str(cur_height) + " R=" + i64_to_str(cur_round) + "\n")
             } else {
                 p_act = new(ConsPeerConn{
-                    uid: p_uid, host: rp.host, port: rp.port, remote_ip: rp.remote_ip,
-                    expected_peer_id: "", last_auth_id: rp.peer_id, is_outbound: rp.is_outbound, dialing: false,
+                    uid: p_uid, host: rp.host, port: rp.port, remote_ip: rp.remote_ip, claimed_listen_port: rp.port,
+                    expected_peer_id: "", last_auth_id: rp.peer_id,
+                    is_outbound: rp.is_outbound, is_persistent: false, is_seed: false, is_pex_outbound: rp.is_pex_dial,
+                    dialing: false,
                     fd: rp.fd, closed_mu: c_mu, tx_mu: t_mu, tx_wake: t_wake,
                     rx_cons_ch: p_rx_cons, rx_sync_ch: p_rx_sync,
                     moniker: rp.moniker, peer_id: rp.peer_id,
                     last_dial_ms: now_conn_ms, last_ping_ms: now_conn_ms, last_nrs_reply_ms: 0,
                     blk_req_tokens: PEER_BLK_REQ_BURST, blk_req_refill_ms: now_conn_ms,
+                    pex_req_pending: false, last_pex_req_sent_ms: 0, last_pex_resp_sent_ms: 0,
                 })
                 push(mut peers, ConsPeerSlot{conn: p_act})
                 print_str("[AION_CONS] PEER_ACCEPTED remote=" + p_act.moniker + " id=" + p_act.peer_id + " at H=" + i64_to_str(cur_height) + " R=" + i64_to_str(cur_round) + "\n")
             }
             _ = flush_stdout()
+            // Update eclipse-resistant AddrBook:
+            //   - Outbound dial verified proven ID -> promote to `tried`!
+            //   - Inbound peer -> store OS-observed remote_ip + claimed listen port as `new` (NEVER `tried`!).
+            if rp.is_outbound {
+                if netnode.PexAddrBookMarkTried(mut addrbook, p2p.NetAddress{ID: rp.peer_id, IP: rp.host, Port: rp.port}, now_conn_ms) {
+                    addrbook_dirty = true
+                }
+            } else {
+                if netnode.PexAddrBookAddNew(mut addrbook, p2p.NetAddress{ID: rp.peer_id, IP: rp.remote_ip, Port: rp.port}, "", now_conn_ms) {
+                    addrbook_dirty = true
+                }
+            }
             pt_new := spawn_p2p_peer_io(
                 p_uid, rp.fd, rp.peer_id, rp.moniker, rp.sc_rx, rp.sc_tx, rp.init_rx_buf,
-                c_mu, rc_mu, t_mu, t_wake, p2p_wd, p2p_guard, p_rx_cons, p_rx_sync, rx_mempool_ch, closed_peers_ch
+                c_mu, rc_mu, t_mu, t_wake, p2p_wd, p2p_guard, p_rx_cons, p_rx_sync, rx_mempool_ch, closed_peers_ch, ban_events_ch
             )
             map_set(mut peer_threads_map, p_uid, pt_new)
             _ = cons_peer_send_msg(mut p_act, p2p.CH_CONS_STATE, types.EncodeNewRoundStepAny(cur_height, cur_round, cur_step, 0, last_commit_round))
             _ = cons_peer_send_msg(mut p_act, p2p.CH_BLOCKCHAIN, blockchain.EncodeBcMsg(blockchain.BlockchainWireMsg{Kind: blockchain.BC_MSG_STATUS_REQUEST, Height: 0, Block: blockchain.EmptyBlock()}))
+            if pex_enabled {
+                if cons_peer_send_msg(mut p_act, p2p.CH_DISCOVERY, p2p.EncodeDiscoveryRequest()) {
+                    p_act.pex_req_pending = true
+                    p_act.last_pex_req_sent_ms = now_conn_ms
+                }
+            }
             cons_gossip_voteset_to_peer(mut p_act, cur_prevotes, cur_height, cur_round, types.PREVOTE_TYPE)
             cons_gossip_voteset_to_peer(mut p_act, cur_precommits, cur_height, cur_round, types.PRECOMMIT_TYPE)
             last_nrs_ms = now_conn_ms
             cons_snap_dirty = true
         }
 
-        // Enqueue up to 2 disconnected outbound peers per tick into the async dial worker pool (never blocks loop!)
+        // Enqueue up to 2 disconnected static outbound peers (--peers / --seeds) per tick into async dial pool!
         var dial_tried i64 = 0
         var dial_checks i64 = 0
         for dial_checks < len(peers) && dial_tried < 2 {
@@ -7292,8 +7613,9 @@ func run_production_node(
             }
             retry_ms := 550 + ((node_dial_jitter + pi_dial * 137) % 450)
             already_conn := !is_nil(pd) && ((len(pd.expected_peer_id) > 0 && cons_has_connected_peer_id(peers, pd.expected_peer_id)) || (len(pd.last_auth_id) > 0 && cons_has_connected_peer_id(peers, pd.last_auth_id)))
-            if !is_nil(pd) && pd.is_outbound && pd.fd < 0 && !pd.dialing && !already_conn && (pd.last_dial_ms == 0 || now_conn_ms - pd.last_dial_ms >= retry_ms) {
-                if chan_try_send(dial_req_ch, P2PDialReq{slot_idx: pi_dial, host: pd.host, port: pd.port, expected_peer_id: pd.expected_peer_id}) > 0 {
+            is_banned_static := !is_nil(pd) && len(pd.expected_peer_id) > 0 && !pd.is_persistent && p2p_ban_is_banned(p2p_ban_tbl, pd.expected_peer_id, now_conn_ms)
+            if !is_nil(pd) && (pd.is_persistent || pd.is_seed) && pd.fd < 0 && !pd.dialing && !already_conn && !is_banned_static && (pd.last_dial_ms == 0 || now_conn_ms - pd.last_dial_ms >= retry_ms) {
+                if chan_try_send(dial_req_ch, P2PDialReq{slot_idx: pi_dial, host: pd.host, port: pd.port, expected_peer_id: pd.expected_peer_id, is_pex_dial: false}) > 0 {
                     pd.last_dial_ms = now_conn_ms
                     pd.dialing = true
                     dial_cursor = (pi_dial + 1) % len(peers)
@@ -7303,6 +7625,63 @@ func run_production_node(
                 }
             }
             dial_checks++
+        }
+
+        // Periodic outbound dialing from PexAddrBook (separate MAX_PEX_OUTBOUND=8 cap, never displaces --peers!)
+        if now_conn_ms - last_pex_dial_ms >= 600 {
+            last_pex_dial_ms = now_conn_ms
+            pd_ks := map_keys(pex_dialing_ids)
+            var pdk_i i64 = 0
+            for pdk_i < len(pd_ks) {
+                if now_conn_ms - map_get(pex_dialing_ids, pd_ks[pdk_i]) >= 8000 {
+                    map_del(mut pex_dialing_ids, pd_ks[pdk_i])
+                }
+                pdk_i++
+            }
+            pex_active := cons_count_pex_outbound(peers) + len(pex_dialing_ids)
+            if pex_active < MAX_PEX_OUTBOUND && netnode.PexAddrBookSize(addrbook) > 0 {
+                var conn_ids Map[str, bool] = make(Map[str, bool])
+                map_set(mut conn_ids, node_id, true)
+                var ci_m i64 = 0
+                for ci_m < len(peers) {
+                    pm := peers[ci_m].conn
+                    if !is_nil(pm) {
+                        if pm.fd >= 0 && len(pm.peer_id) > 0 {
+                            map_set(mut conn_ids, pm.peer_id, true)
+                        }
+                        if pm.dialing && len(pm.expected_peer_id) > 0 {
+                            map_set(mut conn_ids, pm.expected_peer_id, true)
+                        }
+                    }
+                    ci_m++
+                }
+                pd_ks2 := map_keys(pex_dialing_ids)
+                var pdk2 i64 = 0
+                for pdk2 < len(pd_ks2) {
+                    map_set(mut conn_ids, pd_ks2[pdk2], true)
+                    pdk2++
+                }
+                banned_ids := p2p_ban_snapshot_active(p2p_ban_tbl, now_conn_ms)
+                var want_n i64 = MAX_PEX_OUTBOUND - pex_active
+                if want_n > 2 { want_n = 2 }
+                picks := netnode.PexAddrBookPickForDial(addrbook, conn_ids, banned_ids, now_conn_ms, want_n)
+                var pki_d i64 = 0
+                for pki_d < len(picks) {
+                    pe_d := picks[pki_d]
+                    if chan_try_send(dial_req_ch, P2PDialReq{slot_idx: -1, host: pe_d.IP, port: pe_d.Port, expected_peer_id: pe_d.ID, is_pex_dial: true}) > 0 {
+                        map_set(mut pex_dialing_ids, pe_d.ID, now_conn_ms)
+                        netnode.PexAddrBookMarkAttempt(mut addrbook, pe_d.ID, now_conn_ms)
+                    } else {
+                        break
+                    }
+                    pki_d++
+                }
+            }
+            if addrbook_dirty && len(addrbook_path) > 0 && now_conn_ms - last_addrbook_save_ms >= 3000 {
+                _ = prod_write_text_atomic(addrbook_path, netnode.PexAddrBookEncodeJSON(addrbook))
+                addrbook_dirty = false
+                last_addrbook_save_ms = now_conn_ms
+            }
         }
 
         conn_cnt, _, _ := cons_connected_summary(peers)
@@ -7521,9 +7900,17 @@ func run_production_node(
         var pg_i i64 = 0
         for pg_i < len(peers) {
             var pp Ref[ConsPeerConn] = peers[pg_i].conn
-            if !is_nil(pp) && pp.fd >= 0 && (now_ms - pp.last_ping_ms >= 2000) {
-                _ = cons_peer_send_ping(mut pp)
-                pp.last_ping_ms = now_ms
+            if !is_nil(pp) && pp.fd >= 0 {
+                if now_ms - pp.last_ping_ms >= 2000 {
+                    _ = cons_peer_send_ping(mut pp)
+                    pp.last_ping_ms = now_ms
+                }
+                if pex_enabled && !pp.pex_req_pending && (pp.last_pex_req_sent_ms == 0 || now_ms - pp.last_pex_req_sent_ms >= PEX_REQ_INTERVAL_MS) {
+                    if cons_peer_send_msg(mut pp, p2p.CH_DISCOVERY, p2p.EncodeDiscoveryRequest()) {
+                        pp.pex_req_pending = true
+                        pp.last_pex_req_sent_ms = now_ms
+                    }
+                }
             }
             pg_i++
         }
@@ -7623,13 +8010,40 @@ func run_production_node(
             ch := in_msg.ch
             pay := in_msg.pay
             if ch == p2p.CH_DISCOVERY {
-                dkind, _, derr := p2p.DecodeDiscoveryMsg(pay)
-                if derr == "" && dkind == p2p.DISC_MSG_REQUEST {
-                    var disc_peers []p2p.NetAddress = make([]p2p.NetAddress, 0)
-                    if has_routable_adv && !netnode.IsWildcardHost(adv_p2p_host) {
-                        push(mut disc_peers, p2p.NetAddress{ID: node_id, IP: adv_p2p_host, Port: adv_p2p_port})
+                t_disc := time_ms()
+                dkind, daddrs, derr := p2p.DecodeDiscoveryMsg(pay)
+                if derr != "" {
+                    cons_maybe_ban_peer(p2p_ban_tbl, peers, pcur.peer_id, "malformed_discovery: " + derr, t_disc)
+                } else if dkind == p2p.DISC_MSG_REQUEST {
+                    if pcur.last_pex_resp_sent_ms == 0 || t_disc - pcur.last_pex_resp_sent_ms >= PEX_RESP_MIN_INTERVAL_MS {
+                        pcur.last_pex_resp_sent_ms = t_disc
+                        conn_addrs := cons_build_connected_share_addrs(peers)
+                        share_peers := netnode.PexAddrBookSelectShare(addrbook, conn_addrs, pcur.peer_id, netnode.PEX_MAX_SHARE)
+                        _ = cons_peer_send_msg(mut pcur, p2p.CH_DISCOVERY, netnode.EncodeDiscoveryResponseSafe(share_peers))
                     }
-                    _ = cons_peer_send_msg(mut pcur, p2p.CH_DISCOVERY, p2p.EncodeDiscoveryResponse(disc_peers))
+                } else if dkind == p2p.DISC_MSG_RESPONSE {
+                    if !pex_enabled {
+                        // Ignore unsolicited discovery replies when --pex=false without banning.
+                    } else if !pcur.pex_req_pending {
+                        cons_maybe_ban_peer(p2p_ban_tbl, peers, pcur.peer_id, "unsolicited_pex_response", t_disc)
+                    } else {
+                        pcur.pex_req_pending = false
+                        if len(daddrs) > netnode.PEX_MAX_ACCEPT_RESP {
+                            cons_maybe_ban_peer(p2p_ban_tbl, peers, pcur.peer_id, "oversized_pex_response", t_disc)
+                        } else {
+                            var di_p i64 = 0
+                            for di_p < len(daddrs) {
+                                d_pid, d_ip, d_port, d_perr := netnode.ParseSeedSpec(daddrs[di_p])
+                                // Skip invalid, non-numeric, or private entries without banning the sender!
+                                if d_perr == "" {
+                                    if netnode.PexAddrBookAddNew(mut addrbook, p2p.NetAddress{ID: d_pid, IP: d_ip, Port: d_port}, pcur.peer_id, t_disc) {
+                                        addrbook_dirty = true
+                                    }
+                                }
+                                di_p++
+                            }
+                        }
+                    }
                 }
             } else if ch == p2p.CH_MEMPOOL {
                     tx_bz, mok := p2p.DecodeMempoolTxMsg(pay)
@@ -7958,6 +8372,9 @@ func run_production_node(
                                 } else {
                                     print_str("[AION_CONS] REJECT_PROPOSAL " + perr + " at H=" + i64_to_str(p_in.Height) + " R=" + i64_to_str(p_in.Round) + "\n")
                                     _ = flush_stdout()
+                                    if perr == "invalid Ed25519 sig" {
+                                        cons_maybe_ban_peer(p2p_ban_tbl, peers, pcur.peer_id, "bad_proposal_sig", time_ms())
+                                    }
                                 }
                             }
                         } else if env.TypeURL == types.TYPE_URL_BLOCK_PART_MSG {
@@ -8035,6 +8452,9 @@ func run_production_node(
                             } else if verr_v != "" {
                                 print_str("[AION_CONS] REJECT_VOTE err=" + verr_v + "\n")
                                 _ = flush_stdout()
+                                if verr_v == "invalid vote Ed25519 signature" {
+                                    cons_maybe_ban_peer(p2p_ban_tbl, peers, pcur.peer_id, "bad_vote_sig", time_ms())
+                                }
                             }
                         }
                     }
@@ -8480,6 +8900,11 @@ func run_production_node(
         if !tick_did_work {
             _ = sleep_ms(5)
         }
+    }
+
+    // Persist AddrBook atomically on clean shutdown before tearing down P2P pools
+    if len(addrbook_path) > 0 && netnode.PexAddrBookSize(addrbook) > 0 {
+        _ = prod_write_text_atomic(addrbook_path, netnode.PexAddrBookEncodeJSON(addrbook))
     }
 
     // Orderly M2a P2P shutdown: stop pools & peer I/O FIRST while watchdog stays alive, then stop watchdog!
@@ -9057,11 +9482,15 @@ func main() i64 {
         var c_allow_foreign_ah bool = false
         var c_unsafe_test_only bool = false
         var c_allow_shutdown bool = false
+        var c_seeds str = ""
+        var c_pex bool = true
+        var c_private_peer_ids str = ""
+        var c_allow_private_addrs bool = false
         var ci i64 = 2
         for ci < args_len() {
             ca := args_get(ci)
             if ca == "--help" || ca == "-h" {
-                print_str("usage: gnoland " + cmd + " [--home|--data-dir <dir>] [--genesis <path>] [--priv-val-key <path> | --full-node] [--peer|--peers <host:port,...>] [--p2p-laddr <host:port> | --p2p-port <port>] [--rpc-laddr <host:port> | --rpc-port <port>] [--external-addr <host:port>] [--rpc-workers <N>] [--snapshot-interval <N>] [--halt-height <H>] [--block-ms <ms>] [--moniker <name>] [--allow-shutdown]\n")
+                print_str("usage: gnoland " + cmd + " [--home|--data-dir <dir>] [--genesis <path>] [--priv-val-key <path> | --full-node] [--peer|--peers <host:port,...>] [--seeds <id@host:port,...>] [--pex[=true|false]] [--private-peer-ids <id,...>] [--allow-private-addrs] [--p2p-laddr <host:port> | --p2p-port <port>] [--rpc-laddr <host:port> | --rpc-port <port>] [--external-addr <host:port>] [--rpc-workers <N>] [--snapshot-interval <N>] [--halt-height <H>] [--block-ms <ms>] [--moniker <name>] [--allow-shutdown]\n")
                 return 0
             } else if ca == "--genesis" {
                 cv, ok := require_flag_value(cmd, ca, ci)
@@ -9179,6 +9608,36 @@ func main() i64 {
             } else if ca == "--allow-shutdown" {
                 c_allow_shutdown = true
                 ci = ci + 1
+            } else if ca == "--seeds" {
+                cv, ok := require_flag_value(cmd, ca, ci)
+                if !ok { return 1 }
+                if len(c_seeds) > 0 {
+                    c_seeds = c_seeds + "," + cv
+                } else {
+                    c_seeds = cv
+                }
+                ci = ci + 2
+            } else if ca == "--pex" {
+                c_pex = true
+                ci = ci + 1
+            } else if ca == "--pex=true" {
+                c_pex = true
+                ci = ci + 1
+            } else if ca == "--pex=false" {
+                c_pex = false
+                ci = ci + 1
+            } else if ca == "--private-peer-ids" {
+                cv, ok := require_flag_value(cmd, ca, ci)
+                if !ok { return 1 }
+                if len(c_private_peer_ids) > 0 {
+                    c_private_peer_ids = c_private_peer_ids + "," + cv
+                } else {
+                    c_private_peer_ids = cv
+                }
+                ci = ci + 2
+            } else if ca == "--allow-private-addrs" {
+                c_allow_private_addrs = true
+                ci = ci + 1
             } else {
                 print_str("gnoland " + cmd + " error: unknown option: " + ca + "\n")
                 return 1
@@ -9207,10 +9666,10 @@ func main() i64 {
                 c_genesis = c_data_dir + "/genesis.json"
             }
         }
-        if len(c_peers) == 0 && c_p2p_port == 0 {
+        if len(c_peers) == 0 && len(c_seeds) == 0 && c_p2p_port == 0 {
             c_peers = "127.0.0.1:26656"
         }
-        return run_production_node(c_genesis, c_pvkey, c_full_node, c_peers, c_p2p_host, c_p2p_port, c_rpc_host, c_rpc_port, c_ext_host, c_ext_port, c_rpc_workers, c_data_dir, c_moniker, c_snap_interval, c_halt_height, c_block_ms, c_allow_foreign_ah, c_allow_shutdown)
+        return run_production_node(c_genesis, c_pvkey, c_full_node, c_peers, c_p2p_host, c_p2p_port, c_rpc_host, c_rpc_port, c_ext_host, c_ext_port, c_rpc_workers, c_data_dir, c_moniker, c_snap_interval, c_halt_height, c_block_ms, c_allow_foreign_ah, c_allow_shutdown, c_seeds, c_pex, c_private_peer_ids, c_allow_private_addrs)
     }
     if cmd == "p2p-bridge" {
         var peer_addr str = "127.0.0.1:26656"

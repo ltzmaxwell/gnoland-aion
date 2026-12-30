@@ -388,3 +388,164 @@ func test_peer_conn_closed_send_and_concurrent_disconnect() {
     assert(ExtractPeerIP("127.0.0.1:54321") == "127.0.0.1")
     assert(ExtractPeerIP("[::1]:54321") == "::1")
 }
+
+func test_m2b_ip_routability_and_pex_addrbook() {
+    // 1. Strict numeric IP routability checks (IPv4 + IPv6 + IPv4-mapped + hostnames)
+    assert(IsRoutablePublicIP("8.8.8.8"))
+    assert(IsRoutablePublicIP("1.1.1.1"))
+    assert(IsRoutablePublicIP("198.51.101.5"))
+    assert(IsRoutablePublicIP("2606:4700::1111"))
+    assert(IsRoutablePublicIP("::ffff:8.8.8.8"))
+    assert(!IsRoutablePublicIP("0.0.0.0"))
+    assert(!IsRoutablePublicIP("127.0.0.1"))
+    assert(!IsRoutablePublicIP("10.0.0.5"))
+    assert(!IsRoutablePublicIP("172.16.1.1"))
+    assert(!IsRoutablePublicIP("172.31.255.1"))
+    assert(IsRoutablePublicIP("172.32.0.1"))
+    assert(!IsRoutablePublicIP("192.168.1.10"))
+    assert(!IsRoutablePublicIP("100.64.0.1"))
+    assert(!IsRoutablePublicIP("100.127.255.254"))
+    assert(IsRoutablePublicIP("100.128.0.1"))
+    assert(!IsRoutablePublicIP("169.254.1.1"))
+    assert(!IsRoutablePublicIP("224.0.0.1"))
+    assert(!IsRoutablePublicIP("255.255.255.255"))
+    assert(!IsRoutablePublicIP("::"))
+    assert(!IsRoutablePublicIP("::1"))
+    assert(!IsRoutablePublicIP("fc00::1"))
+    assert(!IsRoutablePublicIP("fd12:3456::1"))
+    assert(!IsRoutablePublicIP("fe80::1"))
+    assert(!IsRoutablePublicIP("ff02::1"))
+    assert(!IsRoutablePublicIP("::ffff:127.0.0.1"))
+    assert(!IsRoutablePublicIP("::ffff:10.0.0.1"))
+    assert(!IsRoutablePublicIP("::ffff:192.168.1.1"))
+    assert(!IsRoutablePublicIP("2001:db8::1"))
+    assert(!IsRoutablePublicIP("seed.example.com"))
+    assert(!IsAllowedPexIP("seed.example.com", true))
+    assert(!IsAllowedPexIP("0.0.0.0", true))
+    assert(IsAllowedPexIP("127.0.0.1", true))
+    assert(!IsAllowedPexIP("127.0.0.1", false))
+    assert(IPGroupKey("8.9.10.11") == "v4:8.9")
+    assert(IPGroupKey("::ffff:8.9.10.11") == "v4:8.9")
+
+    // 2. Seed & peer spec parsing + strict bech32 node ID enforcement (P1-2) + IPv6 PEX round-trip (P1-1)
+    id_self := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-test-self")))
+    id_seed := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-test-seed")))
+    id_priv := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-test-priv")))
+    id_a    := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-test-a")))
+    id_v6   := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-test-v6")))
+    id_pubc := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-test-pubc")))
+    id_req  := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-test-req")))
+
+    sid, sh, sp, se := ParseSeedSpec(id_seed + "@127.0.0.1:26656")
+    assert(se == "" && sid == id_seed && sh == "127.0.0.1" && sp == 26656)
+    _, _, _, se_noid := ParseSeedSpec("127.0.0.1:26656")
+    assert(se_noid != "")
+    _, _, _, se_badid := ParseSeedSpec("not-a-bech32-id@8.8.8.8:26656")
+    assert(se_badid != "")
+    _, _, _, se_wild := ParseSeedSpec(id_seed + "@0.0.0.0:26656")
+    assert(se_wild != "")
+
+    // P1-1: IPv6 discovery encode -> DecodeDiscoveryMsg -> ParseSeedSpec -> PexAddrBookAddNew round-trip!
+    var v6_list []p2p.NetAddress = make([]p2p.NetAddress, 0)
+    push(mut v6_list, p2p.NetAddress{ID: id_v6, IP: "2600:1f18::1", Port: 26656})
+    v6_wire := EncodeDiscoveryResponseSafe(v6_list)
+    dk_v6, da_v6, de_v6 := p2p.DecodeDiscoveryMsg(v6_wire)
+    assert(de_v6 == "" && dk_v6 == p2p.DISC_MSG_RESPONSE && len(da_v6) == 1)
+    v6_pid, v6_ip, v6_port, v6_pe := ParseSeedSpec(da_v6[0])
+    assert(v6_pe == "" && v6_pid == id_v6 && v6_ip == "2600:1f18::1" && v6_port == 26656)
+
+    // NormalizeNodeID accepts lowercase bech32, ALL-CAPS bech32 (canonicalizing to lowercase!), and 40-char hex
+    norm_b32, nb_ok := NormalizeNodeID(id_priv)
+    assert(nb_ok && norm_b32 == id_priv)
+    var upper_bz []u8 = str_to_bytes(id_priv)
+    var ui i64 = 0
+    for ui < len(upper_bz) {
+        if upper_bz[ui] >= u8(97) && upper_bz[ui] <= u8(122) {
+            upper_bz[ui] = upper_bz[ui] - u8(32)
+        }
+        ui++
+    }
+    upper_id := bytes_to_str(upper_bz)
+    assert(!IsValidNodeID(upper_id))
+    norm_up, nu_ok := NormalizeNodeID(upper_id)
+    assert(nu_ok && norm_up == id_priv)
+    priv_addr, _ := crypto.AddressFromBech32(id_priv)
+    norm_hex, nh_ok := NormalizeNodeID(crypto.BytesToHex(priv_addr.Data))
+    assert(nh_ok && norm_hex == id_priv)
+    _, bad_norm := NormalizeNodeID("garbage-id")
+    assert(!bad_norm)
+
+    // 3. PexAddrBook: public-only filter, private peer exclusion, never overwrite tried, per-source & /16 caps
+    var privs Map[str, bool] = make(Map[str, bool])
+    map_set(mut privs, id_priv, true)
+    var ab Ref[PexAddrBook] = NewPexAddrBook(id_self, false, privs)
+
+    assert(!PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: id_self, IP: "8.8.8.8", Port: 26656}, "src1", 1000))
+    assert(!PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: id_priv, IP: "8.8.8.8", Port: 26656}, "src1", 1000))
+    assert(!PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: id_a, IP: "127.0.0.1", Port: 26656}, "src1", 1000))
+    assert(!PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: id_a, IP: "evil.example.com", Port: 26656}, "src1", 1000))
+    // P1-2: reject oversized / non-bech32 peer IDs in AddNew & MarkTried!
+    assert(!PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: "fake-oversized-non-bech32-peer-id", IP: "8.8.4.4", Port: 26656}, "src1", 1000))
+    assert(!PexAddrBookMarkTried(mut ab, p2p.NetAddress{ID: "fake-oversized-non-bech32-peer-id", IP: "8.8.4.4", Port: 26656}, 1000))
+
+    // Add IPv6 peer learned via EncodeDiscoveryResponseSafe
+    assert(PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: v6_pid, IP: v6_ip, Port: v6_port}, "srcV6", 1000))
+
+    // Promote id_a to tried, verify gossip CANNOT overwrite its IP/Port!
+    assert(PexAddrBookMarkTried(mut ab, p2p.NetAddress{ID: id_a, IP: "8.8.1.1", Port: 26656}, 1000))
+    assert(!PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: id_a, IP: "9.9.9.9", Port: 36656}, "src1", 1000))
+    assert(PexAddrBookTriedCount(ab) == 1)
+
+    // Per-/16 cap in `new` (max 8 per /16)
+    var gi i64 = 0
+    var added_g i64 = 0
+    var id_grp0 str = ""
+    for gi < 12 {
+        gid := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-grp-" + i64_to_str(gi))))
+        if gi == 0 { id_grp0 = gid }
+        ok_g := PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: gid, IP: "44.55.1." + i64_to_str(gi + 1), Port: 26656}, "srcA", 1000)
+        if ok_g { added_g++ }
+        gi++
+    }
+    assert(added_g == PEX_MAX_NEW_PER_GROUP)
+
+    // Per-source current cap in `new` (max 32 across distinct /16s)
+    var si i64 = 0
+    var added_s i64 = 0
+    for si < 40 {
+        sid_f := p2p.NodeKeyID(p2p.NodeKeyFromSeed(str_to_bytes("m2b-src-" + i64_to_str(si))))
+        ok_s := PexAddrBookAddNew(mut ab, p2p.NetAddress{ID: sid_f, IP: "50." + i64_to_str(si + 1) + ".1.1", Port: 26656}, "srcFlood", 1000)
+        if ok_s { added_s++ }
+        si++
+    }
+    assert(added_s == PEX_MAX_PER_SRC)
+
+    // Exponential backoff & PickForDial
+    PexAddrBookMarkAttempt(mut ab, id_grp0, 5000)
+    var conn_m Map[str, bool] = make(Map[str, bool])
+    var ban_m Map[str, bool] = make(Map[str, bool])
+    picked1 := PexAddrBookPickForDial(ab, conn_m, ban_m, 5500, 1)
+    assert(len(picked1) == 1 && picked1[0].ID == id_a) // tried preferred first!
+
+    // Private peer IDs NEVER shared in SelectShare
+    var conn_list []p2p.NetAddress = make([]p2p.NetAddress, 0)
+    push(mut conn_list, p2p.NetAddress{ID: id_priv, IP: "8.8.2.2", Port: 26656})
+    push(mut conn_list, p2p.NetAddress{ID: id_pubc, IP: "8.8.3.3", Port: 26656})
+    shared := PexAddrBookSelectShare(ab, conn_list, id_req, 16)
+    var sh_i i64 = 0
+    var saw_pub bool = false
+    for sh_i < len(shared) {
+        assert(shared[sh_i].ID != id_priv)
+        if shared[sh_i].ID == id_pubc { saw_pub = true }
+        sh_i++
+    }
+    assert(saw_pub)
+
+    // JSON persistence round-trip & corrupt envelope rejection
+    js := PexAddrBookEncodeJSON(ab)
+    var ab2 Ref[PexAddrBook] = NewPexAddrBook(id_self, false, privs)
+    n_load, lerr := PexAddrBookLoadJSON(mut ab2, js, 2000)
+    assert(lerr == "" && n_load == PexAddrBookSize(ab) && PexAddrBookTriedCount(ab2) == 1)
+    _, cerr_js := PexAddrBookLoadJSON(mut ab2, "not-valid-json", 2000)
+    assert(cerr_js != "")
+}

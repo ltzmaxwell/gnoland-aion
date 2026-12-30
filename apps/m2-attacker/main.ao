@@ -33,8 +33,13 @@ func make_attacker_ni(nk p2p.NodeKey, chain_id str, moniker str) p2p.NodeInfo {
 }
 
 func main() i64 {
+    if args_len() >= 2 && args_get(1) == "print-exempt-id" {
+        ex_nk := p2p.NodeKeyFromSeed(str_to_bytes("m2b-persistent-exempt-test-seed!"))
+        print_str(p2p.NodeKeyID(ex_nk) + "\n")
+        return 0
+    }
     if args_len() < 6 {
-        print_str("usage: m2-attacker <non-reader|vote-flood|partial-frame> <host> <port> <chain_id> <arg_n>\n")
+        print_str("usage: m2-attacker <non-reader|vote-flood|partial-frame|catchup-lie|pex-query|ban-probe> <host> <port> <chain_id> <arg_n>\n")
         return 2
     }
     mode := args_get(1)
@@ -43,17 +48,20 @@ func main() i64 {
     chain_id := args_get(4)
     arg_n := str_to_i64(args_get(5))
 
-    seed := csprng_bytes(32)
-    if len(seed) != 32 {
-        print_str("attacker error: csprng_bytes failed\n")
-        return 1
+    var nk p2p.NodeKey = p2p.NodeKeyFromSeed(str_to_bytes("m2b-persistent-exempt-test-seed!"))
+    if !(mode == "ban-probe" && arg_n == 6) {
+        seed := csprng_bytes(32)
+        if len(seed) != 32 {
+            print_str("attacker error: csprng_bytes failed\n")
+            return 1
+        }
+        nk_priv, kerr := crypto.Ed25519GenPrivkeyFromSeed(seed)
+        if kerr != "" {
+            print_str("attacker error: keygen failed: " + kerr + "\n")
+            return 1
+        }
+        nk = p2p.NodeKey{PrivKey: nk_priv}
     }
-    nk_priv, kerr := crypto.Ed25519GenPrivkeyFromSeed(seed)
-    if kerr != "" {
-        print_str("attacker error: keygen failed: " + kerr + "\n")
-        return 1
-    }
-    nk := p2p.NodeKey{PrivKey: nk_priv}
     ni := make_attacker_ni(nk, chain_id, "evil-" + mode)
 
     var fd i64 = -1
@@ -196,6 +204,146 @@ func main() i64 {
         }
         _ = tcp_close(fd)
         print_str("ATTACKER_DONE mode=catchup-lie sent=" + i64_to_str(sent) + "\n")
+        return 0
+    }
+
+    if mode == "pex-query" {
+        // Send valid DISC_MSG_REQUEST and print every peer address returned in DISC_MSG_RESPONSE
+        _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_DISCOVERY, p2p.EncodeDiscoveryRequest())
+        t0 := time_ms()
+        var hold_q i64 = arg_n
+        if hold_q <= 0 { hold_q = 3000 }
+        var got_resp bool = false
+        var count_e i64 = 0
+        for time_ms() - t0 < hold_q {
+            kind, ch, pay, rerr := netnode.TCPMconnRecvPacketStreamTimeout(fd, mut sc, mut rx_buf, 400)
+            if rerr != "" {
+                if str_find(rerr, "timeout") >= 0 { continue }
+                break
+            }
+            if kind == p2p.PACKET_KIND_MSG && ch == p2p.CH_DISCOVERY {
+                dkind, addrs, derr := p2p.DecodeDiscoveryMsg(pay)
+                if derr == "" && dkind == p2p.DISC_MSG_RESPONSE {
+                    got_resp = true
+                    var ai i64 = 0
+                    for ai < len(addrs) {
+                        print_str("PEX_ENTRY " + addrs[ai] + "\n")
+                        count_e++
+                        ai++
+                    }
+                    break
+                }
+            }
+        }
+        _ = tcp_close(fd)
+        var g_s str = "0"
+        if got_resp { g_s = "1" }
+        print_str("ATTACKER_DONE mode=pex-query got_resp=" + g_s + " count=" + i64_to_str(count_e) + "\n")
+        return 0
+    }
+
+    if mode == "ban-probe" {
+        // arg_n selects fault kind:
+        //   1 = unsolicited DISC_MSG_RESPONSE (after draining initial PEX req? No: reply twice so 2nd is unsolicited!)
+        //   2 = malformed CH_DISCOVERY payload
+        //   3 = future-height vote (H=999999 — must NOT ban!)
+        //   4 = bad Ed25519 signature vote at target height (args_get(6)) — MUST ban!
+        //   5 = oversized >32-entry DISC_MSG_RESPONSE (after waiting for peer's DISC_MSG_REQUEST) — MUST ban!
+        var fault_kind i64 = arg_n
+        var target_h i64 = 1
+        if args_len() >= 7 {
+            target_h = str_to_i64(args_get(6))
+            if target_h <= 0 { target_h = 1 }
+        }
+        if fault_kind == 1 {
+            // Send 2 DISC_MSG_RESPONSE frames: even if peer had 1 pending request, the 2nd is strictly unsolicited!
+            empty_resp := p2p.EncodeDiscoveryResponse(make([]p2p.NetAddress, 0))
+            _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_DISCOVERY, empty_resp)
+            _ = sleep_ms(120)
+            _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_DISCOVERY, empty_resp)
+        } else if fault_kind == 2 || fault_kind == 6 {
+            // Send undecodable garbage on CH_DISCOVERY (kind=6 uses deterministic exempt persistent peer key!)
+            var junk []u8 = make([]u8, 8)
+            junk[0] = u8(255)
+            junk[1] = u8(255)
+            junk[2] = u8(255)
+            junk[3] = u8(255)
+            _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_DISCOVERY, junk)
+        } else if fault_kind == 3 || fault_kind == 4 {
+            var bad_sig []u8 = make([]u8, 64)
+            var bi i64 = 0
+            for bi < 64 {
+                bad_sig[bi] = u8((bi * 11 + 3) % 251)
+                bi++
+            }
+            var vaddr crypto.Address = crypto.ZeroAddress()
+            if args_len() >= 8 {
+                va_d, va_e := crypto.AddressFromBech32(args_get(7))
+                if va_e == "" { vaddr = va_d }
+            }
+            if fault_kind == 3 {
+                fv := types.Vote{
+                    VoteType: types.PREVOTE_TYPE, Height: 999999, Round: 0,
+                    BlockID: types.ZeroBlockID(), TimestampSec: 1700000000, TimestampNsec: 0,
+                    ValidatorAddress: vaddr, ValidatorIndex: 0, Signature: bad_sig,
+                }
+                _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_CONS_VOTE, types.EncodeVoteMsgAny(fv))
+            } else {
+                // Send forged vote for target_h..target_h+3 so we deterministically hit cur_height!
+                var dh i64 = 0
+                for dh < 4 {
+                    fv := types.Vote{
+                        VoteType: types.PREVOTE_TYPE, Height: target_h + dh, Round: 0,
+                        BlockID: types.ZeroBlockID(), TimestampSec: 1700000000, TimestampNsec: 0,
+                        ValidatorAddress: vaddr, ValidatorIndex: 0, Signature: bad_sig,
+                    }
+                    _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_CONS_VOTE, types.EncodeVoteMsgAny(fv))
+                    dh++
+                }
+            }
+        } else if fault_kind == 5 {
+            // Wait briefly for peer's initial DISC_MSG_REQUEST so pex_req_pending is true, then send >32 entries!
+            _ = sleep_ms(150)
+            var big []p2p.NetAddress = make([]p2p.NetAddress, 0)
+            var bi i64 = 0
+            for bi < 35 {
+                push(mut big, p2p.NetAddress{ID: "g1fake" + i64_to_str(bi), IP: "8.8.8." + i64_to_str(bi + 1), Port: 26656})
+                bi++
+            }
+            _ = netnode.TCPMconnSendMsg(fd, mut sc, p2p.CH_DISCOVERY, p2p.EncodeDiscoveryResponse(big))
+        }
+        _ = sleep_ms(600)
+        _ = tcp_close(fd)
+        _ = sleep_ms(300)
+
+        // Second connection attempt using the EXACT SAME NodeKey (`nk`) to test post-STS ban enforcement!
+        var second_ok bool = false
+        fd2 := tcp_connect_timeout(host, port, 1500)
+        if fd2 >= 0 {
+            _ = tcp_set_timeout(fd2, 1200)
+            sc2_0, s2err := netnode.TCPMakeSecretConnectionTimeout(fd2, nk, 1500)
+            if s2err == "" {
+                var sc2 Ref[p2p.SecretConnection] = sc2_0
+                var rx2 []u8 = make([]u8, 0)
+                _, n2err := netnode.TCPExchangeNodeInfoStreamDeadline(fd2, mut sc2, ni, mut rx2, 1500)
+                if n2err == "" {
+                    // Wait briefly and send a ping to see if server kept the session alive or rejected post-NodeInfo!
+                    _ = sleep_ms(300)
+                    if netnode.TCPMconnSendPing(fd2, mut sc2) == "" {
+                        // Try reading any packet/EOF for 400ms; if server closed us post-STS, recv returns eof quickly!
+                        t_chk := time_ms()
+                        _, _, _, perr2 := netnode.TCPMconnRecvPacketStreamTimeout(fd2, mut sc2, mut rx2, 400)
+                        if perr2 == "" || (str_find(perr2, "timeout") >= 0 && time_ms() - t_chk >= 250) {
+                            second_ok = true
+                        }
+                    }
+                }
+            }
+            _ = tcp_close(fd2)
+        }
+        var s2_s str = "0"
+        if second_ok { s2_s = "1" }
+        print_str("BAN_PROBE kind=" + i64_to_str(fault_kind) + " first_ok=1 second_ok=" + s2_s + " node_id=" + p2p.NodeKeyID(nk) + "\n")
         return 0
     }
 
