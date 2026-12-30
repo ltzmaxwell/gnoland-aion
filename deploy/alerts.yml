@@ -1,0 +1,105 @@
+# Prometheus Alerting Rules for gnoland-aion Validators & Full Nodes
+# Every metric name below (except Prometheus built-in `up`) is verified against
+# live `gnoland node` `/metrics` output by `scripts/verify_m5_ops.sh`.
+
+groups:
+  - name: gnoland_aion_critical
+    rules:
+      - alert: GnolandNodeDown
+        expr: up{job="gnoland"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "gnoland node target {{ $labels.instance }} is down"
+          description: "Prometheus scrape of gnoland /metrics has failed for 30s."
+
+      - alert: GnolandConsensusStalled
+        expr: changes(tendermint_consensus_height[2m]) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "gnoland height stalled on {{ $labels.instance }}"
+          description: "Committed block height has not advanced in 2 minutes."
+
+      - alert: GnolandConsensusHighRound
+        expr: tendermint_consensus_round >= 3
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "gnoland elevated consensus round ({{ $value }}) on {{ $labels.instance }}"
+          description: "Node is stuck in round >= 3; check validator connectivity or liveness."
+
+      - alert: GnolandLowPeerCount
+        expr: tendermint_p2p_peers < 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "gnoland low P2P peer count ({{ $value }}) on {{ $labels.instance }}"
+          description: "Fewer than 2 active P2P peers; node is at risk of eclipse or stall."
+
+      - alert: GnolandDiskSaveErrors
+        expr: increase(aionland_disk_save_errors_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "gnoland persistent storage write errors on {{ $labels.instance }}"
+          description: "DiskBlockStore / DiskTxIndex reported write failures; inspect disk health and space immediately."
+
+      - alert: GnolandDoubleSignEvidenceDetected
+        expr: increase(aionland_evidence_detected_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BFT2 double-sign slashing evidence observed on {{ $labels.instance }}"
+          description: "A validator equivocated and was slashed/tombstoned on-chain. Investigate key compromise immediately."
+
+      - alert: GnolandRemoteSignerDisconnected
+        expr: aionland_signer_connected == 0 and on(instance) increase(aionland_signer_errors_total[5m]) > 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "gnoland remote signer disconnected on {{ $labels.instance }}"
+          description: "Validator cannot reach its remote signer over SecretConnection and is missing votes."
+
+      - alert: GnolandRemoteSignerRefusal
+        expr: increase(aionland_signer_refusals_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "gnoland remote signer refused a signing request on {{ $labels.instance }}"
+          description: "Remote signer rejected an HRS regression, conflicting BlockID, or excessive height jump."
+
+      - alert: GnolandRemoteSignerHighLatency
+        expr: aionland_signer_latency_ms > 250
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "gnoland remote signer latency high ({{ $value }}ms) on {{ $labels.instance }}"
+          description: "Signing latency exceeds 250ms and may cause missed consensus steps."
+
+      - alert: GnolandMempoolSaturated
+        expr: tendermint_mempool_size > 800 or tendermint_mempool_bytes > 12582912
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "gnoland mempool near saturation on {{ $labels.instance }}"
+          description: "Mempool holds >800 txs or >12 MiB; check fee floor or spam traffic."
+
+      - alert: GnolandRpcErrorSpike
+        expr: increase(aionland_rpc_errors_total[5m]) > 50
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "gnoland RPC 4xx/5xx error spike on {{ $labels.instance }}"
+          description: "More than 50 RPC errors in 5 minutes; inspect reverse proxy logs."

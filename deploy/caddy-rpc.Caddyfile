@@ -1,0 +1,32 @@
+# Hardened Caddy TLS Reverse Proxy for gnoland-aion
+# Notes:
+# - Stock Caddy does NOT include per-IP rate limiting; build with the
+#   `github.com/mholt/caddy-ratelimit` plugin or enforce per-IP rate limits
+#   at the host firewall/load balancer (or use deploy/nginx-rpc.conf).
+# - `/metrics` is explicitly blocked on the public interface.
+
+rpc.example.aion.land {
+    tls {
+        protocols tls1.2 tls1.3
+    }
+
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    request_body {
+        max_size 1MB
+    }
+
+    @blocked_internal path /metrics /metrics/*
+    respond @blocked_internal "Forbidden" 403
+
+    reverse_proxy 127.0.0.1:26657 {
+        transport http {
+            dial_timeout 3s
+            response_header_timeout 15s
+        }
+    }
+}

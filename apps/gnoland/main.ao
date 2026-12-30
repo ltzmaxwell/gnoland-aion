@@ -26,6 +26,60 @@ import "../../packages/tm2/pkg/storage"
 import "../../packages/tm2/pkg/store"
 import "../../packages/tm2/pkg/sdk"
 
+// M5 POSIX flock(2) Home Directory Lock C FFI (implemented in apps/gnoland/net_sigpipe.c)
+extern "C" func aion_flock_path_reset() i64
+extern "C" func aion_flock_path_push(b i64) i64
+extern "C" func aion_flock_acquire_buf() i64
+extern "C" func aion_flock_release_fd(fd i64) i64
+extern "C" func aion_chmod_0600_buf() i64
+extern "C" func aion_set_umask(m i64) i64
+
+func chmod_file_0600(path str) bool {
+    if len(path) == 0 { return false }
+    _ = aion_flock_path_reset()
+    var i i64 = 0
+    for i < len(path) {
+        if aion_flock_path_push(str_byte(path, i)) != 0 { return false }
+        i++
+    }
+    return aion_chmod_0600_buf() == 0
+}
+
+// Exit code 75 (EX_TEMPFAIL) on lock conflict so systemd RestartPreventExitStatus=75 avoids restart loops.
+const EXIT_CODE_HOME_LOCKED i64 = 75
+
+func acquire_home_lock(dir str, lock_name str) (i64, i64, str) {
+    if len(dir) == 0 {
+        return -1, 0, ""
+    }
+    if dir_mkdir_all(dir) < 0 {
+        return -1, 1, "cannot create directory for lock: " + dir
+    }
+    lock_path := dir + "/" + lock_name
+    _ = aion_flock_path_reset()
+    var i i64 = 0
+    for i < len(lock_path) {
+        if aion_flock_path_push(str_byte(lock_path, i)) != 0 {
+            return -1, 1, "lock path invalid or too long: " + lock_path
+        }
+        i++
+    }
+    fd := aion_flock_acquire_buf()
+    if fd == -2 {
+        return -1, EXIT_CODE_HOME_LOCKED, "home directory already locked by another gnoland process (" + lock_path + ")"
+    }
+    if fd < 0 {
+        return -1, 1, "failed to acquire flock(2) on " + lock_path
+    }
+    return fd, 0, ""
+}
+
+func release_home_lock(fd i64) {
+    if fd >= 0 {
+        _ = aion_flock_release_fd(fd)
+    }
+}
+
 // 1:1 pure-Aion gno.land/cmd/gnoland — Full Multi-Validator BFT2 Daemon:
 // - Encrypted Binary TCP P2P (X25519 + HKDF-SHA256 + ChaCha20-Poly1305 SecretConnection + MConnection)
 // - Voting-Power Quorum (>2/3 power), BFT MedianTime, Byzantine Invalid-Vote Isolation, Round-1+ Failover
@@ -1081,6 +1135,36 @@ type NodeMetricStats struct {
     snap_latest_height      i64
     snapshots_written_total i64
     disk_save_errors_total  i64
+    signer_connected        i64
+    signer_errors_total     i64
+    signer_refusals_total   i64
+    signer_latency_ms       i64
+}
+
+func format_prometheus_signer_metrics(mstats Ref[NodeMetricStats]) str {
+    var sc i64 = 0
+    var se i64 = 0
+    var sr i64 = 0
+    var sl i64 = 0
+    if !is_nil(mstats) {
+        sc = mstats.signer_connected
+        se = mstats.signer_errors_total
+        sr = mstats.signer_refusals_total
+        sl = mstats.signer_latency_ms
+    }
+    var p str = "# HELP aionland_signer_connected Remote signer SecretConnection status (1=connected, 0=disconnected/local)\n"
+    p = p + "# TYPE aionland_signer_connected gauge\n"
+    p = p + "aionland_signer_connected " + i64_to_str(sc) + "\n"
+    p = p + "# HELP aionland_signer_errors_total Total remote signer transport, timeout, or verification errors\n"
+    p = p + "# TYPE aionland_signer_errors_total counter\n"
+    p = p + "aionland_signer_errors_total " + i64_to_str(se) + "\n"
+    p = p + "# HELP aionland_signer_refusals_total Total remote signer HRS/double-sign refusals\n"
+    p = p + "# TYPE aionland_signer_refusals_total counter\n"
+    p = p + "aionland_signer_refusals_total " + i64_to_str(sr) + "\n"
+    p = p + "# HELP aionland_signer_latency_ms Last remote signer RPC latency in milliseconds\n"
+    p = p + "# TYPE aionland_signer_latency_ms gauge\n"
+    p = p + "aionland_signer_latency_ms " + i64_to_str(sl) + "\n"
+    return p
 }
 
 func format_prometheus_base(
@@ -5649,7 +5733,7 @@ func cons_build_snapshot(
     if cons_mpb < 0 { cons_mpb = 0 }
     metrics := format_prometheus_base(
         last_height, cons_r, types.ValsetSize(vs_cur), peer_cnt, mp_size, cons_mpb,
-        last_height, total_txs, 0, len(app.Vmk.PkgMetas), app.RulesVersion,
+        last_height, total_txs, app.EvidenceSlashed, len(app.Vmk.PkgMetas), app.RulesVersion,
         app_upgrade_scheduled_height(app), snap_latest_h, snaps_written, disk_save_errs
     )
 
@@ -7661,6 +7745,419 @@ func cons_evict_committed_txs(mut pending []merkle.Bytes, mut seen Map[str, bool
     pending = kept
 }
 
+func cons_with_signer_metrics(snap RpcReadSnapshot, mstats Ref[NodeMetricStats]) RpcReadSnapshot {
+    var out RpcReadSnapshot = snap
+    out.metrics_prom = out.metrics_prom + format_prometheus_signer_metrics(mstats)
+    return out
+}
+
+// =========================================================================
+// M5 Mutually Authenticated Remote Signer (Client & `gnoland signer` Daemon)
+// =========================================================================
+
+const CH_REMOTE_SIGNER            u8  = 112 // 0x70
+const REMOTE_SIGNER_DIAL_MS       i64 = 1200
+const REMOTE_SIGNER_RPC_MS        i64 = 600
+const REMOTE_SIGNER_BACKOFF_MS    i64 = 500
+const REMOTE_SIGNER_HANDSHAKE_MS  i64 = 1500
+
+type RemoteSignerClient struct {
+    signer_id     str
+    host          str
+    port          i64
+    loc_nk        p2p.NodeKey
+    fd            i64
+    sc            Ref[p2p.SecretConnection]
+    rx_buf        []u8
+    next_req_id   i64
+    last_dial_ms  i64
+    connected     bool
+}
+
+func remote_signer_client_new(spec str, loc_nk p2p.NodeKey) (Ref[RemoteSignerClient], str) {
+    sid, shost, sport, perr := netnode.ParseSeedSpec(spec)
+    if perr != "" {
+        return nil, "invalid --remote-signer (want <signer_node_id>@<host:port>): " + perr
+    }
+    return new(RemoteSignerClient{
+        signer_id: sid,
+        host: shost,
+        port: sport,
+        loc_nk: loc_nk,
+        fd: -1,
+        sc: nil,
+        rx_buf: make([]u8, 0),
+        next_req_id: 1,
+        last_dial_ms: 0,
+        connected: false,
+    }), ""
+}
+
+func remote_signer_client_close(mut c Ref[RemoteSignerClient], mut mstats Ref[NodeMetricStats]) {
+    if is_nil(c) { return }
+    if c.fd >= 0 {
+        _ = tcp_close(c.fd)
+        c.fd = -1
+    }
+    c.sc = nil
+    c.rx_buf = make([]u8, 0)
+    c.connected = false
+    if !is_nil(mstats) { mstats.signer_connected = 0 }
+}
+
+func remote_signer_client_ensure_conn(mut c Ref[RemoteSignerClient], force_now bool, mut mstats Ref[NodeMetricStats]) str {
+    if is_nil(c) { return "nil remote signer client" }
+    if c.connected && c.fd >= 0 && !is_nil(c.sc) {
+        return ""
+    }
+    now := time_ms()
+    if !force_now && c.last_dial_ms > 0 && now - c.last_dial_ms < REMOTE_SIGNER_BACKOFF_MS {
+        return "remote signer reconnect backoff active"
+    }
+    c.last_dial_ms = now
+    fd := tcp_connect_timeout(c.host, c.port, REMOTE_SIGNER_DIAL_MS)
+    if fd < 0 {
+        if !is_nil(mstats) { mstats.signer_connected = 0 }
+        return "cannot connect to remote signer " + c.host + ":" + i64_to_str(c.port)
+    }
+    _ = tcp_set_timeout(fd, REMOTE_SIGNER_RPC_MS)
+    sc, serr := netnode.TCPMakeSecretConnectionTimeout(fd, c.loc_nk, REMOTE_SIGNER_HANDSHAKE_MS)
+    if serr != "" || is_nil(sc) {
+        _ = tcp_close(fd)
+        if !is_nil(mstats) { mstats.signer_connected = 0 }
+        return "remote signer STS handshake failed: " + serr
+    }
+    rem_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc.RemPubkey))
+    if rem_id != c.signer_id {
+        _ = tcp_close(fd)
+        if !is_nil(mstats) { mstats.signer_connected = 0 }
+        return "remote signer node_id mismatch: got " + rem_id + " expected " + c.signer_id
+    }
+    c.fd = fd
+    c.sc = sc
+    c.rx_buf = make([]u8, 0)
+    c.connected = true
+    if !is_nil(mstats) { mstats.signer_connected = 1 }
+    return ""
+}
+
+func remote_signer_rpc_call_once(mut c Ref[RemoteSignerClient], kind i64, req_payload []u8, force_dial bool, mut mstats Ref[NodeMetricStats]) (i64, []u8, bool, str) {
+    t0 := time_ms()
+    was_conn := !is_nil(c) && c.connected && c.fd >= 0 && !is_nil(c.sc)
+    cerr := remote_signer_client_ensure_conn(mut c, force_dial, mut mstats)
+    if cerr != "" {
+        return storage.SIGNER_STATUS_ERROR, make([]u8, 0), false, cerr
+    }
+    rid := c.next_req_id
+    c.next_req_id = rid + 1
+    frame, ferr := storage.EncodeSignerFrame(kind, rid, req_payload)
+    if ferr != "" {
+        return storage.SIGNER_STATUS_ERROR, make([]u8, 0), false, ferr
+    }
+    var sc_ref Ref[p2p.SecretConnection] = c.sc
+    serr := netnode.TCPMconnSendMsg(c.fd, mut sc_ref, CH_REMOTE_SIGNER, frame)
+    if serr != "" {
+        remote_signer_client_close(mut c, mut mstats)
+        return storage.SIGNER_STATUS_ERROR, make([]u8, 0), was_conn, "remote signer send failed: " + serr
+    }
+    var rx []u8 = c.rx_buf
+    pkt_k, ch_id, resp_frame, rerr := netnode.TCPMconnRecvPacketStreamTimeout(c.fd, mut sc_ref, mut rx, REMOTE_SIGNER_RPC_MS)
+    c.rx_buf = rx
+    if rerr != "" || pkt_k != p2p.PACKET_KIND_MSG || ch_id != CH_REMOTE_SIGNER {
+        remote_signer_client_close(mut c, mut mstats)
+        return storage.SIGNER_STATUS_ERROR, make([]u8, 0), was_conn, "remote signer recv failed: " + rerr
+    }
+    st_code, resp_rid, resp_pay, derr := storage.DecodeSignerFrame(resp_frame)
+    if derr != "" || resp_rid != rid {
+        remote_signer_client_close(mut c, mut mstats)
+        return storage.SIGNER_STATUS_ERROR, make([]u8, 0), false, "remote signer bad response frame or req_id mismatch"
+    }
+    var lat i64 = time_ms() - t0
+    if lat < 0 { lat = 0 }
+    if !is_nil(mstats) {
+        mstats.signer_latency_ms = lat
+        if st_code == storage.SIGNER_STATUS_REFUSED {
+            mstats.signer_refusals_total = mstats.signer_refusals_total + 1
+        } else if st_code != storage.SIGNER_STATUS_OK {
+            mstats.signer_errors_total = mstats.signer_errors_total + 1
+        }
+    }
+    return st_code, resp_pay, false, ""
+}
+
+func remote_signer_rpc_call(mut c Ref[RemoteSignerClient], kind i64, req_payload []u8, force_dial bool, mut mstats Ref[NodeMetricStats]) (i64, []u8, str) {
+    st, pay, can_retry, err := remote_signer_rpc_call_once(mut c, kind, req_payload, force_dial, mut mstats)
+    if err != "" && can_retry {
+        // Stale/idle connection dropped by signer; reconnect and retry ONCE cleanly!
+        st2, pay2, _, err2 := remote_signer_rpc_call_once(mut c, kind, req_payload, true, mut mstats)
+        if err2 != "" {
+            if !is_nil(mstats) { mstats.signer_errors_total = mstats.signer_errors_total + 1 }
+            return storage.SIGNER_STATUS_ERROR, make([]u8, 0), err2
+        }
+        return st2, pay2, ""
+    }
+    if err != "" {
+        if !is_nil(mstats) { mstats.signer_errors_total = mstats.signer_errors_total + 1 }
+        return storage.SIGNER_STATUS_ERROR, make([]u8, 0), err
+    }
+    return st, pay, ""
+}
+
+func remote_signer_fetch_pubkey(mut c Ref[RemoteSignerClient], mut mstats Ref[NodeMetricStats]) (crypto.PubKeyEd25519, crypto.Address, str) {
+    empty_pk := crypto.PubKeyEd25519{Data: make([]u8, 0)}
+    st, pay, err := remote_signer_rpc_call(mut c, storage.SIGNER_REQ_PUBKEY, make([]u8, 0), true, mut mstats)
+    if err != "" { return empty_pk, crypto.ZeroAddress(), err }
+    if st != storage.SIGNER_STATUS_OK || len(pay) != 32 || crypto.Ed25519IsSmallOrder(pay) {
+        return empty_pk, crypto.ZeroAddress(), "remote signer returned invalid pubkey: " + bytes_to_str(pay)
+    }
+    pk := crypto.PubKeyEd25519{Data: pay}
+    return pk, crypto.Ed25519PubkeyAddress(pk), ""
+}
+
+func cons_sign_proposal_any(
+    mut rs_cli Ref[RemoteSignerClient],
+    pv_priv crypto.PrivKeyEd25519,
+    pv_pub crypto.PubKeyEd25519,
+    pv_state_path str,
+    pv_state ConsPrivValState,
+    chain_id str,
+    prop types.Proposal,
+    mut mstats Ref[NodeMetricStats]
+) ([]u8, i64, i64, bool, ConsPrivValState, str) {
+    if is_nil(rs_cli) {
+        psb, psbe := types.ProposalSignBytes(chain_id, prop)
+        if psbe != "" { return make([]u8, 0), 0, 0, false, pv_state, psbe }
+        return cons_pv_sign_hrs(pv_priv, pv_state_path, pv_state, prop.Height, prop.Round, 1, psb)
+    }
+    req_pay := types.EncodeProposalMsgAny(prop)
+    st, resp_pay, rerr := remote_signer_rpc_call(mut rs_cli, storage.SIGNER_REQ_SIGN_PROPOSAL, req_pay, false, mut mstats)
+    if rerr != "" { return make([]u8, 0), 0, 0, false, pv_state, rerr }
+    if st != storage.SIGNER_STATUS_OK {
+        return make([]u8, 0), 0, 0, false, pv_state, bytes_to_str(resp_pay)
+    }
+    sp, derr := types.DecodeProposalMsgAny(resp_pay)
+    if derr != "" || len(sp.Signature) != 64 {
+        remote_signer_client_close(mut rs_cli, mut mstats)
+        if !is_nil(mstats) { mstats.signer_errors_total = mstats.signer_errors_total + 1 }
+        return make([]u8, 0), 0, 0, false, pv_state, "invalid signed proposal from remote signer"
+    }
+    // Verify signature against OUR OWN requested proposal (taking ONLY returned timestamp & sig)
+    // so a faulty signer can NEVER substitute a different BlockID, Height, Round, or PolRound!
+    var want_p types.Proposal = prop
+    want_p.TimestampSec = sp.TimestampSec
+    want_p.TimestampNsec = sp.TimestampNsec
+    psb_v, psbe_v := types.ProposalSignBytes(chain_id, want_p)
+    if psbe_v != "" || !crypto.Ed25519PubkeyVerify(pv_pub, psb_v, sp.Signature) {
+        remote_signer_client_close(mut rs_cli, mut mstats)
+        if !is_nil(mstats) { mstats.signer_errors_total = mstats.signer_errors_total + 1 }
+        return make([]u8, 0), 0, 0, false, pv_state, "remote signer returned signature for mismatched proposal"
+    }
+    return sp.Signature, sp.TimestampSec, sp.TimestampNsec, true, pv_state, ""
+}
+
+func cons_sign_vote_any(
+    mut rs_cli Ref[RemoteSignerClient],
+    pv_priv crypto.PrivKeyEd25519,
+    pv_pub crypto.PubKeyEd25519,
+    pv_state_path str,
+    pv_state ConsPrivValState,
+    chain_id str,
+    vote types.Vote,
+    step i64,
+    mut mstats Ref[NodeMetricStats]
+) ([]u8, i64, i64, bool, ConsPrivValState, str) {
+    if is_nil(rs_cli) {
+        vsb, vsbe := types.VoteSignBytes(chain_id, vote)
+        if vsbe != "" { return make([]u8, 0), 0, 0, false, pv_state, vsbe }
+        return cons_pv_sign_hrs(pv_priv, pv_state_path, pv_state, vote.Height, vote.Round, step, vsb)
+    }
+    req_pay := types.EncodeVoteAmino(vote)
+    st, resp_pay, rerr := remote_signer_rpc_call(mut rs_cli, storage.SIGNER_REQ_SIGN_VOTE, req_pay, false, mut mstats)
+    if rerr != "" { return make([]u8, 0), 0, 0, false, pv_state, rerr }
+    if st != storage.SIGNER_STATUS_OK {
+        return make([]u8, 0), 0, 0, false, pv_state, bytes_to_str(resp_pay)
+    }
+    sv, derr := types.DecodeVoteAmino(resp_pay)
+    if derr != "" || len(sv.Signature) != 64 {
+        remote_signer_client_close(mut rs_cli, mut mstats)
+        if !is_nil(mstats) { mstats.signer_errors_total = mstats.signer_errors_total + 1 }
+        return make([]u8, 0), 0, 0, false, pv_state, "invalid signed vote from remote signer"
+    }
+    // Verify signature against OUR OWN requested vote (taking ONLY returned timestamp & sig)
+    // so a faulty signer can NEVER substitute a different BlockID, Height, Round, or VoteType!
+    var want_v types.Vote = vote
+    want_v.TimestampSec = sv.TimestampSec
+    want_v.TimestampNsec = sv.TimestampNsec
+    vsb_v, vsbe_v := types.VoteSignBytes(chain_id, want_v)
+    if vsbe_v != "" || !crypto.Ed25519PubkeyVerify(pv_pub, vsb_v, sv.Signature) {
+        remote_signer_client_close(mut rs_cli, mut mstats)
+        if !is_nil(mstats) { mstats.signer_errors_total = mstats.signer_errors_total + 1 }
+        return make([]u8, 0), 0, 0, false, pv_state, "remote signer returned signature for mismatched vote"
+    }
+    return sv.Signature, sv.TimestampSec, sv.TimestampNsec, true, pv_state, ""
+}
+
+func run_remote_signer_daemon(
+    signer_home str,
+    listen_host str,
+    listen_port i64,
+    chain_id str,
+    allow_peer str,
+    max_jump i64
+) i64 {
+    _ = sig_trap_shutdown()
+    lock_fd, lock_rc, lock_err := acquire_home_lock(signer_home, ".signer.lock")
+    if lock_err != "" {
+        print_str("CRITICAL gnoland signer error: " + lock_err + "\n")
+        return lock_rc
+    }
+    pvk_path := signer_home + "/secrets/priv_validator_key.json"
+    snk_path := signer_home + "/secrets/signer_node_key.json"
+    st_path := signer_home + "/data/priv_validator_state.json"
+    if !file_exists(pvk_path) || !file_exists(snk_path) {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland signer error: missing key files in " + signer_home + "/secrets (run 'gnoland signer init --home " + signer_home + "')\n")
+        return 1
+    }
+    pv, _, _, pke := parse_priv_validator_key_json(file_read_text(pvk_path))
+    if pke != "" {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland signer error: invalid priv_validator_key.json: " + pke + "\n")
+        return 1
+    }
+    snk_priv, snk_pub, _, snke := parse_priv_validator_key_json(file_read_text(snk_path))
+    if snke != "" || len(snk_priv.Seed) != 32 || crypto.Ed25519IsSmallOrder(snk_pub.Data) {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland signer error: invalid signer_node_key.json: " + snke + "\n")
+        return 1
+    }
+    snk := p2p.NodeKey{PrivKey: snk_priv}
+    signer_nid := p2p.NodeKeyID(snk)
+
+    rs0, rserr := storage.OpenRemoteSignerStrict(chain_id, st_path, pv, max_jump)
+    if rserr != "" {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland signer error: " + rserr + "\n")
+        return 1
+    }
+    var rs Ref[storage.RemoteSigner] = rs0
+
+    var eff_host str = listen_host
+    if len(eff_host) == 0 { eff_host = "127.0.0.1" }
+    lfd := tcp_listen_addr(eff_host, listen_port)
+    if lfd < 0 {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland signer error: failed to listen on " + eff_host + ":" + i64_to_str(listen_port) + "\n")
+        return 1
+    }
+    _ = tcp_set_timeout(lfd, 250)
+    print_str("[AION_SIGNER] READY signer_node_id=" + signer_nid +
+        " validator_address=" + crypto.AddressToBech32(rs.Address) +
+        " chain_id=" + chain_id + " allow_peer=" + allow_peer +
+        " listen=" + eff_host + ":" + i64_to_str(listen_port) +
+        " hrs=" + i64_to_str(rs.State.Height) + "/" + i64_to_str(rs.State.Round) + "/" + i64_to_str(rs.State.Step) + "\n")
+    _ = flush_stdout()
+
+    for !sig_shutdown_requested() {
+        cfd := tcp_accept(lfd)
+        if cfd < 0 {
+            continue
+        }
+        _ = tcp_set_timeout(cfd, REMOTE_SIGNER_HANDSHAKE_MS)
+        sc0, serr := netnode.TCPMakeSecretConnectionTimeout(cfd, snk, REMOTE_SIGNER_HANDSHAKE_MS)
+        if serr != "" || is_nil(sc0) {
+            _ = tcp_close(cfd)
+            continue
+        }
+        var sc Ref[p2p.SecretConnection] = sc0
+        rem_id := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(sc.RemPubkey))
+        if len(allow_peer) > 0 && rem_id != allow_peer {
+            print_str("[AION_SIGNER] REJECT unauthorized peer=" + rem_id + " want=" + allow_peer + "\n")
+            _ = flush_stdout()
+            _ = tcp_close(cfd)
+            continue
+        }
+        print_str("[AION_SIGNER] ACCEPTED validator peer=" + rem_id + "\n")
+        _ = flush_stdout()
+        _ = tcp_set_timeout(cfd, 400)
+        var rx []u8 = make([]u8, 0)
+        var last_req_ms i64 = time_ms()
+        for !sig_shutdown_requested() {
+            t_rx := time_ms()
+            pkt_k, ch_id, frame_bz, rerr := netnode.TCPMconnRecvPacketStreamTimeout(cfd, mut sc, mut rx, 400)
+            if rerr != "" {
+                dt_rx := time_ms() - t_rx
+                // Instant return (< 250ms on 400ms deadline) means peer closed TCP socket (EOF/RST), NOT idle timeout!
+                // Also drop idle connections after 5s so a half-open dead peer never blocks a reconnecting validator!
+                if dt_rx < 250 || str_find(rerr, "timeout") < 0 || time_ms() - last_req_ms > 5000 {
+                    break
+                }
+                // Check if a new connection is already queued on lfd (e.g. validator restarted while old socket half-open)
+                continue
+            }
+            last_req_ms = time_ms()
+            if pkt_k != p2p.PACKET_KIND_MSG || ch_id != CH_REMOTE_SIGNER {
+                break
+            }
+            kind, rid, pay, derr := storage.DecodeSignerFrame(frame_bz)
+            if derr != "" { break }
+            var st_out i64 = storage.SIGNER_STATUS_ERROR
+            var pay_out []u8 = make([]u8, 0)
+            if kind == storage.SIGNER_REQ_PUBKEY {
+                st_out = storage.SIGNER_STATUS_OK
+                pay_out = rs.PubKey.Data
+            } else if kind == storage.SIGNER_REQ_PING {
+                st_out = storage.SIGNER_STATUS_OK
+                pay_out = str_to_bytes("pong")
+            } else if kind == storage.SIGNER_REQ_SIGN_VOTE {
+                v_req, vde := types.DecodeVoteAmino(pay)
+                if vde != "" {
+                    st_out = storage.SIGNER_STATUS_REFUSED
+                    pay_out = str_to_bytes("bad vote payload: " + vde)
+                } else {
+                    sv, vs, ve := storage.RemoteSignerSignVote(mut rs, v_req)
+                    st_out = vs
+                    if vs == storage.SIGNER_STATUS_OK {
+                        pay_out = types.EncodeVoteAmino(sv)
+                    } else {
+                        print_str("[AION_SIGNER] REFUSE_VOTE h=" + i64_to_str(v_req.Height) + " r=" + i64_to_str(v_req.Round) + " err=" + ve + "\n")
+                        _ = flush_stdout()
+                        pay_out = str_to_bytes(ve)
+                    }
+                }
+            } else if kind == storage.SIGNER_REQ_SIGN_PROPOSAL {
+                p_req, pde := types.DecodeProposalMsgAny(pay)
+                if pde != "" {
+                    st_out = storage.SIGNER_STATUS_REFUSED
+                    pay_out = str_to_bytes("bad proposal payload: " + pde)
+                } else {
+                    sp, ps, pe := storage.RemoteSignerSignProposal(mut rs, p_req)
+                    st_out = ps
+                    if ps == storage.SIGNER_STATUS_OK {
+                        pay_out = types.EncodeProposalMsgAny(sp)
+                    } else {
+                        print_str("[AION_SIGNER] REFUSE_PROPOSAL h=" + i64_to_str(p_req.Height) + " r=" + i64_to_str(p_req.Round) + " err=" + pe + "\n")
+                        _ = flush_stdout()
+                        pay_out = str_to_bytes(pe)
+                    }
+                }
+            } else {
+                st_out = storage.SIGNER_STATUS_ERROR
+                pay_out = str_to_bytes("unknown signer request kind")
+            }
+            resp_f, eferr := storage.EncodeSignerFrame(st_out, rid, pay_out)
+            if eferr != "" { break }
+            if netnode.TCPMconnSendMsg(cfd, mut sc, CH_REMOTE_SIGNER, resp_f) != "" {
+                break
+            }
+        }
+        _ = tcp_close(cfd)
+    }
+    _ = tcp_close(lfd)
+    release_home_lock(lock_fd)
+    return 0
+}
+
 func run_production_node(
     genesis_path str,
     priv_val_key_path str,
@@ -7689,26 +8186,43 @@ func run_production_node(
     tx_index_enabled bool,
     snapshot_sync bool,
     trust_snap_sha str,
-    snap_rpcs_csv str
+    snap_rpcs_csv str,
+    remote_signer_spec str
 ) i64 {
     _ = sig_trap_shutdown()
     if !file_exists(genesis_path) {
         print_str("gnoland node error: genesis file not found: " + genesis_path + "\n")
         return 1
     }
+    using_remote_signer := len(remote_signer_spec) > 0
     if full_node && priv_val_key_path != "" {
         print_str("gnoland node error: --priv-val-key is forbidden with --full-node\n")
         return 1
     }
+    if full_node && using_remote_signer {
+        print_str("gnoland node error: --remote-signer is forbidden with --full-node\n")
+        return 1
+    }
+    if using_remote_signer && priv_val_key_path != "" {
+        print_str("gnoland node error: --priv-val-key is forbidden with --remote-signer\n")
+        return 1
+    }
+    // M5 Fail-Closed Home Directory flock(2) Lock — acquired BEFORE touching ANY disk state!
+    home_lock_fd, home_lock_rc, home_lock_err := acquire_home_lock(data_dir, ".gnoland.lock")
+    if home_lock_err != "" {
+        print_str("CRITICAL gnoland node error: " + home_lock_err + "\n")
+        return home_lock_rc
+    }
     var eff_pv_key_path str = priv_val_key_path
-    if !full_node && eff_pv_key_path == "" && data_dir != "" {
+    if !full_node && !using_remote_signer && eff_pv_key_path == "" && data_dir != "" {
         if file_exists(data_dir + "/secrets/priv_validator_key.json") {
             eff_pv_key_path = data_dir + "/secrets/priv_validator_key.json"
         } else if file_exists(data_dir + "/priv_validator_key.json") {
             eff_pv_key_path = data_dir + "/priv_validator_key.json"
         }
     }
-    if !full_node && (eff_pv_key_path == "" || !file_exists(eff_pv_key_path)) {
+    if !full_node && !using_remote_signer && (eff_pv_key_path == "" || !file_exists(eff_pv_key_path)) {
+        release_home_lock(home_lock_fd)
         print_str("gnoland node error: priv_validator_key.json not found: " + eff_pv_key_path + "\n")
         return 1
     }
@@ -7718,32 +8232,71 @@ func run_production_node(
         }
     }
     if retain_blocks > 0 && snap_interval <= 0 {
+        release_home_lock(home_lock_fd)
         print_str("gnoland node error: --retain-blocks requires --snapshot-interval > 0 (pruning needs a durable snapshot)\n")
         return 1
     }
     var peers []ConsPeerSlot = cons_parse_peers_csv(peers_csv)
     seeds_err := cons_append_seeds_csv(mut peers, seeds_csv)
     if seeds_err != "" {
+        release_home_lock(home_lock_fd)
         print_str("gnoland node error: invalid --seeds: " + seeds_err + "\n")
         return 1
     }
     private_ids, priv_err := cons_parse_private_ids_csv(private_peer_ids_csv)
     if priv_err != "" {
+        release_home_lock(home_lock_fd)
         print_str("gnoland node error: " + priv_err + "\n")
         return 1
     }
     if len(peers) == 0 && p2p_listen_port <= 0 {
+        release_home_lock(home_lock_fd)
         print_str("gnoland node error: need --peer/--peers, --seeds, or --p2p-port/--p2p-laddr\n")
         return 1
     }
 
-    // 1. Load Ed25519 PrivValidator key (validator mode only) + canonical genesis.json
+    // Load independent CSPRNG NodeKey early so both RemoteSignerClient and P2P share it!
+    nk, nkerr := load_or_init_prod_node_key(data_dir)
+    if nkerr != "" {
+        release_home_lock(home_lock_fd)
+        print_str("CRITICAL gnoland node error: " + nkerr + "\n")
+        return 1
+    }
+    node_id := p2p.NodeKeyID(nk)
+
+    var mstats Ref[NodeMetricStats] = new(NodeMetricStats{
+        snap_latest_height: 0, snapshots_written_total: 0, disk_save_errors_total: 0,
+        signer_connected: 0, signer_errors_total: 0, signer_refusals_total: 0, signer_latency_ms: 0,
+    })
+
+    // 1. Load Ed25519 PrivValidator key (local or mutually-authenticated Remote Signer!) + canonical genesis.json
     var pv_priv crypto.PrivKeyEd25519 = crypto.PrivKeyEd25519{Seed: make([]u8, 0), Pub: make([]u8, 0)}
     var pv_pub crypto.PubKeyEd25519 = crypto.PubKeyEd25519{Data: make([]u8, 0)}
     var pv_addr crypto.Address = crypto.ZeroAddress()
-    if !full_node {
+    var rs_cli Ref[RemoteSignerClient] = nil
+    if using_remote_signer {
+        rsc0, rsce := remote_signer_client_new(remote_signer_spec, nk)
+        if rsce != "" {
+            release_home_lock(home_lock_fd)
+            print_str("CRITICAL gnoland node error: " + rsce + "\n")
+            return 1
+        }
+        rs_cli = rsc0
+        rpk, raddr, fpke := remote_signer_fetch_pubkey(mut rs_cli, mut mstats)
+        if fpke != "" {
+            remote_signer_client_close(mut rs_cli, mut mstats)
+            release_home_lock(home_lock_fd)
+            print_str("CRITICAL gnoland node error: remote signer startup failed: " + fpke + "\n")
+            return 1
+        }
+        pv_pub = rpk
+        pv_addr = raddr
+        print_str("[AION_CONS] REMOTE_SIGNER connected signer_id=" + rs_cli.signer_id + " validator=" + crypto.AddressToBech32(pv_addr) + "\n")
+        _ = flush_stdout()
+    } else if !full_node {
         pv_priv0, pv_pub0, pv_addr0, pke := parse_priv_validator_key_json(file_read_text(eff_pv_key_path))
         if pke != "" {
+            release_home_lock(home_lock_fd)
             print_str("gnoland node error: " + pke + "\n")
             return 1
         }
@@ -7906,42 +8459,51 @@ func run_production_node(
             tx_idx = txi0
         }
         if !full_node {
-            pv_state_path = data_dir + "/priv_validator_state.json"
             lock_state_path = data_dir + "/consensus_lock.json"
-            if dbs.IndexedHeight > 0 && !file_exists(pv_state_path) {
-                storage.DiskTxIndexClose(mut tx_idx)
-                storage.DiskBsClose(mut dbs)
-                print_str("CRITICAL gnoland node error: blockstore has blocks up to height " + i64_to_str(dbs.IndexedHeight) + " but priv_validator_state.json is missing; refusing to start to prevent double-signing\n")
-                return 1
+            if !using_remote_signer {
+                pv_state_path = data_dir + "/priv_validator_state.json"
+                if dbs.IndexedHeight > 0 && !file_exists(pv_state_path) {
+                    storage.DiskTxIndexClose(mut tx_idx)
+                    storage.DiskBsClose(mut dbs)
+                    release_home_lock(home_lock_fd)
+                    print_str("CRITICAL gnoland node error: blockstore has blocks up to height " + i64_to_str(dbs.IndexedHeight) + " but priv_validator_state.json is missing; refusing to start to prevent double-signing\n")
+                    return 1
+                }
             }
         }
     }
     var pv_state ConsPrivValState = ConsPrivValState{height: 0, round: 0, step: 0, signbytes_hex: "", sig_hex: ""}
     var lock_state0 ConsLockState = ConsLockState{height: 0, locked_round: -1, locked_block_hex: "", valid_round: -1, valid_block_hex: ""}
     if !full_node {
-        pv_state0, pverr := load_cons_pv_state(pv_state_path)
-        if pverr != "" {
-            storage.DiskBsClose(mut dbs)
-            print_str("CRITICAL gnoland node error: " + pverr + "\n")
-            return 1
-        }
-        pv_state = pv_state0
-        if data_dir != "" && pv_state.height > dbs.IndexedHeight + 1 {
-            storage.DiskBsClose(mut dbs)
-            print_str("CRITICAL gnoland node error: priv_validator_state height " + i64_to_str(pv_state.height) + " is ahead of blockstore tip " + i64_to_str(dbs.IndexedHeight) + "; refusing to start\n")
-            return 1
-        }
-        if pv_state_path != "" && !file_exists(pv_state_path) {
-            pv_init_err := save_cons_pv_state(pv_state_path, pv_state)
-            if pv_init_err != "" {
+        if !using_remote_signer {
+            pv_state0, pverr := load_cons_pv_state(pv_state_path)
+            if pverr != "" {
                 storage.DiskBsClose(mut dbs)
-                print_str("CRITICAL gnoland node error: failed to initialize priv_validator_state.json: " + pv_init_err + "\n")
+                release_home_lock(home_lock_fd)
+                print_str("CRITICAL gnoland node error: " + pverr + "\n")
                 return 1
+            }
+            pv_state = pv_state0
+            if data_dir != "" && pv_state.height > dbs.IndexedHeight + 1 {
+                storage.DiskBsClose(mut dbs)
+                release_home_lock(home_lock_fd)
+                print_str("CRITICAL gnoland node error: priv_validator_state height " + i64_to_str(pv_state.height) + " is ahead of blockstore tip " + i64_to_str(dbs.IndexedHeight) + "; refusing to start\n")
+                return 1
+            }
+            if pv_state_path != "" && !file_exists(pv_state_path) {
+                pv_init_err := save_cons_pv_state(pv_state_path, pv_state)
+                if pv_init_err != "" {
+                    storage.DiskBsClose(mut dbs)
+                    release_home_lock(home_lock_fd)
+                    print_str("CRITICAL gnoland node error: failed to initialize priv_validator_state.json: " + pv_init_err + "\n")
+                    return 1
+                }
             }
         }
         lk0, lkerr := load_cons_lock_state(lock_state_path)
         if lkerr != "" {
             storage.DiskBsClose(mut dbs)
+            release_home_lock(home_lock_fd)
             print_str("CRITICAL gnoland node error: " + lkerr + "\n")
             return 1
         }
@@ -7963,7 +8525,6 @@ func run_production_node(
     var txs_by_hash Map[str, str] = make(Map[str, str])
     var recent_tx_hashes []str = make([]str, 0)
     var tx_res_list []gnoland.GnoTxResultEntry = make([]gnoland.GnoTxResultEntry, 0)
-    var mstats Ref[NodeMetricStats] = new(NodeMetricStats{snap_latest_height: 0, snapshots_written_total: 0, disk_save_errors_total: 0})
     var restore_stop_code i64 = 0
     var restore_stop_msg str = ""
 
@@ -8131,14 +8692,7 @@ func run_production_node(
         found_me = false
     }
 
-    // 4. Load or initialize independent CSPRNG NodeKey (fail-closed if corrupt!) & start RpcPool!
-    nk, nkerr := load_or_init_prod_node_key(data_dir)
-    if nkerr != "" {
-        storage.DiskBsClose(mut dbs)
-        print_str("CRITICAL gnoland node error: " + nkerr + "\n")
-        return 1
-    }
-    node_id := p2p.NodeKeyID(nk)
+    // 4. Start RpcPool using independent CSPRNG NodeKey loaded at startup!
     var eff_rpc_workers i64 = rpc_workers
     if eff_rpc_workers < 1 { eff_rpc_workers = 12 }
     if eff_rpc_workers > 32 { eff_rpc_workers = 32 }
@@ -8163,7 +8717,7 @@ func run_production_node(
             peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
             0, 0, 0, mstats.snap_latest_height, mstats.snapshots_written_total, 0
         )
-        rpc_pool_publish(pool, init_snap)
+        rpc_pool_publish(pool, cons_with_signer_metrics(init_snap, mstats))
         rpc_tids = spawn_rpc_worker_pool(rpc_fd, eff_rpc_workers, pool)
     }
 
@@ -8439,7 +8993,7 @@ func run_production_node(
                     peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
                     cur_round, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_d
                 )
-                rpc_pool_publish(pool, snap_d)
+                rpc_pool_publish(pool, cons_with_signer_metrics(snap_d, mstats))
                 cons_snap_dirty = false
                 last_pub_peers = cur_act_peers
             }
@@ -8993,13 +9547,13 @@ func run_production_node(
                 BlockID: bid_mine, TimestampSec: p_sec, TimestampNsec: p_nsec,
                 Signature: make([]u8, 0),
             }
-            psb, psbe := types.ProposalSignBytes(chain_id, my_prop)
+            _, psbe := types.ProposalSignBytes(chain_id, my_prop)
             if psbe != "" {
                 print_str("[AION_CONS] SIGN_PROPOSAL_ERR: " + psbe + "\n")
                 _ = flush_stdout()
                 sent_proposal = true
             } else {
-                psig, ro_psec, ro_pnsec, has_ro_p, nst_p, serr_p := cons_pv_sign_hrs(pv_priv, pv_state_path, pv_state, cur_height, cur_round, 1, psb)
+                psig, ro_psec, ro_pnsec, has_ro_p, nst_p, serr_p := cons_sign_proposal_any(mut rs_cli, pv_priv, pv_pub, pv_state_path, pv_state, chain_id, my_prop, mut mstats)
                 if serr_p != "" {
                     print_str("[AION_CONS] PV_SIGN_PROPOSAL_ERR: " + serr_p + "\n")
                     _ = flush_stdout()
@@ -9048,9 +9602,9 @@ func run_production_node(
                         BlockID: pv_bid, TimestampSec: v_sec, TimestampNsec: v_nsec,
                         ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
                     }
-                    vsb, vsbe := types.VoteSignBytes(chain_id, my_pv)
+                    _, vsbe := types.VoteSignBytes(chain_id, my_pv)
                     if vsbe == "" {
-                        vsig, ro_vsec, ro_vnsec, has_ro_v, nst_v, serr_v := cons_pv_sign_hrs(pv_priv, pv_state_path, pv_state, cur_height, cur_round, 2, vsb)
+                        vsig, ro_vsec, ro_vnsec, has_ro_v, nst_v, serr_v := cons_sign_vote_any(mut rs_cli, pv_priv, pv_pub, pv_state_path, pv_state, chain_id, my_pv, 2, mut mstats)
                         if serr_v == "" {
                             pv_state = nst_v
                             if has_ro_v {
@@ -9123,9 +9677,9 @@ func run_production_node(
                 BlockID: to_bid, TimestampSec: v_sec, TimestampNsec: v_nsec,
                 ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
             }
-            vsb, vsbe := types.VoteSignBytes(chain_id, to_pv)
+            _, vsbe := types.VoteSignBytes(chain_id, to_pv)
             if vsbe == "" {
-                vsig, ro_tsec, ro_tnsec, has_ro_t, nst_v, serr_v := cons_pv_sign_hrs(pv_priv, pv_state_path, pv_state, cur_height, cur_round, 2, vsb)
+                vsig, ro_tsec, ro_tnsec, has_ro_t, nst_v, serr_v := cons_sign_vote_any(mut rs_cli, pv_priv, pv_pub, pv_state_path, pv_state, chain_id, to_pv, 2, mut mstats)
                 if serr_v == "" {
                     pv_state = nst_v
                     if has_ro_t {
@@ -9504,7 +10058,7 @@ func run_production_node(
                                                 peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
                                                 cur_round, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_cu
                                             )
-                                            rpc_pool_publish(pool, snap_cu)
+                                            rpc_pool_publish(pool, cons_with_signer_metrics(snap_cu, mstats))
                                         }
                                         break
                                     }
@@ -9786,9 +10340,9 @@ func run_production_node(
                     BlockID: vote_bid, TimestampSec: v_sec, TimestampNsec: v_nsec,
                     ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
                 }
-                vsb, vsbe := types.VoteSignBytes(chain_id, my_pv)
+                _, vsbe := types.VoteSignBytes(chain_id, my_pv)
                 if vsbe == "" {
-                    vsig, ro_pvs, ro_pvns, has_ro_pv, nst_v, serr_v := cons_pv_sign_hrs(pv_priv, pv_state_path, pv_state, cur_height, cur_round, 2, vsb)
+                    vsig, ro_pvs, ro_pvns, has_ro_pv, nst_v, serr_v := cons_sign_vote_any(mut rs_cli, pv_priv, pv_pub, pv_state_path, pv_state, chain_id, my_pv, 2, mut mstats)
                     if serr_v == "" {
                         pv_state = nst_v
                         if has_ro_pv {
@@ -9909,9 +10463,9 @@ func run_production_node(
                     BlockID: pc_bid, TimestampSec: c_sec, TimestampNsec: c_nsec,
                     ValidatorAddress: pv_addr, ValidatorIndex: my_val_idx, Signature: make([]u8, 0),
                 }
-                csb, csbe := types.VoteSignBytes(chain_id, my_pc)
+                _, csbe := types.VoteSignBytes(chain_id, my_pc)
                 if csbe == "" {
-                    csig, ro_cs, ro_cns, has_ro_c, nst_c, serr_c := cons_pv_sign_hrs(pv_priv, pv_state_path, pv_state, cur_height, cur_round, 3, csb)
+                    csig, ro_cs, ro_cns, has_ro_c, nst_c, serr_c := cons_sign_vote_any(mut rs_cli, pv_priv, pv_pub, pv_state_path, pv_state, chain_id, my_pc, 3, mut mstats)
                     if serr_c == "" {
                         pv_state = nst_c
                         if has_ro_c {
@@ -10073,7 +10627,7 @@ func run_production_node(
                             peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
                             0, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_ok
                         )
-                        rpc_pool_publish(pool, snap_ok)
+                        rpc_pool_publish(pool, cons_with_signer_metrics(snap_ok, mstats))
                         cons_snap_dirty = false
                         last_pub_peers = cons_count_active_peers(peers)
                     }
@@ -10179,6 +10733,8 @@ func run_production_node(
     prod_snap_writer_drain(snap_writer)
     prod_snap_writer_stop(snap_writer)
     storage.DiskTxIndexClose(mut tx_idx)
+    remote_signer_client_close(mut rs_cli, mut mstats)
+    release_home_lock(home_lock_fd)
 
     // Persist AddrBook atomically on clean shutdown before tearing down P2P pools
     if len(addrbook_path) > 0 && netnode.PexAddrBookSize(addrbook) > 0 {
@@ -10871,6 +11427,7 @@ func main() i64 {
         var c_snapshot_sync bool = false
         var c_trust_snap_sha str = ""
         var c_snap_rpcs str = ""
+        var c_remote_signer str = ""
         var ci i64 = 2
         for ci < args_len() {
             ca := args_get(ci)
@@ -11056,6 +11613,11 @@ func main() i64 {
                     c_snap_rpcs = cv
                 }
                 ci = ci + 2
+            } else if ca == "--remote-signer" {
+                cv, ok := require_flag_value(cmd, ca, ci)
+                if !ok { return 1 }
+                c_remote_signer = cv
+                ci = ci + 2
             } else {
                 print_str("gnoland " + cmd + " error: unknown option: " + ca + "\n")
                 return 1
@@ -11112,7 +11674,176 @@ func main() i64 {
         if len(c_peers) == 0 && len(c_seeds) == 0 && c_p2p_port == 0 {
             c_peers = "127.0.0.1:26656"
         }
-        return run_production_node(c_genesis, c_pvkey, c_full_node, c_peers, c_p2p_host, c_p2p_port, c_rpc_host, c_rpc_port, c_ext_host, c_ext_port, c_rpc_workers, c_data_dir, c_moniker, c_snap_interval, c_halt_height, c_block_ms, c_allow_foreign_ah, c_allow_shutdown, c_seeds, c_pex, c_private_peer_ids, c_allow_private_addrs, c_retain_blocks, c_snap_keep_recent, c_tx_index, c_snapshot_sync, norm_trust_sha, c_snap_rpcs)
+        return run_production_node(c_genesis, c_pvkey, c_full_node, c_peers, c_p2p_host, c_p2p_port, c_rpc_host, c_rpc_port, c_ext_host, c_ext_port, c_rpc_workers, c_data_dir, c_moniker, c_snap_interval, c_halt_height, c_block_ms, c_allow_foreign_ah, c_allow_shutdown, c_seeds, c_pex, c_private_peer_ids, c_allow_private_addrs, c_retain_blocks, c_snap_keep_recent, c_tx_index, c_snapshot_sync, norm_trust_sha, c_snap_rpcs, c_remote_signer)
+    }
+    if cmd == "signer" {
+        if args_len() < 3 {
+            print_str("usage:\n  gnoland signer init --home <dir> [--force]\n  gnoland signer show --home <dir>\n  gnoland signer start --home <dir> --listen <host:port> --chain-id <id> --allow-peer <val_node_id> [--max-height-jump <N>]\n")
+            return 1
+        }
+        sub := args_get(2)
+        var s_home str = ""
+        var s_listen str = "127.0.0.1:26659"
+        var s_chain_id str = ""
+        var s_allow_peer str = ""
+        var s_max_jump i64 = storage.SIGNER_DEFAULT_MAX_JUMP
+        var s_force bool = false
+        var si i64 = 3
+        for si < args_len() {
+            sa := args_get(si)
+            if sa == "--home" || sa == "--data-dir" {
+                sv, ok := require_flag_value("signer " + sub, sa, si)
+                if !ok { return 1 }
+                s_home = sv
+                si = si + 2
+            } else if sa == "--listen" {
+                sv, ok := require_flag_value("signer " + sub, sa, si)
+                if !ok { return 1 }
+                s_listen = sv
+                si = si + 2
+            } else if sa == "--chain-id" {
+                sv, ok := require_flag_value("signer " + sub, sa, si)
+                if !ok { return 1 }
+                s_chain_id = sv
+                si = si + 2
+            } else if sa == "--allow-peer" {
+                sv, ok := require_flag_value("signer " + sub, sa, si)
+                if !ok { return 1 }
+                s_allow_peer = sv
+                si = si + 2
+            } else if sa == "--max-height-jump" {
+                sv, ok := require_flag_u64_i64("signer " + sub, sa, si)
+                if !ok { return 1 }
+                s_max_jump = sv
+                si = si + 2
+            } else if sa == "--force" {
+                s_force = true
+                si = si + 1
+            } else {
+                print_str("gnoland signer " + sub + " error: unknown option: " + sa + "\n")
+                return 1
+            }
+        }
+        if len(s_home) == 0 {
+            print_str("gnoland signer " + sub + " error: --home <dir> is required\n")
+            return 1
+        }
+        sec_d := s_home + "/secrets"
+        dat_d := s_home + "/data"
+        pvk_p := sec_d + "/priv_validator_key.json"
+        snk_p := sec_d + "/signer_node_key.json"
+        st_p := dat_d + "/priv_validator_state.json"
+        if sub == "init" {
+            lfd, lrc, lerr := acquire_home_lock(s_home, ".signer.lock")
+            if lerr != "" {
+                print_str("gnoland signer init error: " + lerr + "\n")
+                return lrc
+            }
+            // NEVER overwrite an existing priv_validator_key.json or priv_validator_state.json,
+            // even with --force! Destroying a live validator key or resetting HRS to 0 risks
+            // permanent key loss or double-sign slashing.
+            if file_exists(pvk_p) || file_exists(st_p) {
+                release_home_lock(lfd)
+                print_str("gnoland signer init error: refusing to overwrite existing priv_validator_key.json or priv_validator_state.json even with --force (to migrate an existing validator, run 'gnoland signer init' on an empty home first, then move priv_validator_key.json and priv_validator_state.json into place): " + s_home + "\n")
+                return 1
+            }
+            if !s_force && file_exists(snk_p) {
+                release_home_lock(lfd)
+                print_str("gnoland signer init error: signer_node_key.json already exists (pass --force to rotate node key only): " + s_home + "\n")
+                return 1
+            }
+            _ = dir_mkdir_all(sec_d)
+            _ = dir_mkdir_all(dat_d)
+            ent_pv := csprng_bytes(32)
+            ent_nk := csprng_bytes(32)
+            if len(ent_pv) != 32 || len(ent_nk) != 32 || bytes_all_zero(ent_pv) || bytes_all_zero(ent_nk) {
+                release_home_lock(lfd)
+                print_str("gnoland signer init error: CSPRNG failed\n")
+                return 1
+            }
+            pv, pve := crypto.Ed25519GenPrivkeyFromSeed(ent_pv)
+            snk_pv, nke := crypto.Ed25519GenPrivkeyFromSeed(ent_nk)
+            if pve != "" || nke != "" {
+                release_home_lock(lfd)
+                print_str("gnoland signer init error: Ed25519 keygen failed\n")
+                return 1
+            }
+            pk := crypto.Ed25519PrivkeyPubkey(pv)
+            vaddr := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(pk))
+            var pv64 []u8 = make([]u8, 64)
+            var bi i64 = 0
+            for bi < 32 {
+                pv64[bi] = pv.Seed[bi]
+                pv64[32 + bi] = pk.Data[bi]
+                bi++
+            }
+            pvk_js := "{\n  \"address\": \"" + vaddr + "\",\n  \"pub_key\": {\"@type\": \"/tm.PubKeyEd25519\", \"value\": \"" + gnoland.GnolandEncodeBase64(pk.Data) + "\"},\n  \"priv_key\": {\"@type\": \"/tm.PrivKeyEd25519\", \"value\": \"" + gnoland.GnolandEncodeBase64(pv64) + "\"}\n}\n"
+            snk_pk := crypto.Ed25519PrivkeyPubkey(snk_pv)
+            snk_id := p2p.NodeKeyID(p2p.NodeKey{PrivKey: snk_pv})
+            var nk64 []u8 = make([]u8, 64)
+            bi = 0
+            for bi < 32 {
+                nk64[bi] = snk_pv.Seed[bi]
+                nk64[32 + bi] = snk_pk.Data[bi]
+                bi++
+            }
+            snk_js := "{\n  \"priv_key\": {\"@type\": \"/tm.PrivKeyEd25519\", \"value\": \"" + gnoland.GnolandEncodeBase64(nk64) + "\"}\n}\n"
+            old_umask := aion_set_umask(63)
+            w1 := storage.WriteFileAtomic(pvk_p, str_to_bytes(pvk_js))
+            w2 := storage.WriteFileAtomic(snk_p, str_to_bytes(snk_js))
+            _ = aion_set_umask(old_umask)
+            if w1 != "" || w2 != "" {
+                release_home_lock(lfd)
+                print_str("gnoland signer init error: key write failed: " + w1 + " " + w2 + "\n")
+                return 1
+            }
+            if !chmod_file_0600(pvk_p) || !chmod_file_0600(snk_p) {
+                release_home_lock(lfd)
+                print_str("gnoland signer init error: failed to enforce 0600 permissions on private key files\n")
+                return 1
+            }
+            w3 := storage.InitRemoteSignerState(st_p)
+            release_home_lock(lfd)
+            if w3 != "" {
+                print_str("gnoland signer init error: state init failed: " + w3 + "\n")
+                return 1
+            }
+            print_str("validator_address=" + vaddr + " signer_node_id=" + snk_id + " pubkey_b64=" + gnoland.GnolandEncodeBase64(pk.Data) + "\n")
+            return 0
+        }
+        if sub == "show" {
+            if !file_exists(pvk_p) || !file_exists(snk_p) {
+                print_str("gnoland signer show error: missing key files in " + sec_d + "\n")
+                return 1
+            }
+            _, pk, va, pe := parse_priv_validator_key_json(file_read_text(pvk_p))
+            snk_pv, _, _, ne := parse_priv_validator_key_json(file_read_text(snk_p))
+            if pe != "" || ne != "" {
+                print_str("gnoland signer show error: corrupt keys: " + pe + " " + ne + "\n")
+                return 1
+            }
+            snk_id := p2p.NodeKeyID(p2p.NodeKey{PrivKey: snk_pv})
+            print_str("validator_address=" + crypto.AddressToBech32(va) + " signer_node_id=" + snk_id + " pubkey_b64=" + gnoland.GnolandEncodeBase64(pk.Data) + "\n")
+            return 0
+        }
+        if sub == "start" {
+            if len(s_chain_id) == 0 {
+                print_str("gnoland signer start error: --chain-id <id> is required\n")
+                return 1
+            }
+            if len(s_allow_peer) == 0 {
+                print_str("gnoland signer start error: --allow-peer <val_node_id> is required (refusing unauthenticated open signer)\n")
+                return 1
+            }
+            sh, sp, lpe := netnode.ParseListenAddr(s_listen, "127.0.0.1")
+            if lpe != "" {
+                print_str("gnoland signer start error: invalid --listen: " + lpe + "\n")
+                return 1
+            }
+            return run_remote_signer_daemon(s_home, sh, sp, s_chain_id, s_allow_peer, s_max_jump)
+        }
+        print_str("gnoland signer error: unknown subcommand: " + sub + "\n")
+        return 1
     }
     if cmd == "p2p-bridge" {
         var peer_addr str = "127.0.0.1:26656"
@@ -12261,7 +12992,7 @@ func main() i64 {
         var disk_bs_restored i64 = 0
         var tx_blocks_replayed i64 = 0
         var replayed i64 = 0
-        var mstats Ref[NodeMetricStats] = new(NodeMetricStats{snap_latest_height: 0, snapshots_written_total: 0, disk_save_errors_total: 0})
+        var mstats Ref[NodeMetricStats] = new(NodeMetricStats{snap_latest_height: 0, snapshots_written_total: 0, disk_save_errors_total: 0, signer_connected: 0, signer_errors_total: 0, signer_refusals_total: 0, signer_latency_ms: 0})
         if !is_nil(dkv) {
             kv_h_bz, kv_ok := storage.DiskKVGet(dkv, str_to_bytes("latest_height"))
             if kv_ok && len(kv_h_bz) > 0 && !is_nil(dbs) {
