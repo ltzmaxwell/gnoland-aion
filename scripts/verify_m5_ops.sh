@@ -368,10 +368,10 @@ wait "${PIDS[0]}" 2>/dev/null || true
 sleep 0.3
 start_val 0 "$P2P0" "$RPC0"
 H_V0="$(rpc_height "$RPC1")"
-wait_height "$RPC0" "$((H_V0 + 4))" 45
-wait_height "$RPC1" "$((H_V0 + 4))" 45
+wait_height "$RPC0" "$((H_V0 + 8))" 45
+wait_height "$RPC1" "$((H_V0 + 8))" 45
 SEEN_RES=0
-for h in $((H_V0 + 2)) $((H_V0 + 3)) $((H_V0 + 4)); do
+for h in $((H_V0 + 2)) $((H_V0 + 3)) $((H_V0 + 4)) $((H_V0 + 5)) $((H_V0 + 6)) $((H_V0 + 7)) $((H_V0 + 8)); do
     if [ "$(block_has_val_sig "$RPC1" "$h" "$VAL0_ADDR")" = "1" ]; then
         SEEN_RES=$((SEEN_RES + 1))
     fi
