@@ -14,14 +14,38 @@ import "../../../tm2/pkg/std"
 const UPG_KEY_AUTHORITY  str = "upgrade/authority"
 const UPG_KEY_AT_HEIGHT  str = "upgrade/at_height"
 const UPG_KEY_AT_VERSION str = "upgrade/at_version"
+const UPG_KEY_MIN_LEAD   str = "upgrade/min_lead_blocks"
+
+const UPG_MAX_LEAD_BLOCKS i64 = 1000000
 
 const TYPE_URL_MSG_SCHEDULE_UPGRADE str = "/upgrade.MsgScheduleUpgrade"
+const TYPE_URL_MSG_CANCEL_UPGRADE   str = "/upgrade.MsgCancelUpgrade"
 
 // Rules versions this binary can run; build variants patch these two constants.
 const MIN_RULES i64 = 1
 const MAX_RULES i64 = 2
 
+func UpgradeLeadValid(sched_h i64, cur_h i64, min_lead i64) bool
+    nopanic
+    ensures result ==> (cur_h >= 0 && sched_h > cur_h && min_lead >= 0 && min_lead <= UPG_MAX_LEAD_BLOCKS && sched_h - cur_h >= min_lead)
+    ensures (sched_h <= cur_h) ==> !result
+    ensures (min_lead < 0) ==> !result
+    ensures (min_lead > UPG_MAX_LEAD_BLOCKS) ==> !result
+{
+    if cur_h < 0 { return false }
+    if min_lead < 0 || min_lead > UPG_MAX_LEAD_BLOCKS { return false }
+    if sched_h <= cur_h { return false }
+    if sched_h - cur_h < min_lead { return false }
+    return true
+}
+
 type MsgScheduleUpgrade struct {
+    Authority    crypto.Address
+    Height       i64
+    RulesVersion i64
+}
+
+type MsgCancelUpgrade struct {
     Authority    crypto.Address
     Height       i64
     RulesVersion i64
@@ -76,6 +100,88 @@ func MakeMsgScheduleUpgradeData(m MsgScheduleUpgrade) std.MsgData {
     return std.MsgData{TypeURL: TYPE_URL_MSG_SCHEDULE_UPGRADE, Signers: signers, Payload: EncodeMsgScheduleUpgrade(m)}
 }
 
+func EncodeMsgCancelUpgrade(m MsgCancelUpgrade) []u8 {
+    var buf []u8 = make([]u8, 0)
+    _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, m.Authority.Data)
+    _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, m.Height)
+    _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, m.RulesVersion)
+    return buf
+}
+
+func DecodeMsgCancelUpgrade(buf []u8) (MsgCancelUpgrade, str) {
+    empty := MsgCancelUpgrade{Authority: crypto.ZeroAddress(), Height: 0, RulesVersion: 0}
+    var m MsgCancelUpgrade = empty
+    var off i64 = 0
+    for off < len(buf) {
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
+        if err != "" { return empty, err }
+        off = off + hlen
+        if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            a, ae := sdk.DecodeAddrFlex(bs)
+            if ae != "" { return empty, ae }
+            m.Authority = a
+            off = off + n
+        } else if fnum == 2 && typ == amino.TYP3_VARINT {
+            v, n, e := amino.DecodeVarintAt(buf, off)
+            if e != "" { return empty, e }
+            m.Height = v
+            off = off + n
+        } else if fnum == 3 && typ == amino.TYP3_VARINT {
+            v, n, e := amino.DecodeVarintAt(buf, off)
+            if e != "" { return empty, e }
+            m.RulesVersion = v
+            off = off + n
+        } else {
+            return empty, "unexpected field in MsgCancelUpgrade"
+        }
+    }
+    return m, ""
+}
+
+func MakeMsgCancelUpgradeData(m MsgCancelUpgrade) std.MsgData {
+    var signers []crypto.Address = make([]crypto.Address, 0)
+    push(mut signers, m.Authority)
+    return std.MsgData{TypeURL: TYPE_URL_MSG_CANCEL_UPGRADE, Signers: signers, Payload: EncodeMsgCancelUpgrade(m)}
+}
+
+func upg_parse_nonneg(s str) (i64, bool) {
+    v, ok := snap_hdr_i64(s)
+    return v, ok && v >= 0
+}
+
+func GnolandValidateUpgradeGenesisParams(app Ref[GnoLandApp]) str {
+    if is_nil(app) { return "nil app" }
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    auth_s, has_auth := sdk.CmsParamsGet(cms, UPG_KEY_AUTHORITY)
+    if has_auth && len(auth_s) > 0 {
+        _, aerr := crypto.AddressFromBech32(auth_s)
+        if aerr != "" {
+            return "invalid genesis param upgrade/authority: " + aerr
+        }
+    }
+    ml_s, has_ml := sdk.CmsParamsGet(cms, UPG_KEY_MIN_LEAD)
+    if has_ml && len(ml_s) > 0 {
+        v, ok := upg_parse_nonneg(ml_s)
+        if !ok || v > UPG_MAX_LEAD_BLOCKS {
+            return "invalid genesis param upgrade/min_lead_blocks: must be in [0, " + i64_to_str(UPG_MAX_LEAD_BLOCKS) + "]"
+        }
+    }
+    return ""
+}
+
+func upg_min_lead_cms(cms Ref[store.CacheMultiStore]) i64 {
+    s, ok := sdk.CmsParamsGet(cms, UPG_KEY_MIN_LEAD)
+    if !ok || len(s) == 0 { return 0 }
+    v, pok := upg_parse_nonneg(s)
+    if !pok || v > UPG_MAX_LEAD_BLOCKS { return 0 }
+    return v
+}
+
 func upg_parse_pos(s str) (i64, bool) {
     v, ok := snap_hdr_i64(s)
     return v, ok && v >= 1
@@ -115,6 +221,11 @@ func GnolandScheduleUpgrade(mut ctx Ref[sdk.Context], m MsgScheduleUpgrade) str 
         return "schedule upgrade refused: height " + i64_to_str(m.Height) + " is not above the current height " +
             i64_to_str(ctx.BlockHeight)
     }
+    min_lead := upg_min_lead_cms(ctx.Cms)
+    if !UpgradeLeadValid(m.Height, ctx.BlockHeight, min_lead) {
+        return "schedule upgrade refused: height " + i64_to_str(m.Height) + " violates upgrade/min_lead_blocks=" +
+            i64_to_str(min_lead) + " from current height " + i64_to_str(ctx.BlockHeight)
+    }
     cur := sdk.CmsRulesVersion(ctx.Cms)
     if m.RulesVersion <= cur {
         return "schedule upgrade refused: rules_version " + i64_to_str(m.RulesVersion) +
@@ -127,6 +238,30 @@ func GnolandScheduleUpgrade(mut ctx Ref[sdk.Context], m MsgScheduleUpgrade) str 
     }
     sdk.ParamsSet(mut ctx, UPG_KEY_AT_HEIGHT, i64_to_str(m.Height))
     sdk.ParamsSet(mut ctx, UPG_KEY_AT_VERSION, i64_to_str(m.RulesVersion))
+    return ""
+}
+
+// MsgCancelUpgrade handler: clears scheduled upgrade if signer is upgrade_authority and
+// the target (Height, RulesVersion) matches the currently scheduled upgrade.
+func GnolandCancelUpgrade(mut ctx Ref[sdk.Context], m MsgCancelUpgrade) str {
+    auth, ok := sdk.ParamsGet(ctx, UPG_KEY_AUTHORITY)
+    if !ok || auth == "" {
+        return "cancel upgrade refused: genesis sets no upgrade_authority"
+    }
+    who := crypto.AddressToBech32(m.Authority)
+    if who != auth {
+        return "cancel upgrade refused: signer " + who + " is not the upgrade_authority"
+    }
+    ph, pv := GnolandCmsUpgradeAt(ctx.Cms)
+    if ph == 0 {
+        return "cancel upgrade refused: no upgrade is currently scheduled"
+    }
+    if ph != m.Height || pv != m.RulesVersion {
+        return "cancel upgrade refused: target (" + i64_to_str(m.Height) + ", v" + i64_to_str(m.RulesVersion) +
+            ") does not match scheduled (" + i64_to_str(ph) + ", v" + i64_to_str(pv) + ")"
+    }
+    sdk.ParamsSet(mut ctx, UPG_KEY_AT_HEIGHT, "")
+    sdk.ParamsSet(mut ctx, UPG_KEY_AT_VERSION, "")
     return ""
 }
 
