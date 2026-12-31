@@ -19,7 +19,7 @@ Crucially, the gap is **NOT** in the B+32 Merkle tree (where Aion's `packages/tm
 4. **Default validator key type** (upstream `b7190c08` switched default consensus validator keys to `/tm.PubKeySecp256k1`, whereas Aion `gnoland node` currently supports `/tm.PubKeyEd25519` only), and
 5. **Continuous upstream drift** (**286** consensus/state-critical commits in the 12 months prior to `b7190c08`, including **243** in `gnovm/` alone — ~20/month).
 
-Per **Decision A2**, we **PAUSE here** and present the architectural trade-off (`docs/ROADMAP_SECOND_CLIENT.md:33`) and three concrete options in §6 for explicit user sign-off before funding any `G1+` work.
+Per **Decision A2 (Recorded 2026-12-31)**, **Option 1 (`SCOPED`)** has been formally selected: `aion.land` advances as an independent, industry-grade L1 chain built on `M0–M6` while preserving tested client/wallet/contract interop with `gno.land` and **deferring mixed-validator `G1+`**. See §6 for the recorded options and rationale.
 
 ---
 
@@ -85,9 +85,9 @@ Every gap is tagged by evidence class (**Measured**, **Read from Code**, or **Un
 
 ---
 
-## 4. Architectural Question (`docs/ROADMAP_SECOND_CLIENT.md:33`): Extend Aion GnoVM vs. Separate Go-Compatible Layer
+## 4. Architectural Question: Extend Aion GnoVM vs. Separate Go-Compatible Layer
 
-`docs/ROADMAP_SECOND_CLIENT.md` specifically asked G0 to weigh two designs for `G1+`:
+The pre-decision roadmap specifically asked G0 to weigh two designs for `G1+`:
 1. **Design A — Extend Aion's existing `packages/gnovm` & `BaseApp` in place** to carry Go's exact `ObjectID`/`TypeID`/`Location` Amino serialization, Go's exact gas meter, and Go's `"main"` `bptree` KV schema.
    - *Pros*: Single VM codebase; no duplicate interpreter to maintain.
    - *Cons*: Couples our standalone `aion.land` chain (its lean gas model, Perceus RC runtime, and Z3 `gnoprove` proofs) to every internal Go GnoVM refactor (~20 commits/month). Any upstream AST/object encoding tweak immediately forces churn across Aion's core VM and proof certificates.
@@ -113,11 +113,13 @@ In BFT2 consensus, **any 1-byte state or gas divergence halts the chain** if mix
 
 ---
 
-## 6. Decision A2 Options for User Sign-Off (PAUSE POINT)
+## 6. Decision A2 Outcome & Options Considered
 
-With **M0–M6 built and passing their CI verification gates** (multi-day multi-machine soak, external security audit, and standalone `gnoland export` CLI still open before high-value public mainnet launch), please choose how to proceed on `G1+`:
+> **Recorded Decision (2026-12-31): Option 1 — `SCOPED` SELECTED.** Mixed-validator byte-exact `G1+` is deferred; active engineering proceeds directly to standalone `aion.land` pre-mainnet hardening & ecosystem differentiation (`P1–P2` in `docs/ROADMAP_SECOND_CLIENT.md`).
 
-### Option 1 — **SCOPED (Recommended): Focus on Standalone `aion.land` Chain + Keep Tested Client/Contract Interop (Defer Mixed-Validator `G1+`)**
+With **M0–M6 built and passing their CI verification gates** (multi-day multi-machine soak, external security audit, and standalone `gnoland export` CLI still open before high-value public mainnet launch), the three options evaluated were:
+
+### Option 1 — **SCOPED (Selected): Focus on Standalone `aion.land` Chain + Keep Tested Client/Contract Interop (Defer Mixed-Validator `G1+`)**
 - Run `aion.land` as an independent L1 chain powered by `M0–M6` (with Z3-proven core kernels as bounded in `docs/SECURITY_AUDIT_CHECKLIST.md` §4).
 - Preserve the **tested** compatibility surface with `gno.land`: BIP-39 `gnokey` wallets, Amino `std.Tx` wire signing, JSON-RPC 2.0, and core Gno realm execution semantics (continuously gated by `scripts/diff_testbed.sh` — noting explicitly that gas schedule, storage deposits, typed `DeliverTx` return formatting, error types, and `AppHash` intentionally differ).
 - Connect `aion.land` <-> `gno.land` via a future cross-chain relayer / IBC-style bridge *(not yet implemented; tracked as future work)* instead of sharing a single BFT2 validator set.
