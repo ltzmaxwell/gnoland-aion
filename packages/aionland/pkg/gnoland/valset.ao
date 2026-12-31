@@ -29,8 +29,10 @@ const VALSET_KEY_BOND_PFX      str = "valset/bond/"
 const VALSET_KEY_REFUND_PFX    str = "valset/refundable/"
 const VALSET_KEY_OWNER_PFX     str = "valset/owner/"
 const VALSET_KEY_SLASHED_PFX   str = "valset/slashed/"
-const VALSET_KEY_GEN_BOND_PFX  str = "valset/genesis_bond/"
-const VALSET_KEY_GEN_BOND_DEF  str = "valset/genesis_bond_default"
+const VALSET_KEY_GEN_BOND_PFX   str = "valset/genesis_bond/"
+const VALSET_KEY_GEN_BOND_DEF   str = "valset/genesis_bond_default"
+const VALSET_KEY_GEN_REFUND_PFX str = "valset/genesis_refundable/"
+const VALSET_KEY_GEN_OWNER_PFX  str = "valset/genesis_owner/"
 
 const SLASH_KEY_DOUBLE_SIGN_BPS str = "slash/double_sign_bps"
 
@@ -576,7 +578,10 @@ func GnolandInitGenesisValidators(mut app Ref[GnoLandApp], vs Ref[types.Validato
     bps_s, has_bps := sdk.CmsParamsGet(cms, SLASH_KEY_DOUBLE_SIGN_BPS)
     en_s, has_en := sdk.CmsParamsGet(cms, VALSET_KEY_ENABLED)
     gb_def_s, has_gb_def := sdk.CmsParamsGet(cms, VALSET_KEY_GEN_BOND_DEF)
-    if !force && !has_auth && !has_bps && !(has_en && en_s == "true") && !has_gb_def {
+    pk_kv := store.CmsGetKvStore(cms, "params")
+    tomb_ks, tomb_vs := store.CacheKvPrefixEntries(pk_kv, VALSET_KEY_TOMB_PFX)
+    has_tombs := len(tomb_ks) > 0
+    if !force && !has_auth && !has_bps && !(has_en && en_s == "true") && !has_gb_def && !has_tombs {
         return ""
     }
     var init_h i64 = initial_height
@@ -622,6 +627,18 @@ func GnolandInitGenesisValidators(mut app Ref[GnoLandApp], vs Ref[types.Validato
     sdk.ParamsSet(mut ctx, SLASH_KEY_DOUBLE_SIGN_BPS, i64_to_str(slash_bps))
 
     var addrs []str = make([]str, 0)
+    var ti i64 = 0
+    for ti < len(tomb_ks) {
+        if tomb_vs[ti] == "1" {
+            taddr := str_slice(tomb_ks[ti], len(VALSET_KEY_TOMB_PFX), len(tomb_ks[ti]))
+            _, taerr := crypto.AddressFromBech32(taddr)
+            if taerr != "" {
+                return "invalid genesis param " + tomb_ks[ti] + ": " + taerr
+            }
+            addrs = valset_insert_addr_sorted(addrs, taddr)
+        }
+        ti++
+    }
     var i i64 = 0
     for i < n {
         v := vs.Validators[i]
@@ -632,6 +649,9 @@ func GnolandInitGenesisValidators(mut app Ref[GnoLandApp], vs Ref[types.Validato
             return "invalid genesis validator power"
         }
         b32 := crypto.AddressToBech32(v.Address)
+        if valset_is_tombstoned_cms(cms, b32) {
+            return "genesis validator " + b32 + " is permanently tombstoned"
+        }
         addrs = valset_insert_addr_sorted(addrs, b32)
         sdk.ParamsSet(mut ctx, VALSET_KEY_PUBKEY_PFX + b32, crypto.BytesToHex(v.PubKey.Data))
         sdk.ParamsSet(mut ctx, VALSET_KEY_POWER_PFX + b32, i64_to_str(v.VotingPower))
@@ -646,7 +666,24 @@ func GnolandInitGenesisValidators(mut app Ref[GnoLandApp], vs Ref[types.Validato
         if vbond > 0 {
             sdk.ParamsSet(mut ctx, VALSET_KEY_BOND_PFX + b32, i64_to_str(vbond))
         }
-        if has_auth && len(auth_s) > 0 {
+        gr_v, has_grv := sdk.CmsParamsGet(cms, VALSET_KEY_GEN_REFUND_PFX + b32)
+        if has_grv && len(gr_v) > 0 {
+            pr, ok_pr := valset_parse_i64_nonneg(gr_v)
+            if !ok_pr || pr > vbond {
+                return "invalid genesis_refundable for " + b32 + " (must be in [0, bond])"
+            }
+            if pr > 0 {
+                sdk.ParamsSet(mut ctx, VALSET_KEY_REFUND_PFX + b32, i64_to_str(pr))
+            }
+        }
+        go_v, has_gov := sdk.CmsParamsGet(cms, VALSET_KEY_GEN_OWNER_PFX + b32)
+        if has_gov && len(go_v) > 0 {
+            _, oerr := crypto.AddressFromBech32(go_v)
+            if oerr != "" {
+                return "invalid genesis_owner for " + b32 + ": " + oerr
+            }
+            sdk.ParamsSet(mut ctx, VALSET_KEY_OWNER_PFX + b32, go_v)
+        } else if has_auth && len(auth_s) > 0 {
             sdk.ParamsSet(mut ctx, VALSET_KEY_OWNER_PFX + b32, auth_s)
         } else {
             sdk.ParamsSet(mut ctx, VALSET_KEY_OWNER_PFX + b32, b32)
@@ -1041,6 +1078,29 @@ func GnolandValsetGetPower(app Ref[GnoLandApp], addr_b32 str) i64 {
 func GnolandValsetGetBond(app Ref[GnoLandApp], addr_b32 str) i64 {
     if is_nil(app) { return 0 }
     return valset_get_bond_cms(store.RmsCacheMultiStore(app.Base.Rms), addr_b32)
+}
+
+func GnolandValsetGetRefundable(app Ref[GnoLandApp], addr_b32 str) i64 {
+    if is_nil(app) { return 0 }
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_REFUND_PFX + addr_b32)
+    if !ok { return 0 }
+    v, pok := valset_parse_i64_nonneg(s)
+    if !pok { return 0 }
+    return v
+}
+
+func GnolandValsetGetOwner(app Ref[GnoLandApp], addr_b32 str) str {
+    if is_nil(app) { return "" }
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_OWNER_PFX + addr_b32)
+    if !ok { return "" }
+    return s
+}
+
+func GnolandValsetAllAddrs(app Ref[GnoLandApp]) []str {
+    if is_nil(app) { return make([]str, 0) }
+    return valset_list_addrs_cms(store.RmsCacheMultiStore(app.Base.Rms))
 }
 
 func GnolandValsetGetSlashed(app Ref[GnoLandApp], addr_b32 str) i64 {

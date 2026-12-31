@@ -279,12 +279,45 @@ func vm_seed_all_balances(mut m Ref[gnovm.GnoMachine], cms Ref[store.CacheMultiS
     }
 }
 
+const VM_PARAM_HEIGHT_OFFSET str = "vm/height_offset"
+
+func VMHeightAddSafe(h i64, offset i64) i64
+    nopanic
+    requires h >= 0 && offset >= 0
+    ensures result >= h
+{
+    if h >= VM_MAX_I64 {
+        return h
+    }
+    if offset > VM_MAX_I64 - h {
+        return VM_MAX_I64
+    }
+    return h + offset
+}
+
+func VMHeightOffsetCms(cms Ref[store.CacheMultiStore]) i64 {
+    if is_nil(cms) { return 0 }
+    s, ok := sdk.CmsParamsGet(cms, VM_PARAM_HEIGHT_OFFSET)
+    if !ok || len(s) == 0 || len(s) > 18 { return 0 }
+    v := str_to_i64(s)
+    if v < 0 || i64_to_str(v) != s { return 0 }
+    return v
+}
+
 func vm_sync_exec_context(mut vmk Ref[VMKeeper], ctx Ref[sdk.Context], caller crypto.Address, pkg_path str, send []std.Coin) {
     var m Ref[gnovm.GnoMachine] = vmk.Machine
     gnovm.MClearBankCoins(mut m)
     gnovm.MSetRulesVersion(mut m, ctx.RulesVersion)
     caller_b32 := crypto.AddressToBech32(caller)
-    gnovm.SetExecContext(mut m, ctx.ChainID, vmk.Params.ChainDomain, ctx.BlockHeight, ctx.BlockTimeSec, caller_b32, std.CoinsToString(send))
+    var eff_h i64 = ctx.BlockHeight
+    if eff_h < 0 { eff_h = 0 }
+    if !is_nil(ctx) && !is_nil(ctx.Cms) {
+        off_h := VMHeightOffsetCms(ctx.Cms)
+        if off_h > 0 {
+            eff_h = VMHeightAddSafe(eff_h, off_h)
+        }
+    }
+    gnovm.SetExecContext(mut m, ctx.ChainID, vmk.Params.ChainDomain, eff_h, ctx.BlockTimeSec, caller_b32, std.CoinsToString(send))
     if !is_nil(ctx) && !is_nil(ctx.Cms) {
         vm_seed_all_balances(mut m, ctx.Cms)
     }

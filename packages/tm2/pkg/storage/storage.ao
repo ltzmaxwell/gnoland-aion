@@ -794,6 +794,33 @@ func disk_bs_resolve_active_gen(root_path str) (str, i64, str) {
     return disk_bs_gen_path(root_path, gen), gen, ""
 }
 
+// Strict read-only generation resolver: NEVER removes or creates any files on disk.
+// Refuses ambiguous homes where `.CURRENT` is missing while `.g1` generation files exist.
+func disk_bs_resolve_active_gen_ro(root_path str) (str, i64, str) {
+    cur_file := root_path + ".CURRENT"
+    if !file_exists(cur_file) {
+        g1 := disk_bs_gen_path(root_path, 1)
+        if file_exists(g1) || file_exists(g1 + ".idx") || file_exists(g1 + ".base") {
+            return "", 0, "blockstore .CURRENT manifest missing while .g1 generation files exist (refusing ambiguous home)"
+        }
+        return root_path, 0, ""
+    }
+    raw, err := ReadFileAll(cur_file)
+    if err != "" {
+        return "", 0, "failed to read DiskBlockStore CURRENT manifest: " + err
+    }
+    s := bytes_to_str(raw)
+    var end i64 = len(s)
+    for end > 0 && (str_byte(s, end - 1) == 10 || str_byte(s, end - 1) == 13 || str_byte(s, end - 1) == 32) {
+        end--
+    }
+    gen, ok := ParseI64Dec(str_slice(s, 0, end))
+    if !ok || gen < 1 || gen > 1000000000 {
+        return "", 0, "corrupt DiskBlockStore CURRENT manifest: " + cur_file
+    }
+    return disk_bs_gen_path(root_path, gen), gen, ""
+}
+
 func DiskBsActiveBytes(dbs Ref[DiskBlockStore]) i64 {
     if is_nil(dbs) { return 0 }
     var tot i64 = 0
@@ -1122,6 +1149,90 @@ func bs_has_magic_after(raw []u8, start i64) bool {
 // - Recovers cleanly ONLY from unindexed trailing bytes after the last indexed block (crash between
 //   data write and idx write, or torn partial tail at EOF).
 // - When rebuilding a missing/empty `.idx`, fails closed on ANY complete-length corrupt frame
+// Strict read-only open for offline inspection/export (`gnoland export`):
+// NEVER creates, truncates, or mutates any file on disk; fails closed on any
+// missing/corrupt index, CRC error, or unrecovered trailing tail bytes.
+func DiskBsOpenReadOnlyStrict(root_path str) (Ref[DiskBlockStore], str) {
+    path, gen, gerr := disk_bs_resolve_active_gen_ro(root_path)
+    if gerr != "" {
+        return nil, gerr
+    }
+    idx_path := path + ".idx"
+    base_h, berr := disk_bs_read_base(path)
+    if berr != "" {
+        return nil, berr
+    }
+    if !file_exists(path) {
+        return nil, "blockstore not found: " + path
+    }
+    if !file_exists(idx_path) {
+        return nil, "blockstore index not found: " + idx_path
+    }
+    idx_raw, ire := ReadFileAll(idx_path)
+    if ire != "" {
+        return nil, "failed to read DiskBlockStore index: " + ire
+    }
+    if len(idx_raw) == 0 {
+        return nil, "blockstore index is empty (0 committed blocks): " + idx_path
+    }
+    if len(idx_raw) % DISK_BS_IDX_REC_SIZE != 0 {
+        return nil, "corrupt or unrecovered trailing bytes in blockstore.db.idx (size=" + i64_to_str(len(idx_raw)) + ")"
+    }
+    n_recs := len(idx_raw) / DISK_BS_IDX_REC_SIZE
+    fd := file_open(path, 0)
+    if fd < 0 {
+        return nil, "failed to open DiskBlockStore read-only: " + path
+    }
+    dsz := file_size(fd)
+    var exp_off i64 = 0
+    var ri i64 = 0
+    for ri < n_recs {
+        rec := SliceSub(idx_raw, ri * DISK_BS_IDX_REC_SIZE, (ri + 1) * DISK_BS_IDX_REC_SIZE)
+        rh, roff, rlen, rok := decode_bs_idx_entry(rec)
+        if !rok {
+            _ = file_close(fd)
+            return nil, "corrupt blockstore.db.idx CRC or bounds at record " + i64_to_str(ri)
+        }
+        if rh != base_h + ri {
+            _ = file_close(fd)
+            return nil, "corrupt blockstore.db.idx height mismatch at record " + i64_to_str(ri)
+        }
+        if roff != exp_off {
+            _ = file_close(fd)
+            return nil, "corrupt blockstore.db.idx offset gap at height " + i64_to_str(rh)
+        }
+        if roff + rlen > dsz {
+            _ = file_close(fd)
+            return nil, "corrupt blockstore.db.idx points past end of blockstore.db at height " + i64_to_str(rh)
+        }
+        exp_off = roff + rlen
+        ri++
+    }
+    if exp_off != dsz {
+        _ = file_close(fd)
+        return nil, "blockstore.db has unindexed trailing bytes (" + i64_to_str(dsz - exp_off) + "B); recover cleanly before export"
+    }
+    idx_fd := file_open(idx_path, 0)
+    if idx_fd < 0 {
+        _ = file_close(fd)
+        return nil, "failed to open DiskBlockStore index read-only: " + idx_path
+    }
+    tip_h := base_h + n_recs - 1
+    var cand Ref[DiskBlockStore] = new(DiskBlockStore{
+        RootPath: root_path, Gen: gen,
+        Path: path, IdxPath: idx_path, Fd: fd, IdxFd: idx_fd,
+        WriteOff: exp_off, BaseHeight: base_h, IndexedHeight: tip_h,
+        Bs: blockstore.NewBlockStore(), SaveErr: "",
+    })
+    _, _, verr := DiskBsLoadBlockIndexed(cand, tip_h)
+    if verr != "" {
+        DiskBsClose(mut cand)
+        return nil, "corrupt indexed tip block at height " + i64_to_str(tip_h) + ": " + verr
+    }
+    return cand, ""
+}
+
+// Strict open for production `gnoland node` (M1):
 //   instead of truncating committed history.
 func DiskBsOpenStrict(root_path str) (Ref[DiskBlockStore], str) {
     path, gen, gerr := disk_bs_resolve_active_gen(root_path)

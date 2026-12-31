@@ -25,6 +25,7 @@ import "../../packages/tm2/pkg/p2p"
 import "../../packages/tm2/pkg/storage"
 import "../../packages/tm2/pkg/store"
 import "../../packages/tm2/pkg/sdk"
+import "../../packages/tm2/pkg/std"
 
 // M5 POSIX flock(2) Home Directory Lock C FFI (implemented in apps/gnoland/net_sigpipe.c)
 extern "C" func aion_flock_path_reset() i64
@@ -4543,6 +4544,137 @@ func parse_genesis_app_hash_json(raw str) ([]u8, str) {
     return make([]u8, 0), "malformed genesis.json app_hash: " + s
 }
 
+func parse_genesis_vm_state_b64(raw str) str {
+    app_st := json_extract_object_slice(raw, "app_state")
+    if len(app_st) == 0 {
+        return ""
+    }
+    return json_extract_str(app_st, "vm_state_b64")
+}
+
+type ProdGenesisInit struct {
+    app           Ref[gnoland.GnoLandApp]
+    chain_id      str
+    gen_sec       i64
+    gen_nsec      i64
+    cp            abci.ConsensusParams
+    valset_cur    Ref[types.ValidatorSet]
+    gen_app_hash  []u8
+    tracked_addrs []str
+}
+
+// Single shared fail-closed genesis initializer used by BOTH `gnoland node` and `gnoland export`.
+func prod_init_app_from_genesis(
+    gen_raw str,
+    moniker str,
+    halt_height i64,
+    allow_foreign_app_hash bool
+) (ProdGenesisInit, str) {
+    empty := ProdGenesisInit{
+        app: nil, chain_id: "", gen_sec: 0, gen_nsec: 0,
+        cp: abci.DefaultConsensusParams(), valset_cur: nil,
+        gen_app_hash: make([]u8, 0), tracked_addrs: make([]str, 0),
+    }
+    chain_id := json_extract_str(gen_raw, "chain_id")
+    if chain_id == "" {
+        return empty, "missing chain_id in genesis.json"
+    }
+    gen_time_str := json_extract_str(gen_raw, "genesis_time")
+    gen_sec, gen_nsec := parse_rfc3339_utc(gen_time_str)
+    cp := parse_genesis_consensus_params(gen_raw)
+    raw_vals, ve := parse_genesis_validators_json(gen_raw)
+    if ve != "" {
+        return empty, ve
+    }
+    if !allow_foreign_app_hash {
+        dverr := gnoland.GenesisHasPublicDevValidator(chain_id, raw_vals)
+        if dverr != "" {
+            return empty, dverr + " (use `gnoland secrets init` for production keys)"
+        }
+    }
+    gen_app_hash, gahe := parse_genesis_app_hash_json(gen_raw)
+    if gahe != "" {
+        return empty, gahe
+    }
+    vs_cur0, vse := types.NewValidatorSet(raw_vals)
+    if vse != "" {
+        return empty, vse
+    }
+
+    var app_opts gnoland.AppOptions = gnoland.DefaultAppOptions(moniker)
+    if halt_height > 0 { app_opts.HaltHeight = halt_height }
+    var app Ref[gnoland.GnoLandApp] = gnoland.NewGnoLandApp(app_opts)
+    var app_base Ref[sdk.BaseApp] = app.Base
+    app_base.ChainID = chain_id
+    if halt_height > 0 { app.UpgradeHaltHeight = halt_height }
+
+    gen_params_toml := parse_genesis_params_json(gen_raw)
+    if len(gen_params_toml) > 0 {
+        _, gperr := gnoland.GnolandApplyGenesisParams(mut app, gen_params_toml)
+        if gperr != "" {
+            return empty, "genesis params failed: " + gperr
+        }
+    }
+    // Sync app.RulesVersion & both GnoVM machines from genesis upgrade/rules_version (fail closed if out-of-range).
+    rverr := gnoland.GnolandSyncRulesVersion(mut app)
+    if rverr != "" {
+        return empty, "genesis rules_version invalid: " + rverr
+    }
+    vsierr := gnoland.GnolandInitGenesisValidators(mut app, vs_cur0, 1, false)
+    if vsierr != "" {
+        return empty, "genesis validator registry failed: " + vsierr
+    }
+    bal_sheet, tracked_addrs0 := parse_genesis_balances_json(gen_raw)
+    if len(bal_sheet) > 0 {
+        _, berr := gnoland.GnolandCreditGenesisBalances(mut app, bal_sheet)
+        if berr != "" {
+            return empty, "genesis balances failed: " + berr
+        }
+    }
+    vm_state_b64 := parse_genesis_vm_state_b64(gen_raw)
+    app_st_meta := json_extract_object_slice(gen_raw, "app_state")
+    exp_meta := json_extract_object_slice(app_st_meta, "export_meta")
+    var exp_vm_sha str = ""
+    if len(exp_meta) > 0 {
+        exp_vm_sha = json_extract_str(exp_meta, "vm_state_sha256")
+    }
+    if len(exp_vm_sha) > 0 && len(vm_state_b64) == 0 {
+        return empty, "genesis app_state.export_meta declares vm_state_sha256=" + exp_vm_sha + " but app_state.vm_state_b64 is missing"
+    }
+    if len(vm_state_b64) > 0 {
+        vm_bz := decode_base64_bytes(vm_state_b64)
+        if len(vm_bz) == 0 {
+            return empty, "malformed base64 in genesis app_state.vm_state_b64"
+        }
+        got_vm_sha, vmerr := gnoland.DecodeVMState(vm_bz, mut app)
+        if vmerr != "" {
+            return empty, "genesis app_state.vm_state_b64 failed: " + vmerr
+        }
+        if len(exp_vm_sha) > 0 && got_vm_sha != exp_vm_sha {
+            return empty, "genesis app_state.vm_state_b64 sha256 (" + got_vm_sha + ") differs from export_meta.vm_state_sha256 (" + exp_vm_sha + ")"
+        }
+    }
+    gen_txs, gte := parse_genesis_txs_json(gen_raw)
+    if gte != "" {
+        return empty, gte
+    }
+    if len(gen_txs) > 0 {
+        var gti i64 = 0
+        for gti < len(gen_txs) {
+            dr_g := gnoland.GnolandDeliverTxEx(mut app, gen_txs[gti].Data, true)
+            if dr_g.Base.Code != 0 {
+                return empty, "genesis tx " + i64_to_str(gti) + " failed (code=" + i64_to_str(dr_g.Base.Code) + "): " + dr_g.Base.Log
+            }
+            gti++
+        }
+        _ = gnoland.GnolandCommit(mut app)
+    }
+    return ProdGenesisInit{
+        app: app, chain_id: chain_id, gen_sec: gen_sec, gen_nsec: gen_nsec,
+        cp: cp, valset_cur: vs_cur0, gen_app_hash: gen_app_hash, tracked_addrs: tracked_addrs0,
+    }, ""
+}
+
 func prod_commit_round_of(cm types.Commit) i64 {
     var i i64 = 0
     for i < len(cm.Precommits) {
@@ -5379,6 +5511,7 @@ func prod_load_newest_snapshot(
     snap_dir str,
     chain_id str,
     dbs Ref[storage.DiskBlockStore],
+    max_height i64,
     mut app Ref[gnoland.GnoLandApp]
 ) (i64, gnoland.NodeSnapshot, types.Block, types.Commit, str) {
     empty_ns := gnoland.EmptyNodeSnapshot()
@@ -5389,6 +5522,10 @@ func prod_load_newest_snapshot(
     }
     var bs_base i64 = dbs.BaseHeight
     if bs_base < 1 { bs_base = 1 }
+    var cap_h i64 = dbs.IndexedHeight
+    if max_height > 0 && max_height < cap_h {
+        cap_h = max_height
+    }
     hs := snapshot_heights(snap_dir, 9223372036854775807, false)
     if len(hs) > 0 && hs[len(hs) - 1] > dbs.IndexedHeight {
         return 0, empty_ns, empty_b, empty_c, "snapshot at height " + i64_to_str(hs[len(hs) - 1]) + " is ahead of blockstore tip " + i64_to_str(dbs.IndexedHeight) + "; refusing to start"
@@ -5398,7 +5535,7 @@ func prod_load_newest_snapshot(
         h := hs[i]
         i = i - 1
         path := snap_dir + "/" + i64_to_str(h) + ".snap"
-        if h < bs_base || h > dbs.IndexedHeight { continue }
+        if h < bs_base || h > cap_h { continue }
         if !file_exists(path) {
             print_str("[snapshot] skip " + path + ": missing or cannot be read\n")
             continue
@@ -8308,19 +8445,23 @@ func run_production_node(
     gen_sha := sha256_hex(gen_raw)
     chain_id := json_extract_str(gen_raw, "chain_id")
     if chain_id == "" {
+        release_home_lock(home_lock_fd)
         print_str("gnoland node error: missing chain_id in genesis.json\n")
         return 1
     }
     if allow_foreign_app_hash && !is_unsafe_test_chain_id(chain_id) {
+        release_home_lock(home_lock_fd)
         print_str("CRITICAL gnoland node error: --allow-foreign-app-hash is refused for non-test chain_id=" + chain_id + "\n")
         return 1
     }
     if !allow_foreign_app_hash && data_dir != "" && file_exists(data_dir + "/UNSAFE_FOREIGN_APP_HASH.marker") {
+        release_home_lock(home_lock_fd)
         print_str("CRITICAL gnoland node error: data-dir " + data_dir + " was previously tainted by --allow-foreign-app-hash; refusing normal start\n")
         return 1
     }
     if allow_foreign_app_hash {
         if data_dir == "" {
+            release_home_lock(home_lock_fd)
             print_str("CRITICAL gnoland node error: --allow-foreign-app-hash requires --data-dir so taint marker is recorded\n")
             return 1
         }
@@ -8328,40 +8469,28 @@ func run_production_node(
         _ = dir_mkdir_all(data_dir)
         merr := storage.WriteFileAtomic(data_dir + "/UNSAFE_FOREIGN_APP_HASH.marker", str_to_bytes("unsafe_foreign_app_hash chain_id=" + chain_id + "\n"))
         if merr != "" {
+            release_home_lock(home_lock_fd)
             print_str("CRITICAL gnoland node error: failed to write unsafe data-dir marker: " + merr + "\n")
             return 1
         }
     }
-    gen_time_str := json_extract_str(gen_raw, "genesis_time")
-    gen_sec, gen_nsec := parse_rfc3339_utc(gen_time_str)
-    cp := parse_genesis_consensus_params(gen_raw)
-    raw_vals, ve := parse_genesis_validators_json(gen_raw)
-    if ve != "" {
-        print_str("gnoland node error: " + ve + "\n")
+    ginit, gierr := prod_init_app_from_genesis(gen_raw, moniker, halt_height, allow_foreign_app_hash)
+    if gierr != "" {
+        release_home_lock(home_lock_fd)
+        print_str("CRITICAL gnoland node error: " + gierr + "\n")
         return 1
     }
-    if !allow_foreign_app_hash {
-        dverr := gnoland.GenesisHasPublicDevValidator(chain_id, raw_vals)
-        if dverr != "" {
-            print_str("CRITICAL gnoland node error: " + dverr + " (use `gnoland secrets init` for production keys)\n")
-            return 1
-        }
-    }
-    gen_app_hash, gahe := parse_genesis_app_hash_json(gen_raw)
-    if gahe != "" {
-        print_str("gnoland node error: " + gahe + "\n")
-        return 1
-    }
-    vs_cur0, vse := types.NewValidatorSet(raw_vals)
-    if vse != "" {
-        print_str("gnoland node error: " + vse + "\n")
-        return 1
-    }
-    var valset_cur Ref[types.ValidatorSet] = vs_cur0
+    gen_sec := ginit.gen_sec
+    gen_nsec := ginit.gen_nsec
+    cp := ginit.cp
+    gen_app_hash := ginit.gen_app_hash
+    var valset_cur Ref[types.ValidatorSet] = ginit.valset_cur
     // Exact 1:1 upstream replay.go:360-361: gnoland InitChain returns res.Validators,
     // so NextValidators starts as vals.Copy() (advancing on first block commit in updateState).
     var valset_next Ref[types.ValidatorSet] = types.ValsetCopy(valset_cur)
     var valset_last Ref[types.ValidatorSet] = types.ValsetCopy(valset_cur)
+    var app Ref[gnoland.GnoLandApp] = ginit.app
+    var tracked_addrs []str = ginit.tracked_addrs
 
     var my_val_idx i64 = -1
     var my_val types.Validator = types.Validator{Address: crypto.ZeroAddress(), PubKey: crypto.PubKeyEd25519{Data: make([]u8, 0)}, VotingPower: 0, ProposerPriority: 0}
@@ -8371,54 +8500,6 @@ func run_production_node(
         my_val_idx = my_val_idx0
         my_val = my_val0
         found_me = found_me0
-    }
-
-    // 2. Initialize Pure-Aion GnoLandApp & apply canonical genesis (params -> balances -> txs, fail-closed!)
-    var app_opts gnoland.AppOptions = gnoland.DefaultAppOptions(moniker)
-    if halt_height > 0 { app_opts.HaltHeight = halt_height }
-    var app Ref[gnoland.GnoLandApp] = gnoland.NewGnoLandApp(app_opts)
-    var app_base Ref[sdk.BaseApp] = app.Base
-    app_base.ChainID = chain_id
-    if halt_height > 0 { app.UpgradeHaltHeight = halt_height }
-
-    gen_params_toml := parse_genesis_params_json(gen_raw)
-    if len(gen_params_toml) > 0 {
-        _, gperr := gnoland.GnolandApplyGenesisParams(mut app, gen_params_toml)
-        if gperr != "" {
-            print_str("CRITICAL gnoland node error: genesis params failed: " + gperr + "\n")
-            return 1
-        }
-    }
-    vsierr := gnoland.GnolandInitGenesisValidators(mut app, valset_cur, 1, false)
-    if vsierr != "" {
-        print_str("CRITICAL gnoland node error: genesis validator registry failed: " + vsierr + "\n")
-        return 1
-    }
-    bal_sheet, tracked_addrs0 := parse_genesis_balances_json(gen_raw)
-    var tracked_addrs []str = tracked_addrs0
-    if len(bal_sheet) > 0 {
-        _, berr := gnoland.GnolandCreditGenesisBalances(mut app, bal_sheet)
-        if berr != "" {
-            print_str("CRITICAL gnoland node error: genesis balances failed: " + berr + "\n")
-            return 1
-        }
-    }
-    gen_txs, gte := parse_genesis_txs_json(gen_raw)
-    if gte != "" {
-        print_str("CRITICAL gnoland node error: " + gte + "\n")
-        return 1
-    }
-    if len(gen_txs) > 0 {
-        var gti i64 = 0
-        for gti < len(gen_txs) {
-            dr_g := gnoland.GnolandDeliverTxEx(mut app, gen_txs[gti].Data, true)
-            if dr_g.Base.Code != 0 {
-                print_str("CRITICAL gnoland node error: genesis tx " + i64_to_str(gti) + " failed (code=" + i64_to_str(dr_g.Base.Code) + "): " + dr_g.Base.Log + "\n")
-                return 1
-            }
-            gti++
-        }
-        _ = gnoland.GnolandCommit(mut app)
     }
 
     // 3. Optional M3 trust-pinned peer snapshot join (BEFORE opening blockstore/tx_index!)
@@ -8532,7 +8613,7 @@ func run_production_node(
         var rh i64 = 1
         var snap_h i64 = 0
         if !allow_foreign_app_hash {
-            sh0, ns0, sblk0, scm0, serr0 := prod_load_newest_snapshot(data_dir, snap_dir, chain_id, dbs, mut app)
+            sh0, ns0, sblk0, scm0, serr0 := prod_load_newest_snapshot(data_dir, snap_dir, chain_id, dbs, 0, mut app)
             if serr0 != "" {
                 storage.DiskBsClose(mut dbs)
                 print_str("CRITICAL gnoland node error: " + serr0 + "\n")
@@ -10951,7 +11032,626 @@ func require_flag_u64_i64(cmd str, flag str, idx i64) (i64, bool) {
 }
 
 func print_gnoland_usage() {
-    print_str("usage:\n  gnoland version\n  gnoland node --home <dir> [--genesis <path>] [--priv-val-key <path> | --full-node] [--peers <host:port,...>] [--p2p-port <port>] [--rpc-port <port>] [--snapshot-interval <N>] [--halt-height <H>] [--block-ms <ms>] [--moniker <name>]\n  gnoland genesis init --chain-id <id> --out <genesis.json> --validator <name>=<pubkey_b64>:<power> [--balance <addr>=<coins>] [--param <key>=<val>] [--genesis-time <rfc3339>]\n  gnoland config <init|get|set> [--data-dir <dir>]\n  gnoland secrets <init|show|get|verify> [--data-dir <dir>] [--force] [seed]\n  gnoland snapshot <list|verify> ...\n  gnoland consensus-val (alias for gnoland node)\n  gnoland start [DEV-ONLY deterministic public keys; do not use in production]\n")
+    print_str("usage:\n  gnoland version\n  gnoland node --home <dir> [--genesis <path>] [--priv-val-key <path> | --full-node] [--peers <host:port,...>] [--p2p-port <port>] [--rpc-port <port>] [--snapshot-interval <N>] [--halt-height <H>] [--block-ms <ms>] [--moniker <name>]\n  gnoland genesis init --chain-id <id> --out <genesis.json> --validator <name>=<pubkey_b64>:<power> [--balance <addr>=<coins>] [--param <key>=<val>] [--genesis-time <rfc3339>]\n  gnoland export --home <dir> --chain-id <new_id> --out <genesis.json> [--genesis <old_genesis.json>] [--height <H>] [--genesis-time <rfc3339>] [--reset-valset-authority <g1>] [--reset-upgrade-authority <g1>] [--validator <name>=<pubkey_b64>:<power>]\n  gnoland config <init|get|set> [--data-dir <dir>]\n  gnoland secrets <init|show|get|verify> [--data-dir <dir>] [--force] [seed]\n  gnoland snapshot <list|verify> ...\n  gnoland consensus-val (alias for gnoland node)\n  gnoland start [DEV-ONLY deterministic public keys; do not use in production]\n")
+}
+
+// Explicit ALLOWLIST of committed `params` keys carried across `gnoland export`.
+// Pending upgrade schedules (`upgrade/at_height`, `upgrade/at_version`) and runtime
+// `valset/` height-specific keys are intentionally dropped; tombstones (`valset/tomb/*`)
+// are preserved so double-signing keys can never be resurrected on the new chain.
+func export_param_allowed(k str) bool {
+    if k == "upgrade/rules_version" || k == "upgrade/authority" { return true }
+    if k == "slash/double_sign_bps" { return true }
+    if k == "valset/authority" || k == "valset/enabled" { return true }
+    if len(k) > 12 && str_slice(k, 0, 12) == "valset/tomb/" { return true }
+    if len(k) > 5 && str_slice(k, 0, 5) == "bank/" { return true }
+    if len(k) > 3 && str_slice(k, 0, 3) == "vm/" {
+        if k == "vm/state_sha256" || k == "vm/height_offset" { return false }
+        return true
+    }
+    return false
+}
+
+// Ensures a key=value param round-trips identically through `parse_genesis_params_json`
+// and `GnolandApplyGenesisParams` (which strip '#' comments and split on '=' / newlines).
+func export_param_roundtrip_safe(k str, v str) bool {
+    if len(k) == 0 { return false }
+    if std.TrimASCIISpace(k) != k || std.TrimASCIISpace(v) != v { return false }
+    var i i64 = 0
+    for i < len(k) {
+        c := str_byte(k, i)
+        if c < 32 || c >= 127 || c == 34 || c == 35 || c == 61 || c == 92 { return false }
+        i++
+    }
+    i = 0
+    for i < len(v) {
+        c := str_byte(v, i)
+        if c < 32 || c >= 127 || c == 34 || c == 35 || c == 61 || c == 92 { return false }
+        i++
+    }
+    return true
+}
+
+func export_trim_trailing_slash(p str) str {
+    var end i64 = len(p)
+    for end > 1 && str_byte(p, end - 1) == 47 {
+        end--
+    }
+    return str_slice(p, 0, end)
+}
+
+func run_gnoland_export() i64 {
+    var e_home str = ""
+    var e_genesis str = ""
+    var e_chain_id str = ""
+    var e_out str = ""
+    var e_height i64 = 0
+    var e_has_height bool = false
+    var e_time str = ""
+    var e_reset_vs_auth str = ""
+    var e_reset_upg_auth str = ""
+    var e_vals_raw []str = make([]str, 0)
+    var ei i64 = 2
+    for ei < args_len() {
+        ea := args_get(ei)
+        if ea == "--help" || ea == "-h" {
+            print_str("usage: gnoland export --home <dir> --chain-id <new_id> --out <genesis.json> [--genesis <old_genesis.json>] [--height <H>] [--genesis-time <rfc3339>] [--reset-valset-authority <g1>] [--reset-upgrade-authority <g1>] [--validator <name>=<pubkey_b64>:<power>]\n")
+            return 0
+        } else if ea == "--home" || ea == "--data-dir" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            e_home = ev
+            ei = ei + 2
+        } else if ea == "--genesis" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            e_genesis = ev
+            ei = ei + 2
+        } else if ea == "--chain-id" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            e_chain_id = ev
+            ei = ei + 2
+        } else if ea == "--out" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            e_out = ev
+            ei = ei + 2
+        } else if ea == "--height" {
+            hv, ok := require_flag_u64_i64("export", ea, ei)
+            if !ok { return 1 }
+            if hv < 1 {
+                print_str("gnoland export error: --height must be >= 1\n")
+                return 1
+            }
+            e_height = hv
+            e_has_height = true
+            ei = ei + 2
+        } else if ea == "--genesis-time" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            e_time = ev
+            ei = ei + 2
+        } else if ea == "--reset-valset-authority" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            _, aerr := crypto.AddressFromBech32(ev)
+            if aerr != "" {
+                print_str("gnoland export error: invalid --reset-valset-authority: " + aerr + "\n")
+                return 1
+            }
+            e_reset_vs_auth = ev
+            ei = ei + 2
+        } else if ea == "--reset-upgrade-authority" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            _, aerr := crypto.AddressFromBech32(ev)
+            if aerr != "" {
+                print_str("gnoland export error: invalid --reset-upgrade-authority: " + aerr + "\n")
+                return 1
+            }
+            e_reset_upg_auth = ev
+            ei = ei + 2
+        } else if ea == "--validator" {
+            ev, ok := require_flag_value("export", ea, ei)
+            if !ok { return 1 }
+            push(mut e_vals_raw, ev)
+            ei = ei + 2
+        } else {
+            print_str("gnoland export error: unknown option: " + ea + "\n")
+            return 1
+        }
+    }
+    if e_home == "" || e_chain_id == "" || e_out == "" {
+        print_str("gnoland export error: --home, --chain-id, and --out are required\n")
+        return 1
+    }
+    if e_genesis == "" {
+        e_genesis = e_home + "/genesis.json"
+    }
+    norm_home := export_trim_trailing_slash(e_home)
+    norm_out := export_trim_trailing_slash(e_out)
+    norm_gen := export_trim_trailing_slash(e_genesis)
+    if norm_out == norm_gen || norm_out == norm_home || (len(norm_out) > len(norm_home) && str_slice(norm_out, 0, len(norm_home) + 1) == norm_home + "/") {
+        print_str("gnoland export error: --out (" + e_out + ") must not overwrite source --genesis or write inside --home (" + e_home + ")\n")
+        return 1
+    }
+    if !file_exists(e_genesis) {
+        print_str("gnoland export error: genesis file not found: " + e_genesis + "\n")
+        return 1
+    }
+    if file_exists(e_home + "/UNSAFE_FOREIGN_APP_HASH.marker") {
+        print_str("CRITICAL gnoland export error: home " + e_home + " was tainted by --allow-foreign-app-hash; refusing export\n")
+        return 1
+    }
+
+    lock_fd, lock_rc, lock_err := acquire_home_lock(e_home, ".gnoland.lock")
+    if lock_err != "" {
+        print_str("gnoland export error: " + lock_err + " (stop the running node or export from an offline copy)\n")
+        return lock_rc
+    }
+
+    gen_raw := file_read_text(e_genesis)
+    ginit, gierr := prod_init_app_from_genesis(gen_raw, "aion-export", 0, false)
+    if gierr != "" {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: " + gierr + "\n")
+        return 1
+    }
+    old_chain_id := ginit.chain_id
+    if e_chain_id == old_chain_id {
+        release_home_lock(lock_fd)
+        print_str("gnoland export error: --chain-id must differ from source chain_id=" + old_chain_id + " (unique chain_id policy)\n")
+        return 1
+    }
+    var app Ref[gnoland.GnoLandApp] = ginit.app
+    var valset_cur Ref[types.ValidatorSet] = ginit.valset_cur
+    var valset_next Ref[types.ValidatorSet] = types.ValsetCopy(valset_cur)
+    var valset_last Ref[types.ValidatorSet] = types.ValsetCopy(valset_cur)
+    gen_sec := ginit.gen_sec
+    gen_nsec := ginit.gen_nsec
+    cp := ginit.cp
+    var last_height i64 = 0
+    var last_bid types.BlockID = types.ZeroBlockID()
+    var last_total_txs i64 = 0
+    var last_app_hash []u8 = ginit.gen_app_hash
+    var last_results_hash []u8 = make([]u8, 0)
+    var last_time_sec i64 = gen_sec
+    var last_time_nsec i64 = gen_nsec
+    var tracked_addrs []str = ginit.tracked_addrs
+    var txs_by_hash Map[str, str] = make(Map[str, str])
+    var recent_tx_hashes []str = make([]str, 0)
+    var tx_res_list []gnoland.GnoTxResultEntry = make([]gnoland.GnoTxResultEntry, 0)
+
+    dbs0, dbse := storage.DiskBsOpenReadOnlyStrict(e_home + "/blockstore.db")
+    if dbse != "" {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: " + dbse + "\n")
+        return 1
+    }
+    var dbs Ref[storage.DiskBlockStore] = dbs0
+    var target_h i64 = dbs.IndexedHeight
+    if e_has_height {
+        target_h = e_height
+    }
+    if target_h < 1 || target_h > dbs.IndexedHeight || target_h < dbs.BaseHeight {
+        storage.DiskBsClose(mut dbs)
+        release_home_lock(lock_fd)
+        print_str("gnoland export error: requested height " + i64_to_str(target_h) + " outside stored range [" + i64_to_str(dbs.BaseHeight) + ", " + i64_to_str(dbs.IndexedHeight) + "]\n")
+        return 1
+    }
+
+    var rh i64 = 1
+    snap_dir := e_home + "/snapshots"
+    sh0, ns0, sblk0, _, serr0 := prod_load_newest_snapshot(e_home, snap_dir, old_chain_id, dbs, target_h, mut app)
+    if serr0 != "" {
+        storage.DiskBsClose(mut dbs)
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: " + serr0 + "\n")
+        return 1
+    }
+    if sh0 > 0 {
+        last_height = ns0.Height
+        last_bid = ns0.LastBid
+        last_total_txs = ns0.TotalTxs
+        last_app_hash = ns0.AppHash
+        last_results_hash = ns0.ResultsHash
+        last_time_sec = sblk0.Header.TimeSec
+        last_time_nsec = sblk0.Header.TimeNsec
+        valset_last = ns0.LastVals
+        valset_cur = ns0.Vals
+        valset_next = ns0.NextVals
+        rh = sh0 + 1
+    } else if dbs.BaseHeight > 1 {
+        storage.DiskBsClose(mut dbs)
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: blockstore base_height=" + i64_to_str(dbs.BaseHeight) + " > 1 requires a verified snapshot <= height " + i64_to_str(target_h) + "\n")
+        return 1
+    }
+
+    for rh <= target_h {
+        blk_r, cm_r, lerr := storage.DiskBsLoadBlockIndexed(dbs, rh)
+        if lerr != "" {
+            storage.DiskBsClose(mut dbs)
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: stored block " + i64_to_str(rh) + " corrupt: " + lerr + "\n")
+            return 1
+        }
+        bid_r, cverr := consensus.ValidateSyncedBlock(
+            blk_r, cm_r, old_chain_id, rh,
+            gen_sec, gen_nsec, last_time_sec, last_time_nsec, last_bid, last_total_txs,
+            last_app_hash, last_results_hash, valset_last, valset_cur, valset_next, cp, false
+        )
+        if cverr != "" {
+            storage.DiskBsClose(mut dbs)
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: stored block " + i64_to_str(rh) + " failed verification: " + cverr + "\n")
+            return 1
+        }
+        var r_tx_ks []str = make([]str, 0)
+        var r_tx_vs []str = make([]str, 0)
+        ah_r, rh_r, vu_r, nb_r := cons_apply_block_to_app(mut app, old_chain_id, blk_r, mut tracked_addrs, mut txs_by_hash, mut recent_tx_hashes, mut tx_res_list, mut r_tx_ks, mut r_tx_vs)
+        last_app_hash = ah_r
+        last_results_hash = rh_r
+        last_height = blk_r.Header.Height
+        last_bid = bid_r
+        last_total_txs = last_total_txs + len(blk_r.Txs)
+        last_time_sec = blk_r.Header.TimeSec
+        last_time_nsec = blk_r.Header.TimeNsec
+        valset_last = types.ValsetCopy(valset_cur)
+        valset_cur = types.ValsetCopy(valset_next)
+        valset_next = types.ValsetCopy(valset_next)
+        if len(vu_r) > 0 {
+            nv_u, uerr := types.ValsetUpdateWithChanges(valset_next, vu_r)
+            if uerr != "" {
+                storage.DiskBsClose(mut dbs)
+                release_home_lock(lock_fd)
+                print_str("CRITICAL gnoland export error: validator update at height " + i64_to_str(last_height) + ": " + uerr + "\n")
+                return 1
+            }
+            valset_next = nv_u
+        }
+        types.ValsetIncrementProposerPriority(mut valset_next, 1)
+        if nb_r != "" {
+            storage.DiskBsClose(mut dbs)
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: height " + i64_to_str(last_height) + " upgraded rules_version out of supported range (" + nb_r + "); export at height " + i64_to_str(last_height - 1) + " to cancel the upgrade before activation\n")
+            return 1
+        }
+        rh++
+    }
+
+    // Confirm final AppHash at target_h against block target_h+1 header or state_tip.json!
+    if target_h < dbs.IndexedHeight {
+        blk_next, _, nerr := storage.DiskBsLoadBlockIndexed(dbs, target_h + 1)
+        if nerr != "" {
+            storage.DiskBsClose(mut dbs)
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: stored block " + i64_to_str(target_h + 1) + " corrupt: " + nerr + "\n")
+            return 1
+        }
+        if crypto.BytesToHex(last_app_hash) != crypto.BytesToHex(blk_next.Header.AppHash) {
+            storage.DiskBsClose(mut dbs)
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: replayed app_hash at height " + i64_to_str(target_h) + " (" + crypto.BytesToHex(last_app_hash) + ") differs from block " + i64_to_str(target_h + 1) + " header (" + crypto.BytesToHex(blk_next.Header.AppHash) + ")\n")
+            return 1
+        }
+    } else {
+        tip_h, tip_ah, tip_ok := prod_read_state_tip(e_home)
+        if !tip_ok || tip_h != target_h {
+            storage.DiskBsClose(mut dbs)
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: state_tip.json missing or height mismatch at tip " + i64_to_str(target_h) + "; cannot confirm final AppHash (export at height <= " + i64_to_str(target_h - 1) + " to confirm via block header)\n")
+            return 1
+        }
+        if crypto.BytesToHex(last_app_hash) != crypto.BytesToHex(tip_ah) {
+            storage.DiskBsClose(mut dbs)
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: replayed app_hash at tip " + i64_to_str(target_h) + " differs from state_tip.json\n")
+            return 1
+        }
+    }
+    storage.DiskBsClose(mut dbs)
+
+    // Verify rules_version is supported by this binary.
+    rverr_f := gnoland.GnolandRulesInRange(app.RulesVersion)
+    if rverr_f != "" {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: " + rverr_f + "\n")
+        return 1
+    }
+    if len(app.PendingValUpdates) > 0 && len(e_vals_raw) == 0 {
+        release_home_lock(lock_fd)
+        print_str("gnoland export error: pending validator updates are in flight at height " + i64_to_str(target_h) + "; export at a settled height or pass explicit --validator flags\n")
+        return 1
+    }
+
+    // Validate genesis_time >= block H timestamp (default = deterministic block_H_time + 1s!).
+    var out_time_str str = ""
+    if e_time != "" {
+        gt_sec, gt_nsec := parse_rfc3339_utc(e_time)
+        if gt_sec <= 0 || gt_sec < last_time_sec || (gt_sec == last_time_sec && gt_nsec < last_time_nsec) {
+            release_home_lock(lock_fd)
+            print_str("gnoland export error: --genesis-time (" + e_time + ") must be a valid RFC3339 UTC timestamp >= block " + i64_to_str(target_h) + " time (" + format_rfc3339_utc(last_time_sec, last_time_nsec) + ")\n")
+            return 1
+        }
+        out_time_str = e_time
+    } else {
+        out_time_str = format_rfc3339_utc(last_time_sec + 1, 0)
+    }
+
+    // Determine exported validators (override via --validator or active non-tombstoned valset_next).
+    var exp_vals []types.Validator = make([]types.Validator, 0)
+    var val_names Map[str, str] = make(Map[str, str])
+    var seen_vaddrs Map[str, bool] = make(Map[str, bool])
+    if len(e_vals_raw) > 0 {
+        var vi i64 = 0
+        for vi < len(e_vals_raw) {
+            spec := e_vals_raw[vi]
+            eq := str_find(spec, "=")
+            col := str_find(spec, ":")
+            if eq <= 0 || col <= eq + 1 || col + 1 >= len(spec) {
+                release_home_lock(lock_fd)
+                print_str("gnoland export error: invalid --validator spec (want <name>=<pubkey_b64>:<power>): " + spec + "\n")
+                return 1
+            }
+            vname := str_slice(spec, 0, eq)
+            vpk_b64 := str_slice(spec, eq + 1, col)
+            vpwr_s := str_slice(spec, col + 1, len(spec))
+            vpwr, pok := storage.ParseI64Dec(vpwr_s)
+            if !pok || vpwr <= 0 || !gnoland.ValsetPowerValid(vpwr) {
+                release_home_lock(lock_fd)
+                print_str("gnoland export error: invalid validator power (must be in [1, " + i64_to_str(gnoland.VALSET_MAX_POWER) + "]): " + vpwr_s + "\n")
+                return 1
+            }
+            vpk_bz := decode_base64_bytes(vpk_b64)
+            if len(vpk_bz) != 32 || crypto.Ed25519IsSmallOrder(vpk_bz) {
+                release_home_lock(lock_fd)
+                print_str("gnoland export error: invalid or small-order Ed25519 pubkey_b64 for " + vname + "\n")
+                return 1
+            }
+            vpk := crypto.PubKeyEd25519{Data: vpk_bz}
+            vaddr := crypto.Ed25519PubkeyAddress(vpk)
+            vaddr_b32 := crypto.AddressToBech32(vaddr)
+            if gnoland.GnolandValsetIsTombstoned(app, vaddr_b32) {
+                release_home_lock(lock_fd)
+                print_str("gnoland export error: refusing --validator " + vname + " (" + vaddr_b32 + "): key is permanently tombstoned\n")
+                return 1
+            }
+            if map_has(seen_vaddrs, vaddr_b32) {
+                release_home_lock(lock_fd)
+                print_str("gnoland export error: duplicate --validator pubkey/address: " + vaddr_b32 + "\n")
+                return 1
+            }
+            map_set(mut seen_vaddrs, vaddr_b32, true)
+            map_set(mut val_names, vaddr_b32, vname)
+            push(mut exp_vals, types.NewValidator(vpk, vpwr))
+            vi++
+        }
+    } else {
+        var vi i64 = 0
+        for vi < len(valset_next.Validators) {
+            v := valset_next.Validators[vi]
+            vaddr_b32 := crypto.AddressToBech32(v.Address)
+            if !gnoland.GnolandValsetIsTombstoned(app, vaddr_b32) && v.VotingPower > 0 {
+                map_set(mut seen_vaddrs, vaddr_b32, true)
+                map_set(mut val_names, vaddr_b32, "val-" + i64_to_str(vi))
+                push(mut exp_vals, types.NewValidator(v.PubKey, v.VotingPower))
+            }
+            vi++
+        }
+        if len(exp_vals) == 0 {
+            release_home_lock(lock_fd)
+            print_str("gnoland export error: no active non-tombstoned validators remain at height " + i64_to_str(target_h) + "; supply explicit --validator flags\n")
+            return 1
+        }
+    }
+    if len(exp_vals) > gnoland.VALSET_MAX_VALIDATORS {
+        release_home_lock(lock_fd)
+        print_str("gnoland export error: exported validator count " + i64_to_str(len(exp_vals)) + " exceeds max " + i64_to_str(gnoland.VALSET_MAX_VALIDATORS) + "\n")
+        return 1
+    }
+    dverr_e := gnoland.GenesisHasPublicDevValidator(e_chain_id, exp_vals)
+    if dverr_e != "" {
+        release_home_lock(lock_fd)
+        print_str("gnoland export error: " + dverr_e + "\n")
+        return 1
+    }
+    vs_exp, vse_e := types.NewValidatorSet(exp_vals)
+    if vse_e != "" {
+        release_home_lock(lock_fd)
+        print_str("gnoland export error: " + vse_e + "\n")
+        return 1
+    }
+
+    // Strict account extraction + exact bond conservation accounting.
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    accs, acc_err := sdk.CmsAuthAllAccountsStrict(cms)
+    if acc_err != "" {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: " + acc_err + "\n")
+        return 1
+    }
+    var bal_map Map[str, []std.Coin] = make(Map[str, []std.Coin])
+    var old_liquid_ugnot i64 = 0
+    var ai i64 = 0
+    for ai < len(accs) {
+        a_b32 := crypto.AddressToBech32(accs[ai].Address)
+        cs := accs[ai].Coins
+        if len(cs) > 0 {
+            ug := std.CoinsAmountOf(cs, "ugnot")
+            if ug > 0 { old_liquid_ugnot = old_liquid_ugnot + ug }
+            map_set(mut bal_map, a_b32, cs)
+        }
+        ai++
+    }
+
+    var param_map Map[str, str] = make(Map[str, str])
+    pks, pvs := sdk.CmsParamsAllEntries(cms)
+    var pi i64 = 0
+    for pi < len(pks) {
+        if export_param_allowed(pks[pi]) {
+            map_set(mut param_map, pks[pi], pvs[pi])
+        }
+        pi++
+    }
+    if gnoland.GnolandValsetIsInitialized(app) {
+        map_set(mut param_map, "valset/enabled", "true")
+    }
+    if e_reset_vs_auth != "" {
+        map_set(mut param_map, "valset/authority", e_reset_vs_auth)
+    }
+    if e_reset_upg_auth != "" {
+        map_set(mut param_map, "upgrade/authority", e_reset_upg_auth)
+    }
+    var old_vm_off i64 = vm.VMHeightOffsetCms(cms)
+    if old_vm_off < 0 { old_vm_off = 0 }
+    new_vm_off := vm.VMHeightAddSafe(target_h, old_vm_off)
+    map_set(mut param_map, vm.VM_PARAM_HEIGHT_OFFSET, i64_to_str(new_vm_off))
+
+    var old_bonds_ugnot i64 = 0
+    var kept_bonds_ugnot i64 = 0
+    var refunded_bonds_ugnot i64 = 0
+    var retained_nonref_ugnot i64 = 0
+    all_vaddrs := gnoland.GnolandValsetAllAddrs(app)
+    var vai i64 = 0
+    for vai < len(all_vaddrs) {
+        va := all_vaddrs[vai]
+        vbond := gnoland.GnolandValsetGetBond(app, va)
+        vref := gnoland.GnolandValsetGetRefundable(app, va)
+        vowner := gnoland.GnolandValsetGetOwner(app, va)
+        vtomb := gnoland.GnolandValsetIsTombstoned(app, va)
+        if vbond > 0 { old_bonds_ugnot = old_bonds_ugnot + vbond }
+        if map_has(seen_vaddrs, va) {
+            if vbond > 0 {
+                kept_bonds_ugnot = kept_bonds_ugnot + vbond
+                map_set(mut param_map, "valset/genesis_bond/" + va, i64_to_str(vbond))
+            }
+            if vref > 0 {
+                map_set(mut param_map, "valset/genesis_refundable/" + va, i64_to_str(vref))
+            }
+            if len(vowner) > 0 {
+                map_set(mut param_map, "valset/genesis_owner/" + va, vowner)
+            }
+        } else if vbond > 0 {
+            if !vtomb && vref > 0 {
+                var dest str = vowner
+                if len(dest) == 0 { dest = va }
+                var cur_cs []std.Coin = make([]std.Coin, 0)
+                if map_has(bal_map, dest) { cur_cs = map_get(bal_map, dest) }
+                var ref_cs []std.Coin = make([]std.Coin, 0)
+                push(mut ref_cs, std.Coin{Denom: "ugnot", Amount: vref})
+                new_cs, add_err := std.CoinsAdd(cur_cs, ref_cs)
+                if add_err != "" {
+                    release_home_lock(lock_fd)
+                    print_str("CRITICAL gnoland export error: bond refund overflow for " + dest + ": " + add_err + "\n")
+                    return 1
+                }
+                map_set(mut bal_map, dest, new_cs)
+                refunded_bonds_ugnot = refunded_bonds_ugnot + vref
+                if vbond > vref {
+                    retained_nonref_ugnot = retained_nonref_ugnot + (vbond - vref)
+                }
+            } else {
+                retained_nonref_ugnot = retained_nonref_ugnot + vbond
+            }
+        }
+        vai++
+    }
+
+    // Verify exact ugnot supply conservation across export!
+    bal_keys := map_keys(bal_map)
+    var exp_liquid_ugnot i64 = 0
+    var bki i64 = 0
+    for bki < len(bal_keys) {
+        cs := map_get(bal_map, bal_keys[bki])
+        ug := std.CoinsAmountOf(cs, "ugnot")
+        if ug > 0 { exp_liquid_ugnot = exp_liquid_ugnot + ug }
+        bki++
+    }
+    if exp_liquid_ugnot + kept_bonds_ugnot + retained_nonref_ugnot != old_liquid_ugnot + old_bonds_ugnot {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: ugnot supply conservation check failed (old=" + i64_to_str(old_liquid_ugnot + old_bonds_ugnot) + ", exported=" + i64_to_str(exp_liquid_ugnot + kept_bonds_ugnot + retained_nonref_ugnot) + ")\n")
+        return 1
+    }
+
+    // Verify every exported param round-trips cleanly through genesis parser!
+    param_keys := map_keys(param_map)
+    var pki i64 = 0
+    for pki < len(param_keys) {
+        pk := param_keys[pki]
+        pv := map_get(param_map, pk)
+        if !export_param_roundtrip_safe(pk, pv) {
+            release_home_lock(lock_fd)
+            print_str("CRITICAL gnoland export error: param '" + pk + "' value contains characters unsafe for genesis param round-trip\n")
+            return 1
+        }
+        pki++
+    }
+
+    // Encode full GnoVM state losslessly into base64.
+    vm_bz, vm_sha := gnoland.EncodeVMState(mut app)
+    vm_b64 := gnoland.GnolandEncodeBase64(vm_bz)
+
+    // Format canonical deterministic JSON output.
+    var vals_json str = "["
+    var xvi i64 = 0
+    for xvi < len(vs_exp.Validators) {
+        v := vs_exp.Validators[xvi]
+        vb32 := crypto.AddressToBech32(v.Address)
+        var vn str = "val-" + i64_to_str(xvi)
+        if map_has(val_names, vb32) { vn = map_get(val_names, vb32) }
+        if xvi > 0 { vals_json = vals_json + "," }
+        vals_json = vals_json + "\n    {\"address\":\"" + vb32 + "\",\"pub_key\":{\"@type\":\"/tm.PubKeyEd25519\",\"value\":\"" + gnoland.GnolandEncodeBase64(v.PubKey.Data) + "\"},\"power\":\"" + i64_to_str(v.VotingPower) + "\",\"name\":\"" + vm.VMJSONEscape(vn) + "\"}"
+        xvi++
+    }
+    vals_json = vals_json + "\n  ]"
+
+    var bals_json str = "["
+    var bji i64 = 0
+    for bji < len(bal_keys) {
+        bk := bal_keys[bji]
+        if bji > 0 { bals_json = bals_json + "," }
+        bals_json = bals_json + "\n      \"" + bk + "=" + std.CoinsToString(map_get(bal_map, bk)) + "\""
+        bji++
+    }
+    if len(bal_keys) > 0 { bals_json = bals_json + "\n    " }
+    bals_json = bals_json + "]"
+
+    var params_json str = "["
+    var pji i64 = 0
+    for pji < len(param_keys) {
+        pk := param_keys[pji]
+        if pji > 0 { params_json = params_json + "," }
+        params_json = params_json + "\n      \"" + vm.VMJSONEscape(pk) + "=" + vm.VMJSONEscape(map_get(param_map, pk)) + "\""
+        pji++
+    }
+    if len(param_keys) > 0 { params_json = params_json + "\n    " }
+    params_json = params_json + "]"
+
+    var cp_json str = json_extract_object_slice(gen_raw, "consensus_params")
+    if len(cp_json) == 0 {
+        cp_json = "{\"Block\":{\"MaxTxBytes\":\"1000000\",\"MaxDataBytes\":\"2000000\",\"MaxBlockBytes\":\"0\",\"MaxGas\":\"3000000000\",\"TimeIotaMS\":\"100\"},\"Validator\":{\"PubKeyTypeURLs\":[\"/tm.PubKeyEd25519\"]}}"
+    }
+    realms_cnt := len(app.Vmk.PkgMetas)
+    gdoc := "{\n  \"genesis_time\": \"" + vm.VMJSONEscape(out_time_str) + "\",\n  \"chain_id\": \"" + vm.VMJSONEscape(e_chain_id) + "\",\n  \"consensus_params\": " + cp_json + ",\n  \"validators\": " + vals_json + ",\n  \"app_hash\": null,\n  \"app_state\": {\n    \"@type\": \"/gno.GenesisState\",\n    \"export_meta\": {\n      \"source_chain_id\": \"" + vm.VMJSONEscape(old_chain_id) + "\",\n      \"source_height\": " + i64_to_str(target_h) + ",\n      \"source_app_hash\": \"" + crypto.BytesToHex(last_app_hash) + "\",\n      \"rules_version\": " + i64_to_str(app.RulesVersion) + ",\n      \"vm_height_offset\": " + i64_to_str(new_vm_off) + ",\n      \"vm_state_sha256\": \"" + vm_sha + "\",\n      \"accounts\": " + i64_to_str(len(bal_keys)) + ",\n      \"realms\": " + i64_to_str(realms_cnt) + "\n    },\n    \"params\": " + params_json + ",\n    \"balances\": " + bals_json + ",\n    \"vm_state_b64\": \"" + vm_b64 + "\",\n    \"txs\": []\n  }\n}\n"
+
+    // Self-test exported genesis through the exact production genesis loader BEFORE writing to disk!
+    _, self_err := prod_init_app_from_genesis(gdoc, "aion-export-verify", 0, false)
+    if self_err != "" {
+        release_home_lock(lock_fd)
+        print_str("CRITICAL gnoland export error: exported genesis failed self-verification: " + self_err + "\n")
+        return 1
+    }
+
+    werr := storage.WriteFileAtomic(e_out, str_to_bytes(gdoc))
+    release_home_lock(lock_fd)
+    if werr != "" {
+        print_str("gnoland export error: cannot write " + e_out + ": " + werr + "\n")
+        return 1
+    }
+    print_str("export_ok source_chain_id=" + old_chain_id + " new_chain_id=" + e_chain_id + " height=" + i64_to_str(target_h) + " app_hash=" + crypto.BytesToHex(last_app_hash) + " vm_height_offset=" + i64_to_str(new_vm_off) + " validators=" + i64_to_str(len(vs_exp.Validators)) + " accounts=" + i64_to_str(len(bal_keys)) + " realms=" + i64_to_str(realms_cnt) + " bonds_kept=" + i64_to_str(kept_bonds_ugnot) + " bonds_refunded=" + i64_to_str(refunded_bonds_ugnot) + " bonds_retained=" + i64_to_str(retained_nonref_ugnot) + " vm_state_sha256=" + vm_sha + " sha256=" + sha256_hex(gdoc) + " out=" + e_out + "\n")
+    return 0
 }
 
 func main() i64 {
@@ -11229,6 +11929,9 @@ func main() i64 {
             " tx_idx_ok=" + i64_to_str(tx_idx_ok) +
             " tx_idx_reopen_ms=" + i64_to_str(tx_idx_reopen_ms) + "\n")
         return 0
+    }
+    if cmd == "export" {
+        return run_gnoland_export()
     }
     if cmd == "genesis" {
         if args_len() < 3 || args_get(2) == "--help" || args_get(2) == "-h" {

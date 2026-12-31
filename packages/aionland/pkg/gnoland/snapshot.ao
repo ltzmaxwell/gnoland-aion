@@ -20,6 +20,9 @@ const SNAP_MAGIC str = "AIONSNAP"
 const SNAP_FORMAT_VERSION i64 = 2
 const SNAP_OLDEST_FORMAT i64 = 1
 const SNAP_MAX_I64 i64 = 9223372036854775807
+const VM_STATE_MAGIC str = "AIONVMSTATE"
+const VM_STATE_FORMAT_VERSION i64 = 1
+const VM_PARAM_STATE_SHA256 str = "vm/state_sha256"
 
 type SnapRd struct {
     bz  []u8
@@ -830,4 +833,229 @@ func SnapshotHeader(bz []u8) (i64, i64, i64, str) {
     rv, _ := snap_hdr_i64(hdr[2])
     hh, _ := snap_hdr_i64(hdr[3])
     return fv, rv, hh, hdr[4]
+}
+
+// Syncs app.RulesVersion and both GnoVM machines from the committed params store (`upgrade/rules_version`),
+// failing closed if the chain's rules_version is outside this binary's supported [MIN_RULES, MAX_RULES] range.
+func GnolandSyncRulesVersion(mut app Ref[GnoLandApp]) str {
+    if is_nil(app) || is_nil(app.Base) || is_nil(app.Vmk) {
+        return "nil GnoLandApp"
+    }
+    rv := sdk.CmsRulesVersion(store.RmsCacheMultiStore(app.Base.Rms))
+    rerr := GnolandRulesInRange(rv)
+    if rerr != "" {
+        return rerr
+    }
+    app.RulesVersion = rv
+    var vmk Ref[vm.VMKeeper] = app.Vmk
+    var base Ref[sdk.BaseApp] = app.Base
+    gnovm.MSetRulesVersion(mut vmk.Machine, rv)
+    gnovm.MSetRulesVersion(mut base.VM, rv)
+    return ""
+}
+
+// Encodes ONLY the GnoVM store ("vm" KV entries) + VMKeeper metadata + both GnoVM machines
+// for `gnoland export` genesis carryover (keeping accounts, balances, validators, and params
+// in human-auditable genesis.json fields while preserving live realm state losslessly).
+func EncodeVMState(mut app Ref[GnoLandApp]) ([]u8, str) {
+    var vmk_m Ref[gnovm.GnoMachine] = app.Vmk.Machine
+    var base_m Ref[gnovm.GnoMachine] = app.Base.VM
+    gnovm.MClearTransientExecState(mut vmk_m)
+    gnovm.MClearTransientExecState(mut base_m)
+    var b []u8 = make([]u8, 0)
+    cms := store.RmsCacheMultiStore(app.Base.Rms)
+    vm_kv := store.CmsGetKvStore(cms, vm.STORE_KEY)
+    vks, vvs := store.CacheKvPrefixEntries(vm_kv, "")
+    SnapWI64(mut b, len(vks))
+    var i i64 = 0
+    for i < len(vks) {
+        snap_w_str(mut b, vks[i])
+        snap_w_str(mut b, vvs[i])
+        i++
+    }
+    vmk := app.Vmk
+    snap_w_vm_params(mut b, vmk.Params)
+    SnapWI64(mut b, len(vmk.AllowPrefixes))
+    i = 0
+    for i < len(vmk.AllowPrefixes) {
+        snap_w_str(mut b, vmk.AllowPrefixes[i])
+        i++
+    }
+    snap_w_addr(mut b, vmk.DepositAddr)
+    SnapWI64(mut b, len(vmk.PkgMetas))
+    i = 0
+    for i < len(vmk.PkgMetas) {
+        snap_w_meta(mut b, vmk.PkgMetas[i])
+        i++
+    }
+    iks := map_keys(vmk.PkgIdx)
+    SnapWI64(mut b, len(iks))
+    i = 0
+    for i < len(iks) {
+        snap_w_str(mut b, iks[i])
+        SnapWI64(mut b, map_get(vmk.PkgIdx, iks[i]))
+        i++
+    }
+    snap_w_gno_store(mut b, vmk.Machine.Store)
+    snap_w_gno_store(mut b, app.Base.VM.Store)
+    gnovm.VMSnapshotEncodeVer(mut b, SnapMachines(app), SNAP_FORMAT_VERSION)
+    var out []u8 = make([]u8, 0)
+    SnapWRaw(mut out, VM_STATE_MAGIC + " " + i64_to_str(VM_STATE_FORMAT_VERSION) + " " +
+        i64_to_str(app.RulesVersion) + " " + i64_to_str(len(vks)) + " " + sha256_hex(bytes_to_str(b)) + "\n")
+    var j i64 = 0
+    for j < len(b) {
+        push(mut out, b[j])
+        j++
+    }
+    return out, sha256_hex(bytes_to_str(out))
+}
+
+// Restores an `AIONVMSTATE` blob into a fresh genesis `GnoLandApp`, writing restored "vm" KV entries
+// and committing `vm/state_sha256` into the "params" store so AppHash cryptographically binds the VM state.
+func DecodeVMState(bz []u8, mut app Ref[GnoLandApp]) (str, str) {
+    if is_nil(app) || is_nil(app.Base) || is_nil(app.Vmk) {
+        return "", "nil GnoLandApp"
+    }
+    hdr, body_at := SnapSplitHeader(bz)
+    if body_at < 0 || len(hdr) != 5 || hdr[0] != VM_STATE_MAGIC {
+        return "", "not an AIONVMSTATE payload"
+    }
+    fv, ok1 := snap_hdr_i64(hdr[1])
+    if !ok1 || fv != VM_STATE_FORMAT_VERSION {
+        return "", "unsupported vm_state format_version " + hdr[1] + " (want " + i64_to_str(VM_STATE_FORMAT_VERSION) + ")"
+    }
+    rv, ok2 := snap_hdr_i64(hdr[2])
+    hdr_kvc, ok3 := snap_hdr_i64(hdr[3])
+    if !ok2 || !ok3 || rv < 1 || hdr_kvc < 0 {
+        return "", "bad vm_state header"
+    }
+    if sha256_hex(bytes_to_str(bz[body_at:len(bz)])) != hdr[4] {
+        return "", "vm_state body sha256 differs from header"
+    }
+    rverr := GnolandRulesInRange(rv)
+    if rverr != "" {
+        return "", "vm_state " + rverr
+    }
+    if rv != app.RulesVersion {
+        return "", "vm_state rules_version " + i64_to_str(rv) + " differs from genesis rules_version " + i64_to_str(app.RulesVersion)
+    }
+    var r Ref[SnapRd] = new(SnapRd{bz: bz, pos: body_at, err: ""})
+    kvc := snap_r_count(mut r)
+    if kvc != hdr_kvc {
+        return "", "vm_state kv count differs from header"
+    }
+    var vks []str = make([]str, 0)
+    var vvs []str = make([]str, 0)
+    var i i64 = 0
+    for i < kvc && r.err == "" {
+        push(mut vks, snap_r_str(mut r))
+        push(mut vvs, snap_r_str(mut r))
+        i++
+    }
+    params := snap_r_vm_params(mut r)
+    var prefixes []str = make([]str, 0)
+    npx := snap_r_count(mut r)
+    i = 0
+    for i < npx && r.err == "" {
+        push(mut prefixes, snap_r_str(mut r))
+        i++
+    }
+    dep_addr := crypto.Address{Data: snap_r_bytes(mut r)}
+    var metas []vm.PackageMeta = make([]vm.PackageMeta, 0)
+    nm := snap_r_count(mut r)
+    i = 0
+    for i < nm && r.err == "" {
+        push(mut metas, snap_r_meta(mut r))
+        i++
+    }
+    var pidx Map[str, i64] = make(Map[str, i64])
+    ni := snap_r_count(mut r)
+    i = 0
+    for i < ni && r.err == "" {
+        k := snap_r_str(mut r)
+        map_set(mut pidx, k, SnapRI64(mut r))
+        i++
+    }
+    kst := snap_r_gno_store(mut r)
+    bst := snap_r_gno_store(mut r)
+    var ms []Ref[gnovm.GnoMachine] = make([]Ref[gnovm.GnoMachine], 0)
+    if r.err == "" {
+        var vr Ref[gnovm.VsRd] = new(gnovm.VsRd{Bz: bz, Pos: r.pos, Err: ""})
+        ms = gnovm.VMSnapshotDecodeVer(mut vr, SNAP_FORMAT_VERSION)
+        r.pos = vr.Pos
+        if vr.Err != "" { r.err = vr.Err }
+    }
+    if r.err != "" { return "", "vm_state body: " + r.err }
+    if len(ms) != 2 { return "", "vm_state holds " + i64_to_str(len(ms)) + " machines, want 2" }
+    if is_nil(ms[0].Store) || is_nil(ms[1].Store) { return "", "vm_state machine has nil store" }
+    if r.pos != len(bz) { return "", "vm_state body has trailing bytes" }
+    if params.DefaultDeposit < 0 || params.StoragePrice < 0 || params.MaxQueryOutputBytes < 0 || params.QueryMaxGas < 0 {
+        return "", "vm_state vm_params scalar out of range"
+    }
+    if len(params.Approver.Data) != 0 && len(params.Approver.Data) != 20 {
+        return "", "vm_state vm_params approver address length invalid"
+    }
+    pidx_ks := map_keys(pidx)
+    var seen_pi Map[i64, bool] = make(Map[i64, bool])
+    i = 0
+    for i < len(pidx_ks) {
+        pi := map_get(pidx, pidx_ks[i])
+        if pi < 0 || pi >= len(metas) { return "", "vm_state pkg_idx out of range" }
+        if metas[pi].PkgPath != pidx_ks[i] || map_has(seen_pi, pi) { return "", "vm_state pkg_idx path mismatch" }
+        map_set(mut seen_pi, pi, true)
+        i++
+    }
+    if len(pidx_ks) != len(metas) { return "", "vm_state pkg_idx count differs from pkg_metas" }
+    if ms[0].RulesVersion != rv || ms[1].RulesVersion != rv {
+        return "", "vm_state machine rules_version differs from header rules_version"
+    }
+    var mi i64 = 0
+    for mi < len(ms) {
+        prog := ms[mi].BcProg
+        if !is_nil(prog) {
+            var fi i64 = 0
+            for fi < len(prog.Funcs) {
+                bf := prog.Funcs[fi]
+                if !is_nil(bf) && (bf.CompileRules < 1 || bf.CompileRules > rv) {
+                    return "", "vm_state function " + bf.Name + " compile_rules exceeds rules_version"
+                }
+                fi++
+            }
+        }
+        mi++
+    }
+
+    full_sha := sha256_hex(bytes_to_str(bz))
+    var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)
+    var vm_kv Ref[store.CacheKVStore] = store.CmsGetKvStore(cms, vm.STORE_KEY)
+    i = 0
+    for i < len(vks) {
+        store.CacheKvSet(mut vm_kv, str_to_bytes(vks[i]), str_to_bytes(vvs[i]))
+        i++
+    }
+    var pk_kv Ref[store.CacheKVStore] = store.CmsGetKvStore(cms, "params")
+    store.CacheKvSet(mut pk_kv, str_to_bytes(VM_PARAM_STATE_SHA256), str_to_bytes(full_sha))
+    store.CmsWrite(mut cms)
+    _ = sdk.BaseAppCommit(mut app.Base)
+    cid := sdk.BaseAppLastCommitID(app.Base)
+    app.AppHash = cid.Hash
+
+    var vmk Ref[vm.VMKeeper] = app.Vmk
+    var base Ref[sdk.BaseApp] = app.Base
+    vmk.Machine = ms[0]
+    base.VM = ms[1]
+    vmk.Params = params
+    vmk.AllowPrefixes = prefixes
+    vmk.DepositAddr = dep_addr
+    vmk.PkgMetas = metas
+    vmk.PkgIdx = pidx
+    var ks Ref[gnovm.GnoStore] = vmk.Machine.Store
+    ks.PkgSeq = kst.pkg_seq
+    ks.PkgMeta = kst.pkg_meta
+    ks.GlobalStamp = kst.global_stamp
+    var bs Ref[gnovm.GnoStore] = base.VM.Store
+    bs.PkgSeq = bst.pkg_seq
+    bs.PkgMeta = bst.pkg_meta
+    bs.GlobalStamp = bst.global_stamp
+    return full_sha, ""
 }
