@@ -1,34 +1,44 @@
-# Roadmap: Industry-Grade `aion.land` Chain (`M0–M6`) & `gno.land` Mixed-Node Parity (`G0 → G1+`)
+# Roadmap: Industry-Grade `aion.land` Chain (`M0–M6` Complete → `P1–P2` Active) & `gno.land` Interop (`G0` Complete, `G1+` Deferred)
 
-> **Dual-Track Mission:** `aion.land` (`gnoland-aion`) is built in [Aion](https://github.com/ltzmaxwell/aion) for two concrete goals:
-> 1. **Own Industry-Grade Chain (`M0–M6`):** Run a zero-GC, capability-isolated, formally verified multi-machine L1 Tendermint2 BFT2 + GnoVM chain (with PoA governance-authorized validator set updates and immediate double-sign tombstone slashing planned for M4).
-> 2. **True `gno.land` Mixed-Node Compatibility (`G0 → G1+`):** Achieve byte-exact `AppHash` and `LastResultsHash` parity with upstream [`gnolang/gno`](https://github.com/gnolang/gno) so Aion and Go validators can co-validate without `--allow-foreign-app-hash` — gated first on a bounded `G0` trial.
+> **Recorded Direction (Decision A2 = Option 1 `SCOPED`, 2026-12-31):**
+> 1. **Standalone Industry-Grade `aion.land` L1 Chain (`M0–M6` Complete, `P1–P2` Active):** Run a zero-GC, capability-isolated, formally verified multi-machine L1 Tendermint2 BFT2 + GnoVM chain with isolated remote signing, automatic double-sign slashing, coordinated binary upgrades, and Z3 on-chain contract verification (`gnoprove`).
+> 2. **Scoped `gno.land` Interop (`G0` Complete → `G1+` Deferred):** Following the empirical [`G0` 100-block parity trial](G0_PARITY_TRIAL_REPORT.md) (which measured immediate Block 2 `AppHash` divergence, `0/10` tx-aligned `LastResultsHash`, live gas-boundary splits, and 286 state-critical upstream commits in 12 months), we preserve tested client/wallet/tx/contract compatibility (`gnokey`, Amino `std.Tx`, JSON-RPC 2.0, GnoVM realms) and **defer byte-exact mixed-validator `G1+`**. `--allow-foreign-app-hash` remains permanently forbidden in production.
 >
 > All code preserves **GNGL v6 with the `gno.land` Strong Attribution clause** (`NewTendermint, LLC`, with `packages/tm2/` under Apache-2.0 matching upstream `gnolang/gno/tm2/LICENSE`).
 
 ---
 
-## Track A — Industry-Grade Standalone `aion.land` Chain (`M0–M6`)
+## Track A — Industry-Grade Standalone `aion.land` Chain (`M0–M6`: Complete)
 
-Every milestone requires a pre-code architecture review and a post-code diff/log review, with strict pass/fail gates before advancing:
+Every milestone passed pre-code design challenge, post-code independent Claude audit, and 3/3 GitHub Actions CI gates (`ubuntu-latest`, `macos-latest`, `upstream-go-interop`):
 
-| Milestone | Scope | Strict Pass Gate |
+| Milestone | Status & PR | Scope & Verified Pass Gate |
 | :--- | :--- | :--- |
-| **M0: Pin & Truth** *(Active)* | Single-source [`AION_PIN`](../AION_PIN) + `scripts/check_aion_pin.sh` enforced locally & in CI (no `vars.AION_REF` override); strict CLI flag validation (`exit 1` on unknown flags or missing values); triple-locked `--allow-foreign-app-hash` (forbidden in production; requires `--unsafe-test-only`, test-only chain ID, and writes a permanent data-dir taint marker); unified docs truth | `scripts/verify_m0_cli_and_pin.sh` passes in CI; throwaway pin failures rejected; all existing gates green |
-| **M1: One Production Daemon** | Consolidate real keys, full genesis (txs + params + balances), snapshots, upgrade schedules, and full-node mode onto the `consensus-val` BFT2 protocol; mark `start` as dev-only | All existing snapshot, upgrade, full-node, soak, and fault CI gates pass on the unified daemon |
-| **M2: Real Multi-Machine Network** | Land bind-address support in `aion` compiler (`net.listen_addr`, bumping `AION_PIN` in its own PR); move P2P handshakes & uncached RPC queries out of the consensus loop; enable PEX discovery, per-IP connection limits, and live peer banning | 4 validators across non-loopback addresses; 100 stalled hostile connections cause 0 missed heights |
-| **M3: Scalable Storage & Fail-Closed Recovery** | Snapshot-backed restart & fast-sync past 10,000+ blocks; fail-closed startup on any corrupt block/commit/state | Restart time depends on snapshot age, not chain height; corrupt stored data always halts startup |
-| **M4: Validator Lifecycle & Double-Sign Slashing** *(Planned)* | PoA / governance-authorized validator set updates (add, remove, power change) wired end-to-end; equivocation evidence committed on-chain with immediate permanent tombstone & configurable slash (5%–100%) | Injected double-sign produces identical slashing & validator-set root across all nodes at exact height |
-| **M5: Production Operations** | Remote signer preventing double-signs across crashes; hardened RPC rate-limiting/TLS proxy config; validated alerting & key-management runbooks | Signer crash stress produces 0 double-signs; RPC overload does not degrade block times |
-| **M6: Launch Rehearsal** | Multi-day multi-machine fault soak + live halt-height upgrade rehearsal + external security audit checklist | 0 state divergences, 0 Perceus RC leaks |
+| **M0: Pin & Truth** | **Complete** ([PR #6](https://github.com/ltzmaxwell/gnoland-aion/pull/6)) | Single-source [`AION_PIN`](../AION_PIN) + `scripts/check_aion_pin.sh`; strict CLI flag validation; triple-locked `--allow-foreign-app-hash`; unified docs truth |
+| **M1: One Production Daemon** | **Complete** ([PR #7](https://github.com/ltzmaxwell/gnoland-aion/pull/7)) | Unified production `gnoland node` daemon with fail-closed storage, snapshots, upgrade halts, and full-node mode |
+| **M2a/M2b: Real Multi-Machine Network & PEX** | **Complete** ([PR #8](https://github.com/ltzmaxwell/gnoland-aion/pull/8), [PR #9](https://github.com/ltzmaxwell/gnoland-aion/pull/9), [PR #10](https://github.com/ltzmaxwell/gnoland-aion/pull/10)) | `AION_PIN -> 7423e51d`; async multi-machine P2P reactor, per-IP limits, hostile slow-reader & forged-vote DoS hardening, RPC isolation, eclipse-resistant PEX `addrbook.json`, safe peer-ID banning |
+| **M3: Scalable Storage & Snapshot Sync** | **Complete** ([PR #11](https://github.com/ltzmaxwell/gnoland-aion/pull/11)) | Atomic `CURRENT`-generation blockstore pruning, persistent `DiskTxIndex`, trust-pinned `--snapshot-sync` with fail-closed validation |
+| **M4: Validator Lifecycle & Double-Sign Slashing** | **Complete** ([PR #12](https://github.com/ltzmaxwell/gnoland-aion/pull/12)) | PoA/Gov validator add/remove/power updates, locked bonds, automatic `MsgSubmitEvidence` equivocation detection, permanent tombstone & configurable 5%–100% slash |
+| **M5: Production Operations** | **Complete** ([PR #13](https://github.com/ltzmaxwell/gnoland-aion/pull/13)) | `flock(2)` single-home lock, isolated SecretConnection `gnoland signer`, `umask(0077)` + `0600` key perms, `--force` key/state protection, Prometheus alerts (13/13 live metrics) & systemd/nginx/caddy templates |
+| **M6: Launch Rehearsal & Security Checklist** | **Complete** ([PR #14](https://github.com/ltzmaxwell/gnoland-aion/pull/14)) | 4-phase full-stack launch rehearsal (4-validator real two-binary `MAX_RULES=1 -> MAX_RULES=2` upgrade with 3s P2P grace window, signer & node `kill -9`, 2/4 quorum loss recovery, live slashing, negative/positive snapshot sync) & [`docs/SECURITY_AUDIT_CHECKLIST.md`](SECURITY_AUDIT_CHECKLIST.md) |
 
 ---
 
-## Track B — Byte-Exact `gno.land` Mixed-Node Compatibility (`G0 → G1+`)
+## Track A+ — Post-M6 Pre-Mainnet Hardening & Aion Differentiation (`P0–P2`: Active)
 
-Today, mixed 2-Go + 2-Aion clusters verify wire and vote compatibility using `--allow-foreign-app-hash --unsafe-test-only` on test chain IDs because state hashes diverge starting in block header `H = 2` (reflecting the state after `InitChain`/block 1).
-
-| Milestone | Scope & Honest Baseline | Pass Gate |
+| Milestone | Status | Scope & Pass Gate |
 | :--- | :--- | :--- |
-| **G0: Bounded Parity Trial** *(Parallel after M0/M1)* | Evaluate carrying Go AST/object persistence metadata & gas accounting vs. a dedicated Go-compatible execution/store layer on **1 stateful contract + bank/accounts** | 100 consecutive blocks matching upstream Go `gnoland` `AppHash` and `LastResultsHash` byte-for-byte with **zero** `--allow-foreign-app-hash` |
-| **G1+: Full `gno.land` Parity** *(Gated on G0)* | Bank & account keyspace parity (`/a/<raw>`), `// Realm:` `66/66` Amino persistence + storage-deposit events, `// Gas:` `47/47` consensus gas schedule, live testnet full-node sync, then mixed Go+Aion validator co-validation | Mixed 2-Go + 2-Aion validators propose and validate each other's blocks with **zero** `--allow-foreign-app-hash` |
+| **P0: Decision A2 Truth Sync** | **Complete** | Record Decision A2 = Option 1 (`SCOPED`) across `README.md`, `CONFORMANCE.md`, `docs/WHY_AION_LAND.md`, `docs/ROADMAP_SECOND_CLIENT.md`, and `docs/G0_PARITY_TRIAL_REPORT.md` |
+| **P1a: `gnoland export` CLI** | **Next** | Deterministic state export from committed home/height/snapshot into a clean replacement `genesis.json` (new `chain_id`, accounts/balances/bonds, active non-tombstoned validators, params, realms/state, optional `--clear-upgrade` & authority rotation for compromised-key recovery); verified end-to-end by `scripts/verify_p1a_export.sh` |
+| **P1b: Governance Multisig, Timelock & `MsgCancelUpgrade`** | **Planned** | Offline `M-of-N` multisig authority support in `gnokey` & on-chain tx verification (`MsgUpdateValidator`, `MsgScheduleUpgrade`, `MsgCancelUpgrade`), minimum lead-time / timelock enforcement, and upgrade cancellation before `U`; verified by `scripts/verify_p1b_gov_multisig.sh` |
+| **P2a: `gnoprove` v2 & `gnoweb` Verification Badges** | **Planned** | Sound Z3 inductive loop `@invariant` & richer contract verification for DeFi/Vault/Governance realms (plus adversarial counterexamples), surfaced as on-chain `cert_hash` badges in `gnoweb`; verified by `scripts/verify_p2a_gnoprove_v2.sh` |
+| **P2b: Multi-Machine Testnet Launch Kit** | **Planned** | Turnkey Validator + Remote Signer + Sentry + Seed + `gnoweb` Explorer deployment bundle, verified `deploy/grafana-dashboard.json` (100% live `/metrics` coverage), and multi-node topology/reconnect soak (`scripts/verify_p2b_launch_kit.sh`) |
+
+---
+
+## Track B — Upstream `gno.land` Parity Evaluation (`G0`: Complete, `G1+`: Deferred)
+
+| Milestone | Status & PR | Outcome |
+| :--- | :--- | :--- |
+| **G0: Bounded 100-Block Parity Trial** | **Complete** ([PR #15](https://github.com/ltzmaxwell/gnoland-aion/pull/15)) | Reproducible harness (`scripts/verify_g0_parity_trial.sh`) & empirical report (`docs/G0_PARITY_TRIAL_REPORT.md`) pinned to `gnolang/gno@b7190c08` |
+| **G1+: Mixed-Validator Byte-Exact Parity** | **Deferred** *(Decision A2 = Option 1)* | Revisit only if upstream `gnolang/gno` freezes its GnoVM storage/gas spec or dedicated second-client funding is prioritized; cross-chain interop will use an external relayer/bridge instead |
