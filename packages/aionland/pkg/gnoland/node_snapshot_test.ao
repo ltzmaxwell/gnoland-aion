@@ -454,3 +454,83 @@ func test_node_snapshot_encode_fields_and_dev_key_guard() {
     assert(DecodeNonVM(ns.AppBz, ropts, mut restored_app) == "", "DecodeNonVM failed")
     assert(BytesToHex(restored_app.AppHash) == BytesToHex(nd.App.AppHash))
 }
+
+func test_p1a_vm_state_tombstone_and_rules_sync() {
+    // 1. EncodeVMState / DecodeVMState round-trip + vm/state_sha256 AppHash commitment + tamper refusal.
+    var src Ref[GnoLandNode] = ns_test_node()
+    var src_app Ref[GnoLandApp] = src.App
+    vm_bz, vm_sha := EncodeVMState(mut src_app)
+    assert(len(vm_bz) > 32 && len(vm_sha) == 64, "valid AIONVMSTATE payload")
+
+    var dst1 Ref[GnoLandApp] = NewGnoLandApp(DefaultAppOptions("dst1"))
+    var dst2 Ref[GnoLandApp] = NewGnoLandApp(DefaultAppOptions("dst2"))
+    _, gpe2 := GnolandApplyGenesisParams(mut dst2, "upgrade/rules_version = \"2\"\n")
+    assert(gpe2 == "", "apply rules_version=2")
+    assert(GnolandSyncRulesVersion(mut dst2) == "", "sync rules_version=2")
+    assert(dst2.RulesVersion == 2 && dst2.Vmk.Machine.RulesVersion == 2 && dst2.Base.VM.RulesVersion == 2, "rules_version synced on app & both VMs")
+
+    // Mismatched rules_version (src=1 vs dst2=2) must be rejected fail-closed!
+    _, rv_err := DecodeVMState(vm_bz, mut dst2)
+    assert(str_find(rv_err, "rules_version") >= 0, "rules_version mismatch rejected: " + rv_err)
+
+    // Tampered payload byte must be rejected!
+    var bad_vm []u8 = make([]u8, 0)
+    var bi i64 = 0
+    for bi < len(vm_bz) {
+        if bi == len(vm_bz) - 1 {
+            push(mut bad_vm, vm_bz[bi] ^ u8(1))
+        } else {
+            push(mut bad_vm, vm_bz[bi])
+        }
+        bi++
+    }
+    _, tam_err := DecodeVMState(bad_vm, mut dst1)
+    assert(str_find(tam_err, "sha256") >= 0, "tampered vm_state rejected: " + tam_err)
+
+    // Honest decode commits vm/state_sha256 into params -> AppHash and preserves PkgMetas!
+    ah_before := BytesToHex(dst1.AppHash)
+    got_sha, derr := DecodeVMState(vm_bz, mut dst1)
+    assert(derr == "" && got_sha == vm_sha, "honest DecodeVMState ok: " + derr)
+    assert(BytesToHex(dst1.AppHash) != ah_before, "AppHash commits to vm/state_sha256")
+    assert(len(dst1.Vmk.PkgMetas) == len(src.App.Vmk.PkgMetas), "PkgMetas preserved")
+    // Subsequent EncodeNonVM -> DecodeNonVM snapshot round-trip succeeds cleanly (IAVL versions aligned)!
+    s_bz := EncodeNonVM(dst1)
+    var dst_snap Ref[GnoLandApp] = NewGnoLandApp(DefaultAppOptions("dst_snap"))
+    sopts := dst_snap.Opts
+    assert(DecodeNonVM(s_bz, sopts, mut dst_snap) == "", "snapshot round-trip after DecodeVMState")
+
+    // 2. GnolandInitGenesisValidators carries valset/tomb/*, refuses tombstoned genesis validators,
+    //    and seeds genesis_bond / genesis_refundable / genesis_owner!
+    pk_a := crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("p1a-val-a-seed")))
+    pk_b := crypto.Ed25519PrivkeyPubkey(crypto.Ed25519GenPrivkeyFromSecret(str_to_bytes("p1a-val-b-seed")))
+    addr_a := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(pk_a))
+    addr_b := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(pk_b))
+    var vals_ab []types.Validator = make([]types.Validator, 0)
+    push(mut vals_ab, types.NewValidator(pk_a, 10))
+    push(mut vals_ab, types.NewValidator(pk_b, 10))
+    vs_ab, vse1 := types.NewValidatorSet(vals_ab)
+    assert(vse1 == "")
+
+    var app_bad Ref[GnoLandApp] = NewGnoLandApp(DefaultAppOptions("tomb-refuse"))
+    _, _ = GnolandApplyGenesisParams(mut app_bad, "valset/enabled = \"true\"\nvalset/tomb/" + addr_b + " = \"1\"\n")
+    terr := GnolandInitGenesisValidators(mut app_bad, vs_ab, 1, false)
+    assert(str_find(terr, "tombstoned") >= 0, "tombstoned genesis validator refused: " + terr)
+
+    // Keeping only addr_a while carrying tombstoned addr_b preserves addr_b tombstone & seeds bond/refundable/owner!
+    var vals_a []types.Validator = make([]types.Validator, 0)
+    push(mut vals_a, types.NewValidator(pk_a, 10))
+    vs_a, vse2 := types.NewValidatorSet(vals_a)
+    assert(vse2 == "")
+    var app_ok Ref[GnoLandApp] = NewGnoLandApp(DefaultAppOptions("tomb-keep"))
+    _, _ = GnolandApplyGenesisParams(mut app_ok,
+        "valset/enabled = \"true\"\nvalset/tomb/" + addr_b + " = \"1\"\n" +
+        "valset/genesis_bond/" + addr_a + " = \"500000\"\n" +
+        "valset/genesis_refundable/" + addr_a + " = \"200000\"\n" +
+        "valset/genesis_owner/" + addr_a + " = \"" + addr_a + "\"\n")
+    assert(GnolandInitGenesisValidators(mut app_ok, vs_a, 1, false) == "", "honest tomb carryover ok")
+    assert(GnolandValsetIsTombstoned(app_ok, addr_b), "tombstone carried over")
+    assert(!GnolandValsetIsTombstoned(app_ok, addr_a), "active val not tombstoned")
+    assert(GnolandValsetGetBond(app_ok, addr_a) == 500000, "bond seeded")
+    assert(GnolandValsetGetRefundable(app_ok, addr_a) == 200000, "refundable seeded")
+    assert(GnolandValsetGetOwner(app_ok, addr_a) == addr_a, "owner seeded")
+}

@@ -475,6 +475,14 @@ func ParamsGet(ctx Ref[Context], key str) (str, bool) {
     return CmsParamsGet(ctx.Cms, key)
 }
 
+func CmsParamsAllEntries(cms Ref[store.CacheMultiStore]) ([]str, []str) {
+    if is_nil(cms) {
+        return make([]str, 0), make([]str, 0)
+    }
+    pk := store.CmsGetKvStore(cms, "params")
+    return store.CacheKvPrefixEntries(pk, "")
+}
+
 const PARAM_KEY_RULES_VERSION str = "upgrade/rules_version"
 
 // The chain's RulesVersion from the params store; absent (genesis) means 1.
@@ -533,6 +541,23 @@ func CmsAuthAllAccounts(cms Ref[store.CacheMultiStore]) []std.BaseAccount {
         i++
     }
     return out
+}
+
+func CmsAuthAllAccountsStrict(cms Ref[store.CacheMultiStore]) ([]std.BaseAccount, str) {
+    var out []std.BaseAccount = make([]std.BaseAccount, 0)
+    if is_nil(cms) { return out, "nil CacheMultiStore" }
+    ak := store.CmsGetKvStore(cms, "auth")
+    ks, vs := store.CacheKvPrefixEntries(ak, "a/")
+    var i i64 = 0
+    for i < len(vs) {
+        acc, err := DecodeAccount(str_to_bytes(vs[i]))
+        if err != "" {
+            return make([]std.BaseAccount, 0), "corrupt account entry " + ks[i] + ": " + err
+        }
+        push(mut out, acc)
+        i++
+    }
+    return out, ""
 }
 
 func CmsBankTotalSupply(cms Ref[store.CacheMultiStore], denom str) i64 {
