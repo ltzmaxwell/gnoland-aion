@@ -268,6 +268,16 @@ func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[sdk.Context], msgs []
                 return "", serr
             }
             last_out = ""
+        } else if m.TypeURL == TYPE_URL_MSG_CANCEL_UPGRADE {
+            cu, derr := DecodeMsgCancelUpgrade(m.Payload)
+            if derr != "" {
+                return "", derr
+            }
+            cerr := GnolandCancelUpgrade(mut ctx, cu)
+            if cerr != "" {
+                return "", cerr
+            }
+            last_out = ""
         } else if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
             uv, derr := DecodeMsgUpdateValidator(m.Payload)
             if derr != "" {
@@ -281,6 +291,21 @@ func gnoland_run_msgs(mut app Ref[GnoLandApp], mut ctx Ref[sdk.Context], msgs []
             uerr := GnolandUpdateValidator(mut ctx, uv)
             if uerr != "" {
                 return "", uerr
+            }
+            last_out = ""
+        } else if m.TypeURL == TYPE_URL_MSG_CANCEL_VALSET_UPDATE {
+            cv, derr := DecodeMsgCancelValsetUpdate(m.Payload)
+            if derr != "" {
+                return "", derr
+            }
+            var gm Ref[store.GasMeter] = ctx.GasMeter
+            gerr := store.GasConsume(mut gm, 10000, "cancelValsetUpdate")
+            if gerr != "" {
+                return "", gerr
+            }
+            cerr := GnolandCancelValsetUpdate(mut ctx, cv)
+            if cerr != "" {
+                return "", cerr
             }
             last_out = ""
         } else if m.TypeURL == TYPE_URL_MSG_SUBMIT_EVIDENCE {
@@ -325,8 +350,16 @@ func GnolandHydrateTxSigners(tx_in std.Tx) (std.Tx, str) {
                 dm, err := DecodeMsgScheduleUpgrade(m.Payload)
                 if err != "" { return tx, err }
                 push(mut m.Signers, dm.Authority)
+            } else if m.TypeURL == TYPE_URL_MSG_CANCEL_UPGRADE {
+                dm, err := DecodeMsgCancelUpgrade(m.Payload)
+                if err != "" { return tx, err }
+                push(mut m.Signers, dm.Authority)
             } else if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
                 dm, err := DecodeMsgUpdateValidator(m.Payload)
+                if err != "" { return tx, err }
+                push(mut m.Signers, dm.Authority)
+            } else if m.TypeURL == TYPE_URL_MSG_CANCEL_VALSET_UPDATE {
+                dm, err := DecodeMsgCancelValsetUpdate(m.Payload)
                 if err != "" { return tx, err }
                 push(mut m.Signers, dm.Authority)
             }
@@ -539,12 +572,24 @@ func gnoland_msg_amino_json(m std.MsgData) (str, bool) {
         return "{\"@type\":\"/upgrade.MsgScheduleUpgrade\",\"authority\":\"" + crypto.AddressToBech32(dm.Authority) +
             "\",\"height\":\"" + i64_to_str(dm.Height) + "\",\"rules_version\":\"" + i64_to_str(dm.RulesVersion) + "\"}", true
     }
+    if m.TypeURL == TYPE_URL_MSG_CANCEL_UPGRADE {
+        dm, err := DecodeMsgCancelUpgrade(m.Payload)
+        if err != "" { return "", false }
+        return "{\"@type\":\"/upgrade.MsgCancelUpgrade\",\"authority\":\"" + crypto.AddressToBech32(dm.Authority) +
+            "\",\"height\":\"" + i64_to_str(dm.Height) + "\",\"rules_version\":\"" + i64_to_str(dm.RulesVersion) + "\"}", true
+    }
     if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
         dm, err := DecodeMsgUpdateValidator(m.Payload)
         if err != "" { return "", false }
         return "{\"@type\":\"/valset.MsgUpdateValidator\",\"authority\":\"" + crypto.AddressToBech32(dm.Authority) +
             "\",\"deposit\":\"" + i64_to_str(dm.Deposit) + "\",\"power\":\"" + i64_to_str(dm.Power) +
             "\",\"pub_key\":\"" + GnolandEncodeBase64(dm.PubKey) + "\"}", true
+    }
+    if m.TypeURL == TYPE_URL_MSG_CANCEL_VALSET_UPDATE {
+        dm, err := DecodeMsgCancelValsetUpdate(m.Payload)
+        if err != "" { return "", false }
+        return "{\"@type\":\"/valset.MsgCancelValsetUpdate\",\"authority\":\"" + crypto.AddressToBech32(dm.Authority) +
+            "\",\"exec_height\":\"" + i64_to_str(dm.ExecHeight) + "\",\"pub_key\":\"" + GnolandEncodeBase64(dm.PubKey) + "\"}", true
     }
     return "", false
 }
@@ -981,6 +1026,12 @@ func gnoland_validate_msgs_basic(msgs []std.MsgData) str {
             if len(su.Authority.Data) != 20 || su.Height < 1 || su.RulesVersion < 1 {
                 return "invalid MsgScheduleUpgrade"
             }
+        } else if m.TypeURL == TYPE_URL_MSG_CANCEL_UPGRADE {
+            cu, derr := DecodeMsgCancelUpgrade(m.Payload)
+            if derr != "" { return derr }
+            if len(cu.Authority.Data) != 20 || cu.Height < 1 || cu.RulesVersion < 1 {
+                return "invalid MsgCancelUpgrade"
+            }
         } else if m.TypeURL == TYPE_URL_MSG_UPDATE_VALIDATOR {
             uv, derr := DecodeMsgUpdateValidator(m.Payload)
             if derr != "" { return derr }
@@ -989,6 +1040,12 @@ func gnoland_validate_msgs_basic(msgs []std.MsgData) str {
             }
             if !ValsetPowerValid(uv.Power) || uv.Deposit < 0 {
                 return "invalid MsgUpdateValidator power or deposit"
+            }
+        } else if m.TypeURL == TYPE_URL_MSG_CANCEL_VALSET_UPDATE {
+            cv, derr := DecodeMsgCancelValsetUpdate(m.Payload)
+            if derr != "" { return derr }
+            if len(cv.Authority.Data) != 20 || len(cv.PubKey) != 32 || crypto.Ed25519IsSmallOrder(cv.PubKey) || cv.ExecHeight < 1 {
+                return "invalid MsgCancelValsetUpdate"
             }
         } else if m.TypeURL == TYPE_URL_MSG_SUBMIT_EVIDENCE {
             if len(msgs) != 1 {
@@ -1241,6 +1298,22 @@ func gnoland_run_tx(mut app Ref[GnoLandApp], tx_bytes []u8, is_check bool, skip_
                 v_addr_c := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(crypto.PubKeyEd25519{Data: uv_m.PubKey}))
                 if valset_is_tombstoned_cms(chk_branch, v_addr_c) {
                     return abci.ResponseErr(5, "validator update refused: validator " + v_addr_c + " is permanently tombstoned"), gw, store.GasConsumedToLimit(gm)
+                }
+            } else if tx.Msgs[uvi].TypeURL == TYPE_URL_MSG_CANCEL_VALSET_UPDATE {
+                cv_m, cvd := DecodeMsgCancelValsetUpdate(tx.Msgs[uvi].Payload)
+                if cvd != "" { return abci.ResponseErr(5, cvd), gw, store.GasConsumedToLimit(gm) }
+                auth_c, has_ac := sdk.CmsParamsGet(chk_branch, VALSET_KEY_AUTHORITY)
+                who_c := crypto.AddressToBech32(cv_m.Authority)
+                if !has_ac || len(auth_c) == 0 || who_c != auth_c {
+                    return abci.ResponseErr(5, "cancel validator update refused: signer " + who_c + " is not valset/authority"), gw, store.GasConsumedToLimit(gm)
+                }
+            } else if tx.Msgs[uvi].TypeURL == TYPE_URL_MSG_CANCEL_UPGRADE {
+                cu_m, cud := DecodeMsgCancelUpgrade(tx.Msgs[uvi].Payload)
+                if cud != "" { return abci.ResponseErr(5, cud), gw, store.GasConsumedToLimit(gm) }
+                auth_u, has_au := sdk.CmsParamsGet(chk_branch, UPG_KEY_AUTHORITY)
+                who_u := crypto.AddressToBech32(cu_m.Authority)
+                if !has_au || len(auth_u) == 0 || who_u != auth_u {
+                    return abci.ResponseErr(5, "cancel upgrade refused: signer " + who_u + " is not upgrade_authority"), gw, store.GasConsumedToLimit(gm)
                 }
             }
             uvi++
@@ -1552,6 +1625,10 @@ func GnolandQuery(mut app Ref[GnoLandApp], req abci.RequestQuery) abci.ResponseQ
         }
         js := "\"" + cs_str + "\""
         return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(js)), Key: str_to_bytes(req.Path), Value: str_to_bytes(js), Height: app.Height, ProofOK: false}
+    }
+    if req.Path == "valset/pending" {
+        pjs := GnolandValsetPendingJSON(app)
+        return abci.ResponseQuery{Base: abci.ResponseOK(str_to_bytes(pjs)), Key: str_to_bytes(req.Path), Value: str_to_bytes(pjs), Height: app.Height, ProofOK: false}
     }
     if req.Path == "valset/slash_bps" {
         var cms Ref[store.CacheMultiStore] = store.RmsCacheMultiStore(app.Base.Rms)

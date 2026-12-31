@@ -1181,6 +1181,7 @@ func format_prometheus_base(
     vm_packages_active i64,
     rules_version i64,
     upgrade_scheduled_height i64,
+    valset_pending_count i64,
     snapshot_latest_height i64,
     snapshots_written_total i64,
     disk_save_errors_total i64
@@ -1221,6 +1222,9 @@ func format_prometheus_base(
     p = p + "# HELP aionland_upgrade_scheduled_height Scheduled upgrade halt height or 0 if none\n"
     p = p + "# TYPE aionland_upgrade_scheduled_height gauge\n"
     p = p + "aionland_upgrade_scheduled_height " + i64_to_str(upgrade_scheduled_height) + "\n"
+    p = p + "# HELP aionland_valset_pending_count Pending timelocked validator updates awaiting execution\n"
+    p = p + "# TYPE aionland_valset_pending_count gauge\n"
+    p = p + "aionland_valset_pending_count " + i64_to_str(valset_pending_count) + "\n"
     p = p + "# HELP aionland_snapshot_latest_height Newest state snapshot height written or loaded\n"
     p = p + "# TYPE aionland_snapshot_latest_height gauge\n"
     p = p + "aionland_snapshot_latest_height " + i64_to_str(snapshot_latest_height) + "\n"
@@ -1259,6 +1263,7 @@ func format_prometheus_metrics(
     vm_packages_active i64,
     rules_version i64,
     upgrade_scheduled_height i64,
+    valset_pending_count i64,
     snapshot_latest_height i64,
     snapshots_written_total i64,
     disk_save_errors_total i64,
@@ -1269,7 +1274,7 @@ func format_prometheus_metrics(
     return format_prometheus_base(
         height, round, validators, p2p_peers, mempool_size, mempool_bytes,
         blocks_committed, txs_delivered, evidence_detected, vm_packages_active,
-        rules_version, upgrade_scheduled_height, snapshot_latest_height,
+        rules_version, upgrade_scheduled_height, valset_pending_count, snapshot_latest_height,
         snapshots_written_total, disk_save_errors_total
     ) + format_prometheus_live_tail(rpc_requests_total, rpc_errors_total, uptime_seconds)
 }
@@ -2106,7 +2111,7 @@ func handle_rpc_http(
         if block_save_failed(dbs) && disk_e_m == 0 { disk_e_m = 1 }
         prom := format_prometheus_metrics(
             h_m, r_m, val_count, peer_count, mp_m, mp_b,
-            h_m, tx_m, ev_m, pkg_m, rv_m, up_m, snap_h_m, snap_w_m, disk_e_m,
+            h_m, tx_m, ev_m, pkg_m, rv_m, up_m, gnoland.GnolandValsetPendingCount(nd.App), snap_h_m, snap_w_m, disk_e_m,
             rpc_pool_sum_slots(pool.req_slots), rpc_pool_sum_slots(pool.err_slots), rpc_pool_uptime_sec(pool)
         )
         return http_resp(200, "OK", "text/plain; version=0.0.4; charset=utf-8", prom), false
@@ -2988,7 +2993,7 @@ func empty_rpc_read_snapshot(chain_id str, moniker str, node_id str) RpcReadSnap
         cons_params_json: "{\"block_height\":\"0\",\"consensus_params\":{\"Block\":{\"MaxTxBytes\":\"1000000\",\"MaxDataBytes\":\"2000000\",\"MaxBlockBytes\":\"0\",\"MaxGas\":\"3000000000\",\"TimeIotaMS\":\"100\"},\"Validator\":{\"PubKeyTypeURLs\":[\"/tm.PubKeyEd25519\"]}}}",
         recent_blocks_json: "{\"height\":0,\"blocks\":[]}",
         recent_txs_json: "{\"height\":0,\"txs\":[]}",
-        metrics_prom: format_prometheus_base(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0),
+        metrics_prom: format_prometheus_base(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0),
         blocks_by_height: make(Map[i64, str]),
         txs_by_hash: make(Map[str, str]),
         abci_query_cache: make(Map[str, str]),
@@ -4620,6 +4625,10 @@ func prod_init_app_from_genesis(
     if rverr != "" {
         return empty, "genesis rules_version invalid: " + rverr
     }
+    ugerr := gnoland.GnolandValidateUpgradeGenesisParams(app)
+    if ugerr != "" {
+        return empty, ugerr
+    }
     vsierr := gnoland.GnolandInitGenesisValidators(mut app, vs_cur0, 1, false)
     if vsierr != "" {
         return empty, "genesis validator registry failed: " + vsierr
@@ -5871,7 +5880,7 @@ func cons_build_snapshot(
     metrics := format_prometheus_base(
         last_height, cons_r, types.ValsetSize(vs_cur), peer_cnt, mp_size, cons_mpb,
         last_height, total_txs, app.EvidenceSlashed, len(app.Vmk.PkgMetas), app.RulesVersion,
-        app_upgrade_scheduled_height(app), snap_latest_h, snaps_written, disk_save_errs
+        app_upgrade_scheduled_height(app), gnoland.GnolandValsetPendingCount(app), snap_latest_h, snaps_written, disk_save_errs
     )
 
     return RpcReadSnapshot{
@@ -10905,7 +10914,7 @@ func build_node_rpc_snapshot(mut nd Ref[gnoland.GnoLandNode], val_count i64, pee
 
     prom := format_prometheus_base(
         h_m, r_m, val_count, peer_count, mp_m, mp_b,
-        h_m, tx_m, ev_m, pkg_m, rv_m, up_m, snap_h_m, snap_w_m, disk_e_m
+        h_m, tx_m, ev_m, pkg_m, rv_m, up_m, gnoland.GnolandValsetPendingCount(nd.App), snap_h_m, snap_w_m, disk_e_m
     )
 
     var blks Map[i64, str] = make(Map[i64, str])
@@ -11040,9 +11049,9 @@ func print_gnoland_usage() {
 // `valset/` height-specific keys are intentionally dropped; tombstones (`valset/tomb/*`)
 // are preserved so double-signing keys can never be resurrected on the new chain.
 func export_param_allowed(k str) bool {
-    if k == "upgrade/rules_version" || k == "upgrade/authority" { return true }
+    if k == "upgrade/rules_version" || k == "upgrade/authority" || k == "upgrade/min_lead_blocks" { return true }
     if k == "slash/double_sign_bps" { return true }
-    if k == "valset/authority" || k == "valset/enabled" { return true }
+    if k == "valset/authority" || k == "valset/enabled" || k == "valset/timelock_blocks" { return true }
     if len(k) > 12 && str_slice(k, 0, 12) == "valset/tomb/" { return true }
     if len(k) > 5 && str_slice(k, 0, 5) == "bank/" { return true }
     if len(k) > 3 && str_slice(k, 0, 3) == "vm/" {
@@ -11559,6 +11568,33 @@ func run_gnoland_export() i64 {
         vai++
     }
 
+    // Refund any held deposits from pending timelocked validator updates (which are dropped on export)
+    // back to their recorded payer so ugnot supply is 100% conserved!
+    var old_pending_ugnot i64 = 0
+    pend_list := gnoland.GnolandValsetPendingList(app)
+    var pdi i64 = 0
+    for pdi < len(pend_list) {
+        pe := pend_list[pdi]
+        if pe.Deposit > 0 {
+            old_pending_ugnot = old_pending_ugnot + pe.Deposit
+            var pdest str = pe.Payer
+            if len(pdest) == 0 { pdest = pe.ValAddr }
+            var cur_pcs []std.Coin = make([]std.Coin, 0)
+            if map_has(bal_map, pdest) { cur_pcs = map_get(bal_map, pdest) }
+            var p_cs []std.Coin = make([]std.Coin, 0)
+            push(mut p_cs, std.Coin{Denom: "ugnot", Amount: pe.Deposit})
+            new_pcs, padd_err := std.CoinsAdd(cur_pcs, p_cs)
+            if padd_err != "" {
+                release_home_lock(lock_fd)
+                print_str("CRITICAL gnoland export error: pending deposit refund overflow for " + pdest + ": " + padd_err + "\n")
+                return 1
+            }
+            map_set(mut bal_map, pdest, new_pcs)
+            refunded_bonds_ugnot = refunded_bonds_ugnot + pe.Deposit
+        }
+        pdi++
+    }
+
     // Verify exact ugnot supply conservation across export!
     bal_keys := map_keys(bal_map)
     var exp_liquid_ugnot i64 = 0
@@ -11569,9 +11605,9 @@ func run_gnoland_export() i64 {
         if ug > 0 { exp_liquid_ugnot = exp_liquid_ugnot + ug }
         bki++
     }
-    if exp_liquid_ugnot + kept_bonds_ugnot + retained_nonref_ugnot != old_liquid_ugnot + old_bonds_ugnot {
+    if exp_liquid_ugnot + kept_bonds_ugnot + retained_nonref_ugnot != old_liquid_ugnot + old_bonds_ugnot + old_pending_ugnot {
         release_home_lock(lock_fd)
-        print_str("CRITICAL gnoland export error: ugnot supply conservation check failed (old=" + i64_to_str(old_liquid_ugnot + old_bonds_ugnot) + ", exported=" + i64_to_str(exp_liquid_ugnot + kept_bonds_ugnot + retained_nonref_ugnot) + ")\n")
+        print_str("CRITICAL gnoland export error: ugnot supply conservation check failed (old=" + i64_to_str(old_liquid_ugnot + old_bonds_ugnot + old_pending_ugnot) + ", exported=" + i64_to_str(exp_liquid_ugnot + kept_bonds_ugnot + retained_nonref_ugnot) + ")\n")
         return 1
     }
 
@@ -12015,6 +12051,26 @@ func main() i64 {
                     return 1
                 }
                 push(mut g_params, "valset/genesis_bond_default=" + i64_to_str(gb_v))
+                gi = gi + 2
+            } else if ga == "--valset-timelock" {
+                gv, ok := require_flag_value("genesis init", ga, gi)
+                if !ok { return 1 }
+                tl_v, tl_ok := storage.ParseI64Dec(gv)
+                if !tl_ok || !gnoland.ValsetTimelockValid(tl_v) {
+                    print_str("gnoland genesis init error: --valset-timelock must be in [0, " + i64_to_str(gnoland.VALSET_MAX_TIMELOCK) + "]\n")
+                    return 1
+                }
+                push(mut g_params, "valset/timelock_blocks=" + i64_to_str(tl_v))
+                gi = gi + 2
+            } else if ga == "--upgrade-min-lead" {
+                gv, ok := require_flag_value("genesis init", ga, gi)
+                if !ok { return 1 }
+                ml_v, ml_ok := storage.ParseI64Dec(gv)
+                if !ml_ok || ml_v < 0 || ml_v > gnoland.UPG_MAX_LEAD_BLOCKS {
+                    print_str("gnoland genesis init error: --upgrade-min-lead must be in [0, " + i64_to_str(gnoland.UPG_MAX_LEAD_BLOCKS) + "]\n")
+                    return 1
+                }
+                push(mut g_params, "upgrade/min_lead_blocks=" + i64_to_str(ml_v))
                 gi = gi + 2
             } else {
                 print_str("gnoland genesis init error: unknown option: " + ga + "\n")

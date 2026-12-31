@@ -438,6 +438,597 @@ func parse_fee_coin(fee_s str) (std.Coin, str) {
     return std.ParseCoin(fee_s)
 }
 
+func ms_parse_subkey_spec(spec str) (crypto.MultisigSubKey, str) {
+    empty := crypto.MultisigSubKey{Kind: 0, Data: make([]u8, 0)}
+    if vm.HasPrefixStr(spec, "ed25519:") {
+        hx := str_slice(spec, 8, len(spec))
+        bz := crypto.HexToBytes(hx)
+        if len(bz) != 32 { return empty, "invalid ed25519 pubkey hex length (want 64 hex chars)" }
+        return crypto.MultisigSubKeyEd25519(crypto.PubKeyEd25519{Data: bz}), ""
+    }
+    if vm.HasPrefixStr(spec, "secp256k1:") {
+        hx := str_slice(spec, 10, len(spec))
+        bz := crypto.HexToBytes(hx)
+        if len(bz) != 33 { return empty, "invalid secp256k1 compressed pubkey hex length (want 66 hex chars)" }
+        return crypto.MultisigSubKeySecp256k1(crypto.PubKeySecp256k1{Data: bz}), ""
+    }
+    if len(spec) == 64 {
+        bz := crypto.HexToBytes(spec)
+        if len(bz) == 32 {
+            return crypto.MultisigSubKeyEd25519(crypto.PubKeyEd25519{Data: bz}), ""
+        }
+    }
+    if len(spec) == 66 {
+        bz := crypto.HexToBytes(spec)
+        if len(bz) == 33 {
+            return crypto.MultisigSubKeySecp256k1(crypto.PubKeySecp256k1{Data: bz}), ""
+        }
+    }
+    return empty, "invalid --pubkey spec (want ed25519:<64hex>, secp256k1:<66hex>, or raw 64/66 hex): " + spec
+}
+
+func ms_load_descriptor(path str) (crypto.PubKeyMultisigThreshold, crypto.Address, str) {
+    empty_pk := crypto.PubKeyMultisigThreshold{K: 0, Pubkeys: make([]crypto.MultisigSubKey, 0)}
+    empty_addr := crypto.ZeroAddress()
+    if !file_exists(path) {
+        return empty_pk, empty_addr, "multisig descriptor file not found: " + path
+    }
+    raw := file_read_text(path)
+    hx, ok := json_extract_str_after(raw, "pubkey_amino_hex")
+    if !ok || len(hx) == 0 {
+        return empty_pk, empty_addr, "missing pubkey_amino_hex in multisig descriptor: " + path
+    }
+    bz := crypto.HexToBytes(hx)
+    mpk, derr := crypto.DecodeMultisigPubkeyAmino(bz)
+    if derr != "" {
+        return empty_pk, empty_addr, "invalid multisig descriptor: " + derr
+    }
+    if len(mpk.Pubkeys) > sdk.TX_SIG_LIMIT {
+        return empty_pk, empty_addr, "multisig pubkey count " + i64_to_str(len(mpk.Pubkeys)) + " exceeds TX_SIG_LIMIT (" + i64_to_str(sdk.TX_SIG_LIMIT) + ")"
+    }
+    addr := crypto.MultisigPubkeyAddress(mpk)
+    decl_addr, has_da := json_extract_str_after(raw, "address")
+    if has_da && len(decl_addr) > 0 && decl_addr != crypto.AddressToBech32(addr) {
+        return empty_pk, empty_addr, "multisig descriptor address mismatch"
+    }
+    return mpk, addr, ""
+}
+
+func ms_parse_nonneg_i64(s str) (i64, bool) {
+    if len(s) == 0 || len(s) > 18 { return 0, false }
+    var i i64 = 0
+    for i < len(s) {
+        c := str_byte(s, i)
+        if c < 48 || c > 57 { return 0, false }
+        i++
+    }
+    return str_to_i64(s), true
+}
+
+func ms_verify_subkey_sig(sk crypto.MultisigSubKey, sdoc []u8, sig []u8) bool {
+    if sk.Kind == crypto.SUBKEY_KIND_ED25519 {
+        return crypto.Ed25519PubkeyVerify(crypto.PubKeyEd25519{Data: sk.Data}, sdoc, sig)
+    }
+    if sk.Kind == crypto.SUBKEY_KIND_SECP256K1 {
+        return crypto.Secp256k1PubkeyVerify(crypto.PubKeySecp256k1{Data: sk.Data}, sdoc, sig)
+    }
+    return false
+}
+
+func run_gnokey_multisig() i64 {
+    if args_len() < 3 || args_get(2) == "--help" || args_get(2) == "-h" {
+        print_str("usage:\n  gnokey multisig create --threshold <K> --pubkey <ed25519:<hex>|secp256k1:<hex>> ... [--out <ms.json>]\n  gnokey multisig make-tx --multisig <ms.json> --out <tx.hex> [--gas-wanted N] [--gas-fee <coins>] [--memo <str>] <send|update-validator|cancel-valset-update|schedule-upgrade|cancel-upgrade> ...\n  gnokey multisig sign --tx <tx.hex> --multisig <ms.json> --index <i_0based> --chain-id <id> --account-number <n> --account-sequence <s> --out <sig.json> (--secret <seed> | --secp256k1-hex <64hex>)\n  gnokey multisig combine --tx <tx.hex> --multisig <ms.json> --sig <sig0.json> ... [--omit-pubkey] --out <signed.hex>\n")
+        if args_len() < 3 { return 1 }
+        return 0
+    }
+    sub := args_get(2)
+    if sub == "create" {
+        var threshold i64 = 0
+        var has_k bool = false
+        var pks_raw []str = make([]str, 0)
+        var out_p str = ""
+        var i i64 = 3
+        for i < args_len() {
+            a := args_get(i)
+            if a == "--threshold" || a == "-k" {
+                if i + 1 >= args_len() { print_str("gnokey multisig create error: missing value for " + a + "\n")
+                    return 1 }
+                kv, ok := ms_parse_nonneg_i64(args_get(i + 1))
+                if !ok || kv < 1 { print_str("gnokey multisig create error: invalid --threshold\n")
+                    return 1 }
+                threshold = kv
+                has_k = true
+                i = i + 2
+            } else if a == "--pubkey" {
+                if i + 1 >= args_len() { print_str("gnokey multisig create error: missing value for --pubkey\n")
+                    return 1 }
+                push(mut pks_raw, args_get(i + 1))
+                i = i + 2
+            } else if a == "--out" || a == "-o" {
+                if i + 1 >= args_len() { print_str("gnokey multisig create error: missing value for " + a + "\n")
+                    return 1 }
+                out_p = args_get(i + 1)
+                i = i + 2
+            } else {
+                print_str("gnokey multisig create error: unknown option: " + a + "\n")
+                return 1
+            }
+        }
+        if !has_k || len(pks_raw) == 0 {
+            print_str("gnokey multisig create error: --threshold <K> and at least one --pubkey are required\n")
+            return 1
+        }
+        if len(pks_raw) > sdk.TX_SIG_LIMIT {
+            print_str("gnokey multisig create error: pubkey count " + i64_to_str(len(pks_raw)) + " exceeds on-chain TX_SIG_LIMIT (" + i64_to_str(sdk.TX_SIG_LIMIT) + ")\n")
+            return 1
+        }
+        var subs []crypto.MultisigSubKey = make([]crypto.MultisigSubKey, 0)
+        var pk_list_js str = "["
+        var pi i64 = 0
+        for pi < len(pks_raw) {
+            sk, serr := ms_parse_subkey_spec(pks_raw[pi])
+            if serr != "" {
+                print_str("gnokey multisig create error: " + serr + "\n")
+                return 1
+            }
+            push(mut subs, sk)
+            var kind_s str = "ed25519"
+            if sk.Kind == crypto.SUBKEY_KIND_SECP256K1 { kind_s = "secp256k1" }
+            if pi > 0 { pk_list_js = pk_list_js + "," }
+            pk_list_js = pk_list_js + "\"" + kind_s + ":" + crypto.BytesToHex(sk.Data) + "\""
+            pi++
+        }
+        pk_list_js = pk_list_js + "]"
+        mpk, merr := crypto.NewMultisigPubkey(threshold, subs)
+        if merr != "" {
+            print_str("gnokey multisig create error: " + merr + "\n")
+            return 1
+        }
+        ms_addr := crypto.MultisigPubkeyAddress(mpk)
+        ms_b32 := crypto.AddressToBech32(ms_addr)
+        pk_amino_hex := crypto.BytesToHex(crypto.MultisigPubkeyAminoBytes(mpk))
+        doc := "{\n  \"address\": \"" + ms_b32 + "\",\n  \"threshold\": " + i64_to_str(threshold) + ",\n  \"pubkeys\": " + pk_list_js + ",\n  \"pubkey_amino_hex\": \"" + pk_amino_hex + "\"\n}\n"
+        if len(out_p) > 0 {
+            werr := storage.WriteFileAtomic(out_p, str_to_bytes(doc))
+            if werr != "" {
+                print_str("gnokey multisig create error: cannot write " + out_p + ": " + werr + "\n")
+                return 1
+            }
+        }
+        print_str("address=" + ms_b32 + " threshold=" + i64_to_str(threshold) + " pubkeys=" + i64_to_str(len(subs)) + " pubkey_amino_hex=" + pk_amino_hex + "\n")
+        return 0
+    }
+
+    if sub == "make-tx" {
+        var ms_path str = ""
+        var out_p str = ""
+        var gas_w i64 = 200000
+        var gas_fee_s str = "1000ugnot"
+        var memo_s str = ""
+        var pos []str = make([]str, 0)
+        var i i64 = 3
+        for i < args_len() {
+            a := args_get(i)
+            if a == "--multisig" {
+                if i + 1 >= args_len() { print_str("gnokey multisig make-tx error: missing --multisig\n")
+                    return 1 }
+                ms_path = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--out" || a == "-o" {
+                if i + 1 >= args_len() { print_str("gnokey multisig make-tx error: missing --out\n")
+                    return 1 }
+                out_p = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--gas-wanted" {
+                if i + 1 >= args_len() { print_str("gnokey multisig make-tx error: missing --gas-wanted\n")
+                    return 1 }
+                gv, ok := ms_parse_nonneg_i64(args_get(i + 1))
+                if !ok || gv < 1 { print_str("gnokey multisig make-tx error: invalid --gas-wanted\n")
+                    return 1 }
+                gas_w = gv
+                    i = i + 2
+            } else if a == "--gas-fee" {
+                if i + 1 >= args_len() { print_str("gnokey multisig make-tx error: missing --gas-fee\n")
+                    return 1 }
+                gas_fee_s = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--memo" {
+                if i + 1 >= args_len() { print_str("gnokey multisig make-tx error: missing --memo\n")
+                    return 1 }
+                memo_s = args_get(i + 1)
+                    i = i + 2
+            } else if len(a) > 0 && str_byte(a, 0) == 45 {
+                print_str("gnokey multisig make-tx error: unknown option: " + a + "\n")
+                return 1
+            } else {
+                push(mut pos, a)
+                    i++
+            }
+        }
+        if ms_path == "" || out_p == "" || len(pos) < 1 {
+            print_str("gnokey multisig make-tx error: --multisig, --out, and message subcommand are required\n")
+            return 1
+        }
+        _, ms_addr, merr := ms_load_descriptor(ms_path)
+        if merr != "" { print_str("gnokey multisig make-tx error: " + merr + "\n")
+            return 1 }
+        fee_c, ferr := parse_fee_coin(gas_fee_s)
+        if ferr != "" { print_str("gnokey multisig make-tx error: " + ferr + "\n")
+            return 1 }
+        var msgs []std.MsgData = make([]std.MsgData, 0)
+        msub := pos[0]
+        if msub == "send" && len(pos) == 3 {
+            to_a, taerr := crypto.AddressFromBech32(pos[1])
+            if taerr != "" { print_str("gnokey multisig make-tx error: invalid to address: " + taerr + "\n")
+                return 1 }
+            cs, cerr := std.ParseCoins(pos[2])
+            if cerr != "" { print_str("gnokey multisig make-tx error: invalid coins: " + cerr + "\n")
+                return 1 }
+            var signers []crypto.Address = make([]crypto.Address, 0)
+            push(mut signers, ms_addr)
+            push(mut msgs, std.MsgData{TypeURL: sdk.TYPE_URL_MSG_SEND, Signers: signers, Payload: sdk.EncodeMsgSend(sdk.MsgSend{FromAddress: ms_addr, ToAddress: to_a, Amount: cs})})
+        } else if msub == "schedule-upgrade" && len(pos) == 3 {
+            uh, ok1 := ms_parse_nonneg_i64(pos[1])
+            uv, ok2 := ms_parse_nonneg_i64(pos[2])
+            if !ok1 || uh < 1 || !ok2 || uv < 1 { print_str("gnokey multisig make-tx error: invalid schedule-upgrade args\n")
+                return 1 }
+            push(mut msgs, gnoland.MakeMsgScheduleUpgradeData(gnoland.MsgScheduleUpgrade{Authority: ms_addr, Height: uh, RulesVersion: uv}))
+        } else if msub == "cancel-upgrade" && len(pos) == 3 {
+            uh, ok1 := ms_parse_nonneg_i64(pos[1])
+            uv, ok2 := ms_parse_nonneg_i64(pos[2])
+            if !ok1 || uh < 1 || !ok2 || uv < 1 { print_str("gnokey multisig make-tx error: invalid cancel-upgrade args\n")
+                return 1 }
+            push(mut msgs, gnoland.MakeMsgCancelUpgradeData(gnoland.MsgCancelUpgrade{Authority: ms_addr, Height: uh, RulesVersion: uv}))
+        } else if msub == "update-validator" && len(pos) == 4 {
+            pk_raw := pos[1]
+            var pk_bz []u8 = make([]u8, 0)
+            if len(pk_raw) == 64 { pk_bz = crypto.HexToBytes(pk_raw) } else { pk_bz = gnoland.GnolandDecodeBase64(pk_raw) }
+            pwr, ok1 := ms_parse_nonneg_i64(pos[2])
+            dep, ok2 := ms_parse_nonneg_i64(pos[3])
+            if len(pk_bz) != 32 || !ok1 || !ok2 { print_str("gnokey multisig make-tx error: invalid update-validator args\n")
+                return 1 }
+            push(mut msgs, gnoland.MakeMsgUpdateValidatorData(gnoland.MsgUpdateValidator{Authority: ms_addr, PubKey: pk_bz, Power: pwr, Deposit: dep}))
+        } else if msub == "cancel-valset-update" && len(pos) == 3 {
+            pk_raw := pos[1]
+            var pk_bz []u8 = make([]u8, 0)
+            if len(pk_raw) == 64 { pk_bz = crypto.HexToBytes(pk_raw) } else { pk_bz = gnoland.GnolandDecodeBase64(pk_raw) }
+            eh, ok1 := ms_parse_nonneg_i64(pos[2])
+            if len(pk_bz) != 32 || !ok1 || eh < 1 { print_str("gnokey multisig make-tx error: invalid cancel-valset-update args\n")
+                return 1 }
+            push(mut msgs, gnoland.MakeMsgCancelValsetUpdateData(gnoland.MsgCancelValsetUpdate{Authority: ms_addr, PubKey: pk_bz, ExecHeight: eh}))
+        } else {
+            print_str("gnokey multisig make-tx error: unsupported subcommand or argument count: " + msub + "\n")
+            return 1
+        }
+        fee := std.Fee{GasWanted: gas_w, GasFee: fee_c}
+        raw := sdk.EncodeTx(std.Tx{Msgs: msgs, Fee: fee, Signatures: make([]std.Signature, 0), Memo: memo_s})
+        hx := gnoland.BytesToHex(raw)
+        werr := storage.WriteFileAtomic(out_p, str_to_bytes(hx + "\n"))
+        if werr != "" { print_str("gnokey multisig make-tx error: cannot write " + out_p + ": " + werr + "\n")
+            return 1 }
+        print_str("unsigned_tx_ok tx_sha256=" + tmhash.SumHex(raw) + " from=" + crypto.AddressToBech32(ms_addr) + " type=" + msgs[0].TypeURL + " out=" + out_p + "\n")
+        return 0
+    }
+
+    if sub == "sign" {
+        var tx_path str = ""
+        var ms_path str = ""
+        var idx i64 = -1
+        var chain_id str = ""
+        var acc_num i64 = 0
+        var has_acc bool = false
+        var seq i64 = 0
+        var has_seq bool = false
+        var out_p str = ""
+        var secret_s str = ""
+        var secp_hex str = ""
+        var allow_multi_msg bool = false
+        var i i64 = 3
+        for i < args_len() {
+            a := args_get(i)
+            if a == "--tx" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --tx\n")
+                    return 1 }
+                tx_path = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--multisig" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --multisig\n")
+                    return 1 }
+                ms_path = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--index" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --index\n")
+                    return 1 }
+                iv, ok := ms_parse_nonneg_i64(args_get(i + 1))
+                if !ok { print_str("gnokey multisig sign error: invalid --index\n")
+                    return 1 }
+                idx = iv
+                    i = i + 2
+            } else if a == "--chain-id" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --chain-id\n")
+                    return 1 }
+                chain_id = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--account-number" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --account-number\n")
+                    return 1 }
+                av, ok := ms_parse_nonneg_i64(args_get(i + 1))
+                if !ok { print_str("gnokey multisig sign error: invalid --account-number\n")
+                    return 1 }
+                acc_num = av
+                    has_acc = true
+                    i = i + 2
+            } else if a == "--account-sequence" || a == "--sequence" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing " + a + "\n")
+                    return 1 }
+                sv, ok := ms_parse_nonneg_i64(args_get(i + 1))
+                if !ok { print_str("gnokey multisig sign error: invalid " + a + "\n")
+                    return 1 }
+                seq = sv
+                    has_seq = true
+                    i = i + 2
+            } else if a == "--out" || a == "-o" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --out\n")
+                    return 1 }
+                out_p = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--secret" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --secret\n")
+                    return 1 }
+                secret_s = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--secp256k1-hex" {
+                if i + 1 >= args_len() { print_str("gnokey multisig sign error: missing --secp256k1-hex\n")
+                    return 1 }
+                secp_hex = args_get(i + 1)
+                i = i + 2
+            } else if a == "--allow-multi-msg" {
+                allow_multi_msg = true
+                i = i + 1
+            } else {
+                print_str("gnokey multisig sign error: unknown option: " + a + "\n")
+                return 1
+            }
+        }
+        if tx_path == "" || ms_path == "" || idx < 0 || chain_id == "" || !has_acc || !has_seq || out_p == "" || (secret_s == "" && secp_hex == "") {
+            print_str("gnokey multisig sign error: --tx, --multisig, --index, --chain-id, --account-number, --account-sequence, --out, and (--secret | --secp256k1-hex) are required\n")
+            return 1
+        }
+        mpk, ms_addr, merr := ms_load_descriptor(ms_path)
+        if merr != "" { print_str("gnokey multisig sign error: " + merr + "\n")
+            return 1 }
+        if idx >= len(mpk.Pubkeys) {
+            print_str("gnokey multisig sign error: --index " + i64_to_str(idx) + " out of range [0, " + i64_to_str(len(mpk.Pubkeys) - 1) + "]\n")
+            return 1
+        }
+        raw_tx := load_tx_bytes_arg(tx_path)
+        if len(raw_tx) == 0 { print_str("gnokey multisig sign error: unreadable --tx file: " + tx_path + "\n")
+            return 1 }
+        tx0, derr := sdk.DecodeTx(raw_tx)
+        if derr != "" { print_str("gnokey multisig sign error: invalid tx: " + derr + "\n")
+            return 1 }
+        tx, herr := gnoland.GnolandHydrateTxSigners(tx0)
+        if herr != "" { print_str("gnokey multisig sign error: hydrate signers failed: " + herr + "\n")
+            return 1 }
+        if len(tx.Msgs) == 0 || len(tx.Msgs[0].Signers) == 0 {
+            print_str("gnokey multisig sign error: tx has no messages or signers\n")
+            return 1
+        }
+        if len(tx.Msgs) != 1 && !allow_multi_msg {
+            print_str("gnokey multisig sign error: refusing multi-message tx (" + i64_to_str(len(tx.Msgs)) + " msgs) without explicit --allow-multi-msg\n")
+            return 1
+        }
+        ms_b32 := crypto.AddressToBech32(ms_addr)
+        var mi i64 = 0
+        for mi < len(tx.Msgs) {
+            if len(tx.Msgs[mi].Signers) != 1 || crypto.AddressToBech32(tx.Msgs[mi].Signers[0]) != ms_b32 {
+                print_str("gnokey multisig sign error: tx message " + i64_to_str(mi) + " signer does not match multisig address " + ms_b32 + "\n")
+                return 1
+            }
+            mi++
+        }
+        // Build & fail-closed verify full human-readable canonical JSON SignDoc so signers NEVER blind-sign!
+        sdoc_json, _ := gnoland.GnolandBuildAminoSignDocs(chain_id, acc_num, seq, tx)
+        if len(sdoc_json) == 0 {
+            print_str("gnokey multisig sign error: refusing tx with unsupported/unrenderable message payload\n")
+            return 1
+        }
+        sdoc := sdk.TxSignDocBytes(chain_id, acc_num, seq, tx.Fee, tx.Msgs, tx.Memo)
+        sk := mpk.Pubkeys[idx]
+        var sig []u8 = make([]u8, 0)
+        if secret_s != "" {
+            if sk.Kind != crypto.SUBKEY_KIND_ED25519 {
+                print_str("gnokey multisig sign error: multisig index " + i64_to_str(idx) + " is not an Ed25519 key\n")
+                return 1
+            }
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", secret_s)
+            if kerr != "" { print_str("gnokey multisig sign error: " + kerr + "\n")
+                return 1 }
+            if !crypto.BytesEqCt(rec.PubKey.Data, sk.Data) {
+                print_str("gnokey multisig sign error: secret pubkey does not match multisig index " + i64_to_str(idx) + "\n")
+                return 1
+            }
+            s_ed, serr := crypto.Ed25519PrivkeySign(rec.PrivKey, sdoc)
+            if serr != "" { print_str("gnokey multisig sign error: " + serr + "\n")
+                return 1 }
+            sig = s_ed
+        } else {
+            if sk.Kind != crypto.SUBKEY_KIND_SECP256K1 {
+                print_str("gnokey multisig sign error: multisig index " + i64_to_str(idx) + " is not a secp256k1 key\n")
+                return 1
+            }
+            pv_bz := crypto.HexToBytes(secp_hex)
+            pk_secp, pkerr := crypto.Secp256k1PrivkeyPubkey(pv_bz)
+            if pkerr != "" || !crypto.BytesEqCt(pk_secp.Data, sk.Data) {
+                print_str("gnokey multisig sign error: secp256k1 key does not match multisig index " + i64_to_str(idx) + "\n")
+                return 1
+            }
+            s_ec, serr := crypto.Secp256k1PrivkeySign(pv_bz, sdoc)
+            if serr != "" { print_str("gnokey multisig sign error: " + serr + "\n")
+                return 1 }
+            sig = s_ec
+        }
+        tx_sha := tmhash.SumHex(raw_tx)
+        sig_doc := "{\n  \"index\": " + i64_to_str(idx) + ",\n  \"tx_sha256\": \"" + tx_sha + "\",\n  \"chain_id\": \"" + chain_id + "\",\n  \"account_number\": \"" + i64_to_str(acc_num) + "\",\n  \"account_sequence\": \"" + i64_to_str(seq) + "\",\n  \"sig_hex\": \"" + crypto.BytesToHex(sig) + "\"\n}\n"
+        werr := storage.WriteFileAtomic(out_p, str_to_bytes(sig_doc))
+        if werr != "" { print_str("gnokey multisig sign error: cannot write " + out_p + ": " + werr + "\n")
+            return 1 }
+        print_str("sign_doc=" + bytes_to_str(sdoc_json) + "\n")
+        print_str("multisig_signed index=" + i64_to_str(idx) + " from=" + ms_b32 + " msgs=" + i64_to_str(len(tx.Msgs)) + " tx_sha256=" + tx_sha + " out=" + out_p + "\n")
+        return 0
+    }
+
+    if sub == "combine" {
+        var tx_path str = ""
+        var ms_path str = ""
+        var sig_paths []str = make([]str, 0)
+        var omit_pk bool = false
+        var out_p str = ""
+        var i i64 = 3
+        for i < args_len() {
+            a := args_get(i)
+            if a == "--tx" {
+                if i + 1 >= args_len() { print_str("gnokey multisig combine error: missing --tx\n")
+                    return 1 }
+                tx_path = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--multisig" {
+                if i + 1 >= args_len() { print_str("gnokey multisig combine error: missing --multisig\n")
+                    return 1 }
+                ms_path = args_get(i + 1)
+                    i = i + 2
+            } else if a == "--sig" {
+                if i + 1 >= args_len() { print_str("gnokey multisig combine error: missing --sig\n")
+                    return 1 }
+                push(mut sig_paths, args_get(i + 1))
+                    i = i + 2
+            } else if a == "--omit-pubkey" {
+                omit_pk = true
+                    i = i + 1
+            } else if a == "--out" || a == "-o" {
+                if i + 1 >= args_len() { print_str("gnokey multisig combine error: missing --out\n")
+                    return 1 }
+                out_p = args_get(i + 1)
+                    i = i + 2
+            } else {
+                print_str("gnokey multisig combine error: unknown option: " + a + "\n")
+                return 1
+            }
+        }
+        if tx_path == "" || ms_path == "" || len(sig_paths) == 0 || out_p == "" {
+            print_str("gnokey multisig combine error: --tx, --multisig, --sig, and --out are required\n")
+            return 1
+        }
+        mpk, ms_addr_c, merr := ms_load_descriptor(ms_path)
+        if merr != "" { print_str("gnokey multisig combine error: " + merr + "\n")
+            return 1 }
+        raw_tx := load_tx_bytes_arg(tx_path)
+        if len(raw_tx) == 0 { print_str("gnokey multisig combine error: unreadable --tx file\n")
+            return 1 }
+        tx0, derr := sdk.DecodeTx(raw_tx)
+        if derr != "" { print_str("gnokey multisig combine error: invalid tx: " + derr + "\n")
+            return 1 }
+        tx, herr := gnoland.GnolandHydrateTxSigners(tx0)
+        if herr != "" { print_str("gnokey multisig combine error: hydrate signers failed: " + herr + "\n")
+            return 1 }
+        if len(tx.Msgs) == 0 {
+            print_str("gnokey multisig combine error: tx has no messages\n")
+            return 1
+        }
+        ms_b32_c := crypto.AddressToBech32(ms_addr_c)
+        var cmi i64 = 0
+        for cmi < len(tx.Msgs) {
+            if len(tx.Msgs[cmi].Signers) != 1 || crypto.AddressToBech32(tx.Msgs[cmi].Signers[0]) != ms_b32_c {
+                print_str("gnokey multisig combine error: tx message " + i64_to_str(cmi) + " signer does not match multisig address " + ms_b32_c + "\n")
+                return 1
+            }
+            cmi++
+        }
+        want_sha := tmhash.SumHex(raw_tx)
+
+        var ref_chain str = ""
+        var ref_acc i64 = -1
+        var ref_seq i64 = -1
+        var seen_idx Map[i64, bool] = make(Map[i64, bool])
+        var indices []i64 = make([]i64, 0)
+        var entries []crypto.MultisigSigEntry = make([]crypto.MultisigSigEntry, 0)
+        var si i64 = 0
+        for si < len(sig_paths) {
+            sp := sig_paths[si]
+            if !file_exists(sp) { print_str("gnokey multisig combine error: sig file not found: " + sp + "\n")
+                return 1 }
+            sr := file_read_text(sp)
+            s_sha, ok_sh := json_extract_str_after(sr, "tx_sha256")
+            s_cid, ok_ci := json_extract_str_after(sr, "chain_id")
+            s_acc_s, ok_ac := json_extract_str_after(sr, "account_number")
+            s_seq_s, ok_sq := json_extract_str_after(sr, "account_sequence")
+            s_hex, ok_hx := json_extract_str_after(sr, "sig_hex")
+            idx_pos := str_find(sr, "\"index\"")
+            if !ok_sh || !ok_ci || !ok_ac || !ok_sq || !ok_hx || idx_pos < 0 {
+                print_str("gnokey multisig combine error: malformed partial sig file: " + sp + "\n")
+                return 1
+            }
+            var ip i64 = idx_pos + 7
+            for ip < len(sr) && (str_byte(sr, ip) < 48 || str_byte(sr, ip) > 57) { ip++ }
+            var ie i64 = ip
+            for ie < len(sr) && str_byte(sr, ie) >= 48 && str_byte(sr, ie) <= 57 { ie++ }
+            s_idx, ok_ix := ms_parse_nonneg_i64(str_slice(sr, ip, ie))
+            s_acc, ok_an := ms_parse_nonneg_i64(s_acc_s)
+            s_seq, ok_sn := ms_parse_nonneg_i64(s_seq_s)
+            if !ok_ix || !ok_an || !ok_sn || s_idx >= len(mpk.Pubkeys) {
+                print_str("gnokey multisig combine error: invalid index/account/sequence in " + sp + "\n")
+                return 1
+            }
+            if s_sha != want_sha {
+                print_str("gnokey multisig combine error: tx_sha256 mismatch in " + sp + "\n")
+                return 1
+            }
+            if si == 0 {
+                ref_chain = s_cid
+                    ref_acc = s_acc
+                    ref_seq = s_seq
+            } else if s_cid != ref_chain || s_acc != ref_acc || s_seq != ref_seq {
+                print_str("gnokey multisig combine error: mismatched chain_id/account/sequence across partial sigs\n")
+                return 1
+            }
+            if map_has(seen_idx, s_idx) {
+                print_str("gnokey multisig combine error: duplicate signer index " + i64_to_str(s_idx) + "\n")
+                return 1
+            }
+            map_set(mut seen_idx, s_idx, true)
+            sig_bz := crypto.HexToBytes(s_hex)
+            sdoc := sdk.TxSignDocBytes(ref_chain, ref_acc, ref_seq, tx.Fee, tx.Msgs, tx.Memo)
+            if !ms_verify_subkey_sig(mpk.Pubkeys[s_idx], sdoc, sig_bz) {
+                print_str("gnokey multisig combine error: cryptographic signature verification failed for index " + i64_to_str(s_idx) + "\n")
+                return 1
+            }
+            push(mut indices, s_idx)
+            push(mut entries, crypto.MultisigSigEntry{Data: sig_bz})
+            si++
+        }
+        if len(indices) < mpk.K {
+            print_str("gnokey multisig combine error: insufficient signatures (" + i64_to_str(len(indices)) + " < threshold " + i64_to_str(mpk.K) + ")\n")
+            return 1
+        }
+        signed_bz, berr := gnoland.BuildMultisigSignedTx(mpk, indices, entries, !omit_pk, tx.Msgs, tx.Fee, tx.Memo)
+        if berr != "" {
+            print_str("gnokey multisig combine error: " + berr + "\n")
+            return 1
+        }
+        werr := storage.WriteFileAtomic(out_p, str_to_bytes(gnoland.BytesToHex(signed_bz) + "\n"))
+        if werr != "" {
+            print_str("gnokey multisig combine error: cannot write " + out_p + ": " + werr + "\n")
+            return 1
+        }
+        print_str("multisig_combined sigs=" + i64_to_str(len(indices)) + " threshold=" + i64_to_str(mpk.K) + " tx_hash=" + tmhash.SumHex(signed_bz) + " out=" + out_p + "\n")
+        return 0
+    }
+
+    print_str("gnokey multisig error: unknown subcommand: " + sub + "\n")
+    return 1
+}
+
 func main() i64 {
     if args_len() < 2 {
         print_str("usage:\n  gnokey version\n  gnokey add <name> --mnemonic \"<words>\" [--password <pw>] [--home <dir>]\n  gnokey list [--home <dir>]\n  gnokey show <name> [--home <dir>]\n  gnokey addr <name> <secret>\n  gnokey query <status|balance|account|render|qeval|paths|file|funcs> [--remote host:port] [--jsonrpc] [args...]\n  gnokey maketx <send|addpkg|call|run> [--key <name>] [--remote host:port] [--broadcast] [--gas-wanted N] [--gas-fee 1000000ugnot] ...\n  gnokey cla sign <secret> <text>\n")
@@ -455,8 +1046,11 @@ func main() i64 {
             print_str("error: " + err + "\n")
             return 1
         }
-        print_str("name=" + rec.Name + " g1=" + rec.Bech32G1 + " aion1=" + rec.Bech32Aion1 + "\n")
+        print_str("name=" + rec.Name + " g1=" + rec.Bech32G1 + " aion1=" + rec.Bech32Aion1 + " ed25519_pubkey_hex=" + crypto.BytesToHex(rec.PubKey.Data) + "\n")
         return 0
+    }
+    if cmd == "multisig" {
+        return run_gnokey_multisig()
     }
 
     // Parse optional flags anywhere in args[2..]
@@ -527,7 +1121,7 @@ func main() i64 {
         } else if (a == "--account-number" || a == "-account-number") && ai + 1 < args_len() {
             acc_num_flag = str_to_i64(args_get(ai + 1))
             ai = ai + 2
-        } else if (a == "--sequence" || a == "-sequence") && ai + 1 < args_len() {
+        } else if (a == "--sequence" || a == "-sequence" || a == "--account-sequence") && ai + 1 < args_len() {
             seq_flag = str_to_i64(args_get(ai + 1))
             ai = ai + 2
         } else if a == "--broadcast" {
@@ -1600,7 +2194,87 @@ func main() i64 {
             return 0
         }
 
-        print_str("usage: gnokey maketx <send|addpkg|call|run|schedule-upgrade|update-validator> [--key <name>] [--remote host:port] [--broadcast] ...\n")
+        // MsgCancelUpgrade (P1b): clears scheduled upgrade matching (height, rules_version).
+        if sub == "cancel-upgrade" && len(pos_args) >= 5 {
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
+            if kerr != "" { print_str("error: " + kerr + "\n")
+                return 1 }
+            chain_id := pos_args[2]
+            up_h := str_to_i64(pos_args[3])
+            up_v := str_to_i64(pos_args[4])
+            var acc_num i64 = 0
+            var seq i64 = 0
+            if broadcast {
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
+                if aerr != "" { print_str("error: " + aerr + "\n")
+                    return 1 }
+                acc_num = an
+                    seq = sq
+            } else if len(pos_args) >= 7 {
+                acc_num = str_to_i64(pos_args[5])
+                    seq = str_to_i64(pos_args[6])
+            }
+            if up_h < 1 || up_v < 1 {
+                print_str("usage: gnokey maketx cancel-upgrade [--broadcast] <secret> <chain_id> <height> <rules_version> [<acc> <seq>]\n")
+                return 1
+            }
+            var msgs []std.MsgData = make([]std.MsgData, 0)
+            push(mut msgs, gnoland.MakeMsgCancelUpgradeData(gnoland.MsgCancelUpgrade{Authority: rec.Address, Height: up_h, RulesVersion: up_v}))
+            raw, err := keyscli.KeyscliSignMsgs(kb, "signer", chain_id, acc_num, seq, 200000, 1000, memo_flag, msgs)
+            if err != "" { print_str("error: " + err + "\n")
+                return 1 }
+            if broadcast {
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
+                print_str(bresp + "\n")
+                return broadcast_exit_code(hcode, bresp)
+            }
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
+            return 0
+        }
+
+        // MsgCancelValsetUpdate (P1b): cancels a pending timelocked validator update.
+        if sub == "cancel-valset-update" && len(pos_args) >= 5 {
+            var kb Ref[keyscli.KeyBase] = keyscli.NewKeyBase()
+            rec, kerr := keyscli.KeyBaseAddFromSecret(mut kb, "signer", pos_args[1])
+            if kerr != "" { print_str("error: " + kerr + "\n")
+                return 1 }
+            chain_id := pos_args[2]
+            pk_raw := pos_args[3]
+            eh := str_to_i64(pos_args[4])
+            var acc_num i64 = 0
+            var seq i64 = 0
+            if broadcast {
+                an, sq, aerr := fetch_account_num_seq(rhost, rport, rec.Bech32G1, false)
+                if aerr != "" { print_str("error: " + aerr + "\n")
+                    return 1 }
+                acc_num = an
+                    seq = sq
+            } else if len(pos_args) >= 7 {
+                acc_num = str_to_i64(pos_args[5])
+                    seq = str_to_i64(pos_args[6])
+            }
+            var pk_bz []u8 = make([]u8, 0)
+            if len(pk_raw) == 64 { pk_bz = crypto.HexToBytes(pk_raw) } else if len(pk_raw) > 0 { pk_bz = gnoland.GnolandDecodeBase64(pk_raw) }
+            if len(pk_bz) != 32 || eh < 1 {
+                print_str("usage: gnokey maketx cancel-valset-update [--broadcast] <secret> <chain_id> <pubkey_hex_or_b64> <exec_height> [<acc> <seq>]\n")
+                return 1
+            }
+            var msgs []std.MsgData = make([]std.MsgData, 0)
+            push(mut msgs, gnoland.MakeMsgCancelValsetUpdateData(gnoland.MsgCancelValsetUpdate{Authority: rec.Address, PubKey: pk_bz, ExecHeight: eh}))
+            raw, err := keyscli.KeyscliSignMsgs(kb, "signer", chain_id, acc_num, seq, 200000, 1000, memo_flag, msgs)
+            if err != "" { print_str("error: " + err + "\n")
+                return 1 }
+            if broadcast {
+                hcode, bresp := http_call(rhost, rport, "POST", "/broadcast_tx_commit", gnoland.BytesToHex(raw))
+                print_str(bresp + "\n")
+                return broadcast_exit_code(hcode, bresp)
+            }
+            print_str("tx_hash=" + tmhash.SumHex(raw) + " wire_bytes=" + i64_to_str(len(raw)) + " tx_hex=" + gnoland.BytesToHex(raw) + "\n")
+            return 0
+        }
+
+        print_str("usage: gnokey maketx <send|addpkg|call|run|schedule-upgrade|cancel-upgrade|update-validator|cancel-valset-update> [--key <name>] [--remote host:port] [--broadcast] ...\n")
         return 1
     }
 

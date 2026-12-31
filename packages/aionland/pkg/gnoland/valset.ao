@@ -33,11 +33,14 @@ const VALSET_KEY_GEN_BOND_PFX   str = "valset/genesis_bond/"
 const VALSET_KEY_GEN_BOND_DEF   str = "valset/genesis_bond_default"
 const VALSET_KEY_GEN_REFUND_PFX str = "valset/genesis_refundable/"
 const VALSET_KEY_GEN_OWNER_PFX  str = "valset/genesis_owner/"
+const VALSET_KEY_TIMELOCK       str = "valset/timelock_blocks"
+const VALSET_KEY_PENDING_PFX    str = "valset/pending/"
 
 const SLASH_KEY_DOUBLE_SIGN_BPS str = "slash/double_sign_bps"
 
-const TYPE_URL_MSG_UPDATE_VALIDATOR str = "/valset.MsgUpdateValidator"
-const TYPE_URL_MSG_SUBMIT_EVIDENCE  str = "/valset.MsgSubmitEvidence"
+const TYPE_URL_MSG_UPDATE_VALIDATOR      str = "/valset.MsgUpdateValidator"
+const TYPE_URL_MSG_CANCEL_VALSET_UPDATE  str = "/valset.MsgCancelValsetUpdate"
+const TYPE_URL_MSG_SUBMIT_EVIDENCE       str = "/valset.MsgSubmitEvidence"
 
 const VALSET_MIN_SLASH_BPS          i64 = 500
 const VALSET_MAX_SLASH_BPS          i64 = 10000
@@ -45,6 +48,7 @@ const VALSET_DEFAULT_SLASH_BPS      i64 = 500
 const VALSET_MAX_VALIDATORS         i64 = 128
 const VALSET_MAX_POWER              i64 = 1000000000
 const VALSET_MAX_TOTAL_POWER        i64 = 1000000000000
+const VALSET_MAX_TIMELOCK           i64 = 1000000
 const VALSET_EVIDENCE_MAX_AGE       i64 = 100000
 const VALSET_MAX_EVIDENCE_PER_BLOCK i64 = 4
 const VALSET_MAX_EVIDENCE_TX_BYTES  i64 = 4096
@@ -73,6 +77,17 @@ func ValsetPowerValid(power i64) bool
 {
     if power < 0 { return false }
     if power > VALSET_MAX_POWER { return false }
+    return true
+}
+
+func ValsetTimelockValid(blocks i64) bool
+    nopanic
+    ensures result ==> (blocks >= 0 && blocks <= VALSET_MAX_TIMELOCK)
+    ensures (blocks < 0) ==> !result
+    ensures (blocks > VALSET_MAX_TIMELOCK) ==> !result
+{
+    if blocks < 0 { return false }
+    if blocks > VALSET_MAX_TIMELOCK { return false }
     return true
 }
 
@@ -126,6 +141,70 @@ type MsgUpdateValidator struct {
     PubKey    []u8
     Power     i64
     Deposit   i64
+}
+
+type MsgCancelValsetUpdate struct {
+    Authority  crypto.Address
+    PubKey     []u8
+    ExecHeight i64
+}
+
+type ValsetPendingEntry struct {
+    ValAddr    str
+    ExecHeight i64
+    PubKeyHex  str
+    Power      i64
+    Deposit    i64
+    Payer      str
+}
+
+func EncodeMsgCancelValsetUpdate(m MsgCancelValsetUpdate) []u8 {
+    var buf []u8 = make([]u8, 0)
+    _ = amino.EncodeFieldKey(mut buf, 1, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, m.Authority.Data)
+    _ = amino.EncodeFieldKey(mut buf, 2, amino.TYP3_BYTE_LENGTH)
+    amino.EncodeByteSlice(mut buf, m.PubKey)
+    _ = amino.EncodeFieldKey(mut buf, 3, amino.TYP3_VARINT)
+    amino.EncodeVarint(mut buf, m.ExecHeight)
+    return buf
+}
+
+func DecodeMsgCancelValsetUpdate(buf []u8) (MsgCancelValsetUpdate, str) {
+    empty := MsgCancelValsetUpdate{Authority: crypto.ZeroAddress(), PubKey: make([]u8, 0), ExecHeight: 0}
+    var m MsgCancelValsetUpdate = empty
+    var off i64 = 0
+    for off < len(buf) {
+        fnum, typ, hlen, err := amino.DecodeFieldKeyAt(buf, off)
+        if err != "" { return empty, err }
+        off = off + hlen
+        if fnum == 1 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            a, ae := sdk.DecodeAddrFlex(bs)
+            if ae != "" { return empty, ae }
+            m.Authority = a
+            off = off + n
+        } else if fnum == 2 && typ == amino.TYP3_BYTE_LENGTH {
+            bs, n, e := amino.DecodeByteSliceAt(buf, off)
+            if e != "" { return empty, e }
+            m.PubKey = bs
+            off = off + n
+        } else if fnum == 3 && typ == amino.TYP3_VARINT {
+            v, n, e := amino.DecodeVarintAt(buf, off)
+            if e != "" { return empty, e }
+            m.ExecHeight = v
+            off = off + n
+        } else {
+            return empty, "unexpected field in MsgCancelValsetUpdate"
+        }
+    }
+    return m, ""
+}
+
+func MakeMsgCancelValsetUpdateData(m MsgCancelValsetUpdate) std.MsgData {
+    var signers []crypto.Address = make([]crypto.Address, 0)
+    push(mut signers, m.Authority)
+    return std.MsgData{TypeURL: TYPE_URL_MSG_CANCEL_VALSET_UPDATE, Signers: signers, Payload: EncodeMsgCancelValsetUpdate(m)}
 }
 
 type MsgSubmitEvidence struct {
@@ -609,6 +688,13 @@ func GnolandInitGenesisValidators(mut app Ref[GnoLandApp], vs Ref[types.Validato
         }
         default_bond = db
     }
+    tl_s, has_tl := sdk.CmsParamsGet(cms, VALSET_KEY_TIMELOCK)
+    if has_tl && len(tl_s) > 0 {
+        tl_v, ok_tl := valset_parse_i64_nonneg(tl_s)
+        if !ok_tl || !ValsetTimelockValid(tl_v) {
+            return "invalid genesis param valset/timelock_blocks: must be in [0, " + i64_to_str(VALSET_MAX_TIMELOCK) + "]"
+        }
+    }
     n := types.ValsetSize(vs)
     if n < 1 || n > VALSET_MAX_VALIDATORS {
         return "genesis validator count out of bounds [1, 128]"
@@ -703,37 +789,87 @@ func GnolandInitGenesisValidators(mut app Ref[GnoLandApp], vs Ref[types.Validato
 // 5. MsgUpdateValidator & MsgSubmitEvidence Handlers (Context-Only Mutations)
 // =========================================================================
 
-func GnolandUpdateValidator(mut ctx Ref[sdk.Context], m MsgUpdateValidator) str {
-    if !valset_is_initialized_cms(ctx.Cms) {
-        return "validator update refused: valset module not initialized in genesis"
+func valset_timelock_cms(cms Ref[store.CacheMultiStore]) i64 {
+    s, ok := sdk.CmsParamsGet(cms, VALSET_KEY_TIMELOCK)
+    if !ok || len(s) == 0 { return 0 }
+    v, pok := valset_parse_i64_nonneg(s)
+    if !pok || !ValsetTimelockValid(v) { return 0 }
+    return v
+}
+
+func valset_encode_pending_entry(e ValsetPendingEntry) str {
+    return i64_to_str(e.ExecHeight) + "|" + e.PubKeyHex + "|" + i64_to_str(e.Power) + "|" + i64_to_str(e.Deposit) + "|" + e.Payer
+}
+
+func valset_parse_pending_entry(val_addr str, raw str) (ValsetPendingEntry, bool) {
+    empty := ValsetPendingEntry{ValAddr: val_addr, ExecHeight: 0, PubKeyHex: "", Power: 0, Deposit: 0, Payer: ""}
+    if len(raw) == 0 { return empty, false }
+    parts := SplitChar(raw, 124) // '|'
+    if len(parts) != 5 { return empty, false }
+    eh, ok1 := valset_parse_i64_nonneg(parts[0])
+    pw, ok2 := valset_parse_i64_nonneg(parts[2])
+    dp, ok3 := valset_parse_i64_nonneg(parts[3])
+    if !ok1 || eh < 1 || !ok2 || !ValsetPowerValid(pw) || !ok3 { return empty, false }
+    if len(parts[1]) != 64 { return empty, false }
+    return ValsetPendingEntry{
+        ValAddr: val_addr, ExecHeight: eh, PubKeyHex: parts[1],
+        Power: pw, Deposit: dp, Payer: parts[4],
+    }, true
+}
+
+func valset_list_pending_cms(cms Ref[store.CacheMultiStore]) []ValsetPendingEntry {
+    var out []ValsetPendingEntry = make([]ValsetPendingEntry, 0)
+    if is_nil(cms) { return out }
+    pk := store.CmsGetKvStore(cms, "params")
+    ks, vs := store.CacheKvPrefixEntries(pk, VALSET_KEY_PENDING_PFX)
+    var i i64 = 0
+    for i < len(ks) {
+        if len(vs[i]) > 0 {
+            va := str_slice(ks[i], len(VALSET_KEY_PENDING_PFX), len(ks[i]))
+            e, ok := valset_parse_pending_entry(va, vs[i])
+            if ok {
+                push(mut out, e)
+            }
+        }
+        i++
     }
-    auth, ok := sdk.ParamsGet(ctx, VALSET_KEY_AUTHORITY)
-    if !ok || len(auth) == 0 {
-        return "validator update refused: genesis sets no valset/authority"
+    return out
+}
+
+func valset_active_non_tomb_totals_cms(cms Ref[store.CacheMultiStore], exclude_addr str) (i64, i64) {
+    addrs := valset_list_addrs_cms(cms)
+    var total_p i64 = 0
+    var active_cnt i64 = 0
+    var i i64 = 0
+    for i < len(addrs) {
+        a := addrs[i]
+        if a != exclude_addr && !valset_is_tombstoned_cms(cms, a) {
+            p := valset_get_power_cms(cms, a)
+            if p > 0 {
+                total_p = total_p + p
+                active_cnt++
+            }
+        }
+        i++
     }
+    return total_p, active_cnt
+}
+
+// Applies a validated MsgUpdateValidator immediately to `ctx.Cms`.
+// When `deposit_already_deducted` is true (timelocked EndBlock execution), `m.Deposit` was
+// already deducted from `m.Authority` at queue time and is moved directly into bond + refundable.
+func valset_apply_update_now(mut ctx Ref[sdk.Context], m MsgUpdateValidator, deposit_already_deducted bool) str {
     who := crypto.AddressToBech32(m.Authority)
-    if who != auth {
-        return "validator update refused: signer " + who + " is not valset/authority"
-    }
-    if len(m.PubKey) != 32 || crypto.Ed25519IsSmallOrder(m.PubKey) {
-        return "validator update refused: invalid 32-byte Ed25519 pubkey"
-    }
-    if !ValsetPowerValid(m.Power) {
-        return "validator update refused: power out of bounds [0, 1000000000]"
-    }
-    if m.Deposit < 0 {
-        return "validator update refused: negative deposit"
-    }
     pk := crypto.PubKeyEd25519{Data: m.PubKey}
     val_addr := crypto.Ed25519PubkeyAddress(pk)
     val_b32 := crypto.AddressToBech32(val_addr)
 
-    // Permanent tombstone guard: even governance authority can NEVER re-add a tombstoned key!
     if valset_is_tombstoned_cms(ctx.Cms, val_b32) {
         return "validator update refused: validator " + val_b32 + " is permanently tombstoned"
     }
     cur_p := valset_get_power_cms(ctx.Cms, val_b32)
     other_power, other_cnt := valset_active_totals_cms(ctx.Cms, val_b32)
+    other_non_tomb_power, _ := valset_active_non_tomb_totals_cms(ctx.Cms, val_b32)
 
     if m.Power == 0 {
         if cur_p <= 0 {
@@ -742,12 +878,10 @@ func GnolandUpdateValidator(mut ctx Ref[sdk.Context], m MsgUpdateValidator) str 
         if m.Deposit != 0 {
             return "validator update refused: deposit must be 0 when removing a validator"
         }
-        if other_power <= 0 {
-            return "validator update refused: cannot remove last active validator (total power would become 0)"
+        if other_non_tomb_power <= 0 {
+            return "validator update refused: cannot remove last active non-tombstoned validator (remaining power would become 0)"
         }
         sdk.ParamsSet(mut ctx, VALSET_KEY_POWER_PFX + val_b32, "0")
-        // Clean voluntary removal: refund ONLY refundable bond actually deposited from an account
-        // (never mints new coins from genesis-only bonds, preserving strict supply conservation!).
         cur_bond := valset_get_bond_cms(ctx.Cms, val_b32)
         ref_s, has_ref := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_REFUND_PFX + val_b32)
         var ref_amt i64 = 0
@@ -786,11 +920,13 @@ func GnolandUpdateValidator(mut ctx Ref[sdk.Context], m MsgUpdateValidator) str 
             if cur_bond > GNOLAND_MAX_I64 - m.Deposit {
                 return "validator update refused: bond overflow"
             }
-            var dep_coins []std.Coin = make([]std.Coin, 0)
-            push(mut dep_coins, std.Coin{Denom: ugnot.DENOM, Amount: m.Deposit})
-            serr := sdk.BankSubtractCoins(mut ctx, m.Authority, dep_coins)
-            if serr != "" {
-                return "validator bond deposit failed: " + serr
+            if !deposit_already_deducted {
+                var dep_coins []std.Coin = make([]std.Coin, 0)
+                push(mut dep_coins, std.Coin{Denom: ugnot.DENOM, Amount: m.Deposit})
+                serr := sdk.BankSubtractCoins(mut ctx, m.Authority, dep_coins)
+                if serr != "" {
+                    return "validator bond deposit failed: " + serr
+                }
             }
             sdk.ParamsSet(mut ctx, VALSET_KEY_BOND_PFX + val_b32, i64_to_str(cur_bond + m.Deposit))
             ref_s0, has_r0 := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_REFUND_PFX + val_b32)
@@ -819,6 +955,144 @@ func GnolandUpdateValidator(mut ctx Ref[sdk.Context], m MsgUpdateValidator) str 
     push(mut attrs, abci.EventAttribute{Key: "deposit", Value: i64_to_str(m.Deposit)})
     var evs []abci.Event = ctx.Events
     push(mut evs, abci.Event{Kind: "validator_updated", Attrs: attrs})
+    ctx.Events = evs
+    return ""
+}
+
+func GnolandUpdateValidator(mut ctx Ref[sdk.Context], m MsgUpdateValidator) str {
+    if !valset_is_initialized_cms(ctx.Cms) {
+        return "validator update refused: valset module not initialized in genesis"
+    }
+    auth, ok := sdk.ParamsGet(ctx, VALSET_KEY_AUTHORITY)
+    if !ok || len(auth) == 0 {
+        return "validator update refused: genesis sets no valset/authority"
+    }
+    who := crypto.AddressToBech32(m.Authority)
+    if who != auth {
+        return "validator update refused: signer " + who + " is not valset/authority"
+    }
+    if len(m.PubKey) != 32 || crypto.Ed25519IsSmallOrder(m.PubKey) {
+        return "validator update refused: invalid 32-byte Ed25519 pubkey"
+    }
+    if !ValsetPowerValid(m.Power) {
+        return "validator update refused: power out of bounds [0, 1000000000]"
+    }
+    if m.Deposit < 0 {
+        return "validator update refused: negative deposit"
+    }
+
+    timelock := valset_timelock_cms(ctx.Cms)
+    if timelock == 0 || ctx.BlockHeight <= 0 {
+        return valset_apply_update_now(mut ctx, m, false)
+    }
+
+    // Timelocked mode (`valset/timelock_blocks > 0`): validate eagerly, deduct deposit into
+    // separate pending escrow, and queue for atomic EndBlock execution at `ctx.BlockHeight + timelock`.
+    pk := crypto.PubKeyEd25519{Data: m.PubKey}
+    val_addr := crypto.Ed25519PubkeyAddress(pk)
+    val_b32 := crypto.AddressToBech32(val_addr)
+    if valset_is_tombstoned_cms(ctx.Cms, val_b32) {
+        return "validator update refused: validator " + val_b32 + " is permanently tombstoned"
+    }
+    prev_p, has_prev := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_PENDING_PFX + val_b32)
+    if has_prev && len(prev_p) > 0 {
+        return "validator update refused: validator " + val_b32 + " already has a pending timelocked update"
+    }
+    cur_p := valset_get_power_cms(ctx.Cms, val_b32)
+    other_power, other_cnt := valset_active_totals_cms(ctx.Cms, val_b32)
+    other_non_tomb_power, _ := valset_active_non_tomb_totals_cms(ctx.Cms, val_b32)
+    if m.Power == 0 {
+        if cur_p <= 0 {
+            return "validator update refused: validator " + val_b32 + " is not active"
+        }
+        if m.Deposit != 0 {
+            return "validator update refused: deposit must be 0 when removing a validator"
+        }
+        if other_non_tomb_power <= 0 {
+            return "validator update refused: cannot remove last active non-tombstoned validator"
+        }
+    } else {
+        if cur_p <= 0 && other_cnt >= VALSET_MAX_VALIDATORS {
+            return "validator update refused: max validator count (128) reached"
+        }
+        if other_power > VALSET_MAX_TOTAL_POWER - m.Power {
+            return "validator update refused: total voting power overflow"
+        }
+        if m.Deposit > 0 {
+            cur_bond := valset_get_bond_cms(ctx.Cms, val_b32)
+            if cur_bond > GNOLAND_MAX_I64 - m.Deposit {
+                return "validator update refused: bond overflow"
+            }
+            var dep_coins []std.Coin = make([]std.Coin, 0)
+            push(mut dep_coins, std.Coin{Denom: ugnot.DENOM, Amount: m.Deposit})
+            serr := sdk.BankSubtractCoins(mut ctx, m.Authority, dep_coins)
+            if serr != "" {
+                return "validator bond deposit failed: " + serr
+            }
+        }
+    }
+    exec_h := ctx.BlockHeight + timelock
+    ent := ValsetPendingEntry{
+        ValAddr: val_b32, ExecHeight: exec_h, PubKeyHex: crypto.BytesToHex(m.PubKey),
+        Power: m.Power, Deposit: m.Deposit, Payer: who,
+    }
+    sdk.ParamsSet(mut ctx, VALSET_KEY_PENDING_PFX + val_b32, valset_encode_pending_entry(ent))
+    var attrs []abci.EventAttribute = make([]abci.EventAttribute, 0)
+    push(mut attrs, abci.EventAttribute{Key: "address", Value: val_b32})
+    push(mut attrs, abci.EventAttribute{Key: "exec_height", Value: i64_to_str(exec_h)})
+    push(mut attrs, abci.EventAttribute{Key: "power", Value: i64_to_str(m.Power)})
+    var evs []abci.Event = ctx.Events
+    push(mut evs, abci.Event{Kind: "validator_update_queued", Attrs: attrs})
+    ctx.Events = evs
+    return ""
+}
+
+func GnolandCancelValsetUpdate(mut ctx Ref[sdk.Context], m MsgCancelValsetUpdate) str {
+    if !valset_is_initialized_cms(ctx.Cms) {
+        return "cancel validator update refused: valset module not initialized in genesis"
+    }
+    auth, ok := sdk.ParamsGet(ctx, VALSET_KEY_AUTHORITY)
+    if !ok || len(auth) == 0 {
+        return "cancel validator update refused: genesis sets no valset/authority"
+    }
+    who := crypto.AddressToBech32(m.Authority)
+    if who != auth {
+        return "cancel validator update refused: signer " + who + " is not valset/authority"
+    }
+    if len(m.PubKey) != 32 || crypto.Ed25519IsSmallOrder(m.PubKey) {
+        return "cancel validator update refused: invalid 32-byte Ed25519 pubkey"
+    }
+    pk := crypto.PubKeyEd25519{Data: m.PubKey}
+    val_b32 := crypto.AddressToBech32(crypto.Ed25519PubkeyAddress(pk))
+    raw, has_p := sdk.CmsParamsGet(ctx.Cms, VALSET_KEY_PENDING_PFX + val_b32)
+    if !has_p || len(raw) == 0 {
+        return "cancel validator update refused: no pending update for " + val_b32
+    }
+    ent, pok := valset_parse_pending_entry(val_b32, raw)
+    if !pok {
+        return "cancel validator update refused: corrupt pending entry for " + val_b32
+    }
+    if ent.ExecHeight != m.ExecHeight {
+        return "cancel validator update refused: target exec_height " + i64_to_str(m.ExecHeight) +
+            " does not match queued exec_height " + i64_to_str(ent.ExecHeight)
+    }
+    sdk.ParamsSet(mut ctx, VALSET_KEY_PENDING_PFX + val_b32, "")
+    if ent.Deposit > 0 {
+        pa0, paerr := crypto.AddressFromBech32(ent.Payer)
+        var pa crypto.Address = pa0
+        if paerr != "" { pa = m.Authority }
+        var ref_cs []std.Coin = make([]std.Coin, 0)
+        push(mut ref_cs, std.Coin{Denom: ugnot.DENOM, Amount: ent.Deposit})
+        aerr := sdk.BankAddCoins(mut ctx, pa, ref_cs)
+        if aerr != "" {
+            return "cancel validator update refund failed: " + aerr
+        }
+    }
+    var attrs []abci.EventAttribute = make([]abci.EventAttribute, 0)
+    push(mut attrs, abci.EventAttribute{Key: "address", Value: val_b32})
+    push(mut attrs, abci.EventAttribute{Key: "exec_height", Value: i64_to_str(ent.ExecHeight)})
+    var evs []abci.Event = ctx.Events
+    push(mut evs, abci.Event{Kind: "validator_update_cancelled", Attrs: attrs})
     ctx.Events = evs
     return ""
 }
@@ -997,6 +1271,47 @@ func gnoland_valset_end_block(mut app Ref[GnoLandApp], h i64, resp abci.Response
         RulesVersion: sdk.CmsRulesVersion(ba.DeliverCms),
     })
 
+    // Execute any timelocked validator updates due at height h FIRST (before reading `addrs`),
+    // each inside its own atomic `CmsBranch` scratch cache so failures never leave partial state!
+    due_list := valset_list_pending_cms(ba.DeliverCms)
+    var di i64 = 0
+    for di < len(due_list) {
+        ent := due_list[di]
+        if ent.ExecHeight <= h {
+            pa, paerr := crypto.AddressFromBech32(ent.Payer)
+            pk_bz := crypto.HexToBytes(ent.PubKeyHex)
+            var applied bool = false
+            if paerr == "" && len(pk_bz) == 32 && !crypto.Ed25519IsSmallOrder(pk_bz) {
+                var scratch Ref[store.CacheMultiStore] = store.CmsBranch(ba.DeliverCms)
+                var sctx Ref[sdk.Context] = new(sdk.Context{
+                    ChainID: ba.ChainID,
+                    BlockHeight: h,
+                    BlockTimeSec: ba.DeliverTime,
+                    Cms: scratch,
+                    GasMeter: store.NewInfiniteGasMeter(),
+                    IsCheckTx: false,
+                    Events: make([]abci.Event, 0),
+                    RulesVersion: sdk.CmsRulesVersion(scratch),
+                })
+                um := MsgUpdateValidator{Authority: pa, PubKey: pk_bz, Power: ent.Power, Deposit: ent.Deposit}
+                uerr := valset_apply_update_now(mut sctx, um, true)
+                if uerr == "" {
+                    store.CmsWrite(mut scratch)
+                    applied = true
+                }
+            }
+            // Always clear the due pending entry; if execution failed/was skipped (e.g., validator
+            // tombstoned during timelock or last-validator guard), refund held deposit to payer!
+            sdk.ParamsSet(mut ctx, VALSET_KEY_PENDING_PFX + ent.ValAddr, "")
+            if !applied && ent.Deposit > 0 && paerr == "" {
+                var ref_cs []std.Coin = make([]std.Coin, 0)
+                push(mut ref_cs, std.Coin{Denom: ugnot.DENOM, Amount: ent.Deposit})
+                _ = sdk.BankAddCoins(mut ctx, pa, ref_cs)
+            }
+        }
+        di++
+    }
+
     addrs := valset_list_addrs_cms(ba.DeliverCms)
 
     // Deferred sole-validator tombstone cleanup: if a tombstoned validator kept power
@@ -1101,6 +1416,41 @@ func GnolandValsetGetOwner(app Ref[GnoLandApp], addr_b32 str) str {
 func GnolandValsetAllAddrs(app Ref[GnoLandApp]) []str {
     if is_nil(app) { return make([]str, 0) }
     return valset_list_addrs_cms(store.RmsCacheMultiStore(app.Base.Rms))
+}
+
+func GnolandValsetPendingList(app Ref[GnoLandApp]) []ValsetPendingEntry {
+    if is_nil(app) { return make([]ValsetPendingEntry, 0) }
+    return valset_list_pending_cms(store.RmsCacheMultiStore(app.Base.Rms))
+}
+
+func GnolandValsetPendingCount(app Ref[GnoLandApp]) i64 {
+    return len(GnolandValsetPendingList(app))
+}
+
+func GnolandValsetPendingDueAt(app Ref[GnoLandApp], h i64) bool {
+    if is_nil(app) || h < 1 { return false }
+    xs := GnolandValsetPendingList(app)
+    var i i64 = 0
+    for i < len(xs) {
+        if xs[i].ExecHeight <= h { return true }
+        i++
+    }
+    return false
+}
+
+func GnolandValsetPendingJSON(app Ref[GnoLandApp]) str {
+    xs := GnolandValsetPendingList(app)
+    var out str = "["
+    var i i64 = 0
+    for i < len(xs) {
+        if i > 0 { out = out + "," }
+        e := xs[i]
+        out = out + "{\"address\":\"" + e.ValAddr + "\",\"exec_height\":" + i64_to_str(e.ExecHeight) +
+            ",\"pubkey_hex\":\"" + e.PubKeyHex + "\",\"power\":" + i64_to_str(e.Power) +
+            ",\"deposit\":" + i64_to_str(e.Deposit) + ",\"payer\":\"" + e.Payer + "\"}"
+        i++
+    }
+    return out + "]"
 }
 
 func GnolandValsetGetSlashed(app Ref[GnoLandApp], addr_b32 str) i64 {

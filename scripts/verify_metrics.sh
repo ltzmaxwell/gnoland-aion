@@ -118,6 +118,7 @@ EXPECTED_TYPES = {
     "aionland_vm_packages_active": "gauge",
     "aionland_rules_version": "gauge",
     "aionland_upgrade_scheduled_height": "gauge",
+    "aionland_valset_pending_count": "gauge",
     "aionland_snapshot_latest_height": "gauge",
     "aionland_snapshots_written_total": "counter",
     "aionland_disk_save_errors_total": "counter",
