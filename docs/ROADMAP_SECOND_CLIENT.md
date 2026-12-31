@@ -24,15 +24,15 @@ Every milestone passed pre-code design challenge, post-code independent Claude a
 
 ---
 
-## Track A+ — Post-M6 Pre-Mainnet Hardening & Aion Differentiation (`P0–P2`: Active)
+## Track A+ — Post-M6 Pre-Mainnet Hardening & Aion Differentiation (`P0–P2`: Complete)
 
 | Milestone | Status | Scope & Pass Gate |
 | :--- | :--- | :--- |
-| **P0: Decision A2 Truth Sync** | **Complete** | Record Decision A2 = Option 1 (`SCOPED`) across `README.md`, `CONFORMANCE.md`, `docs/WHY_AION_LAND.md`, `docs/ROADMAP_SECOND_CLIENT.md`, and `docs/G0_PARITY_TRIAL_REPORT.md` |
-| **P1a: `gnoland export` CLI** | **Next** | Deterministic state export from committed home/height/snapshot into a clean replacement `genesis.json` (new `chain_id`, accounts/balances/bonds, active non-tombstoned validators, params, realms/state, optional `--clear-upgrade` & authority rotation for compromised-key recovery); verified end-to-end by `scripts/verify_p1a_export.sh` |
-| **P1b: Governance Multisig, Timelock & `MsgCancelUpgrade`** | **Planned** | Offline `M-of-N` multisig authority support in `gnokey` & on-chain tx verification (`MsgUpdateValidator`, `MsgScheduleUpgrade`, `MsgCancelUpgrade`), minimum lead-time / timelock enforcement, and upgrade cancellation before `U`; verified by `scripts/verify_p1b_gov_multisig.sh` |
-| **P2a: `gnoprove` v2 & `gnoweb` Verification Badges** | **Planned** | Sound Z3 inductive loop `@invariant` & richer contract verification for DeFi/Vault/Governance realms (plus adversarial counterexamples), surfaced as on-chain `cert_hash` badges in `gnoweb`; verified by `scripts/verify_p2a_gnoprove_v2.sh` |
-| **P2b: Multi-Machine Testnet Launch Kit** | **Planned** | Turnkey Validator + Remote Signer + Sentry + Seed + `gnoweb` Explorer deployment bundle, verified `deploy/grafana-dashboard.json` (100% live `/metrics` coverage), and multi-node topology/reconnect soak (`scripts/verify_p2b_launch_kit.sh`) |
+| **P0: Decision A2 Truth Sync** | **Complete** ([PR #16](https://github.com/ltzmaxwell/gnoland-aion/pull/16)) | Record Decision A2 = Option 1 (`SCOPED`) across `README.md`, `CONFORMANCE.md`, `docs/WHY_AION_LAND.md`, `docs/ROADMAP_SECOND_CLIENT.md`, and `docs/G0_PARITY_TRIAL_REPORT.md` |
+| **P1a: `gnoland export` CLI** | **Complete** ([PR #17](https://github.com/ltzmaxwell/gnoland-aion/pull/17)) | Deterministic state export from committed home/height/snapshot into a clean replacement `genesis.json` (new `chain_id`, accounts/balances/bonds, active non-tombstoned validators, params, lossless VM state + monotonic height offset, permanent tombstone preservation, optional `--clear-upgrade` & authority rotation); verified end-to-end by `scripts/verify_p1a_export.sh` |
+| **P1b: Governance Multisig, Timelock & `MsgCancelUpgrade`** | **Complete** ([PR #18](https://github.com/ltzmaxwell/gnoland-aion/pull/18)) | Offline `M-of-N` multisig authority CLI (`gnokey multisig create/make-tx/sign/combine` with full canonical SignDoc preview), `MsgCancelUpgrade`, `MsgCancelValsetUpdate`, `upgrade/min_lead_blocks`, and `valset/timelock_blocks` atomic escrow queue; verified by `scripts/verify_p1b_gov_multisig.sh` |
+| **P2a: `gnoprove` v2 & `gnoweb` Verification Badges** | **Complete** ([PR #19](https://github.com/ltzmaxwell/gnoland-aion/pull/19)) | Pure-Aion inductive `for` loop `@invariant`, mid-function `@assert`, tagged/tag-less `switch`, bounded 2-step relational proving, parser depth/chain DoS protection, flagship verified realms & 73-case soundness + fuzzer suite, surfaced as anti-spoofed `cert_hash` + clause-count badges in `gnoweb`; verified by `scripts/verify_p2a_gnoprove_v2.sh` |
+| **P2b: Multi-Machine Testnet Launch Kit** | **Complete** ([PR #20](https://github.com/ltzmaxwell/gnoland-aion/pull/20)) | Turnkey 4+ Validator + Isolated Remote Signer + 2+ Sentry (`--private-peer-ids`) + Seed + Read-Only `gnoweb` Explorer launch kit (`scripts/testnet_launch_kit.sh` with `init-bundle`, `assemble-genesis`, and `verify-bundle`), hardened allowlist RPC proxies, verified `deploy/grafana-dashboard.json` (23/23 live `/metrics` coverage), and live 12-process fault/reconnect soak (`scripts/verify_p2b_launch_kit.sh`) |
 
 ---
 

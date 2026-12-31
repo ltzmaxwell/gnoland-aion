@@ -1,9 +1,11 @@
-# Hardened Caddy TLS Reverse Proxy for gnoland-aion
+# Hardened Caddy TLS Reverse Proxy for gnoland-aion (Sentry Public RPC)
 # Notes:
 # - Stock Caddy does NOT include per-IP rate limiting; build with the
 #   `github.com/mholt/caddy-ratelimit` plugin or enforce per-IP rate limits
 #   at the host firewall/load balancer (or use deploy/nginx-rpc.conf).
-# - `/metrics` is explicitly blocked on the public interface.
+# - Explicit public route allowlist: `/metrics`, `/net_info`, `/dump_consensus_state`,
+#   `/consensus_state`, `/shutdown`, and `/unsafe*` are explicitly blocked so sentry
+#   nodes NEVER leak validator private peer IDs or internal IPs.
 
 rpc.example.aion.land {
     tls {
@@ -20,13 +22,20 @@ rpc.example.aion.land {
         max_size 1MB
     }
 
-    @blocked_internal path /metrics /metrics/*
+    @blocked_internal path /metrics /metrics/* /net_info /dump_consensus_state /consensus_state /shutdown /dial_peers /dial_seeds /unsafe*
     respond @blocked_internal "Forbidden" 403
 
-    reverse_proxy 127.0.0.1:26657 {
-        transport http {
-            dial_timeout 3s
-            response_header_timeout 15s
+    @allowed_rpc path / /health /status /block /tx /validators /abci_query /abci_query_raw /broadcast_tx_sync /broadcast_tx_async /broadcast_tx_commit /vm/verify /snapshots/list /snapshots/chunk /snapshots/blocks
+    handle @allowed_rpc {
+        reverse_proxy 127.0.0.1:26657 {
+            transport http {
+                dial_timeout 3s
+                response_header_timeout 15s
+            }
         }
+    }
+
+    handle {
+        respond "Forbidden" 403
     }
 }
