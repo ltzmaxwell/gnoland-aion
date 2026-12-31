@@ -55,7 +55,7 @@ type GnoBox struct {
 }
 
 type GnoContractClause struct {
-    kind     str // "requires", "ensures"
+    kind     str // "requires", "ensures", "invariant", "assert", "trailing", "block_comment"
     expr_str str
     line     i64
 }
@@ -73,20 +73,27 @@ type GnoProofCert struct {
 
 // State shared by one function's proof.
 type GnoProveCtx struct {
-    fn_name   str
-    ensures   []Ref[GnoContractClause]
-    entry_env Map[str, Ref[GnoLin]] // parameters as the caller passed them
-    ret_ty    str
-    n_rets    i64
-    seq       i64
-    proven    i64
-    failed    i64
-    diags     []str
+    fn_name        str
+    ensures        []Ref[GnoContractClause]
+    entry_env      Map[str, Ref[GnoLin]] // parameters as the caller passed them
+    ret_ty         str
+    n_rets         i64
+    seq            i64
+    proven         i64
+    ensures_proven i64 // counts ONLY proven @ensures checks (never @assert / @invariant)
+    failed         i64
+    steps          i64
+    diags          []str
+    ann_by_line    Map[i64, Ref[GnoContractClause]]
+    ann_used       Map[i64, i64]
+    proven_lines   Map[i64, i64]
+    src_lines      []str
 }
 
 const GP_MAX i64 = 9223372036854775807
 const GP_MIN i64 = -9223372036854775807 - 1
 const GP_MAX_FACTS i64 = 256
+const GP_MAX_STEPS i64 = 4096
 
 // i64 arithmetic that reports overflow as ok == 0 (contracts are attacker-supplied text).
 func gp_add(a i64, b i64) (i64, i64) {
@@ -299,17 +306,37 @@ func box_interval_ge_zero(b Ref[GnoBox], L Ref[GnoLin]) i64 {
     return 0
 }
 
-// Prove L >= 0 in box: by intervals, or as (one assumed fact R >= 0) + (L - R) with L - R >= 0.
+// Prove L >= 0 in box: by intervals, by one assumed fact R_i >= 0 with (L - R_i) >= 0,
+// or by two assumed facts R_i >= 0, R_j >= 0 with (L - R_i - R_j) >= 0 (sound over Z since
+// lin_sub returns bad=1 on any i64 coefficient/constant overflow).
 func box_prove_ge_zero(b Ref[GnoBox], L Ref[GnoLin]) i64 {
     if box_interval_ge_zero(b, L) == 1 {
         return 1
     }
+    n := len(b.rel_ge)
     var i i64 = 0
-    for i < len(b.rel_ge) {
-        if box_interval_ge_zero(b, lin_sub(L, b.rel_ge[i])) == 1 {
+    for i < n {
+        d1 := lin_sub(L, b.rel_ge[i])
+        if box_interval_ge_zero(b, d1) == 1 {
             return 1
         }
         i++
+    }
+    if n <= 32 {
+        i = 0
+        for i < n {
+            d1 := lin_sub(L, b.rel_ge[i])
+            if d1.bad == 0 {
+                var j i64 = i
+                for j < n {
+                    if box_interval_ge_zero(b, lin_sub(d1, b.rel_ge[j])) == 1 {
+                        return 1
+                    }
+                    j++
+                }
+            }
+            i++
+        }
     }
     return 0
 }
@@ -616,10 +643,7 @@ func gp_clause_expr(rest str, kw str) str {
     return trim_ws(tail)
 }
 
-// Parse `// @requires`, `// @ requires`, `// @ensures`, `// @ ensures`
-// attached to functions by line number.
-func extract_fn_contracts(src str, fn_line i64) []Ref[GnoContractClause] {
-    var out []Ref[GnoContractClause] = make([]Ref[GnoContractClause], 0)
+func gp_split_lines(src str) []str {
     var lines []str = make([]str, 0)
     n := len(src)
     var pos i64 = 0
@@ -632,20 +656,189 @@ func extract_fn_contracts(src str, fn_line i64) []Ref[GnoContractClause] {
         if end == n { break }
         pos = end + 1
     }
-    // Scan contiguous comment lines immediately above `fn_line` (1-indexed)
-    var cur i64 = fn_line - 2
+    return lines
+}
+
+// Parse a single `// ...` comment body (text after `//`) for a gnoprove directive.
+// Returns nil for ordinary comments (including `// @@ ...` diff hunks).
+func gp_parse_comment_directive(body_raw str, line i64, trailing i64) Ref[GnoContractClause] {
+    body := trim_ws(body_raw)
+    if len(body) < 2 || str_byte(body, 0) != 64 {
+        return nil
+    }
+    // Ignore git diff markers (`// @@ -1,5 +1,5 @@`).
+    if str_byte(body, 1) == 64 {
+        return nil
+    }
+    rest := trim_ws(str_slice(body, 1, len(body)))
+    var kind str = ""
+    var expr_s str = ""
+    if len(rest) >= 8 && str_slice(rest, 0, 8) == "requires" {
+        kind = "requires"
+        expr_s = gp_clause_expr(rest, "requires")
+    } else if len(rest) >= 7 && str_slice(rest, 0, 7) == "ensures" {
+        kind = "ensures"
+        expr_s = gp_clause_expr(rest, "ensures")
+    } else if len(rest) >= 9 && str_slice(rest, 0, 9) == "invariant" {
+        kind = "invariant"
+        expr_s = gp_clause_expr(rest, "invariant")
+    } else if len(rest) >= 6 && str_slice(rest, 0, 6) == "assert" {
+        kind = "assert"
+        expr_s = gp_clause_expr(rest, "assert")
+    } else if (len(rest) >= 6 && str_slice(rest, 0, 6) == "ensure") ||
+        (len(rest) >= 7 && str_slice(rest, 0, 7) == "require") ||
+        (len(rest) >= 5 && str_slice(rest, 0, 5) == "invar") {
+        return new(GnoContractClause{kind: "misspelled", expr_str: rest, line: line})
+    } else {
+        return nil
+    }
+    if trailing == 1 {
+        return new(GnoContractClause{kind: "trailing", expr_str: expr_s, line: line})
+    }
+    return new(GnoContractClause{kind: kind, expr_str: expr_s, line: line})
+}
+
+func gp_block_comment_has_directive(txt str) i64 {
+    if str_find(txt, "@requires") >= 0 || str_find(txt, "@ requires") >= 0 { return 1 }
+    if str_find(txt, "@ensures") >= 0 || str_find(txt, "@ ensures") >= 0 { return 1 }
+    if str_find(txt, "@invariant") >= 0 || str_find(txt, "@ invariant") >= 0 { return 1 }
+    if str_find(txt, "@assert") >= 0 || str_find(txt, "@ assert") >= 0 { return 1 }
+    return 0
+}
+
+// Lexer-safe scanner for gnoprove annotations: respects string literals, raw strings,
+// char literals, and /* */ block comments so directives inside strings are ignored while
+// trailing `code // @...` and `/* @... */` are flagged and fail closed.
+func gp_scan_annotations(src str) Map[i64, Ref[GnoContractClause]] {
+    var out Map[i64, Ref[GnoContractClause]] = make(Map[i64, Ref[GnoContractClause]])
+    n := len(src)
+    var i i64 = 0
+    var line i64 = 1
+    var code_on_line i64 = 0
+    for i < n {
+        b := str_byte(src, i)
+        if b == 10 {
+            line++
+            code_on_line = 0
+            i++
+            continue
+        }
+        if b == 32 || b == 9 || b == 13 {
+            i++
+            continue
+        }
+        if b == 34 {
+            // Double-quoted string literal
+            code_on_line = 1
+            i++
+            for i < n {
+                sb := str_byte(src, i)
+                if sb == 92 && i + 1 < n {
+                    i = i + 2
+                    continue
+                }
+                if sb == 10 {
+                    line++
+                    code_on_line = 0
+                    i++
+                    break
+                }
+                i++
+                if sb == 34 { break }
+            }
+            continue
+        }
+        if b == 39 {
+            // Rune literal
+            code_on_line = 1
+            i++
+            for i < n {
+                sb := str_byte(src, i)
+                if sb == 92 && i + 1 < n {
+                    i = i + 2
+                    continue
+                }
+                if sb == 10 {
+                    line++
+                    code_on_line = 0
+                    i++
+                    break
+                }
+                i++
+                if sb == 39 { break }
+            }
+            continue
+        }
+        if b == 96 {
+            // Raw string literal `...`
+            code_on_line = 1
+            i++
+            for i < n {
+                sb := str_byte(src, i)
+                if sb == 10 {
+                    line++
+                    code_on_line = 1
+                }
+                i++
+                if sb == 96 { break }
+            }
+            continue
+        }
+        if b == 47 && i + 1 < n && str_byte(src, i + 1) == 47 {
+            // Line comment //
+            start := i + 2
+            var end i64 = start
+            for end < n && str_byte(src, end) != 10 {
+                end++
+            }
+            cl := gp_parse_comment_directive(str_slice(src, start, end), line, code_on_line)
+            if !is_nil(cl) {
+                map_set(mut out, line, cl)
+            }
+            i = end
+            continue
+        }
+        if b == 47 && i + 1 < n && str_byte(src, i + 1) == 42 {
+            // Block comment /* ... */
+            start_line := line
+            start := i + 2
+            i = start
+            for i + 1 < n && !(str_byte(src, i) == 42 && str_byte(src, i + 1) == 47) {
+                if str_byte(src, i) == 10 {
+                    line++
+                }
+                i++
+            }
+            body := str_slice(src, start, i)
+            if gp_block_comment_has_directive(body) == 1 && !map_has(out, start_line) {
+                map_set(mut out, start_line, new(GnoContractClause{kind: "block_comment", expr_str: "", line: start_line}))
+            }
+            if i + 1 < n {
+                i = i + 2
+            } else {
+                i = n
+            }
+            code_on_line = 1
+            continue
+        }
+        code_on_line = 1
+        i++
+    }
+    return out
+}
+
+// Collect contiguous standalone `//` comment lines immediately above `target_line` (1-indexed),
+// returning any annotations present on those lines in top-to-bottom order.
+func gp_collect_ann_above(lines []str, ann Map[i64, Ref[GnoContractClause]], target_line i64) []Ref[GnoContractClause] {
+    var out []Ref[GnoContractClause] = make([]Ref[GnoContractClause], 0)
     var rev []Ref[GnoContractClause] = make([]Ref[GnoContractClause], 0)
+    var cur i64 = target_line - 2
     for cur >= 0 && cur < len(lines) {
         ln := trim_ws(lines[cur])
         if len(ln) >= 2 && str_slice(ln, 0, 2) == "//" {
-            body := trim_ws(str_slice(ln, 2, len(ln)))
-            if len(body) >= 1 && str_byte(body, 0) == 64 {
-                rest := trim_ws(str_slice(body, 1, len(body)))
-                if len(rest) >= 8 && str_slice(rest, 0, 8) == "requires" {
-                    push(mut rev, new(GnoContractClause{kind: "requires", expr_str: gp_clause_expr(rest, "requires"), line: cur + 1}))
-                } else if len(rest) >= 7 && str_slice(rest, 0, 7) == "ensures" {
-                    push(mut rev, new(GnoContractClause{kind: "ensures", expr_str: gp_clause_expr(rest, "ensures"), line: cur + 1}))
-                }
+            ln_no := cur + 1
+            if map_has(ann, ln_no) {
+                push(mut rev, map_get(ann, ln_no))
             }
             cur--
         } else {
@@ -656,6 +849,21 @@ func extract_fn_contracts(src str, fn_line i64) []Ref[GnoContractClause] {
     for i >= 0 {
         push(mut out, rev[i])
         i--
+    }
+    return out
+}
+
+// Parse `// @requires`, `// @ requires`, `// @ensures`, `// @ ensures`
+// attached to functions by line number.
+func extract_fn_contracts(lines []str, ann Map[i64, Ref[GnoContractClause]], fn_line i64) []Ref[GnoContractClause] {
+    all := gp_collect_ann_above(lines, ann, fn_line)
+    var out []Ref[GnoContractClause] = make([]Ref[GnoContractClause], 0)
+    var i i64 = 0
+    for i < len(all) {
+        if all[i].kind == "requires" || all[i].kind == "ensures" {
+            push(mut out, all[i])
+        }
+        i++
     }
     return out
 }
@@ -776,12 +984,14 @@ func gp_collect_assigned(stmts []Ref[GnoStmt], mut out Map[str, i64]) {
                 map_set(mut out, st.Names[j], 1)
                 j++
             }
-            j = 0
-            for j < len(st.Lhs) {
-                if !is_nil(st.Lhs[j]) && st.Lhs[j].Kind == 1 {
-                    map_set(mut out, st.Lhs[j].Name, 1)
+            if st.Kind == 3 {
+                j = 0
+                for j < len(st.Lhs) {
+                    if !is_nil(st.Lhs[j]) && st.Lhs[j].Kind == 1 {
+                        map_set(mut out, st.Lhs[j].Name, 1)
+                    }
+                    j++
                 }
-                j++
             }
             if st.Kind == 12 && !is_nil(st.Expr) && st.Expr.Kind == 1 {
                 map_set(mut out, st.Expr.Name, 1)
@@ -869,6 +1079,9 @@ func gp_assign_stmt(st Ref[GnoStmt], mut c Ref[GnoProveCtx], mut b Ref[GnoBox], 
 }
 
 func gp_return_stmt(st Ref[GnoStmt], mut c Ref[GnoProveCtx], b Ref[GnoBox], env Map[str, Ref[GnoLin]], tys Map[str, str]) {
+    if len(c.ensures) == 0 {
+        return
+    }
     if len(st.Rhs) == 0 || len(st.Rhs) != c.n_rets {
         gp_fail(mut c, st.Line, "return does not list its results, cannot prove ensures")
         return
@@ -896,6 +1109,7 @@ func gp_return_stmt(st Ref[GnoStmt], mut c Ref[GnoProveCtx], b Ref[GnoBox], env 
         cl := c.ensures[i]
         if prove_cond_expr(b, parse_contract_expr_str(cl.expr_str), ret_env, ret_tys) == 1 {
             c.proven = c.proven + 1
+            c.ensures_proven = c.ensures_proven + 1
         } else {
             gp_fail(mut c, st.Line, "unproven ensures (" + cl.expr_str + ")")
         }
@@ -903,14 +1117,533 @@ func gp_return_stmt(st Ref[GnoStmt], mut c Ref[GnoProveCtx], b Ref[GnoBox], env 
     }
 }
 
-// Walk stmts; returns 1 if every path returned or panicked.
-func prove_stmts_rec(
+func gp_expr_uses_ident(e Ref[GnoExpr], target str) i64 {
+    if is_nil(e) {
+        return 0
+    }
+    if e.Kind == 1 && e.Name == target {
+        return 1
+    }
+    if gp_expr_uses_ident(e.X, target) == 1 || gp_expr_uses_ident(e.Y, target) == 1 || gp_expr_uses_ident(e.Z, target) == 1 {
+        return 1
+    }
+    var i i64 = 0
+    for i < len(e.Args) {
+        if gp_expr_uses_ident(e.Args[i], target) == 1 { return 1 }
+        i++
+    }
+    i = 0
+    for i < len(e.KeyExprs) {
+        if gp_expr_uses_ident(e.KeyExprs[i], target) == 1 { return 1 }
+        i++
+    }
+    return 0
+}
+
+func gp_stmt_exprs_plain(st Ref[GnoStmt]) i64 {
+    if is_nil(st) {
+        return 1
+    }
+    if gp_exprs_are_plain(st.Lhs) == 0 || gp_exprs_are_plain(st.Rhs) == 0 || gp_expr_is_plain(st.Expr) == 0 || gp_expr_is_plain(st.Cond) == 0 {
+        return 0
+    }
+    return 1
+}
+
+// Detect whether any statement in `stmts` (at any depth) declares (`var` or `:=`)
+// a variable name that already exists in `outer_tys` (prevents P0 #1 shadowing inside loops).
+func gp_find_shadowing_decl(stmts []Ref[GnoStmt], outer_tys Map[str, str]) str {
+    var i i64 = 0
+    for i < len(stmts) {
+        st := stmts[i]
+        i++
+        if is_nil(st) { continue }
+        if st.Kind == 2 {
+            var j i64 = 0
+            for j < len(st.Names) {
+                if map_has(outer_tys, st.Names[j]) { return st.Names[j] }
+                j++
+            }
+        } else if st.Kind == 3 && st.Op == ":=" {
+            var j i64 = 0
+            for j < len(st.Lhs) {
+                if !is_nil(st.Lhs[j]) && st.Lhs[j].Kind == 1 && map_has(outer_tys, st.Lhs[j].Name) {
+                    return st.Lhs[j].Name
+                }
+                j++
+            }
+        }
+        s1 := gp_find_shadowing_decl(st.Body, outer_tys)
+        if len(s1) > 0 { return s1 }
+        s2 := gp_find_shadowing_decl(st.Cases, outer_tys)
+        if len(s2) > 0 { return s2 }
+        var subs []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+        push(mut subs, st.InitStmt)
+        push(mut subs, st.PostStmt)
+        push(mut subs, st.ElseStmt)
+        s3 := gp_find_shadowing_decl(subs, outer_tys)
+        if len(s3) > 0 { return s3 }
+    }
+    return ""
+}
+
+// Execute a simple statement (`var`, assign, or `++`/`--`) on `(cur_b, cur_env, cur_tys)`.
+// Returns 1 on success, 0 if unsupported or non-plain.
+func gp_exec_simple_stmt(
+    st Ref[GnoStmt],
+    allow_decl i64,
+    mut c Ref[GnoProveCtx],
+    mut cur_b Ref[GnoBox],
+    mut cur_env Map[str, Ref[GnoLin]],
+    mut cur_tys Map[str, str]
+) i64 {
+    if is_nil(st) {
+        return 1
+    }
+    if gp_stmt_exprs_plain(st) == 0 {
+        gp_fail(mut c, st.Line, "closures and address-of are not supported in a verified function")
+        return 0
+    }
+    if st.Kind == 2 {
+        if allow_decl == 0 {
+            gp_fail(mut c, st.Line, "declaration not allowed in loop post statement")
+            return 0
+        }
+        var ls []Ref[GnoLin] = make([]Ref[GnoLin], 0)
+        var lts []str = make([]str, 0)
+        var oks []i64 = make([]i64, 0)
+        var ni i64 = 0
+        for ni < len(st.Names) {
+            var L Ref[GnoLin] = lin_const(0)
+            var lt str = ""
+            var ok i64 = 0
+            if len(st.Rhs) == 0 {
+                ok = 1
+            } else if len(st.Rhs) == len(st.Names) {
+                L, lt, ok = linearize_gno_expr(st.Rhs[ni], cur_b, cur_env, cur_tys, 0)
+            }
+            push(mut ls, L)
+            push(mut lts, lt)
+            push(mut oks, ok)
+            ni++
+        }
+        ni = 0
+        for ni < len(st.Names) {
+            var ty str = gp_int_type(st.Ty)
+            if is_nil(st.Ty) && oks[ni] == 1 {
+                ty = lts[ni]
+                if len(ty) == 0 { ty = "int" }
+            }
+            gp_bind_value(mut c, mut cur_b, mut cur_env, mut cur_tys, st.Names[ni], ty, ls[ni], lts[ni], oks[ni])
+            ni++
+        }
+        return 1
+    }
+    if st.Kind == 3 {
+        if allow_decl == 0 && st.Op == ":=" {
+            gp_fail(mut c, st.Line, "short declaration not allowed in loop post statement")
+            return 0
+        }
+        gp_assign_stmt(st, mut c, mut cur_b, mut cur_env, mut cur_tys)
+        return 1
+    }
+    if st.Kind == 12 {
+        if !is_nil(st.Expr) && st.Expr.Kind == 1 && map_has(cur_tys, st.Expr.Name) {
+            var bx Ref[GnoExpr] = new_expr(8, st.Line)
+            bx.Op = str_slice(st.Op, 0, 1)
+            bx.X = st.Expr
+            var one Ref[GnoExpr] = new_expr(2, st.Line)
+            one.Ival = 1
+            one.Text = "1"
+            bx.Y = one
+            L, lt, ok := linearize_gno_expr(bx, cur_b, cur_env, cur_tys, 0)
+            gp_bind_value(mut c, mut cur_b, mut cur_env, mut cur_tys, st.Expr.Name, map_get(cur_tys, st.Expr.Name), L, lt, ok)
+        }
+        return 1
+    }
+    gp_fail(mut c, st.Line, "unsupported init/post statement in verified loop")
+    return 0
+}
+
+// Mark a contract clause line as proven once (deduplicated across paths).
+func gp_record_clause_proven(mut c Ref[GnoProveCtx], line i64) {
+    if !map_has(c.proven_lines, line) {
+        map_set(mut c.proven_lines, line, 1)
+        c.proven = c.proven + 1
+    }
+}
+
+// Prove and assume all `// @assert` clauses attached immediately above `st_line`.
+// Also returns any `// @invariant` clauses attached immediately above `st_line` (for `for` loops).
+func gp_consume_stmt_anns(
+    st_line i64,
+    is_for i64,
+    mut c Ref[GnoProveCtx],
+    mut cur_b Ref[GnoBox],
+    cur_env Map[str, Ref[GnoLin]],
+    cur_tys Map[str, str]
+) []Ref[GnoContractClause] {
+    var invs []Ref[GnoContractClause] = make([]Ref[GnoContractClause], 0)
+    anns := gp_collect_ann_above(c.src_lines, c.ann_by_line, st_line)
+    var i i64 = 0
+    for i < len(anns) {
+        cl := anns[i]
+        i++
+        if cl.kind == "assert" {
+            map_set(mut c.ann_used, cl.line, 1)
+            ce := parse_contract_expr_str(cl.expr_str)
+            if is_nil(ce) {
+                gp_fail(mut c, cl.line, "malformed assert (" + cl.expr_str + ")")
+            } else if gp_expr_uses_ident(ce, "result") == 1 {
+                gp_fail(mut c, cl.line, "assert may not refer to result (" + cl.expr_str + ")")
+            } else if prove_cond_expr(cur_b, ce, cur_env, cur_tys) == 1 {
+                assume_cond_expr(mut cur_b, ce, cur_env, cur_tys, 1, 0)
+                gp_record_clause_proven(mut c, cl.line)
+            } else {
+                gp_fail(mut c, cl.line, "unproven assert (" + cl.expr_str + ")")
+            }
+        } else if cl.kind == "invariant" && is_for == 1 {
+            map_set(mut c.ann_used, cl.line, 1)
+            push(mut invs, cl)
+        }
+    }
+    return invs
+}
+
+func gp_make_case_cond(tag Ref[GnoExpr], rhs Ref[GnoExpr], line i64) Ref[GnoExpr] {
+    if is_nil(tag) {
+        return rhs
+    }
+    var eq Ref[GnoExpr] = new_expr(8, line)
+    eq.Op = "=="
+    eq.X = tag
+    eq.Y = rhs
+    return eq
+}
+
+// Sound inductive verification of `for init; cond; post { body }` with `// @invariant`.
+// Returns (never_exits, next_box, next_env, next_tys).
+func gp_prove_for_stmt(
+    st Ref[GnoStmt],
+    invs []Ref[GnoContractClause],
+    mut c Ref[GnoProveCtx],
+    cur_b Ref[GnoBox],
+    cur_env Map[str, Ref[GnoLin]],
+    cur_tys Map[str, str]
+) (i64, Ref[GnoBox], Map[str, Ref[GnoLin]], Map[str, str]) {
+    if len(invs) == 0 {
+        gp_fail(mut c, st.Line, "for loop requires at least one // @invariant annotation")
+        return 1, cur_b, cur_env, cur_tys
+    }
+    // Parse and validate every invariant expression up front.
+    var inv_exprs []Ref[GnoExpr] = make([]Ref[GnoExpr], 0)
+    var k i64 = 0
+    for k < len(invs) {
+        ce := parse_contract_expr_str(invs[k].expr_str)
+        if is_nil(ce) {
+            gp_fail(mut c, invs[k].line, "malformed loop invariant (" + invs[k].expr_str + ")")
+            return 1, cur_b, cur_env, cur_tys
+        }
+        if gp_expr_uses_ident(ce, "result") == 1 {
+            gp_fail(mut c, invs[k].line, "loop invariant may not refer to result (" + invs[k].expr_str + ")")
+            return 1, cur_b, cur_env, cur_tys
+        }
+        push(mut inv_exprs, ce)
+        k++
+    }
+
+    // Save outer scope before InitStmt so loop-scoped init declarations are cleanly restored on exit.
+    outer_env := clone_lin_env(cur_env)
+    outer_tys := gp_clone_tys(cur_tys)
+    var init_declared Map[str, i64] = make(Map[str, i64])
+    if !is_nil(st.InitStmt) {
+        if st.InitStmt.Kind == 2 {
+            var j i64 = 0
+            for j < len(st.InitStmt.Names) {
+                map_set(mut init_declared, st.InitStmt.Names[j], 1)
+                j++
+            }
+        } else if st.InitStmt.Kind == 3 && st.InitStmt.Op == ":=" {
+            var j i64 = 0
+            for j < len(st.InitStmt.Lhs) {
+                if !is_nil(st.InitStmt.Lhs[j]) && st.InitStmt.Lhs[j].Kind == 1 {
+                    map_set(mut init_declared, st.InitStmt.Lhs[j].Name, 1)
+                }
+                j++
+            }
+        }
+    }
+
+    var hdr_b Ref[GnoBox] = clone_gno_box(cur_b)
+    var hdr_env Map[str, Ref[GnoLin]] = clone_lin_env(cur_env)
+    var hdr_tys Map[str, str] = gp_clone_tys(cur_tys)
+    if !is_nil(st.InitStmt) {
+        if gp_exec_simple_stmt(st.InitStmt, 1, mut c, mut hdr_b, mut hdr_env, mut hdr_tys) == 0 {
+            return 1, cur_b, cur_env, cur_tys
+        }
+    }
+
+    // P0 #1: reject any variable declaration inside loop body that shadows an outer/header variable.
+    shad := gp_find_shadowing_decl(st.Body, hdr_tys)
+    if len(shad) > 0 {
+        gp_fail(mut c, st.Line, "shadowing variable '" + shad + "' inside a verified loop is not supported")
+        return 1, cur_b, cur_env, cur_tys
+    }
+
+    // Step A: Base case — prove every invariant holds before entering the loop.
+    var base_ok i64 = 1
+    k = 0
+    for k < len(invs) {
+        if prove_cond_expr(hdr_b, inv_exprs[k], hdr_env, hdr_tys) == 0 {
+            gp_fail(mut c, invs[k].line, "loop invariant base case failed (" + invs[k].expr_str + ")")
+            base_ok = 0
+        }
+        k++
+    }
+    if base_ok == 0 {
+        return 1, cur_b, cur_env, cur_tys
+    }
+
+    // Step B: Collect all variables written by Body or PostStmt.
+    var mod_names Map[str, i64] = make(Map[str, i64])
+    gp_collect_assigned(st.Body, mut mod_names)
+    if !is_nil(st.PostStmt) {
+        var ps []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+        push(mut ps, st.PostStmt)
+        gp_collect_assigned(ps, mut mod_names)
+    }
+    mod_keys := map_keys(mod_names)
+
+    // Step C: Inductive step — havoc modified vars to fresh #seq symbols, assume invariants + guard,
+    // verify body (+ post), and re-prove every invariant in header scope.
+    var step_b Ref[GnoBox] = clone_gno_box(hdr_b)
+    var step_env Map[str, Ref[GnoLin]] = clone_lin_env(hdr_env)
+    var step_tys Map[str, str] = gp_clone_tys(hdr_tys)
+    var mi i64 = 0
+    for mi < len(mod_keys) {
+        vn := mod_keys[mi]
+        if map_has(step_tys, vn) {
+            gp_bind_unknown(mut c, mut step_b, mut step_env, mut step_tys, vn, map_get(step_tys, vn))
+        }
+        mi++
+    }
+    k = 0
+    for k < len(inv_exprs) {
+        assume_cond_expr(mut step_b, inv_exprs[k], step_env, step_tys, 1, 0)
+        k++
+    }
+    if !is_nil(st.Cond) {
+        assume_cond_expr(mut step_b, st.Cond, step_env, step_tys, 0, 0)
+    }
+
+    body_ret, out_b, out_env, out_tys := prove_stmts_rec_state(st.Body, step_b, step_env, step_tys, mut c)
+    var step_ok i64 = 1
+    if body_ret == 0 {
+        // Restrict back to loop-header scope (drop body-local temporaries) before PostStmt & invariant check.
+        var post_b Ref[GnoBox] = out_b
+        var post_env Map[str, Ref[GnoLin]] = make(Map[str, Ref[GnoLin]])
+        var post_tys Map[str, str] = gp_clone_tys(hdr_tys)
+        hks := map_keys(hdr_tys)
+        var hi i64 = 0
+        for hi < len(hks) {
+            hk := hks[hi]
+            if map_has(out_env, hk) {
+                map_set(mut post_env, hk, map_get(out_env, hk))
+            }
+            hi++
+        }
+        _ = out_tys
+        if !is_nil(st.PostStmt) {
+            if gp_exec_simple_stmt(st.PostStmt, 0, mut c, mut post_b, mut post_env, mut post_tys) == 0 {
+                return 1, cur_b, cur_env, cur_tys
+            }
+        }
+        k = 0
+        for k < len(invs) {
+            if prove_cond_expr(post_b, inv_exprs[k], post_env, post_tys) == 0 {
+                gp_fail(mut c, invs[k].line, "loop invariant not preserved (" + invs[k].expr_str + ")")
+                step_ok = 0
+            }
+            k++
+        }
+    }
+    if step_ok == 0 {
+        return 1, cur_b, cur_env, cur_tys
+    }
+    k = 0
+    for k < len(invs) {
+        gp_record_clause_proven(mut c, invs[k].line)
+        k++
+    }
+
+    // Step D: Post-loop exit state. Infinite `for { ... }` without break cannot fall through.
+    if is_nil(st.Cond) {
+        return 1, cur_b, cur_env, cur_tys
+    }
+    var exit_b Ref[GnoBox] = clone_gno_box(hdr_b)
+    var exit_env Map[str, Ref[GnoLin]] = clone_lin_env(hdr_env)
+    var exit_tys Map[str, str] = gp_clone_tys(hdr_tys)
+    mi = 0
+    for mi < len(mod_keys) {
+        vn := mod_keys[mi]
+        if map_has(exit_tys, vn) {
+            gp_bind_unknown(mut c, mut exit_b, mut exit_env, mut exit_tys, vn, map_get(exit_tys, vn))
+        }
+        mi++
+    }
+    k = 0
+    for k < len(inv_exprs) {
+        assume_cond_expr(mut exit_b, inv_exprs[k], exit_env, exit_tys, 1, 0)
+        k++
+    }
+    assume_cond_expr(mut exit_b, st.Cond, exit_env, exit_tys, 0, 1)
+
+    // Restore outer variable scope while keeping exit_b's relational facts (including fresh #seq symbols).
+    var next_env Map[str, Ref[GnoLin]] = make(Map[str, Ref[GnoLin]])
+    var next_tys Map[str, str] = gp_clone_tys(outer_tys)
+    oks := map_keys(outer_tys)
+    var oi i64 = 0
+    for oi < len(oks) {
+        ok_name := oks[oi]
+        if map_has(init_declared, ok_name) {
+            // InitStmt shadowed this outer variable; the outer variable was never modified by the loop.
+            if map_has(outer_env, ok_name) {
+                map_set(mut next_env, ok_name, map_get(outer_env, ok_name))
+            }
+        } else if map_has(exit_env, ok_name) {
+            map_set(mut next_env, ok_name, map_get(exit_env, ok_name))
+        }
+        oi++
+    }
+    return 0, exit_b, next_env, next_tys
+}
+
+// Sound verification of tagged and tag-less `switch` without fallthrough/break/type-switch.
+// Returns 1 if every path (including an explicit `default`) returns or panics.
+func gp_prove_switch_stmt(
+    st Ref[GnoStmt],
+    mut c Ref[GnoProveCtx],
+    mut cur_b Ref[GnoBox],
+    mut cur_env Map[str, Ref[GnoLin]],
+    mut cur_tys Map[str, str]
+) i64 {
+    if !is_nil(st.InitStmt) {
+        gp_fail(mut c, st.Line, "switch with an init statement is not supported in a verified function")
+        return 1
+    }
+    if !is_nil(st.Cond) && st.Cond.Kind == 15 {
+        gp_fail(mut c, st.Line, "type switch is not supported in a verified function")
+        return 1
+    }
+
+    // Collect ALL non-default case conditions up front so `default` negates EVERY case regardless of position (P0 #2).
+    // Note: parser stores `case e1, e2:` expressions in `cc.Lhs` (empty for `default:`).
+    var all_case_conds []Ref[GnoExpr] = make([]Ref[GnoExpr], 0)
+    var ci i64 = 0
+    for ci < len(st.Cases) {
+        cc := st.Cases[ci]
+        ci++
+        if is_nil(cc) || cc.Kind != 10 {
+            gp_fail(mut c, st.Line, "malformed switch case")
+            return 1
+        }
+        if gp_exprs_are_plain(cc.Lhs) == 0 {
+            gp_fail(mut c, cc.Line, "closures and address-of are not supported in a verified function")
+            return 1
+        }
+        var ri i64 = 0
+        for ri < len(cc.Lhs) {
+            push(mut all_case_conds, gp_make_case_cond(st.Cond, cc.Lhs[ri], cc.Line))
+            ri++
+        }
+    }
+
+    var prior_conds []Ref[GnoExpr] = make([]Ref[GnoExpr], 0)
+    var has_default i64 = 0
+    var default_ret i64 = 0
+    var all_non_default_ret i64 = 1
+    var def_cases []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+
+    ci = 0
+    for ci < len(st.Cases) {
+        cc := st.Cases[ci]
+        ci++
+        if len(cc.Lhs) == 0 {
+            has_default = 1
+            push(mut def_cases, cc)
+            c.steps = c.steps + 1
+            if c.steps > GP_MAX_STEPS {
+                gp_fail(mut c, cc.Line, "verification step budget exceeded")
+                return 1
+            }
+            var db Ref[GnoBox] = clone_gno_box(cur_b)
+            var pi i64 = 0
+            for pi < len(all_case_conds) {
+                assume_cond_expr(mut db, all_case_conds[pi], cur_env, cur_tys, 0, 1)
+                pi++
+            }
+            default_ret = prove_stmts_rec(cc.Body, db, cur_env, cur_tys, mut c)
+        } else {
+            var ri i64 = 0
+            for ri < len(cc.Lhs) {
+                c.steps = c.steps + 1
+                if c.steps > GP_MAX_STEPS {
+                    gp_fail(mut c, cc.Line, "verification step budget exceeded")
+                    return 1
+                }
+                cond_r := gp_make_case_cond(st.Cond, cc.Lhs[ri], cc.Line)
+                var cb Ref[GnoBox] = clone_gno_box(cur_b)
+                var pi i64 = 0
+                for pi < len(prior_conds) {
+                    assume_cond_expr(mut cb, prior_conds[pi], cur_env, cur_tys, 0, 1)
+                    pi++
+                }
+                var ei i64 = 0
+                for ei < ri {
+                    assume_cond_expr(mut cb, gp_make_case_cond(st.Cond, cc.Lhs[ei], cc.Line), cur_env, cur_tys, 0, 1)
+                    ei++
+                }
+                assume_cond_expr(mut cb, cond_r, cur_env, cur_tys, 0, 0)
+                if prove_stmts_rec(cc.Body, cb, cur_env, cur_tys, mut c) == 0 {
+                    all_non_default_ret = 0
+                }
+                ri++
+            }
+            ri = 0
+            for ri < len(cc.Lhs) {
+                push(mut prior_conds, gp_make_case_cond(st.Cond, cc.Lhs[ri], cc.Line))
+                ri++
+            }
+        }
+    }
+
+    if has_default == 1 && all_non_default_ret == 1 && default_ret == 1 {
+        return 1
+    }
+    if all_non_default_ret == 1 {
+        // Every non-default case returned/panicked, so only the negated-cases path continues.
+        var pi i64 = 0
+        for pi < len(all_case_conds) {
+            assume_cond_expr(mut cur_b, all_case_conds[pi], cur_env, cur_tys, 0, 1)
+            pi++
+        }
+        if has_default == 1 {
+            gp_forget_assigned(mut c, mut cur_b, mut cur_env, mut cur_tys, def_cases)
+        }
+        return 0
+    }
+    gp_forget_assigned(mut c, mut cur_b, mut cur_env, mut cur_tys, st.Cases)
+    return 0
+}
+
+// Walk stmts; returns (all_returned_or_panicked, final_box, final_env, final_tys).
+func prove_stmts_rec_state(
     stmts []Ref[GnoStmt],
     b Ref[GnoBox],
     env Map[str, Ref[GnoLin]],
     tys Map[str, str],
     mut c Ref[GnoProveCtx]
-) i64 {
+) (i64, Ref[GnoBox], Map[str, Ref[GnoLin]], Map[str, str]) {
     var cur_b Ref[GnoBox] = clone_gno_box(b)
     var cur_env Map[str, Ref[GnoLin]] = clone_lin_env(env)
     var cur_tys Map[str, str] = gp_clone_tys(tys)
@@ -921,71 +1654,42 @@ func prove_stmts_rec(
         if is_nil(st) {
             continue
         }
-        if gp_exprs_are_plain(st.Lhs) == 0 || gp_exprs_are_plain(st.Rhs) == 0 || gp_expr_is_plain(st.Expr) == 0 || gp_expr_is_plain(st.Cond) == 0 {
+        c.steps = c.steps + 1
+        if c.steps > GP_MAX_STEPS {
+            gp_fail(mut c, st.Line, "verification step budget exceeded")
+            return 1, cur_b, cur_env, cur_tys
+        }
+        var is_for i64 = 0
+        if st.Kind == 7 { is_for = 1 }
+        invs := gp_consume_stmt_anns(st.Line, is_for, mut c, mut cur_b, cur_env, cur_tys)
+        if gp_stmt_exprs_plain(st) == 0 {
             gp_fail(mut c, st.Line, "closures and address-of are not supported in a verified function")
-            return 1
+            return 1, cur_b, cur_env, cur_tys
         }
         switch st.Kind {
         case 1:
             if len(st.Op) > 0 {
                 gp_fail(mut c, st.Line, "grouped declarations are not supported in a verified function")
-                return 1
+                return 1, cur_b, cur_env, cur_tys
             }
             if prove_stmts_rec(st.Body, cur_b, cur_env, cur_tys, mut c) == 1 {
-                return 1
+                return 1, cur_b, cur_env, cur_tys
             }
             gp_forget_assigned(mut c, mut cur_b, mut cur_env, mut cur_tys, st.Body)
         case 2:
-            var ls []Ref[GnoLin] = make([]Ref[GnoLin], 0)
-            var lts []str = make([]str, 0)
-            var oks []i64 = make([]i64, 0)
-            var ni i64 = 0
-            for ni < len(st.Names) {
-                var L Ref[GnoLin] = lin_const(0)
-                var lt str = ""
-                var ok i64 = 0
-                if len(st.Rhs) == 0 {
-                    ok = 1
-                } else if len(st.Rhs) == len(st.Names) {
-                    L, lt, ok = linearize_gno_expr(st.Rhs[ni], cur_b, cur_env, cur_tys, 0)
-                }
-                push(mut ls, L)
-                push(mut lts, lt)
-                push(mut oks, ok)
-                ni++
-            }
-            ni = 0
-            for ni < len(st.Names) {
-                var ty str = gp_int_type(st.Ty)
-                if is_nil(st.Ty) && oks[ni] == 1 {
-                    ty = lts[ni]
-                    if len(ty) == 0 { ty = "int" }
-                }
-                gp_bind_value(mut c, mut cur_b, mut cur_env, mut cur_tys, st.Names[ni], ty, ls[ni], lts[ni], oks[ni])
-                ni++
-            }
+            _ = gp_exec_simple_stmt(st, 1, mut c, mut cur_b, mut cur_env, mut cur_tys)
         case 3:
             gp_assign_stmt(st, mut c, mut cur_b, mut cur_env, mut cur_tys)
         case 4:
             if gp_is_panic_call(st.Expr) == 1 {
-                return 1
+                return 1, cur_b, cur_env, cur_tys
             }
         case 12:
-            if !is_nil(st.Expr) && st.Expr.Kind == 1 && map_has(cur_tys, st.Expr.Name) {
-                var bx Ref[GnoExpr] = new_expr(8, st.Line)
-                bx.Op = str_slice(st.Op, 0, 1)
-                bx.X = st.Expr
-                var one Ref[GnoExpr] = new_expr(2, st.Line)
-                one.Ival = 1
-                one.Text = "1"
-                bx.Y = one
-                L, lt, ok := linearize_gno_expr(bx, cur_b, cur_env, cur_tys, 0)
-                gp_bind_value(mut c, mut cur_b, mut cur_env, mut cur_tys, st.Expr.Name, map_get(cur_tys, st.Expr.Name), L, lt, ok)
-            }
+            _ = gp_exec_simple_stmt(st, 0, mut c, mut cur_b, mut cur_env, mut cur_tys)
         case 6:
             if !is_nil(st.InitStmt) {
                 gp_fail(mut c, st.Line, "if with an init statement is not supported in a verified function")
-                return 1
+                return 1, cur_b, cur_env, cur_tys
             }
             var tb Ref[GnoBox] = clone_gno_box(cur_b)
             assume_cond_expr(mut tb, st.Cond, cur_env, cur_tys, 0, 0)
@@ -999,7 +1703,7 @@ func prove_stmts_rec(
                 else_ret = prove_stmts_rec(es, eb, cur_env, cur_tys, mut c)
             }
             if then_ret == 1 && else_ret == 1 {
-                return 1
+                return 1, cur_b, cur_env, cur_tys
             }
             // Only one way past the if: keep its condition, then forget what it wrote.
             if then_ret == 1 {
@@ -1012,13 +1716,61 @@ func prove_stmts_rec(
                 gp_forget_assigned(mut c, mut cur_b, mut cur_env, mut cur_tys, st.Body)
                 gp_forget_assigned(mut c, mut cur_b, mut cur_env, mut cur_tys, es)
             }
+        case 7:
+            loop_ret, nb, nenv, ntys := gp_prove_for_stmt(st, invs, mut c, cur_b, cur_env, cur_tys)
+            if loop_ret == 1 {
+                return 1, cur_b, cur_env, cur_tys
+            }
+            cur_b = nb
+            cur_env = nenv
+            cur_tys = ntys
+        case 9:
+            if gp_prove_switch_stmt(st, mut c, mut cur_b, mut cur_env, mut cur_tys) == 1 {
+                return 1, cur_b, cur_env, cur_tys
+            }
         case 5:
             gp_return_stmt(st, mut c, cur_b, cur_env, cur_tys)
-            return 1
+            return 1, cur_b, cur_env, cur_tys
         default:
-            gp_fail(mut c, st.Line, "unsupported statement in a verified function (loop, switch, defer, const, type or label)")
-            return 1
+            gp_fail(mut c, st.Line, "unsupported statement in a verified function (range, break/continue/fallthrough/goto, defer, const, type or label)")
+            return 1, cur_b, cur_env, cur_tys
         }
+    }
+    return 0, cur_b, cur_env, cur_tys
+}
+
+// Walk stmts; returns 1 if every path returned or panicked.
+func prove_stmts_rec(
+    stmts []Ref[GnoStmt],
+    b Ref[GnoBox],
+    env Map[str, Ref[GnoLin]],
+    tys Map[str, str],
+    mut c Ref[GnoProveCtx]
+) i64 {
+    r, _, _, _ := prove_stmts_rec_state(stmts, b, env, tys, mut c)
+    return r
+}
+
+// Returns 1 if any statement inside `stmts` has an attached `// @assert` or `// @invariant`.
+func gp_stmts_have_ann(stmts []Ref[GnoStmt], lines []str, ann Map[i64, Ref[GnoContractClause]]) i64 {
+    var i i64 = 0
+    for i < len(stmts) {
+        st := stmts[i]
+        i++
+        if is_nil(st) { continue }
+        above := gp_collect_ann_above(lines, ann, st.Line)
+        var j i64 = 0
+        for j < len(above) {
+            if above[j].kind == "assert" || above[j].kind == "invariant" {
+                return 1
+            }
+            j++
+        }
+        if gp_stmts_have_ann(st.Body, lines, ann) == 1 { return 1 }
+        if gp_stmts_have_ann(st.Cases, lines, ann) == 1 { return 1 }
+        var subs []Ref[GnoStmt] = make([]Ref[GnoStmt], 0)
+        push(mut subs, st.ElseStmt)
+        if gp_stmts_have_ann(subs, lines, ann) == 1 { return 1 }
     }
     return 0
 }
@@ -1070,7 +1822,7 @@ func gp_file_redefines(f Ref[GnoFile]) str {
 }
 
 // Prove one function's clauses; returns how many @requires the proof had to take on trust.
-func gp_prove_fn(fn Ref[GnoFuncDecl], clauses []Ref[GnoContractClause], mut c Ref[GnoProveCtx]) i64 {
+func gp_prove_fn(fn Ref[GnoFuncDecl], clauses []Ref[GnoContractClause], has_body_ann i64, mut c Ref[GnoProveCtx]) i64 {
     var b Ref[GnoBox] = new_gno_box()
     var env Map[str, Ref[GnoLin]] = make(Map[str, Ref[GnoLin]])
     var tys Map[str, str] = make(Map[str, str])
@@ -1116,8 +1868,13 @@ func gp_prove_fn(fn Ref[GnoFuncDecl], clauses []Ref[GnoContractClause], mut c Re
     i = 0
     for i < len(clauses) {
         cl := clauses[i]
+        map_set(mut c.ann_used, cl.line, 1)
         if cl.kind == "requires" {
             ce := parse_contract_expr_str(cl.expr_str)
+            if is_nil(ce) {
+                gp_fail(mut c, cl.line, "malformed requires (" + cl.expr_str + ")")
+                return assumed
+            }
             // What the parameter types already guarantee is not an assumption.
             if prove_cond_expr(b, ce, env, tys) == 0 {
                 assumed++
@@ -1129,7 +1886,11 @@ func gp_prove_fn(fn Ref[GnoFuncDecl], clauses []Ref[GnoContractClause], mut c Re
         i++
     }
     if len(c.ensures) == 0 {
-        return 0
+        if has_body_ann == 0 {
+            return 0
+        }
+        _ = prove_stmts_rec(fn.Body, b, env, tys, mut c)
+        return assumed
     }
     if len(c.ret_ty) == 0 {
         gp_fail(mut c, fn.Line, "ensures needs a first result of a builtin integer type")
@@ -1137,18 +1898,21 @@ func gp_prove_fn(fn Ref[GnoFuncDecl], clauses []Ref[GnoContractClause], mut c Re
     }
     if prove_stmts_rec(fn.Body, b, env, tys, mut c) == 0 {
         gp_fail(mut c, fn.Line, "missing return path")
-    } else if c.proven == 0 && c.failed == 0 {
+    } else if c.ensures_proven == 0 && c.failed == 0 {
         gp_fail(mut c, fn.Line, "no path returns, so ensures says nothing")
     }
     return assumed
 }
 
 func compute_gno_cert_hash(pkgpath str, src_hash str, status str, proven_cnt i64) str {
-    return "sha256:" + sha256_hex("GNOPROVE|" + pkgpath + "|" + src_hash + "|" + status + "|" + i64_to_str(proven_cnt))
+    return "sha256:" + sha256_hex("GNOPROVE|v2|" + pkgpath + "|" + src_hash + "|" + status + "|" + i64_to_str(proven_cnt))
 }
 
 func ProveGnoContract(f Ref[GnoFile], src str) Ref[GnoProofCert] {
     src_hash := "sha256:" + sha256_hex(src)
+    lines := gp_split_lines(src)
+    ann := gp_scan_annotations(src)
+    var file_used Map[i64, i64] = make(Map[i64, i64])
     var proven i64 = 0
     var failed i64 = 0
     var assumed i64 = 0
@@ -1161,8 +1925,9 @@ func ProveGnoContract(f Ref[GnoFile], src str) Ref[GnoProofCert] {
         if fn.HasBody == 0 {
             continue
         }
-        clauses := extract_fn_contracts(src, fn.Line)
-        if len(clauses) == 0 {
+        clauses := extract_fn_contracts(lines, ann, fn.Line)
+        has_body_ann := gp_stmts_have_ann(fn.Body, lines, ann)
+        if len(clauses) == 0 && has_body_ann == 0 {
             continue
         }
         has_any = 1
@@ -1170,16 +1935,45 @@ func ProveGnoContract(f Ref[GnoFile], src str) Ref[GnoProofCert] {
             fn_name: fn.Name,
             ensures: make([]Ref[GnoContractClause], 0),
             entry_env: make(Map[str, Ref[GnoLin]]),
-            ret_ty: "", n_rets: 0, seq: 0, proven: 0, failed: 0,
+            ret_ty: "", n_rets: 0, seq: 0, proven: 0, ensures_proven: 0, failed: 0, steps: 0,
             diags: make([]str, 0),
+            ann_by_line: ann,
+            ann_used: make(Map[i64, i64]),
+            proven_lines: make(Map[i64, i64]),
+            src_lines: lines,
         })
-        assumed = assumed + gp_prove_fn(fn, clauses, mut c)
+        assumed = assumed + gp_prove_fn(fn, clauses, has_body_ann, mut c)
         proven = proven + c.proven
         failed = failed + c.failed
+        uks := map_keys(c.ann_used)
+        var ui i64 = 0
+        for ui < len(uks) {
+            map_set(mut file_used, uks[ui], 1)
+            ui++
+        }
         var di i64 = 0
         for di < len(c.diags) {
             push(mut diags, c.diags[di])
             di++
+        }
+    }
+    // Fail closed on any unconsumed, trailing, block-comment, or misplaced contract annotation.
+    aks := map_keys(ann)
+    var ai i64 = 0
+    for ai < len(aks) {
+        ln := aks[ai]
+        ai++
+        if !map_has(file_used, ln) {
+            cl := map_get(ann, ln)
+            has_any = 1
+            failed++
+            if cl.kind == "trailing" {
+                push(mut diags, "gnoprove failed (line " + i64_to_str(ln) + "): trailing contract annotation after code is not allowed")
+            } else if cl.kind == "block_comment" {
+                push(mut diags, "gnoprove failed (line " + i64_to_str(ln) + "): block-comment contract annotation /* @... */ is not allowed")
+            } else {
+                push(mut diags, "gnoprove failed (line " + i64_to_str(ln) + "): unattached or misplaced @" + cl.kind + " annotation")
+            }
         }
     }
     redef := gp_file_redefines(f)

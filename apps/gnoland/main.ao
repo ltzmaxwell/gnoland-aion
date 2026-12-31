@@ -3122,6 +3122,36 @@ func try_serve_rpc_from_snapshot(pool RpcPool, snap RpcReadSnapshot, raw str) (s
         )
         return http_resp(200, "OK", "text/plain; version=0.0.4; charset=utf-8", live_prom), true
     }
+    // Live gnoprove v2 static verifier endpoint (read-only, off the consensus thread,
+    // capped at 256 KiB and bounded by pool.snap_sem; parser enforces MAX_TREE_HEIGHT=256
+    // inside parse_type/parse_expr/parse_unary/parse_block/parse_inner_stmt).
+    if path == "/vm/verify" {
+        if method != "POST" {
+            return http_resp(405, "Method Not Allowed", "application/json", "{\"status\":\"failed\",\"diagnostic\":\"POST required\"}"), true
+        }
+        if len(body) == 0 {
+            return http_resp(400, "Bad Request", "application/json", "{\"status\":\"failed\",\"diagnostic\":\"empty source\"}"), true
+        }
+        if len(body) > 262144 {
+            return http_resp(413, "Payload Too Large", "application/json", "{\"status\":\"failed\",\"diagnostic\":\"source exceeds 256 KiB limit\"}"), true
+        }
+        if chan_try_send(pool.snap_sem, 1) <= 0 {
+            return http_resp(503, "Service Unavailable", "application/json", "{\"status\":\"failed\",\"diagnostic\":\"verify concurrency limit reached\"}"), true
+        }
+        var v_http str = ""
+        f, perrs := gnovm.ParseGnoFile(body)
+        if len(perrs) > 0 {
+            v_http = http_resp(200, "OK", "application/json", "{\"status\":\"failed\",\"cert_hash\":\"\",\"proven_count\":0,\"diagnostic\":\"parse error: " + vm.VMJSONEscape(perrs[0]) + "\"}")
+        } else {
+            pcert := gnovm.ProveGnoContract(f, body)
+            var diag str = ""
+            if len(pcert.Diagnostics) > 0 { diag = pcert.Diagnostics[0] }
+            js := "{\"status\":\"" + pcert.Status + "\",\"cert_hash\":\"" + pcert.CertHash + "\",\"proven_count\":" + i64_to_str(pcert.ProvenCount) + ",\"diagnostic\":\"" + vm.VMJSONEscape(diag) + "\"}"
+            v_http = http_resp(200, "OK", "application/json", js)
+        }
+        _, _ = chan_try_recv(pool.snap_sem)
+        return v_http, true
+    }
     // M3 lock-free snapshot serving from immutable <snap_dir>/<H>.{snap,sha256,blocks} files (NEVER touches DiskBlockStore!).
     if path == "/snapshots/list" || path == "/snapshots/chunk" || path == "/snapshots/blocks" {
         if len(pool.snap_dir) == 0 {

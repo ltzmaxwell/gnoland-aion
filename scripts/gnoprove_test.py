@@ -35,6 +35,20 @@ FALSE = [
     ("big_literal", "// @ensures result <= 5\nfunc F() uint64 { return 18446744073709551615 }", "F()", "18446744073709551615"),
     ("switch_path", "// @requires x >= 0\n// @ensures result >= 0\nfunc F(x int) int { switch x { case 7: x = -5 }; return x }", "F(7)", "-5"),
     ("loop", "// @requires x >= 0\n// @ensures result >= 0\nfunc F(x int) int { for i := 0; i < 3; i++ { x = x - 5 }; return x }", "F(7)", "-8"),
+    # P2a gnoprove v2 soundness tests (every P0 counterexample must fail closed!)
+    ("loop_shadow_outer", "// @ensures result >= 0\nfunc F(n int) int {\n\tif n < 0 { panic(\"neg\") }\n\tx := 0\n\t// @invariant i >= 0\n\t// @invariant x >= 0\n\tfor i := 0; i < n; i++ {\n\t\tx = -1\n\t\tx := 5\n\t\t_ = x\n\t}\n\treturn x\n}", "F(1)", "-1"),
+    ("loop_inv_not_preserved", "// @ensures result >= 0\nfunc F(n int) int {\n\tif n < 0 { panic(\"neg\") }\n\tx := 0\n\t// @invariant i >= 0\n\t// @invariant x >= 0\n\tfor i := 0; i < n; i++ {\n\t\tx = x - 1\n\t}\n\treturn x\n}", "F(1)", "-1"),
+    ("loop_uint8_wrap", "// @ensures result >= x\nfunc F(x uint8) uint8 {\n\t// @invariant i >= 0\n\t// @invariant i <= 2\n\t// @invariant x >= 0\n\tfor i := 0; i < 2; i++ {\n\t\tx = x + 1\n\t}\n\treturn x\n}", "F(255)", "1"),
+    ("loop_var_unconstrained", "// @requires x >= 0\n// @ensures result >= 0\nfunc F(x int) int {\n\t// @invariant i >= 0\n\t// @invariant i <= 3\n\tfor i := 0; i < 3; i++ {\n\t\tx = x - 5\n\t}\n\treturn x\n}", "F(7)", "-8"),
+    ("loop_break_bypass", "// @ensures result >= 0\nfunc F(n int) int {\n\tif n < 0 { panic(\"neg\") }\n\tx := 0\n\t// @invariant i >= 0\n\t// @invariant x >= 0\n\tfor i := 0; i < n; i++ {\n\t\tx = -1\n\t\tbreak\n\t}\n\treturn x\n}", "F(1)", "-1"),
+    ("switch_default_first_wrong", "// @ensures result >= 0\nfunc F(x int) int {\n\tswitch x {\n\tdefault:\n\t\treturn 1\n\tcase 7:\n\t\treturn -5\n\t}\n}", "F(7)", "-5"),
+    ("switch_conjunction_negate", "// @ensures result <= 0\nfunc F(a int, b int) int {\n\tswitch {\n\tcase a > 0 && b > 0:\n\t\treturn -1\n\tdefault:\n\t\treturn b\n\t}\n}", "F(0, 5)", "5"),
+    ("switch_fallthrough", "// @ensures result >= 0\nfunc F(x int) int {\n\tswitch x {\n\tcase 1:\n\t\tfallthrough\n\tdefault:\n\t\treturn -1\n\t}\n}", "F(1)", "-1"),
+    ("switch_tagged_default_neg", "// @ensures result >= 0\nfunc F(x int) int {\n\tswitch x {\n\tcase 0:\n\t\treturn 0\n\tdefault:\n\t\treturn x\n\t}\n}", "F(-1)", "-1"),
+    ("switch_multi_case_one_bad", "// @ensures result > 0\nfunc F(x int) int {\n\tswitch {\n\tcase x > 0, x < -5:\n\t\treturn x\n\t}\n\treturn 1\n}", "F(-6)", "-6"),
+    ("switch_default_mutates_x", "// @ensures result <= 1\nfunc F(x int) int {\n\tswitch {\n\tcase x > 0:\n\t\treturn 1\n\tdefault:\n\t\tx = 5\n\t}\n\treturn x\n}", "F(-1)", "5"),
+    ("loop_le_max_wrap", f"// @requires n >= 0\n// @ensures result >= 0\nfunc F(n int) int {{\n\ti := n\n\t// @invariant i >= 0\n\tfor i <= n && i >= 0 {{\n\t\ti++\n\t}}\n\treturn i\n}}", f"F({MAX})", str(-MAX - 1)),
+    ("assert_false", "// @ensures result >= 10\nfunc F(x int) int {\n\tif x < 0 { panic(\"neg\") }\n\t// @assert x >= 10\n\treturn x\n}", "F(3)", "3"),
 ]
 
 TRUE = [
@@ -49,6 +63,15 @@ TRUE = [
     ("small_steps", "// @ensures result <= x\nfunc F(x int) int { if x < -100 { panic(\"low\") }; return x - 5 }"),
     ("uint_dec", "// @ensures result < x\nfunc F(x uint) uint { if x < 1 { panic(\"zero\") }; x--; return x }"),
     ("entry_value", "// @ensures result <= x\nfunc F(x int) int { y := x; x = 0; if y > 0 { return 0 }; return y }"),
+    # P2a gnoprove v2 positive proofs: inductive loops, mid-function asserts, tagged & tag-less switches
+    ("loop_bounded_sum", "// @ensures result == n\n// @ensures result >= 0\nfunc F(n int) int {\n\tif n < 0 { panic(\"neg\") }\n\tsum := 0\n\t// @invariant i >= 0\n\t// @invariant i <= n\n\t// @invariant sum == i\n\tfor i := 0; i < n; i++ {\n\t\tsum = sum + 1\n\t}\n\t// @assert sum == n\n\treturn sum\n}"),
+    ("loop_batch_vault", "// @ensures result >= 0\n// @ensures result <= bal\nfunc F(bal int, n int, amt int) int {\n\tif bal < 0 || n < 0 || amt < 0 { panic(\"neg\") }\n\trem := bal\n\t// @assert rem == bal\n\t// @invariant i >= 0\n\t// @invariant i <= n\n\t// @invariant rem >= 0\n\t// @invariant rem <= bal\n\tfor i := 0; i < n; i++ {\n\t\tif rem < amt { panic(\"low\") }\n\t\trem -= amt\n\t}\n\treturn rem\n}"),
+    ("loop_outer_i_preserved", "// @ensures result == 42\nfunc F(n int) int {\n\tif n < 0 { panic(\"neg\") }\n\ti := 42\n\tsum := 0\n\t// @invariant i >= 0\n\t// @invariant i <= n\n\t// @invariant sum == i\n\tfor i := 0; i < n; i++ {\n\t\tsum = sum + 1\n\t}\n\t// @assert i == 42\n\t_ = sum\n\treturn i\n}"),
+    ("switch_tagged_tiers", "// @ensures result >= 5\n// @ensures result <= 50\nfunc F(tier int) int {\n\tswitch tier {\n\tcase 0:\n\t\treturn 50\n\tcase 1, 2:\n\t\treturn 25\n\tdefault:\n\t\treturn 5\n\t}\n}"),
+    ("switch_tagless_quorum", "// @ensures result >= 0\n// @ensures result <= 2\nfunc F(y int, n int, q int) int {\n\tswitch {\n\tcase y < 0 || n < 0 || q <= 0:\n\t\tpanic(\"bad\")\n\tcase y >= q && y > n:\n\t\treturn 2\n\tcase n >= q:\n\t\treturn 1\n\tdefault:\n\t\treturn 0\n\t}\n}"),
+    ("switch_default_first_sound", "// @ensures result >= 0\nfunc F(x int) int {\n\tswitch {\n\tdefault:\n\t\treturn x\n\tcase x < 0:\n\t\treturn 0\n\t}\n}"),
+    ("switch_guard_exit", "// @ensures result >= 0\n// @ensures result <= 100\nfunc F(x int) int {\n\tswitch {\n\tcase x < 0:\n\t\tpanic(\"low\")\n\tcase x > 100:\n\t\tpanic(\"high\")\n\t}\n\t// @assert x >= 0 && x <= 100\n\treturn x\n}"),
+    ("assert_only_fn", "func F(x int) {\n\tif x < 0 { panic(\"neg\") }\n\t// @assert x >= 0\n\t_ = x\n}"),
 ]
 
 CONDITIONAL = [
@@ -63,6 +86,17 @@ REFUSED = [
     ("redefined_panic", "func panic(s string) {}\n// @ensures result >= 0\nfunc F(x int) int { if x < 0 { panic(\"no\") }; return x }"),
     ("only_panics", "// @ensures result >= 0\nfunc F(x int) int { panic(\"no\") }"),
     ("param_named_result", "// @requires result >= 5\n// @ensures result >= 5\nfunc F(result int) int { return 1 }"),
+    # P2a refused / fail-closed annotation & P0 #4 checks
+    ("infinite_loop_no_return", "// @ensures result >= 0\nfunc F(x int) int {\n\ti := 0\n\t// @invariant i >= 0\n\tfor {\n\t\ti = i\n\t}\n}"),
+    ("assert_then_panic_no_return", "// @ensures result >= 0\nfunc F(x int) int {\n\tif x < 0 { panic(\"neg\") }\n\t// @assert x >= 0\n\tpanic(\"never returns\")\n}"),
+    ("trailing_assert", "// @ensures result >= 0\nfunc F(x int) int {\n\tif x < 0 { panic(\"neg\") }\n\ty := x // @assert y >= 0\n\treturn y\n}"),
+    ("block_comment_ensures", "/* @ensures result >= 0 */\nfunc F(x int) int { return -1 }"),
+    ("orphan_assert_before_brace", "// @ensures result >= 0\nfunc F(x int) int {\n\tif x < 0 { panic(\"neg\") }\n\t{\n\t\t_ = x\n\t\t// @assert x >= 0\n\t}\n\treturn x\n}"),
+    ("assert_uses_result", "// @ensures result >= 0\nfunc F(x int) int {\n\tif x < 0 { panic(\"neg\") }\n\t// @assert result >= 0\n\treturn x\n}"),
+    ("invariant_on_if", "// @ensures result >= 0\nfunc F(x int) int {\n\t// @invariant x >= 0\n\tif x < 0 { return 0 }\n\treturn x\n}"),
+    ("malformed_invariant", "// @ensures result >= 0\nfunc F(n int) int {\n\tif n < 0 { panic(\"neg\") }\n\t// @invariant(i >= 0)\n\tfor i := 0; i < n; i++ {}\n\treturn n\n}"),
+    ("misspelled_ensure", "// @ensure result >= 0\nfunc F(x int) int { return -1 }"),
+    ("misspelled_invar", "// @ensures result >= 0\nfunc F(n int) int {\n\tif n < 0 { panic(\"neg\") }\n\t// @invar i >= 0\n\tfor i := 0; i < n; i++ {}\n\treturn n\n}"),
 ]
 
 

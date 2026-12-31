@@ -526,7 +526,7 @@ func render_interactive_help_page(pm components.PageMeta, pkg_path str, funcs_js
 func render_playground_page(chain_id str, domain str, code str, pkg_path str, result_banner str) str {
     var def_code str = code
     if def_code == "" {
-        def_code = "package myvault\n\nvar bal int = 100\n\n// @ensures result >= 0\n// @ensures result == b - a\nfunc SafeSub(b int, a int) int {\n\tif a < 0 || a > b { panic(\"insufficient balance\") }\n\treturn b - a\n}\n\nfunc Render(p string) string {\n\treturn \"# Verified Playground Realm\\n\\nCertified by **gnoprove**!\"\n}\n"
+        def_code = "package myvault\n\n// @ensures result >= 0\n// @ensures result == n\nfunc BoundedSum(n int) int {\n\tif n < 0 { panic(\"negative\") }\n\tsum := 0\n\t// @invariant i >= 0\n\t// @invariant i <= n\n\t// @invariant sum == i\n\tfor i := 0; i < n; i++ {\n\t\tsum = sum + 1\n\t}\n\t// @assert sum == n\n\treturn sum\n}\n\nfunc Render(p string) string {\n\treturn \"# Verified Playground Realm\\n\\nCertified by **gnoprove v2**!\"\n}\n"
     }
     var def_path str = pkg_path
     if def_path == "" {
@@ -1028,9 +1028,22 @@ func handle_remote_request_inner(
             pkg_path := form_get(req_body, "pkg_path")
             _, vjs := rpc_post(rhost, rport, "/vm/verify", code)
             st := gnoclient.ParseJSONStrField(vjs, "status")
-            var banner str = "<div class=\"gno-alert\"><strong>gnoprove result (" + markdown.HTMLEscape(st) + "):</strong> <code>" + markdown.HTMLEscape(vjs) + "</code></div>"
-            if st == "failed" {
-                banner = "<div class=\"gno-alert gno-alert-warning\"><strong>gnoprove REJECTED contract:</strong> <code>" + markdown.HTMLEscape(vjs) + "</code></div>"
+            ch := gnoclient.ParseJSONStrField(vjs, "cert_hash")
+            pc := gnoclient.ParseJSONI64Field(vjs, "proven_count")
+            var banner str = ""
+            if st == "proven" {
+                banner = "<div class=\"gno-alert gno-alert-success\">" +
+                    "<span class=\"badge-proven\" data-gnoprove-cert=\"" + markdown.HTMLEscape(ch) + "\" data-gnoprove-proven=\"" + i64_to_str(pc) + "\">gnoprove v2 verified (" + i64_to_str(pc) + " clauses)</span> " +
+                    "<code>" + markdown.HTMLEscape(ch) + "</code><br/><code>" + markdown.HTMLEscape(vjs) + "</code></div>"
+            } else if st == "conditional" {
+                banner = "<div class=\"gno-alert gno-alert-warning\">" +
+                    "<span class=\"badge-amber\">gnoprove conditional (" + i64_to_str(pc) + " clauses, requires caller @requires)</span> " +
+                    "<code>" + markdown.HTMLEscape(vjs) + "</code></div>"
+            } else if st == "failed" {
+                banner = "<div class=\"gno-alert gno-alert-danger\">" +
+                    "<span class=\"badge-red\">gnoprove REJECTED</span> <code>" + markdown.HTMLEscape(vjs) + "</code></div>"
+            } else {
+                banner = "<div class=\"gno-alert\"><strong>gnoprove result (" + markdown.HTMLEscape(st) + "):</strong> <code>" + markdown.HTMLEscape(vjs) + "</code></div>"
             }
             return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", render_playground_page(chain_id, domain, code, pkg_path, banner), false)
         }
@@ -1389,7 +1402,8 @@ func handle_remote_request_inner(
             return gnoweb.MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 404, "Package Not Found", u.PkgPath), false)
         }
         cert_h := gnoclient.ParseJSONStrField(meta_js, "cert_hash")
-        pm := components.PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: cert_h, HasStatic: false}
+        cert_cnt := gnoclient.ParseJSONI64Field(meta_js, "cert_proven_count")
+        pm := components.PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: chain_id, Domain: domain, Path: u.Path, CertHash: cert_h, CertProvenCount: cert_cnt, HasStatic: false}
 
         if weburl.URLIsSource(u) || (u.Kind == weburl.KIND_PURE && u.Mode == "") {
             _, fl_raw := rpc_abci_raw(rhost, rport, "vm/qfile", u.PkgPath)
@@ -1409,7 +1423,8 @@ func handle_remote_request_inner(
         }
         if u.Mode == weburl.MODE_OVERVIEW || u.Mode == weburl.MODE_STATE {
             _, st_raw := rpc_abci_raw(rhost, rport, "vm/qstorage", u.PkgPath)
-            body := "<div class=\"card\"><h1>Overview: " + markdown.HTMLEscape(u.PkgPath) + "</h1><h2>Metadata</h2><pre>" + markdown.HTMLEscape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.HTMLEscape(st_raw) + "</pre></div>"
+            cert_card := components.RenderCertOverviewCard(u.PkgPath, cert_h, cert_cnt)
+            body := cert_card + "<div class=\"card\"><h1>Overview: " + markdown.HTMLEscape(u.PkgPath) + "</h1><h2>Metadata</h2><pre>" + markdown.HTMLEscape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.HTMLEscape(st_raw) + "</pre></div>"
             return gnoweb.MakeWebResponse(200, "text/html; charset=utf-8", csp, "", components.RenderLayout(pm, body), false)
         }
         rc, md_out := rpc_abci_raw(rhost, rport, "vm/qrender", u.PkgPath + ":" + weburl.URLEncodeRenderArgs(u))

@@ -15,13 +15,14 @@ import "../markdown"
 const MAX_SVG_DIM i64 = 8192
 
 type PageMeta struct {
-    Title       str
-    Description str
-    ChainID     str
-    Domain      str
-    Path        str
-    CertHash    str
-    HasStatic   bool
+    Title           str
+    Description     str
+    ChainID         str
+    Domain          str
+    Path            str
+    CertHash        str
+    CertProvenCount i64
+    HasStatic       bool
 }
 
 type SourceFileView struct {
@@ -127,7 +128,11 @@ func render_layout_with_head(meta PageMeta, extra_head str, body_html str) str {
     }
     var badge str = ""
     if meta.CertHash != "" {
-        badge = "<span class=\"badge-proven\" data-gnoprove-cert=\"" + markdown.HTMLEscape(meta.CertHash) + "\">gnoprove verified</span>"
+        var count_lbl str = ""
+        if meta.CertProvenCount > 0 {
+            count_lbl = " (" + i64_to_str(meta.CertProvenCount) + " clauses)"
+        }
+        badge = "<span class=\"badge-proven\" data-gnoprove-cert=\"" + markdown.HTMLEscape(meta.CertHash) + "\" data-gnoprove-proven=\"" + i64_to_str(meta.CertProvenCount) + "\" title=\"gnoprove v2 static integer contract certificate (partial correctness; termination not proved)\">gnoprove verified" + count_lbl + "</span>"
     }
     return "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\" />" +
         "<title>" + markdown.HTMLEscape(meta.Title) + " | " + markdown.HTMLEscape(meta.Domain) + "</title>" +
@@ -165,9 +170,13 @@ func RenderViewRealm(meta PageMeta, md_content str) str {
         }
         toc_html = toc_html + "</ul></aside>"
     }
+    var cert_link str = ""
+    if meta.CertHash != "" {
+        cert_link = " &middot; <a href=\"" + markdown.HTMLEscape(meta.Path) + "$overview#gnoprove-cert\">Proof Certificate</a>"
+    }
     actions := "<div class=\"card\"><a href=\"" + markdown.HTMLEscape(meta.Path) + "$source\">Source</a> &middot; " +
         "<a href=\"" + markdown.HTMLEscape(meta.Path) + "$help\">Actions ($help)</a> &middot; " +
-        "<a href=\"" + markdown.HTMLEscape(meta.Path) + "$overview\">Overview</a></div>"
+        "<a href=\"" + markdown.HTMLEscape(meta.Path) + "$overview\">Overview</a>" + cert_link + "</div>"
     return RenderLayout(meta, actions + toc_html + "<article class=\"card\">" + res.HTML + "</article>")
 }
 
@@ -400,6 +409,19 @@ func RenderDepGraphSvg(root_pkg str, deps []str) str {
     }
     svg = svg + "</svg>"
     return svg
+}
+
+func RenderCertOverviewCard(pkg_path str, cert_hash str, proven_cnt i64) str {
+    if cert_hash == "" {
+        return "<div class=\"card\" id=\"gnoprove-cert\"><h2>Formal Verification (gnoprove v2)</h2><p class=\"muted\">No unconditional <code>gnoprove</code> certificate recorded for <code>" + markdown.HTMLEscape(pkg_path) + "</code>.</p></div>"
+    }
+    return "<div class=\"card\" id=\"gnoprove-cert\" style=\"border-left:4px solid #16a34a\">" +
+        "<h2>Formal Verification Certificate</h2>" +
+        "<p><span class=\"badge-proven\" data-gnoprove-cert=\"" + markdown.HTMLEscape(cert_hash) + "\" data-gnoprove-proven=\"" + i64_to_str(proven_cnt) + "\">gnoprove v2 verified (" + i64_to_str(proven_cnt) + " clauses)</span></p>" +
+        "<p><strong>Package:</strong> <code>" + markdown.HTMLEscape(pkg_path) + "</code></p>" +
+        "<p><strong>Certificate Hash:</strong> <code>" + markdown.HTMLEscape(cert_hash) + "</code></p>" +
+        "<p class=\"muted\">Verified statically at deploy time over builtin integer contracts (<code>@requires</code>, <code>@ensures</code>, <code>@invariant</code>, <code>@assert</code>, <code>switch</code>). Partial correctness only; loop termination is not proved.</p>" +
+        "</div>"
 }
 
 func RenderViewError(meta PageMeta, code i64, heading str, detail str) str {

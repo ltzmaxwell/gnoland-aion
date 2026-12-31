@@ -37,11 +37,32 @@ def gen(r):
             elif x<.68: out.append(f"{r.choice(vs)}{r.choice(['++','--'])}")
             elif x<.78 and depth==0 and len(vs)<4:
                 v='v%d'%len(vs); out.append(f"{v} := {e()}" if r.random()<.6 else f"var {v} {ty} = {e()}"); vs.append(v); out.append(f"_ = {v}")
-            elif x<.9 and depth<1:
+            elif x<.86 and depth<1:
                 k=len(vs); body='; '.join(stmts(2,depth+1)); del vs[k:]
                 sh=r.random()
                 if sh<.3: body=f"{r.choice(['a','b'])} := {ty}({c()}); "+body
                 out.append(f"if {cond()} {{ {body} }}"+(f" else {{ {'; '.join(stmts(1,depth+1))} }}" if r.random()<.4 else ''))
+            elif x<.92 and depth==0:
+                if r.random()<.5:
+                    # Tag-less switch (sometimes with default first!)
+                    c1, c2 = cond(), cond()
+                    b1, b2, bd = r.choice(['panic("p")', 'return '+e(1)]), r.choice(['panic("p")', 'return '+e(1)]), r.choice(['return '+e(1), f"{r.choice(vs)} = {e(1)}"])
+                    if r.random()<.4:
+                        out.append(f"switch {{\n\tdefault:\n\t\t{bd}\n\tcase {c1}:\n\t\t{b1}\n\tcase {c2}:\n\t\t{b2}\n\t}}")
+                    else:
+                        out.append(f"switch {{\n\tcase {c1}:\n\t\t{b1}\n\tcase {c2}:\n\t\t{b2}\n\tdefault:\n\t\t{bd}\n\t}}")
+                else:
+                    # Tagged switch with multi-value case
+                    vsw = r.choice(vs)
+                    out.append(f"switch {vsw} {{\n\tcase 0:\n\t\t{r.choice(['return '+e(1), vsw+' = '+e(1)])}\n\tcase 1, 2:\n\t\t{r.choice(['return '+e(1), 'panic(\"p\")'])}\n\tdefault:\n\t\t{r.choice(['return '+e(1), vsw+' = '+e(1)])}\n\t}}")
+            elif x<.96 and depth==0 and ty in ('int','int64','int32'):
+                # Bounded inductive loop (max 3 iterations so runtime edge-value check is instant)
+                v = r.choice(vs)
+                inv = r.choice([f"{v} >= 0", f"{v} <= a", f"{v} >= a"])
+                step_op = r.choice([f"{v} = {v} + 1", f"{v} = {v} - 1", f"{v} = -1; {v} := 5; _ = {v}"])
+                out.append(f"// @invariant idx >= 0\n\t// @invariant idx <= 3\n\t// @invariant {inv}\n\tfor idx := 0; idx < 3; idx++ {{\n\t\t{step_op}\n\t}}")
+            elif x<.98 and depth==0:
+                out.append(f"// @assert {cond(1)}\n\t_ = {r.choice(vs)}")
             else: out.append(f"{{ {r.choice(vs)} = {e(1)} }}")
         return out
     body=stmts(r.randint(1,4),0); body.append("return "+e())
