@@ -107,3 +107,52 @@ gnoland node --full-node \
 1. If `GnolandDoubleSignEvidenceDetected` fires, inspect `abci_query` `valset/info/<addr>` to confirm the offending validator's tombstone status, slashed bond/balance, and zeroed power.
 2. Immediately shut down the compromised validator and remote signer, audit host access logs, and revoke its P2P `node_id` from `--allow-peer`.
 3. Generate brand-new CSPRNG keys (`gnoland signer init`) on a clean host and onboard the replacement validator via governance `gnokey maketx update-validator` (re-adding the tombstoned key is permanently refused on-chain).
+
+---
+
+## 7. Multi-Machine Testnet Launch Kit & Observability (`P2b`)
+
+### 7.1 Decentralized Public-Key-Only Genesis Ceremony (Recommended for Multi-Operator Networks)
+Each validator operator initializes their isolated signer on their own host and shares **only** `moniker=pubkey_b64:power`:
+```bash
+# On each operator's isolated signer host (never share priv_validator_key.json!):
+gnoland signer init --home /var/lib/gnoland-signer
+
+# On the coordinator machine (public keys only; requires >= 4 validators):
+scripts/testnet_launch_kit.sh assemble-genesis \
+  --chain-id aion-testnet-1 \
+  --genesis-time 2026-06-01T00:00:00Z \
+  --out /tmp/genesis.json \
+  --gov-authority <M-of-N-multisig-g1-address> \
+  --valset-timelock 100 \
+  --upgrade-min-lead 1000 \
+  --validator "val0=<PUB0>:10" \
+  --validator "val1=<PUB1>:10" \
+  --validator "val2=<PUB2>:10" \
+  --validator "val3=<PUB3>:10"
+```
+
+### 7.2 Turnkey Multi-Host Bundle & Pre-Flight Security Verification
+For staged rollouts or internal multi-machine testnets, generate isolated per-host bundles (4+ validators with dedicated RFC1918/VPN remote signers, 2+ sentries with `--private-peer-ids`, seed, read-only `gnoweb`, hardened `systemd` units, and SHA-256 manifest):
+```bash
+scripts/testnet_launch_kit.sh init-bundle \
+  --mode multi-host \
+  --out /tmp/aion-testnet-1-bundle \
+  --chain-id aion-testnet-1 \
+  --genesis-time 2026-06-01T00:00:00Z \
+  --val-hosts 10.0.1.11,10.0.1.12,10.0.1.13,10.0.1.14 \
+  --signer-hosts 10.0.2.11,10.0.2.12,10.0.2.13,10.0.2.14 \
+  --sentry-hosts 203.0.113.11,203.0.113.12 \
+  --seed-hosts 203.0.113.21 \
+  --gov-authority <M-of-N-multisig-g1-address>
+
+# Mandatory security & cross-wiring verification before distributing per-host directories:
+scripts/testnet_launch_kit.sh verify-bundle /tmp/aion-testnet-1-bundle
+```
+- **Never copy the entire bundle to any host:** distribute only each host's own directory plus `shared/genesis.json`.
+- **Never overwrite an existing bundle directory:** `init-bundle` refuses non-empty `--out` directories (and git working trees) so `priv_validator_state.json` can never be reset.
+- **Public Sentry RPC allowlist:** always front public sentry RPC with [`deploy/nginx-rpc.conf`](../deploy/nginx-rpc.conf) or [`deploy/caddy-rpc.Caddyfile`](../deploy/caddy-rpc.Caddyfile), which explicitly block `/metrics`, `/net_info`, `/dump_consensus_state`, `/consensus_state`, `/shutdown`, and `/unsafe*`.
+
+### 7.3 Prometheus & Grafana Monitoring
+Import [`deploy/grafana-dashboard.json`](../deploy/grafana-dashboard.json) (covers all **23/23** live `gnoland` + remote-signer Prometheus metrics) alongside [`deploy/prometheus.yml`](../deploy/prometheus.yml) and [`deploy/alerts.yml`](../deploy/alerts.yml). Always scrape `/metrics` over localhost or a private WireGuard/VPN interface—never expose `/metrics` publicly.
+

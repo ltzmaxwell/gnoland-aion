@@ -5811,7 +5811,8 @@ func cons_build_snapshot(
     mp_bytes i64,
     snap_latest_h i64,
     snaps_written i64,
-    disk_save_errs i64
+    disk_save_errs i64,
+    private_ids Map[str, bool]
 ) RpcReadSnapshot {
     bh_hex := crypto.BytesToHex(last_bid.Hash)
     ah_hex := crypto.BytesToHex(last_app_hash)
@@ -5830,17 +5831,23 @@ func cons_build_snapshot(
         "\"},\"voting_power\":\"" + i64_to_str(my_power) + "\"}}"
 
     var peer_cnt i64 = 0
+    var pub_peer_cnt i64 = 0
     var peers_arr str = "["
     var pi i64 = 0
     for pi < len(peers) {
         p := peers[pi].conn
         if !is_nil(p) && p.fd >= 0 {
-            if peer_cnt > 0 { peers_arr = peers_arr + "," }
-            peers_arr = peers_arr + "{\"node_info\":{\"net_address\":\"" + vm.VMJSONEscape(p.peer_id) +
-                "\",\"network\":\"" + vm.VMJSONEscape(chain_id) +
-                "\",\"moniker\":\"" + vm.VMJSONEscape(p.moniker) +
-                "\"},\"is_outbound\":" + cons_bool_str(p.is_outbound) + "}"
             peer_cnt++
+            // Never expose --private-peer-ids (e.g. sentry -> validator links) in /net_info
+            // (protects BOTH GET /net_info AND JSON-RPC POST / {"method":"net_info"}!).
+            if !map_has(private_ids, p.peer_id) {
+                if pub_peer_cnt > 0 { peers_arr = peers_arr + "," }
+                peers_arr = peers_arr + "{\"node_info\":{\"net_address\":\"" + vm.VMJSONEscape(p.peer_id) +
+                    "\",\"network\":\"" + vm.VMJSONEscape(chain_id) +
+                    "\",\"moniker\":\"" + vm.VMJSONEscape(p.moniker) +
+                    "\"},\"is_outbound\":" + cons_bool_str(p.is_outbound) + "}"
+                pub_peer_cnt++
+            }
         }
         pi++
     }
@@ -8835,7 +8842,7 @@ func run_production_node(
             mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.VotingPower,
             last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
             peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
-            0, 0, 0, mstats.snap_latest_height, mstats.snapshots_written_total, 0
+            0, 0, 0, mstats.snap_latest_height, mstats.snapshots_written_total, 0, private_ids
         )
         rpc_pool_publish(pool, cons_with_signer_metrics(init_snap, mstats))
         rpc_tids = spawn_rpc_worker_pool(rpc_fd, eff_rpc_workers, pool)
@@ -9111,7 +9118,7 @@ func run_production_node(
                     mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.VotingPower,
                     last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
                     peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
-                    cur_round, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_d
+                    cur_round, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_d, private_ids
                 )
                 rpc_pool_publish(pool, cons_with_signer_metrics(snap_d, mstats))
                 cons_snap_dirty = false
@@ -10176,7 +10183,7 @@ func run_production_node(
                                                 mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.VotingPower,
                                                 last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
                                                 peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
-                                                cur_round, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_cu
+                                                cur_round, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_cu, private_ids
                                             )
                                             rpc_pool_publish(pool, cons_with_signer_metrics(snap_cu, mstats))
                                         }
@@ -10745,7 +10752,7 @@ func run_production_node(
                             mut app, chain_id, moniker, node_id, pv_addr, pv_pub, my_val.VotingPower,
                             last_height, last_bid, last_app_hash, last_time_sec, last_time_nsec, last_total_txs,
                             peers, p2p_listen_port > 0, valset_cur, blocks_by_height, txs_by_hash, recent_tx_hashes, tracked_addrs,
-                            0, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_ok
+                            0, len(pending_txs), pending_txs_bytes, mstats.snap_latest_height, mstats.snapshots_written_total, de_ok, private_ids
                         )
                         rpc_pool_publish(pool, cons_with_signer_metrics(snap_ok, mstats))
                         cons_snap_dirty = false
