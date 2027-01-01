@@ -638,7 +638,8 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
             return MakeWebResponse(404, "text/html; charset=utf-8", csp, "", components.RenderViewError(em, 404, "Package Not Found", u.PkgPath), false)
         }
         cert_h := gnoclient.ParseJSONStrField(meta_js, "cert_hash")
-        pm := components.PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: cert_h, HasStatic: app.Cfg.static_enabled}
+        cert_cnt := gnoclient.ParseJSONI64Field(meta_js, "cert_proven_count")
+        pm := components.PageMeta{Title: u.Path, Description: u.PkgPath, ChainID: app.Cfg.chain_id, Domain: app.Cfg.domain, Path: u.Path, CertHash: cert_h, CertProvenCount: cert_cnt, HasStatic: app.Cfg.static_enabled}
 
         // $source / $file (or default view for /p/ pure packages)
         if weburl.URLIsSource(u) || (u.Kind == weburl.KIND_PURE && u.Mode == "") {
@@ -673,7 +674,8 @@ func GnowebHandleEx(mut app Ref[GnoWebApp], method str, raw_target str, accept_h
         // $overview / $state -> package metadata + storage + live vars JSON
         if u.Mode == weburl.MODE_OVERVIEW || u.Mode == weburl.MODE_STATE {
             st_raw, _ := gnoclient.ClientQstorage(mut cli, u.PkgPath)
-            body := "<div class=\"card\"><h1>Overview: " + markdown.HTMLEscape(u.PkgPath) + "</h1><h2>Metadata</h2><pre>" + markdown.HTMLEscape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.HTMLEscape(st_raw) + "</pre></div>"
+            cert_card := components.RenderCertOverviewCard(u.PkgPath, cert_h, cert_cnt)
+            body := cert_card + "<div class=\"card\"><h1>Overview: " + markdown.HTMLEscape(u.PkgPath) + "</h1><h2>Metadata</h2><pre>" + markdown.HTMLEscape(meta_js) + "</pre><h2>Storage</h2><pre>" + markdown.HTMLEscape(st_raw) + "</pre></div>"
             html := components.RenderLayout(pm, body)
             return GnowebApplyConditionalEtag(MakeWebResponse(200, "text/html; charset=utf-8", csp, "", html, false), if_none_match)
         }
